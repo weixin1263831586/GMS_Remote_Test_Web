@@ -94,7 +94,8 @@ class TypographyContractTests(unittest.TestCase):
         self.assertEqual(len(versions), 1)
         roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html",
                  "features/devices/deployment/api.py", "features/devices/debug/api.py",
-                 "web/static/css/common.css")
+                 "features/system/gms_assistant_proxy.py",
+                 "web/static/css/common.css", "web/static/css/device-deployment-review.css")
         for path in roots:
             source = (ROOT / path).read_text(encoding="utf-8")
             refs = re.findall(

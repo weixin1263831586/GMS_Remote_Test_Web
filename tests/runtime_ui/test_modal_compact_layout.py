@@ -103,7 +103,7 @@ class CompactModalLayoutTests(RuntimeUiHarness):
                         devices = page.locator('#' + devices_id)
                         self.assertGreaterEqual(devices.bounding_box()['height'], 100)
                         current = page.locator('#' + assignments_id)
-                        expect(current.locator('.adb-proxy-assignment-info').first).to_have_css('font-size', '13px')
+                        expect(current.locator('.adb-proxy-assignment-info').first).to_have_css('font-size', '12px')
                         body = modal.locator('.modal-body')
                         body.evaluate('el => el.scrollTop = 0')
                         if viewport['height'] >= 720:

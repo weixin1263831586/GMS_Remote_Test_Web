@@ -44,12 +44,7 @@ async function init() {
   restoreGerritProfileState();
   var validTabs = {'personal':1,'department':1,'query':1};
   if (!validTabs[currentTab]) currentTab = 'personal';
-  document.querySelectorAll('.tab').forEach(x => {
-    var active = x.dataset.tab === currentTab;
-    x.classList.toggle('active', active);
-    x.setAttribute('aria-selected', active ? 'true' : 'false');
-  });
-  document.querySelectorAll('.tab-content').forEach(x => x.classList.toggle('active', x.id === 'tab-' + currentTab));
+  renderGerritTabSelection();
   const first = (config.dashboard_profiles || [])[0] || {};
   var queryInput = document.getElementById('query');
   if (queryInput && !queryInput.value) queryInput.value = first.query || 'status:open';
@@ -183,14 +178,26 @@ function restoreGerritProfileState() {
     if (queryEl && savedQuery) queryEl.value = savedQuery;
   } catch(_) {}
 }
+function renderGerritTabSelection() {
+  const tabs = Array.from(document.querySelectorAll('.workspace-tabs > .workspace-tab'));
+  const focusedTab = document.activeElement;
+  const selectedTab = tabs.find(tab => tab.dataset.tab === currentTab);
+  tabs.forEach(tab => {
+    const active = tab === selectedTab;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('.tab-content').forEach(panel => {
+    panel.classList.toggle('active', panel.id === 'tab-' + currentTab);
+  });
+  // 配置恢复可能发生在 Shell 已聚焦默认页签之后。
+  if (selectedTab && selectedTab !== focusedTab && tabs.includes(focusedTab)) {
+    selectedTab.focus({preventScroll: true});
+  }
+}
 function switchTab(tab, force) {
   currentTab = tab;
-  document.querySelectorAll('.tab').forEach(x => {
-    var active = x.dataset.tab === tab;
-    x.classList.toggle('active', active);
-    x.setAttribute('aria-selected', active ? 'true' : 'false');
-  });
-  document.querySelectorAll('.tab-content').forEach(x => x.classList.toggle('active', x.id === 'tab-' + tab));
+  renderGerritTabSelection();
   // 顶部 Tab 行控件跟随（Redmine 同构）：显隐与内容统一由
   // renderHeaderTabControls 管理，异步加载完成后也会重进这里。
   renderHeaderTabControls();

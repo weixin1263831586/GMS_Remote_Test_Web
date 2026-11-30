@@ -102,5 +102,6 @@ class RuntimeAutomationResourceTests(RuntimeUiHarness):
             expect(page.locator('#automation-live-progress')).to_contain_text('启用 Wi-Fi')
             expect(page.locator('#automation-live-progress img')).to_have_count(0)
             expect(page.locator('#automation-live-progress')).to_contain_text('运行中')
+            expect(page.locator('#automation-live-progress thead th').first).to_have_css('text-align', 'left')
         finally:
             page.close()

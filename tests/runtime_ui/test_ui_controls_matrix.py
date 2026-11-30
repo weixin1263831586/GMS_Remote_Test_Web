@@ -299,6 +299,18 @@ class UiControlsMatrixTests(RuntimeUiHarness):
         page = self.new_page()
         samples = {}
         try:
+            fixtures = {
+                "knowledge/external/web-sources": {"sources": []},
+                "gms-update-center/requirements/coverage": {"coverage": None},
+                "gms-update-center/scan/status": {"status": {"running": False}},
+            }
+
+            def reply(route):
+                endpoint = route.request.url.split("/api/", 1)[1]
+                route.fulfill(json={"success": True, "data": fixtures[endpoint]})
+
+            for endpoint in fixtures:
+                page.route(f"**/api/{endpoint}", reply)
             self.goto_shell(page)
             page.evaluate("() => { state.elevated = true; state.elevatedUntil = Date.now() + 300000; }")
             targets = (
@@ -331,11 +343,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                             const selectors = ['.audit-log-filters','.audit-mail-filters','.audit-disk-filters'];
                             for (let i=0; i<ids.length; i++) document.getElementById(ids[i]).style.display = selectors[i]===selector ? 'flex' : 'none';
                         }
-                        if (name === 'notes') {
-                            document.querySelector('#page-notes .kb-layout').style.display = 'none';
-                            document.querySelector('[data-kb-external]').hidden = false;
-                        }
                     }""", {"name":name,"selector":selector})
+                    if name == "notes":
+                        page.locator('#page-notes [data-kb-view="external"]').click()
                     bar = page.locator(selector).first
                     bar.wait_for(state="visible")
                     result = bar.evaluate("""bar => {
@@ -361,7 +371,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(result["shared"], result)
                         self.assertTrue(result["controls"], result)
                         self.assertTrue(result["contained"], result)
-                        self.assertTrue(all(abs(h-32)<=1 for h in result["controls"]), result)
+                        control_height = 40 if width <= 560 else 32
+                        self.assertTrue(all(abs(h - control_height) <= 1 for h in result["controls"]), result)
                         if width >= 1440:
                             self.assertTrue(result["oneRow"], result)
                             if name in {"users", "devices", "security-audit", "api-docs"}:

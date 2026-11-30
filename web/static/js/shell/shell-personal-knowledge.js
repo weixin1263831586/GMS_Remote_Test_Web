@@ -79,7 +79,6 @@
                 controls.namedItem('url').readOnly = false;
                 submitButton.textContent = '添加';
                 resetButton.hidden = true;
-                resetButton.style.display = 'none';
             }
             function edit(source) {
                 editing = source;
@@ -88,7 +87,6 @@
                 controls.namedItem('url').readOnly = true;
                 submitButton.textContent = '保存';
                 resetButton.hidden = false;
-                resetButton.style.display = '';
                 controls.namedItem('name').focus();
             }
             function button(label, action) {
@@ -405,8 +403,7 @@
                 const selected = view === 'external' ? 'external' : 'personal';
                 const external = selected === 'external';
                 panel.hidden = !external;
-                panel.style.display = external ? '' : 'none';
-                personal.style.display = external ? 'none' : '';
+                personal.hidden = external;
                 for (const tab of tabs) {
                     const active = tab.dataset.kbView === selected;
                     tab.classList.toggle('active', active);

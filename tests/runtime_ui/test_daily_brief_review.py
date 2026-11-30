@@ -1197,7 +1197,7 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
                 close = modal.locator('.modal-close')
                 self.assertEqual(
                     close.evaluate('(node) => getComputedStyle(node).fontSize'),
-                    '13px' if width < 760 else '14px',
+                    '12px' if width < 760 else '14px',
                 )
                 footer_button = modal.locator('.daily-brief-modal-footer button').first
                 self.assertEqual(

@@ -130,7 +130,6 @@
 .architecture-v2 .arch-v2-info-panel td{
   text-align:left;border-bottom:1px solid #333145;
 }
-.architecture-v2 .arch-v2-info-panel th{color:#b9b3ca;background:#252437;}
 .architecture-v2 .arch-v2-info-panel td:first-child{color:#d9c8ff;white-space:nowrap}
 .architecture-v2 .arch-v2-info-panel tr:last-child td{border-bottom:0}
 .architecture-v2 .arch-v2-timeline{margin:0;padding:8px 13px;list-style:none;counter-reset:arch-v2-count}

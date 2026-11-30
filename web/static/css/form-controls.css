@@ -169,7 +169,9 @@
 @media (max-width: 560px) {
     :where(.ui-dashboard) button { min-height: var(--ui-touch-target-height); }
     :where(.ui-dashboard) button.danger { min-height: var(--ui-touch-target-danger-height); }
-    :where(.ui-dashboard) .header-toolbar select { height: var(--ui-touch-target-height); }
+    :where(.ui-dashboard) :is(.filter-bar,.header-toolbar) :is(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select) {
+        height: var(--ui-touch-target-height);
+    }
 }
 
 

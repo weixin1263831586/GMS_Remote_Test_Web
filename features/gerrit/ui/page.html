@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gerrit 看板</title>
   <script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-table-header-deeper">
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-ui-audit">
   <style>
     :root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
     * { box-sizing:border-box; }
@@ -26,22 +26,10 @@
     .stats-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:var(--ui-spacing-sm); }
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
-    .trend-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:12px; margin-bottom:18px; }
     :root { --ui-select-add-min-width: 180px; }
-.trend-panel h2, .list-section h2 { margin:0 0 10px;  }
+    .list-section h2 { margin:0 0 10px; }
     .dept-section-head { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
     .dept-section-head h2 { margin:0; }
-    .dept-hint {  }
-    .trend-body { overflow-y:auto; max-height:330px; flex:1; }
-    .trend-body::-webkit-scrollbar { width:6px; }
-    .trend-body::-webkit-scrollbar-track { background:var(--panel2); border-radius:3px; }
-    .trend-body::-webkit-scrollbar-thumb { background:var(--border); border-radius:3px; }
-    .trend-body::-webkit-scrollbar-thumb:hover { background:var(--muted); }
-    .bar-row { display:flex; align-items:center; gap:6px; margin:4px 0;  padding-right:8px; min-height:18px; }
-    .bar-label { flex:0 0 auto; min-width:0; max-width:86px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:8px; }
-    .bar-track { flex:1; height:8px; background:var(--lighter-bg); border-radius:999px; overflow:hidden; min-width:40px; }
-    .bar-fill { height:100%; min-width:3px; background:var(--primary); border-radius:999px; }
-    .bar-count { flex-shrink:0; width:28px; text-align:right; color:var(--muted); }
     .list-section { margin-bottom:var(--ui-spacing-lg); }
     .list-section[id], .owner-detail[id] { scroll-margin-top:86px; }
     .owner-detail { margin-bottom:16px; }
@@ -53,20 +41,11 @@
     a.member-link:hover { text-decoration:underline; }
     .muted { color:var(--muted);  line-height:1.6; }
     .wrap { overflow:auto; border:1px solid var(--border); border-radius:var(--ui-radius-card); }
-    .dept-table-wrap { overflow:auto; border:1px solid var(--border); border-radius:var(--ui-radius-card); margin-bottom:18px; }
-    .dept-table { width:100%; border-collapse:collapse; min-width:760px;  }
-    .dept-table th { text-align:left;   border-bottom:1px solid var(--border); white-space:nowrap; }
-    .dept-table td { white-space:nowrap; }
-    .dept-table tbody tr:hover { background:var(--light-bg); }
     .dept-action-btn { width:48px; min-width:48px; max-width:48px; padding:0; text-align:center; overflow:hidden; white-space:nowrap; }
     .change-title { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .change-title a { margin-right:8px; }
     .gerrit-wiki-btn { margin-left:8px; padding:1px 6px;  line-height:1.4; cursor:pointer; border:1px solid var(--border,#ddd); background:var(--surface,#f6f8fa); border-radius:4px; color:inherit; flex:none; }
     .gerrit-wiki-btn:hover { background:var(--accent,#eef3ff); }
-    .trend-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; min-height:30px; }
-    .trend-title-row h2 { margin:0; }
-    .trend-start-btn { width:30px; min-width:30px; padding:0; background:var(--lighter-bg); color:var(--muted); }
-    .trend-start-btn:hover { color:var(--text); }
     .error { color:#fca5a5; }
     .status-line { margin-bottom:10px; }
     .status-line:empty { display:none; }
@@ -85,7 +64,7 @@
     #routeCheckModal .modal-body { display:block; }
     #routeCheckModal .modal-header h3 { margin:0;   }
     @media (max-width:800px) {  input { min-width:180px; width:100%; } .header-toolbar { flex-wrap:wrap; } .ui-dashboard .header-toolbar .filter-bar, .ui-dashboard .header-toolbar .btn-group { flex-wrap:wrap; } }
-    @media (max-width:560px) { .trend-grid { grid-template-columns:minmax(0,1fr); } .form-grid { grid-template-columns:1fr; } .field.full { grid-column:auto; } .modal-actions { flex-direction:column; } .modal-actions button { width:100%; }  .trend-start-btn { width:40px; min-width:40px; min-height:40px; } .modal-close { width:40px; height:40px; min-width:40px; min-height:40px; } }
+    @media (max-width:560px) { .form-grid { grid-template-columns:1fr; } .field.full { grid-column:auto; } .modal-actions { flex-direction:column; } .modal-actions button { width:100%; }  .modal-close { width:40px; height:40px; min-width:40px; min-height:40px; } }
     @media (max-height:560px) { .modal { align-items:stretch; } .modal-content { max-height:calc(100dvh - 16px); } }
 
 /* Agent/Device Inventory design alignment for isolated iframe documents.
@@ -132,20 +111,20 @@
 :where(table) tbody tr:hover { background: color-mix(in srgb, var(--primary) 5%, var(--panel)); }
 
 </style>
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261128-table-header-deeper">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-table-header-deeper">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261128-table-header-deeper">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-table-header-deeper">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-ui-audit">
 <script src="/static/js/password-controls.js?v=20261128-table-header-theme" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-table-header-deeper">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261128-table-header-deeper">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261128-ui-audit">
 <script src="/static/js/workspace-tabs.js?v=20261128-table-header-theme" defer></script>
 <script src="/static/js/dialog-prompts.js?v=20261128-table-header-theme"></script>
 <script src="/static/js/dialog-frame.js?v=20261128-table-header-theme"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-table-header-deeper">
-                        <link rel="stylesheet" href="/static/css/typography.css?v=20261128-body12">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-ui-audit">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261128-ui-audit">
 </head>
 <body>
 <header class="workspace-header">

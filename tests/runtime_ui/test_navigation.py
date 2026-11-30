@@ -86,8 +86,8 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                     const style = getComputedStyle(cell);
                     return {
                         aligned: Math.abs(a.x - b.x) < 1 && Math.abs(a.width - b.width) < 1,
-                        textAligned: getComputedStyle(head).textAlign === style.textAlign,
-                        expectedAlignment: style.textAlign === (index < 2 ? 'left' : 'center'),
+                        headerAligned: getComputedStyle(head).textAlign === (index < 2 ? 'left' : 'center'),
+                        cellAligned: style.textAlign === (index < 2 ? 'left' : index === 5 ? 'right' : 'center'),
                         noWrap: style.whiteSpace === 'nowrap',
                         clipped: style.overflowX === 'hidden' && style.textOverflow === 'ellipsis',
                         compact: index !== 2 || b.width <= 80,

@@ -20,8 +20,8 @@ Python environment and provision the model locally before enabling. No
 download, remote model code or external embedding API is used. Changing model
 files requires a new model_revision.
 
-Omit `retrieval.enabled_sources` to enable all supported local embedding
-sources. An explicit list limits embedding to those named sources. The
+Omitting `retrieval.enabled_sources` enables local embedding for public CDD
+only. List other sources explicitly before enabling their embeddings. The
 supported scopes are `cdd`, `web_documents`, `android_internals`,
 `personal_knowledge`, `redmine_cases`, and `redmine_journals`.
 
@@ -187,8 +187,9 @@ scheduler; closing the page stops further client-side requests.
 
 ### Automatic index maintenance
 
-The Controller registers Android 14–17 CDD and public AOSP references for
-Vendor API level, VINTF and system properties. The initial registration
+Set `retrieval.auto_register_public_web_sources` to `true` to register
+Android 14–17 CDD and public AOSP references for Vendor API level, VINTF and
+system properties. The initial registration
 preserves administrator names and disabled settings. Deleting a registered
 default keeps it out of subsequent automatic registrations. Enabled web
 sources refresh daily in bounded groups.
@@ -197,12 +198,12 @@ With local embeddings configured, each Controller tick builds up to two
 batches of 128 vectors across eligible web documents, approved Wiki, and
 retained personal documents, Redmine cases and Redmine replies of active
 accounts. Subsequent ticks resume committed work and rotate between sources.
-The approved Wiki revision can refresh automatically once it is available.
+Set `retrieval.auto_index_approved_wiki` to `true` to refresh the approved
+Wiki revision once it is available.
 GMS Partner content continues to use the Update Center's authenticated scan
 and owner-approved import workflow.
 
-Set any of `auto_register_public_web_sources`, `auto_index_public_cdd`,
-`auto_index_web_documents`, `auto_index_approved_wiki`,
+Set any of `auto_index_public_cdd`, `auto_index_web_documents`,
 `auto_index_owner_knowledge` and `auto_index_redmine` to `false` in
 `retrieval` to disable that automatic operation. Local-model processing
 approvals are independent of these indexing settings.

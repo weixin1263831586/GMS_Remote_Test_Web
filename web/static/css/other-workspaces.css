@@ -29,7 +29,7 @@
 .page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) thead th {
     position: sticky; top: 0; z-index: 1;
      border-bottom: 1px solid var(--border-color);
-    
+
 }
 .page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) tbody td {
     border-bottom: 1px solid var(--border-color);
@@ -184,7 +184,7 @@
 #page-notes [data-kb-source-form] > input[name="url"] { flex: 1 1 400px; min-width: 0; }
 #page-notes .kb-source-table { table-layout: fixed; min-width: 1360px; }
 #page-notes .kb-source-table col:nth-child(1) { width: 300px; }
-#page-notes .kb-source-table col:nth-child(3) { width: 90px; }
+#page-notes .kb-source-table col:nth-child(3) { width: 80px; }
 #page-notes .kb-source-table col:nth-child(4) { width: 100px; }
 #page-notes .kb-source-table col:nth-child(5) { width: 180px; }
 #page-notes .kb-source-table col:nth-child(6) { width: 460px; }
@@ -195,6 +195,7 @@
 #page-notes .kb-source-table :is(th, td):nth-child(-n+2) { text-align: left; }
 #page-notes .kb-source-table td:last-child { text-align: right; }
 #page-notes .kb-source-actions > button { flex-shrink: 0; }
+#page-notes :is(.kb-layout, [data-kb-reset])[hidden] { display: none; }
 
 /* 个人知识库导航及文档卡片。 */
 #page-notes .kb-nav-button { width: 100%; margin-bottom: var(--ui-spacing-xs); justify-content: flex-start; text-align: left; }
@@ -285,7 +286,7 @@
 #page-security-audit .audit-log-table thead th {
     position: sticky; top: 0; z-index: 2;
     text-align: left;  border-bottom: 1px solid var(--border-color);
-    
+
 }
 #page-security-audit .audit-log-table :is(th:nth-child(2),th:nth-child(3),th:nth-child(6)),
 #page-security-audit .audit-log-table :is(td:nth-child(2),td:nth-child(3),td:nth-child(6)) { text-align: center; }
@@ -365,7 +366,7 @@
 #page-security-audit .audit-mail-table thead th {
     position:sticky; top:0; z-index:2;
     text-align:left;
-    border-bottom:1px solid var(--border-color); 
+    border-bottom:1px solid var(--border-color);
 }
 #page-security-audit .audit-mail-table th:last-child,
 #page-security-audit .audit-mail-table td:last-child { text-align:center; }
@@ -568,8 +569,9 @@
 #page-test-suites .suite-file-table-head {
     flex: 0 0 auto;
      border-bottom: 1px solid var(--border-color);
-    
+
 }
+#page-test-suites .suite-file-table-head > :last-child { text-align: center; }
 #page-test-suites .suite-file-list { min-height: 0; overflow-y: auto; overflow-x: hidden; }
 #page-test-suites.page-ui-rework .suite-file-row {
     border-radius: 0;

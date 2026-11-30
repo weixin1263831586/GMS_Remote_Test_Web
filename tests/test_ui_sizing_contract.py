@@ -35,7 +35,7 @@ _GEOMETRY = re.compile(
     r"(?:^|[;\s])(?:min-height|max-height|height|padding(?:-[\w-]+)?|"
     r"vertical-align|box-sizing)\s*:", re.I,
 )
-_TABLE_TOKEN = re.compile(r"--ui-table-[\w-]+\s*:")
+_TABLE_TOKEN = re.compile(r"--ui-table-(?!(?:header-bg|header-text)\s*:)[\w-]+\s*:")
 _CELL_TAG = re.compile(
     r"""<(?:th|td|tr|thead|tbody)\b[^>]*?\bstyle\s*=\s*(["'])(.*?)\1""",
     re.I | re.S,
@@ -244,7 +244,7 @@ class UiSizingContractTests(unittest.TestCase):
         for path in ("features/redmine/ui/page.css", "features/gerrit/ui/page.html"):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertNotRegex(source, r"(?m)^\s*\.select-(?:with-add|add-btn)\s*\{")
-            self.assertNotRegex(source, r"(?m)^\s*\.trend-panel\s*\{")
+            self.assertNotRegex(source, r"(?m)^\s*\.(?:trend-grid|trend-panel|trend-body|trend-start-btn|dept-table-wrap)\s*\{")
 
     def test_redundant_module_height_aliases_are_not_reintroduced(self):
         """Directly consume shared height roles instead of aliasing identical values."""
@@ -779,8 +779,7 @@ class UiSizingContractTests(unittest.TestCase):
             "features/cluster/ui/page.html": (
                 "--ui-touch-target-height",
             ),
-            "features/gerrit/ui/page.html": ("--ui-control-height-icon",),
-            "features/gms/radar/ui/page.html": ("--ui-control-height",),
+            "features/gms/radar/ui/page.html": ("--ui-touch-target-height",),
         }
         for path, roles in role_map.items():
             with self.subTest(path=path):

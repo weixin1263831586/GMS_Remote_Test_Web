@@ -115,6 +115,59 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_arrow_right_selects_personal_dashboard_after_hard_reload(self):
+        page = self.new_page()
+        cdp = page.context.new_cdp_session(page)
+        try:
+            page.route(
+                "**/api/gerrit-dashboard/**",
+                lambda route: route.fulfill(json={"success": True, "data": {}}),
+            )
+            page.route(
+                "**/api/redmine-agent/**",
+                lambda route: route.fulfill(json={"success": True, "data": {}}),
+            )
+            page.add_init_script(
+                """(() => {
+                    if (window === window.top) localStorage.setItem('gms_username_127.0.0.1', 'ui-admin');
+                    if (location.pathname !== '/gerrit-dashboard'
+                        || sessionStorage.getItem('gerritCurrentTab') !== 'department') return;
+                    const gate = new Promise(resolve => { window.releaseGerritConfig = resolve; });
+                    const originalFetch = window.fetch;
+                    window.fetch = async (url, options) => {
+                        if (url === '/api/gerrit-dashboard/config') await gate;
+                        return originalFetch(url, options);
+                    };
+                })();"""
+            )
+            self.goto_shell(page)
+            for workspace, personal in (("gerrit-dashboard", "personal"), ("redmine-agent", "stats")):
+                with self.subTest(workspace=workspace):
+                    page.evaluate("name => switchPage(name, null)", workspace)
+                    selector = f"#{workspace}-frame"
+                    frame = page.frame_locator(selector)
+                    department = frame.get_by_role("tab", name="部门看板")
+                    department.click()
+                    expect(department).to_have_attribute("aria-selected", "true")
+
+                    with page.expect_event("domcontentloaded"):
+                        cdp.send("Page.reload", {"ignoreCache": True})
+                    page.wait_for_function(
+                        "selector => document.querySelector(selector).closest("
+                        "'.embedded-frame-shell').dataset.frameState === 'ready'",
+                        arg=selector,
+                    )
+                    if workspace == "gerrit-dashboard":
+                        expect(frame.locator('[role="tab"]:focus')).to_have_count(1)
+                        self.frame_for(page, selector).evaluate("window.releaseGerritConfig()")
+                    expect(department).to_have_attribute("aria-selected", "true")
+                    page.keyboard.press("ArrowRight")
+                    selected = frame.locator('[role="tab"][aria-selected="true"]')
+                    expect(selected).to_have_attribute("data-tab", personal)
+                    expect(selected).to_be_focused()
+        finally:
+            page.close()
+
     def test_hidden_embedded_pages_pause_background_refresh(self):
         page = self.new_page()
         try:

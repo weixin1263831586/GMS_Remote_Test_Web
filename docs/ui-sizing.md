@@ -23,6 +23,7 @@
 | 紧凑 KPI 备选（非页头默认） | `--ui-stat-height-compact` | 70px |
 | 分段页签内部 | `--ui-segmented-inner-height` | 24px |
 | 卡片标题区 | `--ui-card-heading-height` | 42px |
+| 与数据表并列的辅助面板标题 | `--ui-table-header-height` | 36px |
 | 弹框操作区最小高度 | `--ui-modal-actions-min-height` | 58px |
 | 弹框标题区（紧凑/正常/宽松） | `--ui-modal-header-height-dense` / `--ui-modal-header-height` / `--ui-modal-header-height-roomy` | 50 / 54 / 56px |
 | 弹框关闭图标 | `--ui-modal-close-size` | 30px |
@@ -36,14 +37,14 @@
 
 ## 公共工作区布局
 
-外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（8px）。单行工具栏外框总高 36px（包含上下边框），内部控件 28px；可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。对话 Agent、个人知识库和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识库文档栏和 Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
+外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。分栏内的紧凑工具栏总高 36px，内部控件 28px。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。对话 Agent、个人知识库和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识库文档栏和 Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
 
 ## 设计边界
 
 1. **保持单行**：单行标题、表格单元格及按钮标签不得折行。
    优先采用 `white-space: nowrap`、局部 `overflow-x: auto`、合理列宽和
    `text-overflow: ellipsis`；不能通过缩小字号压缩内容。
-2. **同角色同高度**：同一行的普通搜索输入、过滤下拉和动作按钮都用 32px。
+2. **同角色同高度**：同一行的普通搜索输入、过滤下拉和动作按钮在桌面使用 32px。560px 及以下，公共筛选栏普通控件使用 40px，危险操作使用 44px。
    紧凑分栏工具区使用 `.ui-workspace-toolbar` 和 `.ui-workspace-control`，统一 36px 单行栏及 28px 控件；窄屏允许工具栏内容换行扩展。
    Shell 顶部标题动作区沿用 26px，避免增加整页头部高度。
 3. **卡片内容优先**：用户、设备、审计、系统接口四页的 KPI 统一 95px。
@@ -81,9 +82,11 @@ tests/runtime_ui/test_workspaces.py`。建议在桌面宽度 1440/1792px
 
 ## KPI、看板控件与表格操作
 
-普通 KPI 卡片共用 95px 高度、8px 圆角及主题面板边框，网格间距使用 `--ui-spacing-sm`（8px）。晨报六项指标使用公共紧凑卡片 `.ui-kpi-card--compact`（最小高度 70px），列数由业务页面决定。图标式卡片由 `ui-foundations.css` 提供共同结构，桌面图标容器 42×42px、图标 25×25px；窄屏使用共同的紧凑尺寸。Redmine/Gerrit 居中计数卡、GMS ATS 纵向统计卡保留各自内容角色，业务网格列数及状态颜色不强制相同。报告分析的专属统计条不改动。
+主机集群、Redmine 和 Gerrit 看板的 KPI 与下方首个内容区由 `.ui-workspace-stack` 统一排列，垂直间距为 `--ui-spacing-sm`（8px）。
 
-普通输入框、下拉框和表单行使用 32px 控件角色；明确的组合输入及其操作按钮使用 28px 紧凑角色。普通卡片使用 8px 圆角。普通空状态及日志工具栏复用 `ui-foundations.css`；日志内容滚动、特定工具的操作顺序仍由模块管理。
+普通 KPI 卡片共用 95px 高度、6px 圆角及主题面板边框，网格间距使用 `--ui-spacing-sm`（8px）。晨报六项指标使用公共紧凑卡片 `.ui-kpi-card--compact`（最小高度 70px），列数由业务页面决定。图标式卡片由 `ui-foundations.css` 提供共同结构，桌面图标容器 42×42px、图标 25×25px；窄屏使用共同的紧凑尺寸。Redmine/Gerrit 居中计数卡、GMS ATS 纵向统计卡保留各自内容角色，业务网格列数及状态颜色不强制相同。报告分析的专属统计条不改动。
+
+普通输入框、下拉框和表单行使用 32px 控件角色；明确的组合输入及其操作按钮使用 28px 紧凑角色。普通卡片使用 6px 圆角。普通空状态及日志工具栏复用 `ui-foundations.css`；日志内容滚动、特定工具的操作顺序仍由模块管理。
 
 Redmine/Gerrit 通过 `ui-dashboard` 共用普通按钮、输入/选择框及页头筛选布局。普通控件 32px，紧凑筛选 28px，移动端触控要求保留。分页采用 `ui-pagination`，页码控件 28px，`ui-pagination-footer` 管理页大小选择框；表格操作组采用 `ui-table-actions`，可通过修饰类指定右对齐。弹框共用科技风底部按钮布局，特定业务宽度及文件浏览、复杂内容布局仍独立。
 
@@ -91,7 +94,7 @@ Redmine/Gerrit 通过 `ui-dashboard` 共用普通按钮、输入/选择框及页
 
 Runner 的页面清单测试输出 `table-inventory.json`、`component-inventory.json` 和各页面截图；控件采样用于核对字体、尺寸、圆角和滚动，不能替代实测结果审查。
 
-普通卡片可复用 `.ui-card`（8px 圆角、公共边框、背景、12px 内边距），模块只定义必要的内容布局。`.ui-file-preview` 复用滚动边界但保持源代码缩进与横向阅读；日志采用独立换行角色。普通、紧凑和行内空状态使用公共角色。字体规则仍只在 typography/ 中定义。
+普通卡片可复用 `.ui-card`（6px 圆角、公共边框、背景、12px 内边距），模块只定义必要的内容布局。`.ui-file-preview` 复用滚动边界但保持源代码缩进与横向阅读；日志采用独立换行角色。普通、紧凑和行内空状态使用公共角色。字体规则仍只在 typography/ 中定义。
 
 CSS 引用扫描生成 `css-reference-inventory.json`，包含孤立字面选择器候选、同文本重复规则候选和内联按钮样式候选。该清单不等于死代码结论：动态类名、媒体查询、主题及状态依赖必须结合运行时证据复核。
 
@@ -99,4 +102,4 @@ CSS 引用审核同时记录媒体查询/容器查询上下文与动态类名前
 
 普通独立工作区使用 `ui-standalone-controls` 与 Shell 字段共用基础表单外观；紧凑工具栏和 AOA 专用控件继续使用对应尺寸角色。`ui-segmented` 用于标题级视图切换，`workspace-header--content` 用于内容区 Tab（APK Manifest 长标签允许较宽，常规工作区 Tab 保持 110px）。状态字体由 typography 共享语义规则管理，业务颜色仍由各模块提供。测试启停按钮固定宽度 90px，开始、启动中、停止及停止中保持等宽。
 
-最近一次已完成的 Runner（46097629116，a72ef031）扫描报告中有 2 个静态无引用候选、5 个动态候选、1 个同作用域重复候选、0 个内联按钮候选。`.card-title` 已清理，旧 `.terminal-opened` 与其字号规则已移除；架构侧栏只保留有效的最后一个 760px 断点声明。此历史产物仅用于指导清理，不能替代最新提交的实机验收。
+Redmine 与 Gerrit 共用趋势网格、范围设置按钮、条形图及部门数据表样式。图表数据、查询参数和表格列宽由各模块管理。

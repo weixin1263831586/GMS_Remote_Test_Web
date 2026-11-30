@@ -613,6 +613,26 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(ready.source_revision, ready.approved_revision)
             self.assertEqual(ready.detail, "")
 
+    def test_automatic_reindex_of_approved_revision_rejects_local_edits(self):
+        provider = self._provider()
+        repo = self.root / "wiki"
+        page = repo / "src/part2/lmkd.md"
+        with self._indexed(provider):
+            previous = provider.reindex()["source_revision"]
+            committed = PAGE_A + "\n已批准的内容。\n"
+            page.write_text(committed, encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-qm", "update wiki")
+            approved = provider.approve_revision()["approved_revision"]
+
+            page.write_text(committed + "\n未提交的内容。\n", encoding="utf-8")
+            with self.assertRaisesRegex(ExternalKnowledgeError, "本地更改"):
+                provider.reindex(approved_only=True)
+            self.assertEqual(provider.status().source_revision, previous)
+
+            page.write_text(committed, encoding="utf-8")
+            self.assertEqual(provider.reindex(approved_only=True)["source_revision"], approved)
+
     def test_aosp_url_anchor_parsing(self):
         anchor = parse_aosp_url(
             "https://android.googlesource.com/platform/frameworks/base/+"

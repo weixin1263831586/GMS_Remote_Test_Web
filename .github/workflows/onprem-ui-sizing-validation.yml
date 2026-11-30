@@ -8,13 +8,6 @@ on:
       - 'web/static/js/**'
       - 'web/shell/**'
       - 'tests/runtime_ui/**'
-      - 'features/devices/ui/page.html'
-      - 'features/devices/ui/page.js'
-      - 'features/redmine/ui/settings.html'
-      - 'features/cluster/ui/page.html'
-      - 'features/gerrit/ui/page.html'
-      - 'features/redmine/ui/page.html'
-      - 'features/gms/radar/ui/page.html'
       - 'features/**/ui/*.css'
       - 'features/**/ui/*.html'
       - 'features/**/ui/*.js'
@@ -67,7 +60,7 @@ jobs:
       - name: Verify UI geometry, report evidence and race regressions
         shell: bash
         env:
-          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence
+          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           GMS_SKIP_RUNTIME_ENV: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -82,8 +75,10 @@ jobs:
             tests/runtime_ui/test_aoa_workbench.py::RuntimeAoaWorkbenchTests::test_command_grid_keeps_labels_comments_and_actions_on_one_line \
             tests/runtime_ui/test_aoa_calibrate_locate.py \
             tests/runtime_ui/test_ui_sizing_rendered.py \
+            tests/runtime_ui/test_typography_rendered.py \
             tests/runtime_ui/test_cluster.py::RuntimeClusterTests::test_cluster_worker_row_distinguishes_hidden_external_test \
             tests/runtime_ui/test_knowledge_source_status.py \
+            tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_compact_knowledge_and_suite_toolbars_share_geometry \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_short_agent_and_sdk_tables_have_no_reserved_blank_rows \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_sdk_first_load_keeps_toolbar_and_table_stationary \
             tests/runtime_ui/test_page_outer_inset.py \
@@ -111,6 +106,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: onprem-ui-sizing-${{ github.run_id }}
-          path: ${{ runner.temp }}/gms-sizing-evidence/
+          path: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: warn
           retention-days: 7

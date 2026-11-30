@@ -308,7 +308,13 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     .ui-workspace-grid--aside-persistent { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Shared trend chart surface; data-specific graph and axes stay local. */
+/* Shared dashboard trend grid, chart and configuration action. */
+.ui-dashboard .trend-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    gap: var(--ui-spacing-md);
+    margin-bottom: 18px;
+}
 .ui-dashboard .trend-panel {
     background: var(--panel, var(--card-bg));
     border: 1px solid var(--border, var(--border-color));
@@ -320,6 +326,80 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     box-shadow: none;
 }
 .ui-dashboard .trend-panel > :is(h2,h3) { flex-shrink: 0; line-height: 30px; }
+.ui-dashboard .trend-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-spacing-sm);
+    margin-bottom: 10px;
+}
+.ui-dashboard .trend-title-row > :is(h2,h3) { margin: 0; }
+.ui-dashboard .trend-start-btn {
+    width: var(--ui-control-height);
+    min-width: var(--ui-control-height);
+    padding: 0;
+    background: var(--lighter-bg);
+    color: var(--text-secondary);
+}
+.ui-dashboard .trend-start-btn:hover { color: var(--text-primary); }
+.ui-dashboard .trend-body {
+    flex: 1;
+    max-height: 330px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-color) var(--light-bg);
+}
+.ui-dashboard .bar-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 18px;
+    margin: var(--ui-spacing-xs) 0;
+    padding-inline-end: var(--ui-spacing-sm);
+}
+.ui-dashboard .bar-label {
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 86px;
+    padding-inline-end: var(--ui-spacing-sm);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ui-dashboard .bar-track {
+    flex: 1;
+    height: 8px;
+    min-width: 40px;
+    overflow: hidden;
+    background: var(--lighter-bg);
+    border-radius: 999px;
+}
+.ui-dashboard .bar-fill {
+    height: 100%;
+    min-width: 3px;
+    background: var(--primary-color);
+    border-radius: 999px;
+}
+.ui-dashboard .bar-count {
+    flex-shrink: 0;
+    width: 28px;
+    text-align: right;
+    color: var(--text-secondary);
+}
+@media (max-width: 560px) {
+    .ui-dashboard .trend-start-btn { min-width: var(--ui-touch-target-height); }
+}
+
+.ui-dashboard .dept-table-wrap {
+    overflow: auto;
+    border: 1px solid var(--border, var(--border-color));
+    border-radius: var(--ui-radius-card);
+    margin-bottom: 18px;
+}
+.ui-dashboard .dept-table { width: 100%; min-width: 760px; border-collapse: collapse; }
+.ui-dashboard .dept-table :is(th, td) { text-align: left; white-space: nowrap; }
+.ui-dashboard .dept-table tbody tr:hover { background: var(--light-bg); }
 
 /* Standard panel heading and distribution chart geometry. */
 .ui-panel-heading {

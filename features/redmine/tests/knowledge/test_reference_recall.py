@@ -50,6 +50,7 @@ def references(tmp_path, monkeypatch):
     monkeypatch.setattr(reference_recall, "owner_redmine_root", lambda owner: owners / owner)
     monkeypatch.setattr(reference_recall, "recall_mainline_references",
                         lambda identifiers, **kwargs: recall_mainline_references(identifiers, data_root=data_root))
+    monkeypatch.setattr(reference_recall, "recall_web_references", lambda query, **kwargs: None)
     store = EvidenceStore(owners / "owner-a")
     snapshot = store.create_snapshot(issue_id=661620, download_policy="all")
     store.update_snapshot(snapshot["snapshot_id"], status="ready",

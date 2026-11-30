@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from tests.runtime_ui.harness import RuntimeUiHarness
 
@@ -383,95 +384,80 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             page.close()
 
     def test_embedded_dashboard_stat_geometry_matches_across_modules(self):
-        """Keep KPI height consistent and verify each workspace's panel spacing."""
-        regular_spacing = {"inset": 8, "chartGap": 16, "cardGap": 8}
-        cluster_spacing = {"inset": 12, "chartGap": 8, "cardGap": 8}
+        """Measure the actual KPI cards and their next content block."""
+        fixtures = {
+            "/api/redmine-agent/config/stats": {
+                "stale_days": 3,
+                "dashboard": {"project_profiles": [{"id": "ui-project", "name": "UI Project"}]},
+            },
+            "/api/redmine-agent/statistics/workload": {"configured": True, "open_count": 8},
+            "/api/redmine-agent/statistics/department-overdue": {"configured": True, "summary": {"open_count": 9}},
+            "/api/redmine-agent/statistics/project": {"summary": {"issue_count": 10}},
+            "/api/gerrit-dashboard/config": {"default_owner": "ui@example.test"},
+            "/api/gerrit-dashboard/statistics/personal": {"summary": {"total_count": 8}},
+            "/api/gerrit-dashboard/statistics/department": {"summary": {"total_count": 10}},
+            "/api/gerrit-dashboard/review-queue": {"count": 1},
+        }
+        views = (
+            ("cluster", "dashboard", "#dashboard-stats", ".dash-row-top"),
+            ("redmine-agent", "stats", "#statsContent .stats-grid", ".trend-grid"),
+            ("redmine-agent", "department", "#departmentContent .stats-grid", ".trend-grid"),
+            ("redmine-agent", "project", "#projectContent .stats-grid", ".dept-table-wrap"),
+            ("gerrit-dashboard", "personal", "#personalContent .stats-grid", ".trend-grid"),
+            ("gerrit-dashboard", "department", "#departmentContent .stats-grid", ".trend-grid"),
+        )
         page = self.new_page()
         evidence = {}
+
+        def reply(route):
+            data = fixtures.get(urlsplit(route.request.url).path, {})
+            route.fulfill(json={"success": True, "data": data})
+
         try:
-            for width, height in ((1440, 900), (960, 720)):
-                page.set_viewport_size({"width": width, "height": height})
-                measured = {}
-                for module in ("cluster", "redmine-agent", "gerrit-dashboard"):
-                    page.goto(f"{self.base_url}/{module}", wait_until="domcontentloaded")
-                    geometry = page.evaluate(
-                        """(module) => {
-                          const cluster = module === 'cluster';
-                          if (!cluster) {
-                            const redmine = module === 'redmine-agent';
-                            const tab = document.querySelector(redmine
-                              ? '#tab-stats' : '#tab-personal');
-                            const content = document.querySelector(redmine
-                              ? '#statsContent' : '#personalContent');
-                            if (!tab || !content) throw new Error('Missing dashboard markup');
-                            tab.classList.add('active');
-                            if (!redmine) {
-                              document.querySelector('#personalStatus').textContent = '';
-                              const banner = document.querySelector('#connBanner');
-                              banner.classList.remove('show');
-                              banner.style.display = 'none';
-                            }
-                            const cards = Array.from(
-                              {length: redmine ? 7 : 6},
-                              (_, i) => '<div class="stat-card"><div class="value">' +
-                                (i + 1) + '</div><div class="label">' +
-                                (redmine ? '当前未关闭' : '待评审') +
-                                '</div></div>'
-                            ).join('');
-                            content.innerHTML = '<section class="' +
-                              (redmine ? 'stats-section' : 'list-section') +
-                              '"><div class="stats-grid">' + cards +
-                              '</div></section><div class="trend-grid">' +
-                              '<section class="trend-panel">趋势</section></div>';
-                          }
+            page.route("**/api/redmine-agent/**", reply)
+            page.route("**/api/gerrit-dashboard/**", reply)
+            for module, tab, selector, next_block in views:
+                page.goto(f"{self.base_url}/{module}?tab={tab}", wait_until="domcontentloaded")
+                grid = page.locator(selector)
+                grid.wait_for(state="visible")
+                for width, height in ((1440, 900), (960, 720), (390, 844)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    geometry = grid.evaluate(
+                        """(grid, nextSelector) => {
                           const header = document.querySelector('.workspace-header');
-                          const grid = document.querySelector(cluster
-                            ? '#dashboard .dash-cards' : '.tab-content.active .stats-grid');
-                          const next = document.querySelector(cluster
-                            ? '#dashboard .dash-charts-row' : '.tab-content.active .trend-grid');
-                          if (!header || !grid || !next) {
-                            throw new Error('Missing dashboard geometry element');
-                          }
-                          const cards = Array.from(grid.querySelectorAll(cluster
-                            ? '.dash-stat-card' : '.stat-card'));
-                          const headerRect = header.getBoundingClientRect();
-                          const gridRect = grid.getBoundingClientRect();
-                          const nextRect = next.getBoundingClientRect();
+                          const stack = grid.closest('.ui-workspace-stack');
+                          const next = stack?.querySelector(nextSelector);
+                          if (!next) throw Error('Dashboard blocks must share the workspace stack');
+                          const cards = [...grid.querySelectorAll('.dash-stat-card,.stat-card')];
                           return {
-                            inset: gridRect.top - headerRect.bottom,
-                            chartGap: nextRect.top - gridRect.bottom,
+                            inset: stack.getBoundingClientRect().top - header.getBoundingClientRect().bottom,
+                            sectionGap: next.getBoundingClientRect().top - grid.getBoundingClientRect().bottom,
                             cardGap: parseFloat(getComputedStyle(grid).columnGap),
                             cardHeights: cards.map(card => card.getBoundingClientRect().height),
                             cardRadii: cards.map(card => parseFloat(getComputedStyle(card).borderTopLeftRadius)),
-                            icons: cluster ? cards.map(card => {
-                              const icon = card.querySelector('.ui-kpi-icon');
-                              if (!icon) throw new Error('Missing shared KPI icon role');
+                            icons: [...grid.querySelectorAll('.ui-kpi-icon')].map(icon => {
                               const rect = icon.getBoundingClientRect();
                               return {width: rect.width, height: rect.height};
-                            }) : [],
+                            }),
                           };
                         }""",
-                        module,
+                        next_block,
                     )
-                    measured[module] = geometry
-                    with self.subTest(viewport=width, module=module):
-                        spacing = cluster_spacing if module == "cluster" else regular_spacing
-                        for name, expected in spacing.items():
-                            self.assertAlmostEqual(
-                                geometry[name], expected, delta=1, msg=str(geometry),
-                            )
-                        self.assertGreater(len(geometry["cardHeights"]), 0)
+                    evidence.setdefault(str(width), {})[f"{module}/{tab}"] = geometry
+                    with self.subTest(viewport=width, module=module, tab=tab):
+                        for metric in ("inset", "sectionGap", "cardGap"):
+                            self.assertAlmostEqual(geometry[metric], 8, delta=1, msg=str(geometry))
+                        self.assertTrue(geometry["cardHeights"], geometry)
                         for card_height in geometry["cardHeights"]:
-                            self.assertAlmostEqual(
-                                card_height, 95, delta=1, msg=str(geometry),
-                            )
-                        for radius in geometry['cardRadii']:
+                            self.assertAlmostEqual(card_height, 95, delta=1, msg=str(geometry))
+                        for radius in geometry["cardRadii"]:
                             self.assertAlmostEqual(radius, 6, delta=1, msg=str(geometry))
-                        for icon in geometry['icons']:
+                        if module == "cluster":
+                            self.assertEqual(len(geometry["icons"]), 5, geometry)
+                        for icon in geometry["icons"]:
                             size = 42 if width > 1200 else 34
-                            self.assertAlmostEqual(icon['width'], size, delta=1, msg=str(geometry))
-                            self.assertAlmostEqual(icon['height'], size, delta=1, msg=str(geometry))
-                evidence[str(width)] = measured
+                            self.assertAlmostEqual(icon["width"], size, delta=1, msg=str(geometry))
+                            self.assertAlmostEqual(icon["height"], size, delta=1, msg=str(geometry))
             target = os.getenv("GMS_UI_PREVIEW_DIR")
             if target:
                 out = Path(target)
@@ -570,9 +556,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         name,
                     )
                     snapshot[name] = measured
+                    control_height = 40 if width <= 560 else 32
                     for el in measured["samples"]:
-                        if abs(el["h"] - 32) > 1:
-                            errors.append(f"{width}px {name}: {el['selector']} height {el['h']} != 32")
+                        if abs(el["h"] - control_height) > 1:
+                            errors.append(f"{width}px {name}: {el['selector']} height {el['h']} != {control_height}")
                     for el in measured["inline"]:
                         if el["whiteSpace"] != "nowrap":
                             errors.append(f"{width}px {name}: {el['selector']} wraps: {el}")
@@ -629,8 +616,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 const notes = document.getElementById('page-notes');
                 const table = document.createElement('table');
                 table.className = 'list-table kb-source-table';
-                table.innerHTML = '<thead><tr><th>名称</th><th>操作</th></tr></thead>'
-                  + '<tbody><tr><td>来源</td><td><button>编辑</button></td></tr></tbody>';
+                table.innerHTML = '<thead><tr><th>名称</th><th>地址</th><th>操作</th></tr></thead>'
+                  + '<tbody><tr><td>来源</td><td>URL</td><td><button>编辑</button></td></tr></tbody>';
                 notes.appendChild(table);
                 try {
                     const ids = ['empty-row', 'empty-cells', 'data-row', 'state-row',
@@ -639,8 +626,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         rows: Object.fromEntries(ids.map(id => [
                             id, getComputedStyle(host.querySelector('#' + id)).display
                         ])),
-                        heading: getComputedStyle(table.tHead.rows[0].cells[1]).textAlign,
-                        action: getComputedStyle(table.tBodies[0].rows[0].cells[1]).textAlign,
+                        heading: getComputedStyle(table.tHead.rows[0].cells[2]).textAlign,
+                        action: getComputedStyle(table.tBodies[0].rows[0].cells[2]).textAlign,
                     };
                 } finally {
                     host.remove();
@@ -869,6 +856,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     for table in tables:
                         if table["blankVisible"] or table["maxColumnDelta"] > 2 or not table["headerTheme"]:
                             failures.append(f"{key}: {table}")
+                        for column in table["columns"]:
+                            if (column["label"] in {"操作", "动作", "Action", "Actions"}
+                                    and column["align"] in {"right", "end"}):
+                                failures.append(f"{key}: {table['name']} action header aligned {column['align']}")
                     target = os.getenv("GMS_UI_PREVIEW_DIR")
                     if target:
                         directory = Path(target)

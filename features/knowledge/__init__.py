@@ -79,7 +79,7 @@ def sync_due_web_sources(*, owners=(), owner_index_jobs=None):
     provider = WebKnowledgeProvider()
     config = (config_manager.load_config() or {}).get("retrieval")
     config = config if isinstance(config, dict) else {}
-    if config.get("auto_register_public_web_sources", True) is True:
+    if config.get("auto_register_public_web_sources") is True:
         provider.register_defaults()
     outcomes = provider.sync_due()
     try:

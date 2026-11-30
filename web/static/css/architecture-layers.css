@@ -8,4 +8,3 @@ h2 { margin: 0 0 12px;  color: var(--blue); }
 code { color: var(--green); }
 
 :root { --arch-text: var(--text-primary); }
-

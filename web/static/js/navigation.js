@@ -62,9 +62,6 @@ const CURL_PLACEHOLDERS = Object.freeze({
 const BASE_URL = window.location.origin;
 const WS_BASE_URL = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
 
-const BADGE_SIZES = { xs: '9px', sm: '10px', md: '11px', lg: '12px' };
-const BADGE_PADDINGS = { xs: '1px 4px', sm: '2px 6px', md: '3px 8px', lg: '4px 10px' };
-
 // ==================== 轮询间隔配置 ====================
 // APK 分析任务状态轮询间隔（毫秒）
 const STATUS_POLL_INTERVAL = 5000;

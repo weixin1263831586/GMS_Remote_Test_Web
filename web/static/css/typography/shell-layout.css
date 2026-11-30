@@ -273,7 +273,6 @@ html[data-ui-type-root="shell"] #agent-status { font-size: var(--ui-type-size-co
 html[data-ui-type-root="shell"] #agent-engine-status { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="shell"] .agent-model-line { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #agent-model-check.btn-xxs { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] .users-table th { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #kb-doc-title { font-size: var(--ui-type-size-section); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #kb-doc-tags,
 html[data-ui-type-root="shell"] #kb-search-input { font-size: var(--ui-type-size-small); }

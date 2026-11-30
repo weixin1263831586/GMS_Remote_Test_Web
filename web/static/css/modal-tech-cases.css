@@ -298,7 +298,6 @@
 .tech-dialog--redmine-reply .modal-body > div:has(textarea) { grid-column: 1; grid-row: 2 / span 2; }
 .tech-dialog--report-reply .modal-body > div:has([type=file]),
 .tech-dialog--redmine-reply .modal-body > div:has([type=file]) { grid-column: 2; grid-row: 2; }
-.tech-dialog--report-reply .modal-body > div:has(button[data-click*='Send']),
 .tech-dialog--redmine-reply .modal-body > .modal-buttons { grid-column: 1 / -1; }
 .tech-upload-zone { min-height: 150px; display: grid; place-content: center; border: 1px dashed var(--primary-light) !important; border-radius: 9px; background: var(--tech-panel) !important; color: var(--text-secondary) !important; padding: 20px; text-align: center; }
 .tech-dialog--audit-detail .modal-body,
@@ -421,7 +420,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 }
 #firmware-share-modal .firmware-share-table thead th {
   position: sticky; top: 0; z-index: 2;
-    
+
   text-align: left;
 }
 /* Desktop: all five fields remain visible. Full paths and names stay available in title tooltips. */
@@ -437,9 +436,8 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 @media (max-width: 920px) {
   #firmware-share-modal .firmware-share-table { width: 800px; min-width: 800px; max-width: none; }
 }
-#firmware-share-modal .firmware-share-table .firmware-share-number { text-align: right; font-variant-numeric: tabular-nums; }
-#firmware-share-modal .firmware-share-table .firmware-share-downloads { text-align: center; }
-#firmware-share-modal .firmware-share-table .firmware-share-actions { text-align: center; }
+#firmware-share-modal .firmware-share-table :is(.firmware-share-col-size, .firmware-share-number) { text-align: right; font-variant-numeric: tabular-nums; }
+#firmware-share-modal .firmware-share-table :is(.firmware-share-col-downloads, .firmware-share-downloads, .firmware-share-col-actions, .firmware-share-actions) { text-align: center; }
 #firmware-share-modal .firmware-share-footer { justify-content: flex-end; margin-top: 0; }
 @media (max-width: 700px) {
   #firmware-share-modal > .modal-content.tech-dialog--firmware-share {

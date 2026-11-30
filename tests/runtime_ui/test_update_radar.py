@@ -132,6 +132,9 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
             expect(popup.locator('#detail-title')).to_contain_text(f'扫描 #{run_id}')
             expect(popup.locator('#mail-error')).to_contain_text('记录已保留')
             expect(popup.locator('#counts tbody tr')).to_have_count(2)
+            self.assertEqual(popup.locator('#counts thead th').evaluate_all(
+                "headers => headers.map(cell => getComputedStyle(cell).textAlign)"
+            ), ["left", "right", "right", "right", "right", "right", "left"])
             expect(popup.locator('#changes .radar-pill')).to_have_text('修改')
             popup.locator('#changes details summary').click()
             expect(popup.locator('#changes pre').first).to_contain_text('old-demo.zip')

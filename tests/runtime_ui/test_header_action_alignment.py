@@ -103,11 +103,9 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                                                delta=0.75, msg=str(item))
                         self.assertAlmostEqual(item["height"], 26,
                                                delta=0.75, msg=str(item))
-                        self.assertLessEqual(max(item["buttons"]), 26.5, item)
-                        expectedButton = 24 if name in ("users", "security-audit", "notes") else 26
                         for buttonHeight in item["buttons"]:
                             self.assertAlmostEqual(
-                                buttonHeight, expectedButton, delta=0.75,
+                                buttonHeight, 24, delta=0.75,
                                 msg=str(item),
                             )
                 self.assertLessEqual(max(tops) - min(tops), 0.75, geometry)

@@ -21,7 +21,7 @@ MAX_CORPUS = 30000
 MAX_BATCH = 128
 MAX_DIMENSION = 4096
 MAX_TEXT = 6000
-DEFAULT_EMBEDDING_SOURCES = (
+SUPPORTED_EMBEDDING_SOURCES = (
     "cdd", "web_documents", "android_internals", "personal_knowledge",
     "redmine_cases", "redmine_journals",
 )
@@ -66,10 +66,10 @@ def _source_configuration(config, source):
         return "invalid_config"
     if not config.get("enabled"):
         return "disabled"
-    allowed = config.get("enabled_sources", list(DEFAULT_EMBEDDING_SOURCES))
+    allowed = config.get("enabled_sources", ["cdd"])
     if not isinstance(allowed, list):
         return "invalid_config"
-    if source not in DEFAULT_EMBEDDING_SOURCES or source not in allowed:
+    if source not in SUPPORTED_EMBEDDING_SOURCES or source not in allowed:
         return "source_disabled"
     return None
 

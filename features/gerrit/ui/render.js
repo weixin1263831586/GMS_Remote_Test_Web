@@ -23,13 +23,13 @@ function renderDashboard(data, pendingMyReview) {
     {label:'历史提交', value:s.total_count || 0},
     {label:'已废弃', value:s.abandoned_count || 0, className:'clickable-stat', clickSection:'sec-abandoned'}
   );
-  return '<section class="list-section">'
-    + renderCards(cards) + '</section><div class="trend-grid">'
+  return '<div class="ui-workspace-stack">'
+    + renderCards(cards) + '<div class="trend-grid">'
     + renderTrend('每天提交', (data.trends || {}).daily || [], 'date', 'personal_daily')
     + renderTrend('每周提交', (data.trends || {}).weekly || [], 'week', 'personal_weekly')
     + renderTrend('每月提交', (data.trends || {}).monthly || [], 'month', 'personal_monthly')
     + renderTrend('每年提交', (data.trends || {}).yearly || [], 'year', 'personal_yearly')
-    + '</div>' + renderReviewOfMeList(pendingMyReview)
+    + '</div></div>' + renderReviewOfMeList(pendingMyReview)
     + renderLists(data.lists || {});
 }
 function renderReviewOfMeList(pendingMyReview) {
@@ -274,16 +274,15 @@ function renderDepartmentDashboard(data) {
   const profile = data.profile || {};
   currentDepartmentProfileId = profile.id || currentDepartmentProfileId || '';
   const s = data.summary || {};
-  const cards = '<section class="list-section">'
-    + renderCards([
-      {label:'历史提交', value:s.total_count || 0},
-      {label:'已合并', value:s.merged_count || 0, className:'ok'},
-      {label:'未合并', value:s.open_count || 0, className:'warn'},
-      {label:'待评审', value:s.pending_review_count || 0, className:'bad'},
-      {label:'已废弃', value:s.abandoned_count || 0}
-    ]) + '</section>';
+  const cards = renderCards([
+    {label:'历史提交', value:s.total_count || 0},
+    {label:'已合并', value:s.merged_count || 0, className:'ok'},
+    {label:'未合并', value:s.open_count || 0, className:'warn'},
+    {label:'待评审', value:s.pending_review_count || 0, className:'bad'},
+    {label:'已废弃', value:s.abandoned_count || 0}
+  ]);
   const trends = '<div class="trend-grid">' + renderTrend('每天提交', (data.trends || {}).daily || [], 'date', 'department_daily') + renderTrend('每周提交', (data.trends || {}).weekly || [], 'week', 'department_weekly') + renderTrend('每月提交', (data.trends || {}).monthly || [], 'month', 'department_monthly') + renderTrend('每年提交', (data.trends || {}).yearly || [], 'year', 'department_yearly') + '</div>';
-  return cards + trends + renderDepartmentUsers(data.users || []);
+  return '<div class="ui-workspace-stack">' + cards + trends + '</div>' + renderDepartmentUsers(data.users || []);
 }
 function showAddPersonalModal() {
   document.getElementById('addPersonalName').value='';

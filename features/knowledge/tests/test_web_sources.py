@@ -55,8 +55,10 @@ def test_seeded_aosp_recall_matches_full_property_and_preserves_admin_choices(tm
     recalled = web_sources.recall_web_references(query, android_version=14)
     assert recalled["items"][0]["source_url"] == vendor["url"] + "#board"
     assert recalled["items"][0]["source_kind"] == "document"
-    assert provider.read_cdd_scope(recalled["items"][0]["reference"], mode="section",
-                                   android_api_level=34, include_documents=True)["status"] == "matched"
+    section = provider.read_cdd_scope(recalled["items"][0]["reference"], mode="section",
+                                      android_api_level=34, include_documents=True)
+    assert section["status"] == "matched"
+    assert section["results"][0]["source_anchors"][0]["evidence_type"] == "document"
     assert provider.search_with_status(query, public_cdd_only=True)[0] == []
     provider.save_url(url=vendor["url"], name="Renamed", enabled=False, source_id=vendor["id"])
     provider.register_defaults()

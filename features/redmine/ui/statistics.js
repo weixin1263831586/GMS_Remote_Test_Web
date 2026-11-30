@@ -452,10 +452,10 @@ function renderDepartmentOverdue(data) {
     </table>
   </div>`;
   document.getElementById('departmentContent').innerHTML = `
-    <section class="stats-section">
+    <div class="ui-workspace-stack">
       ${cards}
-    </section>
-    ${trendPanels}
+      ${trendPanels}
+    </div>
     ${table}
   `;
   // 部门选择移入 header 的 Tab 行（#statsToolbar），内容区不再重复。
@@ -546,7 +546,7 @@ async function loadStatistics(force) {
     if (statsToolbar) statsToolbar.innerHTML = userSelectHtml;
 
     box.innerHTML = `
-      <section class="stats-section">
+      <div class="ui-workspace-stack">
         ${renderStatsCards([
           {value: workload.open_count || 0, label: '当前未关闭', className: 'warn'},
           {value: workload.waiting_my_reply || 0, label: '待回复 ⬇', className: 'bad clickable-stat', clickSection: 'sec-waiting-reply'},
@@ -556,13 +556,12 @@ async function loadStatistics(force) {
           {value: workload.closed_count || 0, label: '已解决 / 已关闭', className: 'ok'},
           {value: workload.total_owned || 0, label: '名下历史数量'},
         ])}
-      </section>
-
-      <div class="trend-grid">
-        ${renderTrend('每天解决Redmine问题', workload.resolved_daily || [], 'date', 'personal_daily', redmineTrendNames)}
-        ${renderTrend('每周解决Redmine问题', workload.resolved_weekly || [], 'week', 'personal_weekly', redmineTrendNames)}
-        ${renderTrend('每月解决Redmine问题', workload.resolved_monthly || [], 'month', 'personal_monthly', redmineTrendNames)}
-        ${renderTrend('每年解决Redmine问题', workload.resolved_yearly || [], 'year', 'personal_yearly', redmineTrendNames)}
+        <div class="trend-grid">
+          ${renderTrend('每天解决Redmine问题', workload.resolved_daily || [], 'date', 'personal_daily', redmineTrendNames)}
+          ${renderTrend('每周解决Redmine问题', workload.resolved_weekly || [], 'week', 'personal_weekly', redmineTrendNames)}
+          ${renderTrend('每月解决Redmine问题', workload.resolved_monthly || [], 'month', 'personal_monthly', redmineTrendNames)}
+          ${renderTrend('每年解决Redmine问题', workload.resolved_yearly || [], 'year', 'personal_yearly', redmineTrendNames)}
+        </div>
       </div>
 
       ${renderMiniIssueList('待回复的问题 (' + (lists.waiting_my_reply || []).length + ')', lists.waiting_my_reply || [], '暂无待回复问题', 'sec-waiting-reply')}
@@ -652,11 +651,13 @@ function renderProjectDashboard(data) {
     </section>`;
   }).join('');
   document.getElementById('projectContent').innerHTML = `
-    <section class="stats-section">
-      ${renderSummaryHeader((profile.name || profile.project_id || '项目') + ' Redmine 当前情况', '<div class="filter-bar">' + profileSelect + '</div>', '项目: ' + esc(profile.project_id || '-') + ' | 更新时间: ' + esc(generatedAt) + ' | 缓存: ' + (data.cache_hit ? '是' : '否') + ' | ' + (projectOpenOnly ? '仅显示未关闭人员' : '显示全员'))}
-      ${cards}
-    </section>
-    ${table}
+    <div class="ui-workspace-stack">
+      <div>
+        ${renderSummaryHeader((profile.name || profile.project_id || '项目') + ' Redmine 当前情况', '<div class="filter-bar">' + profileSelect + '</div>', '项目: ' + esc(profile.project_id || '-') + ' | 更新时间: ' + esc(generatedAt) + ' | 缓存: ' + (data.cache_hit ? '是' : '否') + ' | ' + (projectOpenOnly ? '仅显示未关闭人员' : '显示全员'))}
+        ${cards}
+      </div>
+      ${table}
+    </div>
     ${details || '<div class="muted" style="padding:12px">当前项目暂无未关闭问题。</div>'}
   `;
   document.getElementById('projectContent').dataset.loaded = 'true';

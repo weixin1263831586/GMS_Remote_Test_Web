@@ -162,31 +162,30 @@ function openRedmineReplyModal(moduleName, testCaseName, failureIndex, issueIdFr
             </div>
             <div class="modal-body">
                 <div class="api-reply-field">
-                    <label>Redmine Issue ID</label>
+                    <label for="${issueInputId}">Redmine Issue ID</label>
                     <input type="text" id="${issueInputId}" data-redmine-issue-input placeholder="输入 Redmine Issue ID"
                            class="api-reply-input">
                 </div>
                 <div class="api-reply-field">
-                    <label>回复内容</label>
+                    <label for="${replyTextId}">回复内容</label>
                     <textarea id="${replyTextId}" data-redmine-reply-text rows="10" placeholder="输入回复内容..."
                               class="api-reply-text"></textarea>
                 </div>
                 <div class="api-reply-field">
-                    <label>📎 附件</label>
+                    <label for="${fileInputId}">附件</label>
                     <input type="file" id="${fileInputId}" data-redmine-files multiple
                            style="display: none;"
                            data-change="updateRedmineFileList" data-a0="${fileInputId}" data-a1="${fileListId}">
-                    <div id="${fileInputId}-drop" class="redmine-drop-zone tech-upload-zone api-reply-upload" role="button" tabindex="0" data-keydown="_actClickById" data-key="13,32" data-prevent data-redmine-drop
-                         data-click="_actClickById" data-a0="${fileInputId}"
-                         >
+                    <div id="${fileInputId}-drop" class="redmine-drop-zone tech-upload-zone" role="button" tabindex="0" data-keydown="_actClickById" data-key="13,32" data-prevent data-redmine-drop
+                         data-click="_actClickById" data-a0="${fileInputId}">
                         📎 拖拽文件到此处，或点击选择文件
                     </div>
                     <div id="${fileListId}" class="api-reply-files"></div>
                 </div>
-                <div class="ui-action-group api-reply-actions">
-                    <button type="button" class="btn-xs" data-click="_actCloseModal" data-a0="${modalId}">取消</button>
-                    <button type="button" class="btn-xs btn-primary" data-click="confirmAndSendRedmineReply" data-a0="${modalId}">确认并发送</button>
-                </div>
+            </div>
+            <div class="modal-footer tech-dialog-footer">
+                <button type="button" class="btn-xs" data-click="_actCloseModal" data-a0="${modalId}">取消</button>
+                <button type="button" class="btn-xs btn-primary" data-click="confirmAndSendRedmineReply" data-a0="${modalId}">确认并发送</button>
             </div>
         </div>
     `;

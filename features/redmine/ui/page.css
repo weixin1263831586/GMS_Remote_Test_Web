@@ -15,7 +15,7 @@
     header .filter-bar select { width:86px; min-width:86px; }
 
 
-    
+
 
     /* Modal chrome lives in /static/css/modal.css. Keep field layout only. */
     .modal-body { display:flex; flex-direction:column; gap:10px; }
@@ -164,24 +164,9 @@
     .stats-section[id], .dept-user-block[id], .project-user-block[id] { scroll-margin-top:56px; }
     .stats-section h2 {  margin:0 0 10px; }
     .dashboard-summary-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:12px; flex-wrap:wrap; min-height:30px; }
-    .dashboard-summary-title { margin:0;  line-height:30px; }
+    .dashboard-summary-title { margin:0 0 10px; line-height:30px; }
     .dashboard-summary-controls { display:flex; align-items:center; gap:8px; margin-left:auto; flex-wrap:wrap; min-height:30px; }
     .dashboard-summary-meta {  min-height:30px; display:flex; align-items:center; }
-    .trend-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:12px; margin-bottom:18px; }
-    .trend-panel h3 { margin:0; }
-    .trend-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; min-height:30px; }
-    .trend-start-btn { width:30px; min-width:30px; padding:0; background:var(--lighter-bg); color:var(--muted); }
-    .trend-start-btn:hover { color:var(--text); }
-    .trend-body { overflow-y:auto; max-height:330px; flex:1; }
-    .trend-body::-webkit-scrollbar { width:6px; }
-    .trend-body::-webkit-scrollbar-track { background:var(--panel2); border-radius:3px; }
-    .trend-body::-webkit-scrollbar-thumb { background:var(--border); border-radius:3px; }
-    .trend-body::-webkit-scrollbar-thumb:hover { background:var(--muted); }
-    .bar-row { display:flex; align-items:center; gap:6px; margin:4px 0;  padding-right:8px; }
-    .bar-label { flex:0 0 auto; min-width:0; max-width:86px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:8px; }
-    .bar-track { flex:1; height:8px; background:var(--lighter-bg); border-radius:999px; overflow:hidden; min-width:40px; }
-    .bar-fill { height:100%; min-width:3px; background:var(--primary); border-radius:999px; }
-    .bar-count { flex-shrink:0; width:28px; text-align:right; color:var(--muted); }
     .issue-mini-list { display:grid; gap:8px; }
     .issue-mini { display:grid; grid-template-columns:86px minmax(0, 1fr) 118px; gap:10px; align-items:center; padding:8px 12px; background:var(--card-bg); border:1px solid var(--border); border-radius: var(--ui-radius-card);  }
     .issue-mini-id { line-height:1.45; }
@@ -194,11 +179,6 @@
     .issue-mini-title strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text);  }
     .issue-mini-title span { display:block; color:var(--muted);  line-height:1.5; margin-top:2px; }
     .issue-mini-meta { color:var(--muted);  text-align:right; line-height:1.5; }
-    .dept-table-wrap { overflow:auto; border:1px solid var(--border); border-radius: var(--ui-radius-card); margin-bottom:18px; }
-    .dept-table { width:100%; border-collapse:collapse; min-width:760px;  }
-    .dept-table th { text-align:left;   border-bottom:1px solid var(--border); white-space:nowrap; }
-    .dept-table td { white-space:nowrap; }
-    .dept-table tbody tr:hover { background:var(--light-bg); }
     .dept-table a { color:var(--primary-light); text-decoration:none;  }
     .dept-table a:hover { text-decoration:underline; }
     .dept-action-btn { padding:0 10px; text-align:center; white-space:nowrap; }

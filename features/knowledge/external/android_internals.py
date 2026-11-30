@@ -577,6 +577,8 @@ class AndroidInternalsProvider:
 
     def _reindex_locked(self, *, approved_only: bool = False) -> dict[str, Any]:
         revision = self._head_revision()
+        if approved_only:
+            self._require_clean_index_sources()
         policy = self.load_policy()
         if policy.degraded:
             # fail-closed：发布策略缺失/损坏时不重建，显式暴露而不是放宽
@@ -586,6 +588,8 @@ class AndroidInternalsProvider:
                 "已拒绝重建索引，请检查 tools/android-internals-wiki 的 knowledge-pack/policy.yaml"
             )
         pages = self._collect_pages(policy)
+        if approved_only:
+            self._require_clean_index_sources()
         if revision != self._head_revision():
             raise ExternalKnowledgeError("索引期间 Wiki 修订发生变化，请重试")
         db_path = index_db_path()
@@ -661,6 +665,15 @@ class AndroidInternalsProvider:
         result.update(policy_state_summary(policy))
         return result
 
+    def _require_clean_index_sources(self) -> None:
+        result = run_local_command(
+            ["git", "-C", str(self.repo_root), "status", "--porcelain=v1",
+             "--untracked-files=all", "--ignored", "--", "src", str(POLICY_RELATIVE_PATH)],
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+        if not result.ok or result.stdout.strip():
+            raise ExternalKnowledgeError("Wiki 索引源存在本地更改，无法自动索引已批准修订")
+
     def approve_revision(self) -> dict[str, Any]:
         """管理员批准当前 clone HEAD 为索引目标（三态收口动作）。
 
@@ -709,6 +722,8 @@ class AndroidInternalsProvider:
         pages: dict[str, dict[str, Any]] = {}
         skipped = 0
         for md_path in sorted(src_root.rglob("*.md")):
+            if md_path.is_symlink():
+                continue
             rel_path = md_path.relative_to(self.repo_root).as_posix()
             try:
                 stat = md_path.stat()

@@ -95,6 +95,9 @@ class ModalGlobalConsistencyTests(RuntimeUiHarness):
                     page.set_viewport_size(viewport)
                     expect(table_area).to_be_visible()
                     expect(footer.get_by_text("创建分享")).to_be_visible()
+                    self.assertEqual(table_area.locator('thead th').evaluate_all(
+                        "headers => headers.map(cell => getComputedStyle(cell).textAlign)"
+                    ), ["left", "left", "right", "center", "center"])
                     metrics = table_area.evaluate("""el => ({
                       clientW: el.clientWidth, scrollW: el.scrollWidth,
                       clientH: el.clientHeight, scrollH: el.scrollHeight,

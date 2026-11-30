@@ -229,7 +229,7 @@ def analyze_external_knowledge(question, *, sources, limit=8, android_api_level=
         if item["source"] == "web_documents":
             row["applicable_versions"] = str(metadata.get("android_version") or "")
             row["source_anchors"] = [{"url": metadata["source_url"], "revision": item["revision"],
-                                      "evidence_type": "official"}]
+                                      "evidence_type": "official" if metadata["source_kind"] == "cdd" else "document"}]
             row["extra"] = {**metadata, "status": "indexed",
                             "reference": item["reference"], "applicability_context": metadata.get("condition", "")}
         rows.append(row)

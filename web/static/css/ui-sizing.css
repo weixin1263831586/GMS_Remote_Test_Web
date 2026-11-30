@@ -75,7 +75,8 @@
 /* Standalone search, filter and action bars share the same compact frame.
    Heading bars retain the existing 28px controls. */
 .ui-workspace-toolbar.ui-workspace-toolbar--filter {
-    min-height: calc(var(--ui-control-height) + 2 * var(--ui-spacing-xs));
+    --ui-filter-control-height: var(--ui-control-height);
+    min-height: calc(var(--ui-filter-control-height) + 2 * var(--ui-spacing-xs));
     min-width: 0;
     padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
     flex-wrap: wrap;
@@ -94,9 +95,9 @@
 .ui-workspace-toolbar--filter :is(.ui-toolbar-fields, .ui-toolbar-grow) :is(input:not([type=checkbox]), select),
 .ui-workspace-toolbar--filter .ui-search-field > input {
     box-sizing: border-box;
-    height: var(--ui-control-height);
-    min-height: var(--ui-control-height);
-    max-height: var(--ui-control-height);
+    height: var(--ui-filter-control-height);
+    min-height: var(--ui-filter-control-height);
+    max-height: var(--ui-filter-control-height);
     margin-block: 0;
 }
 /* Field sizing variants describe layout, not the business page. */
@@ -123,6 +124,14 @@
     .ui-workspace-toolbar--filter > :is(input, select) { max-width: 100%; }
     .ui-toolbar-grow, .ui-search-field { flex-basis: 100%; }
     .ui-toolbar-search--bounded { max-width: none; }
+}
+@media (max-width: 560px) {
+    .ui-workspace-toolbar.ui-workspace-toolbar--filter {
+        --ui-filter-control-height: var(--ui-touch-target-height);
+    }
+    .ui-workspace-toolbar--filter button:is(.danger, .btn-danger, .is-danger) {
+        --ui-filter-control-height: var(--ui-touch-target-danger-height);
+    }
 }
 
 /* Do not reserve data-row height for structurally empty placeholder rows.
@@ -160,6 +169,7 @@
 .suite-file-table-head, .suite-file-row { align-items: center; }
 .suite-file-table-head { min-height: var(--ui-table-header-height); }
 .suite-file-row { min-height: var(--ui-table-row-height); }
+.ui-panel-heading--table { min-height: var(--ui-table-header-height); }
 
 /* Key/value descriptions have no header row and grow with their text. */
 table.ui-detail-table > tbody > tr > :is(th, td) {

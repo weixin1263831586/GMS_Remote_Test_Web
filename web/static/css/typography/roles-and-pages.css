@@ -2,7 +2,7 @@
    Layout constraints must not reduce standard control text. */
 html[data-ui-type-root] button:not(.modal-close) { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root] :is(input, select, textarea) { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root] .select-add-btn { font-size: var(--ui-type-size-card); }
+.ui-dashboard[data-ui-type-root] button.select-add-btn { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root] table :is(th, td) { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root] :is(.list-table, .ui-table, .users-table, .audit-table, .agent-access-table, .dash-resource-table, .dept-table) thead th { font-weight: var(--ui-type-weight-semibold); }
 :where(html, body) {
@@ -50,7 +50,7 @@ html[data-ui-type-root="shell"] #page-test .section-title {
   .suite-file-search, .apk-search-input) {
   font-size: var(--ui-type-size-small);
 }
-/* Modal title 16; form text 13; action buttons 12, close glyph untouched. */
+/* Modal title 16px, form text and actions 12px. */
 :is(.modal, .modal-backdrop, .auth-gate) .tech-dialog .tech-title-group
     :is(.modal-title, h2, h3) {
   font-size: var(--ui-type-size-dialog) !important;
@@ -75,7 +75,7 @@ html[data-ui-type-root="shell"] #page-test .section-title {
 .tech-dialog :is(.tech-hint, .tech-tailscale-help, .tech-caption) {
   font-size: var(--ui-type-size-small);
 }
-/* Routing assignment descriptions are ordinary modal copy, not 12px captions. */
+/* Routing assignment descriptions use the modal body role. */
 html[data-ui-type-root="shell"] :is(.tech-dialog--adb-proxy,.tech-dialog--usbip-attach)
   .adb-proxy-assignment-info { font-size: var(--ui-type-size-body); }
 :is(.workspace-header, .ats-shell, .page-shell, .architecture-v2)

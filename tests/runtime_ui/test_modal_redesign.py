@@ -37,8 +37,7 @@ LAYOUT = """content => {
     frame: !!content.querySelector('.tech-frame'),
     typographyMismatches: [...content.querySelectorAll('.modal-title,label,input,select,textarea,button:not(.modal-close)')]
       .filter(visible).flatMap(el => {
-        const wanted = el.classList.contains('modal-title') ? '16px'
-          : el.tagName === 'BUTTON' ? '12px' : '13px';
+        const wanted = el.classList.contains('modal-title') ? '16px' : '12px';
         const actual = getComputedStyle(el).fontSize;
         return actual === wanted ? [] : [{element: el.id || el.tagName, wanted, actual}];
       }),

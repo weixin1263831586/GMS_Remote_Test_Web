@@ -1240,9 +1240,9 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
         """页面右上角动作控件与顶部统计卡的全站统一几何验收。
 
         - 单机范围：各页右上角动作区控件（按钮/下拉/label，含 devices 页签组）
-          统一 26px 高、11px 字号、同一竖直中线；desktop/terminal 单机状态条
+          使用 12px 字号及统一动作区高度；desktop/terminal 单机状态条
           （pane-status + 刷新按钮）同处一条 24px 中线。
-        - 集群范围：test-suites 主机下拉可见且同样 26px/11px。
+        - 集群范围：test-suites 主机下拉使用 26px/12px。
         - users/devices/security-audit/api-docs 四页顶部统计卡共用 page-stat
           模板：卡片外壳高度一致（24px 数值 + 12px 标签）。
         """
@@ -1278,12 +1278,9 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             )
             measured = page.evaluate(
                 """async () => {
-                  // notes 右上角动作区已随外部知识库入口清理而清空，功能
-                  // 控件全部在页内 pane（kbNewDoc/kbSearch/kbOpenUpload/
-                  // kbSaveDoc），由下方 Python 侧单独验收可见性，不进本
-                  // 动作区几何断言。
+                  // 知识库分段页签由页头对齐用例覆盖。
                   const pages = ['users', 'devices', 'reports', 'test-suites',
-                                 'apk-analysis', 'gms-assistant'];
+                                 'apk-analysis'];
                   const visible = (el) => {
                     const box = el.getBoundingClientRect();
                     return box.width > 0 && box.height > 0;
@@ -1367,7 +1364,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                     )
                     for box in boxes:
                         self.assertEqual(
-                            box["fs"], "13px" if box["tag"] in {"select", "label"} else "12px",
+                            box["fs"], "12px",
                             msg=f"{name} 页右上角控件「{box['text']}」字号 {box['fs']}",
                         )
                         expected_h = (
@@ -1542,7 +1539,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 }"""
             )
             self.assertIsNotNone(suite_select)
-            self.assertEqual(suite_select["fs"], "13px")
+            self.assertEqual(suite_select["fs"], "12px")
             self.assertEqual(suite_select["h"], "26px")
         finally:
             page.close()

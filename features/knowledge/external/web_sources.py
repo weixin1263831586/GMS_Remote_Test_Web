@@ -408,7 +408,7 @@ class WebKnowledgeProvider:
                     lambda source_id=source_id: self.semantic_status(source_id),
                     lambda source_id=source_id, **kwargs: self.sync_semantic(source_id, **kwargs),
                 )
-        if (config.get("auto_index_approved_wiki", True) is True
+        if (config.get("auto_index_approved_wiki") is True
                 and embedding_configuration_issue("android_internals") is None):
             from .federation import federated_service
 
@@ -448,7 +448,7 @@ class WebKnowledgeProvider:
         """Read scheduling metadata without creating a database or loading models."""
         config = (config_manager.load_config() or {}).get("retrieval")
         flag = "auto_index_approved_wiki" if wiki else _SEMANTIC_SOURCE_FLAGS[web_kind][1]
-        enabled = isinstance(config, dict) and config.get(flag, True) is True
+        enabled = isinstance(config, dict) and config.get(flag, not wiki) is True
         attempted_at = ""
         if self._path().is_file():
             try:
@@ -523,7 +523,7 @@ class WebKnowledgeProvider:
                           'requirement_id': row['requirement_id'], 'requirement_level': row['level'],
                           'original': row['original'], 'condition': row['condition'],
                           'source_anchors': [{'url': row['url'], 'revision': row['revision'],
-                                              'evidence_type': 'official'}],
+                                              'evidence_type': 'official' if row['kind'] == 'cdd' else 'document'}],
                           'evidence_level': 'background',
                       } for row in rows])
         return result

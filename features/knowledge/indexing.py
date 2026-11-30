@@ -9,7 +9,7 @@ from .storage import DB_PATH, KnowledgeStore
 
 
 def sync_approved_wiki(config):
-    if config.get("auto_index_approved_wiki", True) is not True:
+    if config.get("auto_index_approved_wiki") is not True:
         return []
     from .external.federation import federated_service
 

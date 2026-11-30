@@ -651,8 +651,8 @@ class RuntimeModalsTests(RuntimeUiHarness):
             self.assertTrue(report["clip"].startswith("polygon("), report)
             for key, value in (
                 ("fontTitle", "16px"),
-                ("fontLabel", "13px"),
-                ("fontInput", "13px"),
+                ("fontLabel", "12px"),
+                ("fontInput", "12px"),
                 ("fontButton", "12px"),
             ):
                 self.assertEqual(report[key], value, report)

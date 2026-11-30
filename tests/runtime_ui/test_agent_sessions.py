@@ -137,7 +137,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             page.set_viewport_size({"width": 1792, "height": 960})
             self.goto_shell(page)
 
-            def check(root, selectors, *, aligned=False):
+            def check(root, selectors, *, aligned=False, control_height=28, toolbar_height=36):
                 metrics = page.locator(root).evaluate("""(root, selectors) => {
                     const rows = selectors.map(s => root.querySelector(s));
                     return rows.map(row => ({
@@ -149,9 +149,9 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                     }));
                 }""", selectors)
                 for row in metrics:
-                    self.assertAlmostEqual(row["height"], 36, delta=1, msg=metrics)
+                    self.assertAlmostEqual(row["height"], toolbar_height, delta=1, msg=metrics)
                     for height in row["controls"]:
-                        self.assertAlmostEqual(height, 28, delta=1, msg=metrics)
+                        self.assertAlmostEqual(height, control_height, delta=1, msg=metrics)
                 if aligned:
                     bottoms = [row["bottom"] for row in metrics]
                     self.assertLessEqual(max(bottoms) - min(bottoms), 1, metrics)
@@ -180,20 +180,20 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             check("#page-notes", [".kb-editor-tags"])
             page.locator('#page-notes [data-kb-view="external"]').click()
             expect(page.locator("#page-notes [data-kb-source-form]")).to_be_visible()
-            check("#page-notes", [".ui-workspace-toolbar-panel"])
+            check("#page-notes", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)
             external = shared_layout("#page-notes [data-kb-external]")
             page.evaluate("switchPage('test-suites', null)")
             expect(page.locator("#page-test-suites .suite-download-row")).to_be_visible()
-            check("#page-test-suites", [".ui-workspace-toolbar-panel"])
+            check("#page-test-suites", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)
             suites = shared_layout("#page-test-suites .ui-workspace-stack")
             for layout in (external, suites):
                 self.assertAlmostEqual(layout["gap"], 8, delta=0.5)
-                self.assertAlmostEqual(layout["toolbarHeight"], 36, delta=0.5)
+                self.assertAlmostEqual(layout["toolbarHeight"], 42, delta=0.5)
                 self.assertAlmostEqual(layout["left"], 0, delta=0.5)
                 self.assertAlmostEqual(layout["right"], 0, delta=0.5)
                 for panel in layout["panels"]:
                     self.assertEqual(panel, external["panels"][0])
-                self.assertEqual(layout["panels"][0]["radius"], "8px")
+                self.assertEqual(layout["panels"][0]["radius"], "6px")
             check("#page-test-suites", [".suite-browser-toolbar", ".suite-browser-header"], aligned=True)
             check("#page-test-suites", [".suite-sidebar-filter", ".suite-search-bar"], aligned=True)
         finally:

@@ -154,7 +154,6 @@ html[data-ui-type-root="shell"] .aoa-command-editor { font: var(--ui-type-size-s
 html[data-ui-type-root="shell"] .inventory-stat .page-stat-label { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .inventory-stat .page-stat-value { font-size: var(--ui-type-size-stat); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .inventory-stat small { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] .inventory-filters label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .inventory-footer select { font-family: inherit; font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .inventory-selection-count { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #devices-main-view .device-management-table .ui-name { font-size: var(--ui-type-size-small); }
@@ -164,7 +163,6 @@ html[data-ui-type-root="shell"] #devices-main-view .device-management-table [dat
 html[data-ui-type-root="shell"] #devices-main-view .device-sort { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] #devices-main-view .device-row-actions .btn-xxs { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .inventory-footer { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] .inventory-footer select { font-size: var(--ui-type-size-small); }
 
 /* web/static/css/workspace-panels.css */
 html[data-ui-type-root="shell"] .agent-conversation-heading strong { font-size: var(--ui-type-size-body); }

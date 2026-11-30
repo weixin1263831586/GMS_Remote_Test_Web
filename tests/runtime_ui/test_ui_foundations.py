@@ -115,6 +115,9 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                             results.push({
                                 headerTheme: getComputedStyle(host.firstElementChild).backgroundColor === 'rgb(43, 38, 55)' && getComputedStyle(host.firstElementChild).color === 'rgb(255, 255, 255)',
                                 name: 'suite-file-table',
+                                actionHeading: getComputedStyle(
+                                    suites.querySelector('.suite-file-table-head [role="columnheader"]:last-child')
+                                ).textAlign,
                                 header: host.firstElementChild.getBoundingClientRect().height,
                                 row: host.lastElementChild.getBoundingClientRect().height,
                                 middle: getComputedStyle(host.lastElementChild).alignItems === 'center',
@@ -137,6 +140,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         self.assertTrue(item['middle'], item)
                         self.assertTrue(item['padding'], item)
                         self.assertTrue(item['headerTheme'], item)
+                        if item['name'] == 'suite-file-table':
+                            self.assertEqual(item['actionHeading'], 'center', item)
                         if item.get('groupHeight') is not None:
                             self.assertAlmostEqual(item['groupHeight'], 36, delta=1, msg=str(item))
         finally:
@@ -150,8 +155,11 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                           '/automation', '/gms-update-center'):
                 with self.subTest(route=route):
                     page.goto(self.base_url + route, wait_until='domcontentloaded')
-                    result = page.evaluate("""() => {
+                    result = page.evaluate("""route => {
                         const table = document.createElement('table');
+                        if (route === '/redmine-agent' || route === '/gerrit-dashboard') {
+                            table.className = 'dept-table';
+                        }
                         table.innerHTML = '<thead><tr><th>名称</th><th>操作</th></tr></thead>'
                             + '<tbody><tr><td>数据</td><td><button>编辑</button></td></tr></tbody>';
                         table.style.width = '600px';
@@ -161,17 +169,20 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                                 header: table.tHead.rows[0].getBoundingClientRect().height,
                                 row: table.tBodies[0].rows[0].getBoundingClientRect().height,
                                 align: getComputedStyle(table.tBodies[0].rows[0].cells[0]).verticalAlign,
+                                headerAlignment: [...table.tHead.rows[0].cells].map(cell => getComputedStyle(cell).textAlign),
                                 headerTheme: [...table.tHead.rows[0].cells].every(cell => {
                                     const style = getComputedStyle(cell);
                                     return style.backgroundColor === 'rgb(43, 38, 55)' && style.color === 'rgb(255, 255, 255)' && style.backgroundImage === 'none';
                                 }),
                             };
                         } finally { table.remove(); }
-                    }""")
+                    }""", route)
                     self.assertAlmostEqual(result['header'], 36, delta=1, msg=str(result))
                     self.assertAlmostEqual(result['row'], 36, delta=1, msg=str(result))
                     self.assertEqual(result['align'], 'middle')
                     self.assertTrue(result['headerTheme'], result)
+                    if route in ('/redmine-agent', '/gerrit-dashboard'):
+                        self.assertEqual(result['headerAlignment'], ['left', 'left'])
         finally:
             page.close()
 

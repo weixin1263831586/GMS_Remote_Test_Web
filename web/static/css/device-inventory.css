@@ -1,8 +1,7 @@
 .inventory-stat .page-stat-value { color: var(--text-primary); }
 .inventory-stat small { display: block; color: var(--text-muted);  margin-top: 3px; line-height: 1.2; }
 .inventory-filters { flex: 1 1 680px; flex-wrap: nowrap; }
-.inventory-filters label { display:flex; flex: 1 1 112px; align-items:center; gap:4px; min-width:100px; color:var(--text-secondary); white-space:nowrap; }
-.inventory-filters :is(input, select) { width: 100%; }
+.inventory-filters > select { flex: 1 1 112px; min-width: 100px; }
 .inventory-filters .inventory-search { flex: 2 1 190px; min-width:160px; }
 .inventory-selection-count { white-space: nowrap; color: var(--text-secondary);  }
 .inventory-selection-count strong { color: var(--primary-light); font-variant-numeric: tabular-nums; }
@@ -36,7 +35,7 @@
     #devices-main-view .page-stat-row { overflow-x: auto; }
     #devices-main-view .inventory-stat { min-width: 165px; }
     .inventory-filters { flex-basis: 100%; }
-    .inventory-filters label { flex-basis: 130px; }
+    .inventory-filters > select { flex-basis: 130px; }
     .inventory-selection-bar { flex: 1 1 auto; }
     .inventory-footer > label { margin-left: 0; }
 }
