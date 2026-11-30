@@ -244,7 +244,7 @@
                         cell.title = String(value);
                     }
                     const actions = document.createElement('div');
-                    actions.className = 'kb-source-actions';
+                    actions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
                     row.insertCell().append(actions);
                     actions.append(button('编辑', () => edit(source)),
                         button('同步', event => run(async () => {
@@ -260,7 +260,7 @@
                                 });
                             }
                         }));
-                    if (source.kind === 'cdd' && source.enabled && source.revision) {
+                    if (source.enabled && source.revision) {
                         actions.append(button('语义索引', event => {
                             semanticIndex(api + '/' + encodeURIComponent(source.id) + '/semantic-index',
                                 event.currentTarget).catch(error => showToast(error.message, 'warning'));
@@ -276,7 +276,7 @@
                     cell.title = value;
                 }
                 const wikiActions = document.createElement('div');
-                wikiActions.className = 'kb-source-actions';
+                wikiActions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
                 wiki.insertCell().append(wikiActions);
                 wikiActions.append(button('语义索引', event => {
                     semanticIndex('/api/knowledge/external/wiki-semantic-index',
@@ -289,7 +289,7 @@
                     cell.title = value;
                 }
                 const personalActions = document.createElement('div');
-                personalActions.className = 'kb-source-actions';
+                personalActions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
                 personal.insertCell().append(personalActions);
                 personalActions.append(button('语义索引', event => {
                     semanticIndex('/api/knowledge/semantic-index', event.currentTarget)
@@ -326,7 +326,7 @@
                     : count;
                 partner.cells[4].title = status + (partnerIndex?.indexed_at ? '；索引时间：' + partnerIndex.indexed_at : '');
                 const actions = document.createElement('div');
-                actions.className = 'kb-source-actions';
+                actions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
                 partner.insertCell().append(actions);
                 const sync = button('同步', event => {
                     run(async () => {
@@ -435,7 +435,7 @@
             const box = document.getElementById('kb-space-list');
             if (!box) return;
             box.innerHTML = kbState.spaces.map(sp => `
-                <button class="btn-xs" style="width:100%;margin-bottom:6px;text-align:left;${sp.space_id === kbState.currentSpace ? 'border-color:var(--primary-color);' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
+                <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
                     ${kbEsc(sp.name)} <span style="color:var(--text-secondary)">(${sp.doc_count || 0})</span>
                 </button>
             `).join('');
@@ -459,7 +459,7 @@
                     const clickArg = isDoc ? kbEsc(n.doc_id) : kbEsc(n.node_id);
                     return `
                         <div>
-                            <button class="btn-xs" style="width:100%;margin-bottom:4px;text-align:left;padding-left:${6 + depth * 14}px;${active ? 'border-color:var(--primary-color);' : ''}" data-click="${click}" data-a0="${clickArg}">
+                            <button class="btn-xs kb-nav-button kb-nav-node${active ? ' is-selected' : ''}" style="--kb-indent:${6 + depth * 14}px" data-click="${click}" data-a0="${clickArg}">
                                 ${isDoc ? '📄' : '📁'} ${kbEsc(n.title)}
                             </button>
                             ${!isDoc ? render(n.node_id, depth + 1) : ''}
@@ -467,7 +467,7 @@
                     `;
                 }).join('');
             }
-            tree.innerHTML = `<button class="btn-xs" style="width:100%;margin-bottom:6px;text-align:left;${kbState.currentParent ? '' : 'border-color:var(--primary-color);'}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="suite-empty" data-ui-type-size="body" style="padding:8px;">暂无目录</div>');
+            tree.innerHTML = `<button class="btn-xs kb-nav-button${kbState.currentParent ? '' : ' is-selected'}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="ui-empty-state ui-empty-state--compact" data-ui-type-size="body">暂无目录</div>');
         }
 
         async function kbLoadDocs() {
@@ -479,7 +479,7 @@
             if (box) {
                 box.setAttribute('aria-busy', 'true');
                 if (!hadRenderedDocs) {
-                    box.innerHTML = '<div class="suite-empty" style="padding:20px;text-align:center;">加载中...</div>';
+                    box.innerHTML = '<div class="ui-empty-state">加载中...</div>';
                 }
             }
             const q = (document.getElementById('kb-search-input') || {}).value || '';
@@ -494,22 +494,22 @@
                 const docs = data.docs || data.items || [];
                 if (!box) return;
                 if (!docs.length) {
-                    box.innerHTML = '<div class="suite-empty" style="padding:28px;text-align:center;">暂无文档</div>';
+                    box.innerHTML = '<div class="ui-empty-state">暂无文档</div>';
                     kbState.docsLoaded = true;
                     return;
                 }
                 box.innerHTML = docs.map(doc => `
-                    <div class="report-failure-card" data-doc-id="${kbEsc(doc.doc_id)}" style="cursor:pointer;margin-bottom:8px;${doc.doc_id === kbState.currentDocId ? 'border-color:var(--primary-color);' : ''}" data-click="kbOpenDoc" data-a0="${kbEsc(doc.doc_id)}">
-                        <div class="kb-doc-title" style="margin-bottom:4px;">${doc.favorite ? '★ ' : ''}${kbEsc(doc.title || '无标题')}</div>
-                        <div class="kb-doc-summary" style="color:var(--text-secondary);line-height:1.5;">${kbEsc(doc.summary || kbSnippet(doc.content_md || doc.raw_content, 110))}</div>
-                        <div style="margin-top:6px;">${(doc.tags || []).map(t => `<span class="badge">${kbEsc(t)}</span>`).join(' ')}</div>
+                    <div class="kb-doc-card ui-card${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${kbEsc(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${kbEsc(doc.doc_id)}">
+                        <div class="kb-doc-title">${doc.favorite ? '★ ' : ''}${kbEsc(doc.title || '无标题')}</div>
+                        <div class="kb-doc-summary">${kbEsc(doc.summary || kbSnippet(doc.content_md || doc.raw_content, 110))}</div>
+                        <div class="kb-doc-tags">${(doc.tags || []).map(t => `<span class="ui-status is-neutral">${kbEsc(t)}</span>`).join(' ')}</div>
                     </div>
                 `).join('');
                 kbState.docsLoaded = true;
             } catch (error) {
                 if (requestGeneration !== kbState.docsRequestGeneration) return;
                 if (hadRenderedDocs) showToast('文档列表刷新失败: ' + error.message, 'error');
-                else if (box) box.innerHTML = `<div class="suite-empty" style="padding:20px;text-align:center;">加载失败: ${kbEsc(error.message)}</div>`;
+                else if (box) box.innerHTML = `<div class="ui-empty-state is-error">加载失败: ${kbEsc(error.message)}</div>`;
             } finally {
                 if (requestGeneration === kbState.docsRequestGeneration) {
                     box?.setAttribute('aria-busy', 'false');
@@ -654,8 +654,8 @@
             const versions = data.versions || [];
             const info = document.getElementById('kb-side-info');
             if (!info) return;
-            info.innerHTML = `<div style="font-weight:var(--ui-type-weight-semibold);margin-bottom:8px;">版本历史</div>` + (versions.length
-                ? versions.map(version => `<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--border-color);">
+            info.innerHTML = `<div data-ui-type-weight="semibold" class="kb-history-heading">版本历史</div>` + (versions.length
+                ? versions.map(version => `<div class="kb-history-row">
                     <span style="flex:1;">v${version.version_no} · ${kbEsc(version.created_at)}<br>${kbEsc(version.title)}</span>
                     <button class="btn-xs" data-version-id="${kbEsc(version.version_id)}" data-click="kbRestoreVersion" data-r0="dataset.versionId">恢复</button>
                   </div>`).join('')
@@ -747,13 +747,13 @@
                         ${Number.isInteger(step.new_evidence) ? ' · 新证据 ' + step.new_evidence : ''}</div>`).join('')}
                     </details>` : '';
                 const sources = contexts.length ? `
-                    <div style="font-weight:var(--ui-type-weight-semibold);margin-top:10px;margin-bottom:6px;">来源</div>
+                    <div data-ui-type-weight="semibold" class="kb-evidence-heading">来源</div>
                     ${contexts.map((ctx, i) => {
                         const title = '[' + (ctx.evidence_id || i + 1) + '] ' + (ctx.title || '无标题');
                         const heading = ctx.doc_id
                             ? `<button class="btn-xs" data-click="kbOpenDoc" data-a0="${kbEsc(ctx.doc_id)}">${kbEsc(title)}</button>`
                             : `<strong>${kbEsc(title)}</strong>`;
-                        return `<details style="border:1px solid var(--border-color);border-radius:6px;padding:6px;margin-bottom:6px;">
+                        return `<details class="kb-evidence-detail">
                             <summary>${heading}</summary>
                             <div style="color:var(--text-secondary);white-space:pre-wrap;overflow-wrap:anywhere;">${kbEsc(ctx.snippet || '')}</div>
                             <div style="color:var(--text-secondary);overflow-wrap:anywhere;">${kbEsc(ctx.reference || '')} · ${kbEsc(ctx.source_revision || '')}</div>
@@ -762,8 +762,8 @@
                     }).join('')}
                 ` : '';
                 info.innerHTML = `
-                    <div style="font-weight:var(--ui-type-weight-semibold);margin-bottom:6px;">智能问答
-                    ${data.provider ? `<span style="font-weight:normal;color:var(--text-secondary);">(${kbEsc(data.provider)})</span>` : ''}</div>
+                    <div data-ui-type-weight="semibold" style="margin-bottom:6px;">智能问答
+                    ${data.provider ? `<span data-ui-type-weight="regular" style="color:var(--text-secondary);">(${kbEsc(data.provider)})</span>` : ''}</div>
                     <div style="white-space:pre-wrap;color:var(--text-color);line-height:1.6;">${kbEsc(data.answer || '')}</div>
                     ${trace}${sources}
                 `;

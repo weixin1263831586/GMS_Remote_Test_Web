@@ -1,5 +1,7 @@
 """UI geometry entrypoint and no-wrap guarantees across page roots."""
 
+import json
+import os
 import re
 import subprocess
 import unittest
@@ -122,6 +124,36 @@ def _table_geometry_violations(path, source):
     return errors
 
 
+def _css_leaf_rules(css):
+    """Yield rules with their conditional context; never treat keyframes as selectors."""
+    css = re.sub(r"/\*.*?\*/", lambda m: "\n" * m[0].count("\n"), css, flags=re.S)
+    tokens = re.finditer(r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|[{};]""", css)
+    stack = []
+    cursor = 0
+    for token in tokens:
+        value = token[0]
+        if value == "{":
+            heading = " ".join(css[cursor:token.start()].split())
+            if stack:
+                stack[-1]["nested"] = True
+            stack.append({"heading": heading, "start": token.end(),
+                          "line": css.count("\n", 0, cursor) + 1, "nested": False})
+            cursor = token.end()
+        elif value == "}":
+            if not stack:
+                continue
+            rule = stack.pop()
+            scope = tuple(parent["heading"] for parent in stack)
+            if (not rule["nested"] and rule["heading"] and not rule["heading"].startswith("@")
+                    and not any(re.search(r"@(?:-webkit-)?keyframes\b", part) for part in scope)):
+                body = " ".join(css[rule["start"]:token.start()].split())
+                if body:
+                    yield scope, rule["heading"], body, rule["line"]
+            cursor = token.end()
+        elif value == ";" and not stack:
+            cursor = token.end()
+
+
 class UiSizingContractTests(unittest.TestCase):
     def test_entrypoint_loaded_exactly_once_everywhere(self):
         for path in ENTRYPOINTS:
@@ -143,6 +175,76 @@ class UiSizingContractTests(unittest.TestCase):
                 self.assertEqual(len(matches), 1)
             versions[path] = matches[0]
         self.assertEqual(len(set(versions.values())), 1, versions)
+
+    def test_shared_runtime_cache_generation(self):
+        """Shared browser helpers must not serve stale behavior in iframes."""
+        roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html")
+        names = {
+            "shell/ui-primitives.js", "utils.js", "password-controls.js",
+            "shell/act-bridge.js", "dialog-frame.js", "dialog-prompts.js",
+            "update-radar-settings.js", "workspace-tabs.js",
+            "embedded-workspace.js", "embedded-ui/modal-controller.js",
+        }
+        versions = set()
+        seen = set()
+        for path in roots:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            for name, version in re.findall(
+                r'/static/js/([a-zA-Z0-9_/.\-]+\.js)(?:\?v=([a-zA-Z0-9_.\-]+))?(?=["\'])',
+                source,
+            ):
+                if name in names:
+                    self.assertTrue(version, (path, name))
+                    seen.add(name)
+                    versions.add(version)
+        self.assertEqual(seen, names)
+        self.assertEqual(len(versions), 1, versions)
+
+    def test_consolidated_controls_do_not_restore_old_owners(self):
+        common = (CSS / "common-components.css").read_text(encoding="utf-8")
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        self.assertNotRegex(common, r"(?m)^\.btn-xxs, \.btn-xs, \.btn-small\s*\{")
+        self.assertRegex(controls, r"(?m)^\.btn-xxs, \.btn-xs, \.btn-small\s*\{")
+        old_page = (CSS / "common-page.css").read_text(encoding="utf-8")
+        apk = (CSS / "apk-workbench.css").read_text(encoding="utf-8")
+        for name in ("apk-file-tabs", "apk-file-tab", "apk-file-tab-label",
+                     "apk-file-tab-close"):
+            self.assertNotRegex(old_page, rf"(?m)^\.{name}\s*\{{")
+            self.assertIn(f"#page-apk-analysis .{name}", apk)
+        layout = (CSS / "common-layout.css").read_text(encoding="utf-8")
+        cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
+        selector = "#route-check-dialog .route-check-actions .btn-xxs {"
+        self.assertNotIn(selector, layout)
+        self.assertEqual(cases.count(selector), 1)
+        dialogs = (CSS / "modal-tech-dialogs.css").read_text(encoding="utf-8")
+        self.assertEqual(dialogs.count(
+            ".tech-dialog :is(input:not([type=checkbox]):not([type=radio]):"
+            "not([type=file]):not([type=hidden]),select,textarea) {"
+        ), 1)
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role, width in (("short", 64), ("plain", 76), ("icon", 82), ("long", 92)):
+            self.assertIn(f"--ui-action-width-{role}: {width}px;", sizing)
+            self.assertIn(f"--ui-action-reserved-width: var(--ui-action-width-{role});", foundation)
+        for role in ("command-button", "command-editor", "config-control", "config-control-height-short"):
+            self.assertIn(f"--ui-aoa-{role}" if role.endswith("short")
+                          else f"--ui-aoa-{role}-height", sizing)
+
+    def test_card_and_control_radius_share_one_value(self):
+        source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        self.assertIn("--ui-radius-control: 6px;", source)
+        self.assertIn("--ui-radius-card: var(--ui-radius-control);", source)
+
+    def test_dashboard_compound_and_trend_roles_have_one_owner(self):
+        shared = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        self.assertIn(".ui-dashboard .select-with-add", shared)
+        self.assertIn(".ui-dashboard .select-add-btn", shared)
+        self.assertIn(".ui-dashboard .trend-panel {", foundation)
+        for path in ("features/redmine/ui/page.css", "features/gerrit/ui/page.html"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotRegex(source, r"(?m)^\s*\.select-(?:with-add|add-btn)\s*\{")
+            self.assertNotRegex(source, r"(?m)^\s*\.trend-panel\s*\{")
 
     def test_redundant_module_height_aliases_are_not_reintroduced(self):
         """Directly consume shared height roles instead of aliasing identical values."""
@@ -168,9 +270,116 @@ class UiSizingContractTests(unittest.TestCase):
                     self.assertNotIn(alias, source)
         page = (CSS / "common-page.css").read_text(encoding="utf-8")
         self.assertNotIn("#kb-doc-tags { height: 26px; }", page)
-        self.assertIn("#suite-download-url { width: 100%; height: var(--ui-control-height); }", page)
+        self.assertIn("#suite-download-url { width: 100%; }", page)
+        for name in ("agent.html", "notes.html", "test-suites.html"):
+            markup = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
+            self.assertIn("ui-workspace-toolbar", markup)
+            self.assertIn("ui-workspace-control", markup)
         layout = (CSS / "common-layout.css").read_text(encoding="utf-8")
         self.assertIn(".btn-act { min-height: var(--ui-control-height-dense);", layout)
+
+    def test_stacked_workspace_uses_one_panel_template(self):
+        layout = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        self.assertRegex(layout, r"\.ui-workspace-stack:not\(\[hidden\]\)\s*\{[^}]*gap:\s*var\(--ui-spacing-sm\)")
+        self.assertRegex(layout, r"\.ui-panel-frame,[^{}]*\.ui-workspace-panel,[^{}]*\{[^}]*border-radius:\s*var\(--ui-radius-card\)")
+        for name in ("notes.html", "test-suites.html"):
+            markup = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
+            for role in ("ui-workspace-stack", "ui-workspace-toolbar-panel", "ui-workspace-content",
+                         "ui-workspace-panel", "ui-workspace-toolbar", "ui-workspace-control"):
+                self.assertIn(role, markup, (name, role))
+        for name in ("common-page.css", "other-workspaces.css"):
+            source = (CSS / name).read_text(encoding="utf-8")
+            self.assertNotRegex(source, r"\.suite-download-section\s*\{")
+            self.assertNotIn(".kb-external-layout", source)
+
+    def test_filter_toolbar_has_no_superseded_page_rules(self):
+        removed = {
+            "common-page.css": ("#users-main-view", "#agent-access-panel", "#sdk-config-panel",
+                                "#audit-main-view", "#audit-outbox-panel", "#audit-disk-panel",
+                                "#btn-download-suite", "#btn-extract-suite", "#api-search-input"),
+            "agent-access.css": ("#agent-access-search", "#agent-access-status-filter", ".agent-access-table-wrap"),
+            "api-docs-workbench.css": (".api-search-box", "#api-search-input"),
+            "other-workspaces.css": (".users-list-toolbar", ".users-list-filters", ".users-list-actions",
+                                     "#users-list-search", "#users-list-status-filter", ".audit-dashboard",
+                                     ".audit-filter-bar", ".suite-download-field", "#btn-extract-suite"),
+            "audit-disk.css": (".audit-disk-filters",),
+            "typography/shell-layout.css": ("#api-search-input",),
+        }
+        for name, selectors in removed.items():
+            for _, selector, _, line in _css_leaf_rules((CSS / name).read_text(encoding="utf-8")):
+                for obsolete in selectors:
+                    self.assertNotRegex(selector, rf"{re.escape(obsolete)}(?![\w-])", (name, line, selector))
+        for name, count in (("users.html", 3), ("security-audit.html", 3), ("devices.html", 1),
+                            ("api-docs.html", 1), ("notes.html", 1), ("test-suites.html", 1)):
+            source = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
+            self.assertEqual(source.count("ui-workspace-toolbar--filter"), count, name)
+        users = (ROOT / "web/shell/pages/users.html").read_text(encoding="utf-8")
+        self.assertEqual(users.count("ui-toolbar-search--bounded"), 2)
+        self.assertEqual(users.count("ui-toolbar-select--compact"), 2)
+        disk = (ROOT / "web/shell/pages/security-audit.html").read_text(encoding="utf-8")
+        self.assertEqual(disk.count("ui-toolbar-select--regular"), 6)
+        self.assertEqual(disk.count("ui-toolbar-search--grow"), 3)
+        self.assertEqual(disk.count("ui-workspace-stack"), 3)
+
+    def test_device_inventory_inherits_stack_spacing(self):
+        markup = (ROOT / "web/shell/pages/devices.html").read_text(encoding="utf-8")
+        self.assertRegex(markup, r'id="devices-main-view" class="ui-workspace-stack">\s*<div class="page-stat-row">')
+        self.assertNotIn('devices-scope-hint', markup)
+        self.assertIn('devices-table-wrap list-table-wrap ui-workspace-content ui-workspace-panel--scroll', markup)
+        source = (CSS / "device-inventory.css").read_text(encoding="utf-8")
+        for _, selector, body, line in _css_leaf_rules(source):
+            if selector.strip() in ("#devices-main-view", "#devices-main-view:not([hidden])",
+                                     "#devices-main-view > * + *", "#devices-main-view > *",
+                                     "#devices-main-view .devices-table-wrap"):
+                self.assertNotRegex(body, r"(?:^|;)\s*(?:margin(?:-[\w-]+)?|gap|display|flex(?:-[\w-]+)?|background)\s*:", (line, selector))
+
+    def test_shared_workspace_spacing_has_no_page_overrides(self):
+        api = (ROOT / "web/shell/pages/api-docs.html").read_text(encoding="utf-8")
+        self.assertIn('class="api-dashboard ui-workspace-stack"', api)
+        css = (CSS / "api-docs-workbench.css").read_text(encoding="utf-8")
+        self.assertNotRegex(css, r"\.api-dashboard\s*\{")
+        host = (CSS / "common.css").read_text(encoding="utf-8")
+        self.assertRegex(host, r"\.host-workspace-grid\s*\{[^}]*gap:\s*var\(--ui-spacing-sm\)")
+        overrides = (CSS / "other-workspaces.css").read_text(encoding="utf-8")
+        self.assertNotRegex(overrides, r"\.host-workspace-grid\s*\{")
+        cluster = (ROOT / "features/cluster/ui/page.css").read_text(encoding="utf-8")
+        for _, selector, body, line in _css_leaf_rules(cluster):
+            if "#tab-dashboard" in selector or "#tab-management" in selector:
+                if set(part.strip() for part in selector.split(",")) <= {"#tab-dashboard", "#tab-management"}:
+                    self.assertNotRegex(body, r"(?:^|;)\s*padding(?:-[\w-]+)?\s*:", (line, selector))
+        self.assertNotIn("border-radius:9px;background:#1c1c24", cluster)
+        cluster_markup = (ROOT / "features/cluster/ui/page.html").read_text(encoding="utf-8")
+        self.assertNotIn("main{max-width:100%;gap:10px}", cluster_markup)
+        suite = (CSS / "common-page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(suite, r"\.suite-browser-filter\s*\{[^}]*width:\s*calc\(100% - 20px\)")
+
+    def test_header_segmented_tabs_all_use_public_role(self):
+        for filename in ("users.html", "security-audit.html", "notes.html"):
+            markup = (ROOT / "web/shell/pages" / filename).read_text(encoding="utf-8")
+            self.assertRegex(markup, r'<div class="users-view-tabs ui-segmented"[^>]*role="tablist"', filename)
+
+    def test_workspace_sidebar_roles(self):
+        for filename, selector in (
+            ("workspace-panels.css", ".agent-layout.agent-layout-with-sessions"),
+            ("common.css", ".kb-layout"),
+            ("common-layout.css", ".suite-browser-layout"),
+        ):
+            css = (CSS / filename).read_text(encoding="utf-8")
+            rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
+            self.assertIsNotNone(rule, selector)
+            self.assertIn("grid-template-columns: var(--ui-workspace-navigation-width)", rule[1])
+        for name, selector in (("api-docs.html", "api-body-grid"), ("security-audit.html", "audit-content-grid")):
+            markup = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
+            self.assertRegex(markup, rf'class="{selector} ui-workspace-grid ui-workspace-grid--aside"')
+        for name, selector in (("api-docs-workbench.css", ".api-body-grid"), ("other-workspaces.css", ".audit-content-grid")):
+            css = (CSS / name).read_text(encoding="utf-8")
+            self.assertNotRegex(css, re.escape(selector) + r"\s*\{[^}]*grid-template-columns")
+
+    def test_console_uses_shared_auxiliary_column(self):
+        markup = (ROOT / "features/devices/ui/page.js").read_text(encoding="utf-8")
+        self.assertIn('class="console-layout ui-workspace-grid ui-workspace-grid--aside ui-workspace-grid--aside-persistent"', markup)
+        source = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"\.console-layout\s*\{[^}]*grid-template-columns")
 
     def test_global_size_roles(self):
         data = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
@@ -178,9 +387,15 @@ class UiSizingContractTests(unittest.TestCase):
             "page-edge": 8,
             "control-height": 32,
             "control-height-dense": 28,
+            "workspace-toolbar-height": 36,
+            "tab-height": 42,
+            "tab-height-narrow": 38,
+            "workspace-navigation-width": 250,
+            "workspace-aside-min": 305,
+            "workspace-aside-max": 350,
             "control-height-small": 26,
             "segmented-inner-height": 24,
-            "table-header-height": 38,
+            "table-header-height": 36,
             "table-row-height": 36,
             "table-cell-padding-block": 2,
             "table-cell-padding-inline": 10,
@@ -239,18 +454,294 @@ class UiSizingContractTests(unittest.TestCase):
         # Standalone page headers use the same horizontal perimeter token.
         tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
         self.assertIn("padding: 0 var(--ui-page-edge);", tabs)
+        self.assertIn("--workspace-tab-width: 110px;", tabs)
         self.assertNotIn("--workspace-header-inset:", tabs)
+
+    def test_distribution_charts_use_shared_component_geometry(self):
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in ("ui-panel-heading", "ui-distribution-chart", "ui-distribution-ring",
+                     "ui-distribution-center", "ui-distribution-legend"):
+            self.assertIn(f".{role}", foundation)
+            for page in ("api-docs.html", "security-audit.html"):
+                self.assertIn(role, (ROOT / "web/shell/pages" / page).read_text(encoding="utf-8"))
+        for filename, selector in (("api-docs-workbench.css", "api-method-donut"),
+                                   ("other-workspaces.css", "audit-source-donut")):
+            source = (CSS / filename).read_text(encoding="utf-8")
+            for rule in re.finditer(r"([^{}]+)\{([^{}]*)\}", source):
+                if selector in rule[1]:
+                    self.assertNotRegex(rule[2], r"(?:^|[;\s])(?:width|height|flex(?:-basis)?)\s*:")
+
+    def test_ats_and_analysis_use_shared_panel_roles(self):
+        markup = (ROOT / "features/automation/ui/page.html").read_text(encoding="utf-8")
+        for classes in re.findall(r'class="([^"]+)"', markup):
+            roles = set(classes.split())
+            if "panel-header" in roles:
+                self.assertIn("ui-panel-heading", roles)
+            if "history-pager" in roles:
+                self.assertTrue({"ui-pagination", "ui-pagination-footer"} <= roles)
+        for name in ("analysis-workbench-tokens.css", "apk-workbench.css", "report-workbench.css"):
+            self.assertNotIn("--analysis-pane-heading-height", (CSS / name).read_text(encoding="utf-8"))
+        for name in ("apk-workbench.css", "report-workbench.css"):
+            self.assertIn("var(--ui-card-heading-height)", (CSS / name).read_text(encoding="utf-8"))
+
+    def test_shared_kpi_and_pagination_roles(self):
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        self.assertIn(".ui-kpi-card--icon", foundation)
+        self.assertIn(".ui-dashboard .stat-card", foundation)
+        self.assertIn(".ui-kpi-stack .stat-card", foundation)
+        self.assertIn(".ui-pagination button", foundation)
+        self.assertIn(".ui-table-actions", foundation)
+        for name in ("redmine", "gerrit"):
+            page = (ROOT / "features" / name / "ui/page.html").read_text(encoding="utf-8")
+            self.assertIn("ui-dashboard", page)
+            self.assertIn("/static/css/ui-foundations.css", page)
+            self.assertIn("/static/css/form-controls.css", page)
+        for name in ("devices.html", "api-docs.html"):
+            markup = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
+            self.assertIn("ui-pagination-footer", markup)
+        for path in ("features/cluster/ui/page.html", "features/cluster/ui/dash-render.js"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertIn("ui-kpi-card--icon", source)
+            self.assertIn("ui-kpi-icon", source)
+
+    def test_common_form_kpi_and_log_component_geometry(self):
+        controls = (CSS / "common-components.css").read_text(encoding="utf-8")
+        for selector, prop, token in (
+            (".form-row", "min-height", "control-height"),
+            (".entry-field", "height", "control-height"),
+            (".combo-box", "height", "control-height"),
+            (".input-with-btn .entry-field", "height", "control-height-dense"),
+            (".input-with-btn .btn-small", "height", "control-height-dense"),
+        ):
+            with self.subTest(selector=selector):
+                rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", controls)
+                self.assertIsNotNone(rule)
+                self.assertIn(f"{prop}: var(--ui-{token});", rule[1])
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in (".ui-kpi-card--compact", ".ui-kpi-grid", ".ui-empty-state", ".ui-log-toolbar"):
+            self.assertIn(role, foundation)
+        redmine = (ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(redmine, r"\.daily-brief-metric\s*\{")
+        renderer = (ROOT / "features/redmine/ui/daily-brief.js").read_text(encoding="utf-8")
+        self.assertEqual(renderer.count('daily-brief-metric ui-kpi-card--compact'), 6)
+        self.assertIn('daily-brief-status ui-status', renderer)
+        workspace = (CSS / "other-workspaces.css").read_text(encoding="utf-8")
+        self.assertNotRegex(workspace, r"\.page-ui-rework\s+\.page-stat-row\s*\{[^}]*gap:")
+        self.assertNotRegex(workspace, r"\.page-ui-rework\s+\.suite-empty\s*\{")
+
+    def test_status_empty_and_log_roles_are_shared_by_renderers(self):
+        for path, roles in {
+            "features/cluster/ui/state.js": ("status ui-status", "is-danger", "is-success"),
+            "features/cluster/ui/management.js": ("ui-empty-state", "table-placeholder", "status ui-status"),
+            "features/devices/ui/page.js": ("status-pill ui-status", "ui-log-toolbar", "ui-log-actions", "ui-log-content"),
+            "web/static/js/pages/sdk-config.js": ("agent-access-status-badge ui-status",),
+            "web/static/js/pages/agent-access.js": ("agent-token-status ui-status",),
+            "features/gerrit/ui/render.js": ("renderGerritStatus", "ui-status", "ui-empty-state"),
+            "features/automation/ui/runs.js": ("badge ui-status", "automationStatusTone"),
+            "web/static/js/pages/report-analysis.js": ("dx-status-pill ui-status", "dx-exempt-badge ui-status"),
+            "web/static/js/pages/test-reports.js": ("ui-table-actions ui-table-actions--wrap", "btn-tone-info"),
+        }.items():
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                for role in roles:
+                    self.assertIn(role, source)
+        for name, legacy in {
+            "common.css": ("--radius-control:", "--radius-surface:", "td.table-placeholder {"),
+            "common-components.css": ("var(--radius-surface)",),
+            "analysis-workbench-tokens.css": ("--analysis-pane-radius:", "--analysis-pane-gap:"),
+            "report-workbench.css": ("var(--analysis-pane-radius)", "var(--analysis-pane-gap)"),
+            "other-workspaces.css": ("--workbench-radius:",),
+        }.items():
+            source = (CSS / name).read_text(encoding="utf-8")
+            for token in legacy:
+                self.assertNotIn(token, source, (name, token))
+        reports = (ROOT / "web/static/js/pages/test-reports.js").read_text(encoding="utf-8")
+        self.assertNotRegex(reports, r'<button[^>]*data-action="(?:analyze|retry|results|logs|download|delete)"[^>]*style=')
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in (".ui-empty-state--inline", ".ui-log-content", ".ui-table-actions--wrap"):
+            self.assertIn(role, foundation)
+
+    def test_component_reference_inventory_and_migrated_renderers(self):
+        """Report candidates conservatively; dynamic selectors require review."""
+        paths = list(_tracked_ui_sources())
+        source_tokens = set()
+        dynamic_prefixes = set()
+        role_sources = {}
+        styles = []
+        inline_buttons = []
+        inline_geometry = []
+        for path in paths:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            name = path.as_posix()
+            if path.suffix == ".css":
+                styles.append((name, source))
+            else:
+                tokens = set(re.findall(r"[\w-]+", source))
+                source_tokens.update(tokens)
+                dynamic_prefixes.update(re.findall(r"""([\w-]+-)(?:\$\{|\{[A-Za-z_]|['"]\s*\+)""", source))
+                for role in tokens & {"ui-card", "ui-status", "ui-empty-state", "ui-log-toolbar",
+                                      "ui-log-actions", "ui-log-content", "ui-file-preview",
+                                      "ui-action-group", "ui-table-actions", "ui-panel-heading",
+                                      "ui-workspace-toolbar", "ui-control", "ui-kpi-card--compact"}:
+                    role_sources.setdefault(role, set()).add(name)
+                for match in re.finditer(r"""<button\b[^>]*\bstyle\s*=\s*(["'])(.*?)\1""", source, re.I | re.S):
+                    if re.search(r"(?:padding|border-radius|height|background|margin|font-size)\s*:", match[2]):
+                        inline_buttons.append({"file": name, "line": source.count("\n", 0, match.start()) + 1})
+                for match in re.finditer(
+                    r"""<(?:button|input|select|textarea|div|span|pre|table)\b[^>]*\bstyle\s*=\s*(["'])(.*?)\1""",
+                    source, re.I | re.S,
+                ):
+                    if re.search(
+                        r"(?:^|;)\s*(?:font(?:-size|-family|-weight)?|(?:min-|max-)?(?:width|height)|padding(?:-[\w-]+)?|border-radius)\s*:",
+                        match[2],
+                    ):
+                        inline_geometry.append({
+                            "file": name, "line": source.count("\n", 0, match.start()) + 1,
+                            "style": match[2][:240], "kind": "inline",
+                        })
+                for match in re.finditer(
+                    r"\.style\.(?:fontSize|fontFamily|fontWeight|minWidth|maxWidth|minHeight|maxHeight|height|width|padding|borderRadius)\s*=",
+                    source,
+                ):
+                    inline_geometry.append({
+                        "file": name, "line": source.count("\n", 0, match.start()) + 1,
+                        "style": match[0], "kind": "dynamic",
+                    })
+                for css in re.findall(r"<style\b[^>]*>(.*?)</style\s*>", source, re.I | re.S):
+                    styles.append((name, css))
+        unreferenced = []
+        dynamic = []
+        repeated = []
+        property_candidates = []
+        property_owners = {}
+        for name, css in styles:
+            seen = set()
+            for scope, selector, body, line in _css_leaf_rules(css):
+                key = (scope, selector, body)
+                item = {"file": name, "selector": selector, "scope": list(scope), "line": line}
+                if key in seen:
+                    repeated.append(item)
+                seen.add(key)
+                # Same-selector property declarations may be shadowed even when the
+                # full rule bodies differ. Different roots and cascade order need review.
+                for prop, value in re.findall(
+                    r"(?:^|;)\s*([-\w]+)\s*:\s*([^;]+)", body,
+                ):
+                    if not re.fullmatch(
+                        r"font(?:-size|-weight|-family)?|(?:min-|max-)?(?:width|height)|padding(?:-[\w-]+)?|border(?:-radius)?|background(?:-color)?|gap|line-height",
+                        prop,
+                    ):
+                        continue
+                    owner_key = (scope, selector, prop)
+                    current = {**item, "property": prop, "value": value.strip()}
+                    previous = property_owners.get(owner_key)
+                    if previous is not None:
+                        property_candidates.append({
+                            "previous": previous, "current": current,
+                            "same_value": previous["value"] == current["value"],
+                        })
+                    property_owners[owner_key] = current
+                if re.fullmatch(r"[.#][A-Za-z_][\w-]*", selector) and selector[1:] not in source_tokens:
+                    if any(selector[1:].startswith(prefix) for prefix in dynamic_prefixes):
+                        dynamic.append(item)
+                    else:
+                        unreferenced.append(item)
+        evidence = {"source_count": len(paths), "style_blocks": len(styles),
+                    "unreferenced_candidates": unreferenced,
+                    "dynamic_reference_candidates": dynamic,
+                    "repeated_rule_candidates": repeated, "inline_button_candidates": inline_buttons,
+                    "repeated_property_candidates": property_candidates,
+                    "inline_geometry_candidates": inline_geometry,
+                    "public_component_sources": {role: sorted(files) for role, files in sorted(role_sources.items())}}
+        output = os.getenv("GMS_UI_PREVIEW_DIR")
+        if output:
+            directory = Path(output)
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "css-reference-inventory.json").write_text(
+                json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.assertTrue(styles)
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in (".ui-card", ".ui-file-preview", ".ui-empty-state--compact"):
+            self.assertIn(role, foundation)
+        for path, roles in {
+            "features/redmine/ui/knowledge.js": ("case-card ui-card", "case-status ui-status", "ref-badge ui-status"),
+            "features/redmine/ui/core.js": ("claim-badge ui-status",),
+            "features/gms/ui/page.js": ("gerritStatusTone", "gerrit-badge ui-status"),
+            "web/static/js/shell/tools-render.js": ("tool-card ui-card", "ui-action-group"),
+            "web/static/js/shell/shell-personal-knowledge.js": ("kb-doc-card ui-card", "kb-nav-button"),
+            "web/shell/pages/apk-analysis.html": ("ui-file-preview",),
+            "web/static/js/pages/sdk-config.js": ("ui-empty-state--compact",),
+        }.items():
+            source = (ROOT / path).read_text(encoding="utf-8")
+            for role in roles:
+                self.assertIn(role, source, path)
+        for path in ("web/static/js/shell/tools-render.js", "web/static/js/shell/server-sync.js",
+                     "web/static/js/shell/utility-tools.js", "web/static/js/shell/shell-device-management.js"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotRegex(source, r'<button[^>]*\bstyle="[^"]*(?:padding|border-radius|actionButtonStyle)', path)
+        renderer = (ROOT / "web/static/js/shell/tools-render.js").read_text(encoding="utf-8")
+        for obsolete in ("addButtonBackground", "sectionStyle", "actionsStyle"):
+            self.assertNotIn(obsolete, renderer)
+
+    def test_css_reference_scanner_distinguishes_responsive_and_animation_contexts(self):
+        css = (".panel { display: flex; } "
+               "@media(max-width:800px){.panel{display:grid;}} "
+               "@media(max-width:400px){.panel{display:grid;}} "
+               ".panel { display: flex; } "
+               "@keyframes pulse { from {opacity:0;} to {opacity:1;} }")
+        rules = list(_css_leaf_rules(css))
+        self.assertEqual(len(rules), 4)
+        self.assertEqual(rules[0][:3], rules[3][:3])
+        self.assertNotEqual(rules[1][0], rules[2][0])
+        self.assertEqual(rules[1][1:3], rules[2][1:3])
+
+    def test_removed_legacy_ui_selectors_do_not_return(self):
+        cases = {
+            "common.css": ("desktop-container", "vnc-placeholder", "device-scrollable-frame"),
+            "common-layout.css": ("log-progress-container", "report-failure-card-head", "dx-meta-grid", "btn-secondary", "terminal-opened"),
+            "architecture-layers.css": ("arch-layer", "arch-system-stage", "arch-legend"),
+            "ui-sizing.css": ("ui-control--dense", "ui-stat-card", "ui-card-heading", "ui-nowrap"),
+            "data-table-page.css": ("tabs-row",),
+        }
+        for name, roles in cases.items():
+            source = (CSS / name).read_text(encoding="utf-8")
+            for role in roles:
+                self.assertNotRegex(source, rf"\.{re.escape(role)}(?![\w-])", (name, role))
+
+    def test_converged_workspace_roles_have_one_owner(self):
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        self.assertIn(".ui-segmented", foundation)
+        self.assertIn(".ui-standalone-controls", controls)
+        self.assertIn(".ui-data-table-controls", controls)
+        gms = (ROOT / "features/gms/ui/page.html").read_text(encoding="utf-8")
+        self.assertIn('class="ui-data-table-controls"', gms)
+        self.assertIn("/static/css/form-controls.css", gms)
+        gms_style = (CSS / "data-table-page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(gms_style, r"(?m)^button\s*\{")
+        self.assertNotRegex(gms_style, r"(?m)^input, select\s*\{")
+        for page in ("users.html", "security-audit.html", "desktop.html", "terminal.html"):
+            self.assertIn("ui-segmented", (ROOT / "web/shell/pages" / page).read_text(encoding="utf-8"))
+        apk = (ROOT / "web/shell/pages/apk-analysis.html").read_text(encoding="utf-8")
+        self.assertIn("workspace-header--content", apk)
+        self.assertEqual(len(re.findall(r'class="filter-btn workspace-tab(?: active)?"', apk)), 3)
+        agent = (ROOT / "web/static/js/pages/conversational-agent.js").read_text(encoding="utf-8")
+        self.assertIn("agent-step-card ui-card", agent)
+        self.assertNotIn("#aoa-panel", (CSS / "workspace-panels.css").read_text(encoding="utf-8"))
+        self.assertNotRegex((CSS / "common-page.css").read_text(encoding="utf-8"), r"\.filter-btn\[data-apk-tab\]\s*\{")
+        for path in ("features/automation/ui/page.html", "features/cluster/ui/page.html",
+                     "features/devices/ui/page.html", "features/gms/radar/ui/page.html"):
+            self.assertIn("ui-standalone-controls", (ROOT / path).read_text(encoding="utf-8"), path)
 
     def test_shared_templates_consume_tokens(self):
         mapping = {
-            "common.css": ("--ui-control-height-small", "--ui-stat-height"),
+            "common.css": ("--ui-control-height-small",),
             "common-components.css": ("--ui-control-height-dense", "--ui-control-height-large"),
-            "other-workspaces.css": ("--ui-stat-height",),
-            "device-inventory.css": ("--ui-control-height",),
-            "api-docs-workbench.css": ("--ui-stat-height",),
+            "ui-foundations.css": ("--ui-stat-height", "--ui-control-height-dense"),
+            "form-controls.css": ("--ui-control-height", "--ui-control-height-dense"),
             "analysis-workbench-tokens.css": ("--ui-radius-card",),
             "modal-tech-dialogs.css": ("--ui-modal-actions-min-height",),
-            "data-table-page.css": ("--ui-control-height",),
+            "data-table-page.css": ("--ui-control-height-dense",),
             "ui-sizing.css": ("--ui-table-header-height", "--ui-table-row-height", "--ui-table-cell-padding-block", "--ui-table-cell-padding-inline"),
         }
         for name, roles in mapping.items():
@@ -267,7 +758,7 @@ class UiSizingContractTests(unittest.TestCase):
                 "--ui-radius-card",
             ),
             "web/static/css/apk-workbench.css": (
-                "--ui-tab-height", "--ui-tab-height-narrow", "--ui-control-height-dense",
+                "--ui-control-height-dense",
             ),
             "web/static/css/common-layout.css": ("--ui-control-height-icon",),
             "web/static/css/agent-access.css": ("--ui-control-height-dialog",),
@@ -315,8 +806,11 @@ class UiSizingContractTests(unittest.TestCase):
         for role in roles:
             self.assertIn(f"var(--ui-{role})", aoa_source + workspace_source)
         self.assertIn("--ui-control-height", (CSS / "other-workspaces.css").read_text(encoding="utf-8"))
-        self.assertIn("var(--ui-control-height-dialog-field)", (
-            ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8"))
+        redmine = (ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8")
+        toolbar = re.search(r"\.daily-brief-toolbar \.ka-btn\s*\{([^}]*)\}", redmine)
+        self.assertIsNotNone(toolbar)
+        self.assertNotRegex(toolbar[1], r"(?:^|[;\s])(?:min-height|height|max-height)\s*:")
+        self.assertNotIn("--ui-control-height-dialog-field", toolbar[1])
 
     def test_data_table_geometry_has_one_shared_template(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
@@ -329,6 +823,12 @@ class UiSizingContractTests(unittest.TestCase):
             with self.subTest(selector=selector):
                 rule = source.split(selector, 1)[1].split("{", 1)[1].split("}", 1)[0]
                 self.assertIn("var(--ui-" + role + ")", rule)
+        theme = (CSS / "theme.css").read_text(encoding="utf-8")
+        self.assertIn("--ui-table-header-bg: #2b2637;", theme)
+        self.assertIn("--ui-table-header-text: var(--text-on-accent);", theme)
+        header_rule = source.split("> thead > tr > :is(th, td)", 1)[1].split("{", 1)[1].split("}", 1)[0]
+        self.assertIn("background: var(--ui-table-header-bg);", header_rule)
+        self.assertIn("color: var(--ui-table-header-text);", header_rule)
         self.assertNotIn("--ui-table-header-height-dense", source)
         self.assertNotIn("--ui-table-row-height-dense", source)
         for name in (

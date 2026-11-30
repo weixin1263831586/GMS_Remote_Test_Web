@@ -219,6 +219,101 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_shared_workspace_sidebar_widths(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({"width": 1792, "height": 960})
+
+            def columns(name, selector):
+                page.evaluate("(name) => switchPage(name, null)", name)
+                grid = page.locator(selector).first
+                grid.wait_for(state="visible")
+                return grid.evaluate(r"""el => getComputedStyle(el).gridTemplateColumns
+                    .split(/\s+/).map(parseFloat)""")
+
+            for name, selector in (
+                ("agent", "#page-agent .agent-layout"),
+                ("notes", "#page-notes .kb-layout"),
+                ("test-suites", "#page-test-suites .suite-browser-layout"),
+            ):
+                if name == "notes":
+                    page.evaluate("switchPage('notes', null)")
+                    page.locator('#page-notes [data-kb-view="personal"]').click()
+                self.assertAlmostEqual(columns(name, selector)[0], 250, delta=1)
+
+            for width, expected in ((1792, 350), (1280, 310), (1100, None)):
+                page.set_viewport_size({"width": width, "height": 960})
+                api = columns("api-docs", "#page-api-docs .api-body-grid")
+                audit = columns("security-audit", "#page-security-audit .audit-content-grid:visible")
+                if expected is None:
+                    self.assertEqual(len(api), 1)
+                    self.assertEqual(len(audit), 1)
+                else:
+                    self.assertEqual(len(api), 2)
+                    self.assertEqual(len(audit), 2)
+                    self.assertAlmostEqual(api[-1], expected, delta=1)
+                    self.assertAlmostEqual(audit[-1], expected, delta=1)
+        finally:
+            page.close()
+
+    def test_redmine_daily_brief_uses_regular_form_control_height(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.route("**/api/redmine-agent/**", lambda route: route.fulfill(
+                status=200, content_type="application/json", body='{"success":true,"data":{}}',
+            ))
+            page.goto(f"{self.base_url}/redmine-agent", wait_until="domcontentloaded")
+            page.evaluate("switchTab('daily-brief')")
+            for selector in ("#singleIssueAnalysisId", "#singleIssueAnalysisMode",
+                             "#singleIssueAnalysisDevice [data-device-toggle]",
+                             "#singleIssueAnalysisStart"):
+                control = page.locator(selector)
+                control.wait_for(state="visible")
+                with self.subTest(selector=selector):
+                    self.assertAlmostEqual(control.bounding_box()["height"], 32, delta=1)
+        finally:
+            page.close()
+
+    def test_daily_brief_compact_kpi_and_status_geometry(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.route("**/api/redmine-agent/**", lambda route: route.fulfill(
+                status=200, content_type="application/json", body='{"success":true,"data":{}}',
+            ))
+            page.goto(f"{self.base_url}/redmine-agent", wait_until="domcontentloaded")
+            page.evaluate("switchTab('daily-brief')")
+            geometry = page.evaluate(
+                """() => {
+                    const root = document.getElementById('dailyBriefCard');
+                    root.innerHTML = renderDailyBriefInner({
+                        run: {status: 'completed', issue_count: 12},
+                        issues: []
+                    });
+                    const grid = root.querySelector('.ui-kpi-grid');
+                    const cards = [...grid.querySelectorAll('.ui-kpi-card--compact')];
+                    const badge = document.querySelector('.daily-brief-status.ui-status.is-success');
+                    return {
+                        gap: parseFloat(getComputedStyle(grid).columnGap),
+                        cards: cards.map(el => ({
+                            height: el.getBoundingClientRect().height,
+                            radius: parseFloat(getComputedStyle(el).borderTopLeftRadius)
+                        })),
+                        badge: badge ? badge.textContent : null
+                    };
+                }"""
+            )
+            self.assertEqual(geometry["badge"], "完成")
+            self.assertEqual(geometry["gap"], 8)
+            self.assertEqual(len(geometry["cards"]), 6)
+            for card in geometry["cards"]:
+                self.assertAlmostEqual(card["height"], 70, delta=1, msg=str(geometry))
+                self.assertEqual(card["radius"], 6)
+        finally:
+            page.close()
+
     def test_full_height_workspaces_have_one_top_boundary(self):
         """Full-height workspaces and their first panes meet the shell frame without a second seam."""
         page = self.new_page()
@@ -289,7 +384,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
 
     def test_embedded_dashboard_stat_geometry_matches_across_modules(self):
         """Keep KPI height consistent and verify each workspace's panel spacing."""
-        regular_spacing = {"inset": 8, "chartGap": 16, "cardGap": 12}
+        regular_spacing = {"inset": 8, "chartGap": 16, "cardGap": 8}
         cluster_spacing = {"inset": 12, "chartGap": 8, "cardGap": 8}
         page = self.new_page()
         evidence = {}
@@ -347,6 +442,13 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             chartGap: nextRect.top - gridRect.bottom,
                             cardGap: parseFloat(getComputedStyle(grid).columnGap),
                             cardHeights: cards.map(card => card.getBoundingClientRect().height),
+                            cardRadii: cards.map(card => parseFloat(getComputedStyle(card).borderTopLeftRadius)),
+                            icons: cluster ? cards.map(card => {
+                              const icon = card.querySelector('.ui-kpi-icon');
+                              if (!icon) throw new Error('Missing shared KPI icon role');
+                              const rect = icon.getBoundingClientRect();
+                              return {width: rect.width, height: rect.height};
+                            }) : [],
                           };
                         }""",
                         module,
@@ -363,6 +465,12 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             self.assertAlmostEqual(
                                 card_height, 95, delta=1, msg=str(geometry),
                             )
+                        for radius in geometry['cardRadii']:
+                            self.assertAlmostEqual(radius, 6, delta=1, msg=str(geometry))
+                        for icon in geometry['icons']:
+                            size = 42 if width > 1200 else 34
+                            self.assertAlmostEqual(icon['width'], size, delta=1, msg=str(geometry))
+                            self.assertAlmostEqual(icon['height'], size, delta=1, msg=str(geometry))
                 evidence[str(width)] = measured
             target = os.getenv("GMS_UI_PREVIEW_DIR")
             if target:
@@ -372,6 +480,36 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     json.dumps(evidence, ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
+        finally:
+            page.close()
+
+    def test_common_pagination_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width in (1440, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                geometry = page.evaluate("""() => {
+                    const host = document.createElement('div');
+                    host.className = 'ui-pagination-footer';
+                    host.style.cssText = 'position:fixed;left:0;top:0;z-index:-1';
+                    host.innerHTML = '<div class="ui-pagination"><button>上一页</button>'
+                      + '<button class="active" disabled>1</button></div>'
+                      + '<select><option>20</option></select>';
+                    document.body.appendChild(host);
+                    try {
+                        return Array.from(host.querySelectorAll('button,select')).map(el => ({
+                            height: el.getBoundingClientRect().height,
+                            radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
+                        }));
+                    } finally {
+                        host.remove();
+                    }
+                }""")
+                expected = 28 if width > 560 else 40
+                for item in geometry:
+                    self.assertAlmostEqual(item["height"], expected, delta=1)
+                    self.assertAlmostEqual(item["radius"], 6, delta=1)
         finally:
             page.close()
 
@@ -469,4 +607,287 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 )
             self.assertEqual(errors, [], "\n".join(errors))
         finally:
+            page.close()
+
+    def test_data_table_empty_rows_and_action_heading(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            geometry = page.evaluate("""() => {
+                const host = document.createElement('div');
+                host.innerHTML = '<table class="ui-table"><thead><tr><th>名称</th>'
+                  + '<th>操作</th></tr></thead><tbody>'
+                  + '<tr id="empty-row"></tr><tr id="empty-cells"><td></td><td></td></tr>'
+                  + '<tr id="data-row"><td>设备</td><td></td></tr>'
+                  + '<tr id="state-row"><td colspan="2">暂无数据</td></tr>'
+                  + '<tr id="control-row"><td></td><td><input></td></tr>'
+                  + '<tr id="group-row" class="group-row"><td></td><td></td></tr>'
+                  + '</tbody></table>'
+                  + '<table class="md-table"><tbody><tr id="document-row">'
+                  + '<td></td></tr></tbody></table>';
+                document.body.appendChild(host);
+                const notes = document.getElementById('page-notes');
+                const table = document.createElement('table');
+                table.className = 'list-table kb-source-table';
+                table.innerHTML = '<thead><tr><th>名称</th><th>操作</th></tr></thead>'
+                  + '<tbody><tr><td>来源</td><td><button>编辑</button></td></tr></tbody>';
+                notes.appendChild(table);
+                try {
+                    const ids = ['empty-row', 'empty-cells', 'data-row', 'state-row',
+                                 'control-row', 'group-row', 'document-row'];
+                    return {
+                        rows: Object.fromEntries(ids.map(id => [
+                            id, getComputedStyle(host.querySelector('#' + id)).display
+                        ])),
+                        heading: getComputedStyle(table.tHead.rows[0].cells[1]).textAlign,
+                        action: getComputedStyle(table.tBodies[0].rows[0].cells[1]).textAlign,
+                    };
+                } finally {
+                    host.remove();
+                    table.remove();
+                }
+            }""")
+            for key in ("empty-row", "empty-cells"):
+                self.assertEqual(geometry["rows"][key], "none", geometry)
+            for key in ("data-row", "state-row", "control-row", "group-row", "document-row"):
+                self.assertEqual(geometry["rows"][key], "table-row", geometry)
+            self.assertEqual(geometry["heading"], "center", geometry)
+            self.assertEqual(geometry["action"], "right", geometry)
+        finally:
+            page.close()
+
+    def test_policy_evidence_does_not_create_blank_dom_rows(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const row = values => ({table_index: 0, headers: ['版本', '要求'], values});
+                const render = values => renderGmsPolicyEvidence({
+                    sections: [{title: '测试证据', table_rows: values.map(row)}],
+                });
+                const host = document.createElement('div');
+                document.body.append(host);
+                try {
+                    const counts = [];
+                    for (const values of [
+                        [[], [' ', null], ['16', '3 GB'], ['17', ''], [0, false]],
+                        [[], [' ', null]],
+                        [['16', '3 GB']],
+                    ]) {
+                        host.replaceChildren(render(values));
+                        counts.push({tables: host.querySelectorAll('table').length,
+                            rows: [...host.querySelectorAll('tbody tr')].map(tr =>
+                                [...tr.cells].map(td => td.textContent))});
+                    }
+                    return counts;
+                } finally { host.remove(); }
+            }""")
+            self.assertEqual(result, [
+                {"tables": 1, "rows": [["16", "3 GB"], ["17", ""], ["0", "false"]]},
+                {"tables": 0, "rows": []},
+                {"tables": 1, "rows": [["16", "3 GB"]]},
+            ])
+        finally:
+            page.close()
+
+    def test_embedded_status_renderers_use_shared_badge_geometry(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1440, "height": 900})
+            cases = (
+                ("cluster", "badge", ["online", "external_busy", "failed"]),
+                ("gerrit-dashboard", "renderGerritStatus", ["MERGED", "NEW", "ABANDONED"]),
+            )
+            for module, renderer, values in cases:
+                page.goto(f"{self.base_url}/{module}", wait_until="domcontentloaded")
+                page.wait_for_function("(name) => typeof window[name] === 'function'", arg=renderer)
+                geometry = page.evaluate(
+                    """({renderer, values}) => {
+                        const sample = document.createElement('div');
+                        sample.style.cssText = 'position:fixed;top:0;left:0;z-index:9999';
+                        sample.innerHTML = values.map(value => window[renderer](value)).join('');
+                        document.body.append(sample);
+                        const badges = [...sample.children].map(node => {
+                            const css = getComputedStyle(node);
+                            return {role:node.classList.contains('ui-status'),
+                                    height:node.getBoundingClientRect().height,
+                                    radius:parseFloat(css.borderTopLeftRadius),
+                                    nowrap:css.whiteSpace, display:css.display,
+                                    tone:css.getPropertyValue('--status-color').trim()};
+                        });
+                        sample.remove();
+                        return badges;
+                    }""", {"renderer": renderer, "values": values},
+                )
+                self.assertEqual(len(geometry), 3)
+                for badge in geometry:
+                    self.assertTrue(badge["role"], badge)
+                    self.assertGreaterEqual(badge["height"], 24, badge)
+                    self.assertEqual(badge["radius"], 5, badge)
+                    self.assertEqual(badge["nowrap"], "nowrap", badge)
+                    self.assertEqual(badge["display"], "inline-flex", badge)
+                self.assertEqual(len({badge["tone"] for badge in geometry}), 3, geometry)
+        finally:
+            page.close()
+
+    def test_utility_cards_use_shared_chrome_and_no_inline_button_styles(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const fixture = document.createElement('div');
+                fixture.className = 'tools-grid-frame';
+                fixture.innerHTML = toolsRenderCategorySection({
+                    category:'fixture',catIndex:0,icon:'📁',count:1,
+                    cardsHtml:ut_createToolCard({title:'Fixture',url:'https://example.invalid'},'fixture',0,'#9479e9')
+                });
+                document.body.append(fixture);
+                const card = fixture.querySelector('.tool-card');
+                const css = getComputedStyle(card);
+                const value = {shared:card.classList.contains('ui-card'),
+                    radius:css.borderTopLeftRadius,
+                    border:css.borderTopWidth,
+                    actions:[...fixture.querySelectorAll('button')].map(button => ({
+                        action:button.dataset.toolsAction,inline:button.hasAttribute('style')
+                    }))};
+                fixture.remove();
+                return value;
+            }""")
+            self.assertTrue(result["shared"], result)
+            self.assertEqual(result["radius"], "6px", result)
+            self.assertEqual(result["border"], "2px", result)
+            self.assertTrue(result["actions"], result)
+            self.assertFalse(any(item["inline"] for item in result["actions"]), result)
+        finally:
+            page.close()
+
+    def test_report_row_actions_use_shared_classes(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('reports', null)")
+            result = page.evaluate("""() => {
+                displayTestReports([{timestamp:'shared-actions',report_name:'shared-actions',
+                    test_type:'CTS',pass:1,fail:0,total:1}]);
+                const group = document.querySelector('#reports-table-body .ui-table-actions');
+                return {display:getComputedStyle(group).display,
+                    wrap:getComputedStyle(group).flexWrap,
+                    actions:[...group.querySelectorAll('button')].map(button => ({
+                        action:button.dataset.action,inline:button.hasAttribute('style')
+                    }))};
+            }""")
+            self.assertEqual(result["display"], "flex")
+            self.assertEqual(result["wrap"], "wrap")
+            self.assertEqual([item["action"] for item in result["actions"]],
+                             ["analyze", "retry", "results", "logs", "download", "delete"])
+            self.assertFalse(any(item["inline"] for item in result["actions"]))
+        finally:
+            page.close()
+
+    def test_visible_workspace_table_geometry_inventory(self):
+        """Record actual tables, including same-origin embedded workspaces."""
+        page = self.new_page()
+        evidence = {}
+        component_evidence = {}
+        failures = []
+        measure_components = """() => {
+            const visible = el => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+            };
+            return [...document.querySelectorAll(
+                'button,input:not([type=hidden]),select,textarea,.ui-status,.ui-empty-state,' +
+                '.ui-log-toolbar,.ui-log-actions,.ui-log-content,.ui-file-preview,.log-frame-header,.log-text,' +
+                '.ui-card,.ui-action-group,.ui-table-actions,.ui-panel-heading,.page-stat-card,.ui-kpi-card--compact'
+            )].filter(visible).map(el => {
+                const r = el.getBoundingClientRect(), css = getComputedStyle(el);
+                return {id:el.id, tag:el.tagName, role:String(el.className),
+                    sourceRoot:document.documentElement.dataset.uiTypeRoot || '',
+                    componentRoles:[...el.classList].filter(name => name.startsWith('ui-')),
+                    sourcePath:location.pathname,
+                    label:(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0,60),
+                    width:r.width,height:r.height,font:css.fontSize,radius:css.borderTopLeftRadius,
+                    whiteSpace:css.whiteSpace,overflowX:css.overflowX,overflowY:css.overflowY,
+                    scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,
+                    scrollHeight:el.scrollHeight,clientHeight:el.clientHeight};
+            });
+        }"""
+        measure = """() => [...document.querySelectorAll('table')].flatMap((table, i) => {
+            const rect = el => el.getBoundingClientRect();
+            const visible = el => rect(el).width > 0 && rect(el).height > 0
+                && getComputedStyle(el).visibility !== 'hidden';
+            if (!visible(table) || !table.tHead ||
+                table.closest('.md-table,.info-table,.input-table,.analysis-doc,.markdown-body,.aoa-command-table')) return [];
+            const header = [...table.tHead.rows];
+            const rows = [...table.tBodies].flatMap(body => [...body.rows]);
+            const ordinary = header.length === 1 && [...header[0].cells].every(c => c.colSpan === 1 && c.rowSpan === 1);
+            const cells = ordinary ? [...header[0].cells] : [];
+            const blank = rows.filter(row => !row.matches('.group-row,[contenteditable],[aria-busy=true]')
+                && !row.closest('[contenteditable=true]')
+                && !row.textContent.trim()
+                && !row.querySelector('input,select,textarea,button,svg,img,canvas,[role],a,.cluster-skeleton-line,[title],[aria-label],[contenteditable]'));
+            const comparable = ordinary ? rows.filter(row => visible(row)
+                && row.cells.length === cells.length
+                && [...row.cells].every(c => c.colSpan === 1 && c.rowSpan === 1)) : [];
+            const delta = comparable.flatMap(row => [...row.cells].map((cell, j) =>
+                Math.max(Math.abs(rect(cell).left - rect(cells[j]).left),
+                    Math.abs(rect(cell).right - rect(cells[j]).right))));
+            return [{name: table.id || table.className || 'table-' + i,
+                headerTheme: header.flatMap(row => [...row.cells]).filter(visible).every(c => {
+                    const css = getComputedStyle(c);
+                    return css.backgroundColor === 'rgb(43, 38, 55)' && css.color === 'rgb(255, 255, 255)' && css.backgroundImage === 'none';
+                }),
+                columns: cells.map(c => ({label:c.textContent.trim(),align:getComputedStyle(c).textAlign,
+                    x:rect(c).left,width:rect(c).width})),
+                rows: rows.length, blankDom: blank.length, blankVisible: blank.filter(visible).length,
+                compared: comparable.length, maxColumnDelta: Math.max(0,...delta)}];
+        })"""
+        try:
+            self.goto_shell(page)
+            names = self.visible_sidebar_pages(page)
+            for width in (1440, 1920):
+                page.set_viewport_size({"width": width, "height": 960})
+                for name in names:
+                    page.evaluate("(name) => switchPage(name, null)", name)
+                    page.wait_for_function(
+                        "(name) => document.getElementById('page-' + name)?.classList.contains('active')",
+                        arg=name,
+                    )
+                    page.wait_for_timeout(200)
+                    key = f"{name}-{width}"
+                    tables = page.evaluate(measure)
+                    components = page.evaluate(measure_components)
+                    for frame in page.frames:
+                        if frame == page.main_frame:
+                            continue
+                        owner = frame.frame_element()
+                        if owner.is_visible() and frame.url.startswith(self.base_url):
+                            tables.extend(frame.evaluate(measure))
+                            components.extend(frame.evaluate(measure_components))
+                    evidence[key] = tables
+                    component_evidence[key] = components
+                    for table in tables:
+                        if table["blankVisible"] or table["maxColumnDelta"] > 2 or not table["headerTheme"]:
+                            failures.append(f"{key}: {table}")
+                    target = os.getenv("GMS_UI_PREVIEW_DIR")
+                    if target:
+                        directory = Path(target)
+                        directory.mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(directory / f"table-inventory-{key}.png"))
+            self.assertTrue(any(evidence.values()), "No rendered tables recorded")
+            self.assertTrue(any(component_evidence.values()), "No rendered controls recorded")
+            self.assertEqual(failures, [], "\n".join(failures))
+        finally:
+            target = os.getenv("GMS_UI_PREVIEW_DIR")
+            if target:
+                directory = Path(target)
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "table-inventory.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+                (directory / "component-inventory.json").write_text(
+                    json.dumps(component_evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+                coverage = {key: sorted({role for item in items for role in item.get("componentRoles", [])})
+                            for key, items in component_evidence.items()}
+                (directory / "component-role-coverage.json").write_text(
+                    json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
             page.close()

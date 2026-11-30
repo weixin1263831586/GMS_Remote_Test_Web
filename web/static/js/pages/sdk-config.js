@@ -8,6 +8,7 @@
 // repo_root 永不出现在只读列表里；SSH 口令任何响应都不回传。
 
 let agentSdkSourcesLoaded = false;
+let agentSdkSourcesLoading = false;
 let agentSdkSourcesSequence = 0;
 let agentSdkSourcesCache = [];
 let agentSdkUserLiveCache = {};
@@ -31,14 +32,17 @@ async function sdkConfigToggle(show) {
     return usersViewSwitch(target);
 }
 
-async function sdkConfigLoadSources(button) {
+async function sdkConfigLoadSources(button, force = false) {
     const tbody = document.getElementById('agent-sdk-sources-tbody');
     if (!tbody || (button && button.disabled)) return;
-    if (agentSdkSourcesLoaded && !button) return; // 打开页签时自动加载一次
+    if ((agentSdkSourcesLoaded || agentSdkSourcesLoading) && !button && !force) return; // 自动加载不重复请求
     const sequence = ++agentSdkSourcesSequence;
-    if (button) {
-        setActionButtonBusy(button, true, '刷新中');
-    }
+    agentSdkSourcesLoading = true;
+    const refresh = button || document.getElementById('agent-sdk-sources-refresh');
+    const stats = document.getElementById('agent-sdk-stat-row');
+    stats?.setAttribute('aria-busy', 'true');
+    tbody.setAttribute('aria-busy', 'true');
+    if (refresh) setActionButtonBusy(refresh, true, '刷新中');
     try {
         // 「刷新」按钮（button 非空）走 sync 强校验；页签自动加载走
         // auto（fresh 缓存直接显示，stale/pending 转后台校验不阻塞）。
@@ -69,11 +73,15 @@ async function sdkConfigLoadSources(button) {
             agentSdkSourcesLoaded = false;
             agentSdkSourcesCache = [];
             agentSdkUserLiveCache = {};
+            sdkConfigRenderStats(null);
             tbody.innerHTML = `<tr><td colspan="8" class="agent-access-empty">加载失败：${agentAccessEscape(error.message || '需要 sdk.read 权限')}</td></tr>`;
         }
     } finally {
-        if (sequence === agentSdkSourcesSequence && button) {
-            setActionButtonBusy(button, false);
+        if (sequence === agentSdkSourcesSequence) {
+            agentSdkSourcesLoading = false;
+            stats?.setAttribute('aria-busy', 'false');
+            tbody.setAttribute('aria-busy', 'false');
+            if (refresh) setActionButtonBusy(refresh, false);
         }
     }
 }
@@ -91,10 +99,10 @@ function sdkConfigVersionSortKey(version) {
 function sdkConfigRenderStats(sources) {
     const row = document.getElementById('agent-sdk-stat-row');
     if (!row) return;
-    const total = sources.length;
+    const total = sources === null ? '—' : sources.length;
     // 按 android_version 分组计数；空值归「未识别」。
     const counts = new Map();
-    sources.forEach(source => {
+    (sources || []).forEach(source => {
         const version = (source.android_version || '').trim() || '未识别';
         counts.set(version, (counts.get(version) || 0) + 1);
     });
@@ -171,13 +179,13 @@ function sdkConfigRenderSources(tbody, sources) {
                 const tip = state === 'pending'
                     ? '尚未校验，后台校验进行中；稍后刷新查看结果'
                     : `上次校验（${verifiedAt || '时间未知'}）已过期，后台校验进行中`;
-                badge = `<span class="agent-access-status-badge pending" title="${tip}">… 校验中</span>`;
+                badge = `<span class="agent-access-status-badge ui-status is-warning pending" title="${tip}">… 校验中</span>`;
             } else {
                 const title = ok
                     ? ' title="最近一次刷新时路径存在且含 git 仓库"'
                     : ` title="${reason}"`;
                 const badgeText = ok ? '✓ 存在' : `✗ ${reason || '不可用'}`;
-                badge = `<span class="agent-access-status-badge ${ok ? 'ok' : 'bad'}"${title}${verifiedAt ? ` data-verified="${verifiedAt}"` : ''}>${badgeText}</span>`;
+                badge = `<span class="agent-access-status-badge ui-status ${ok ? 'ok is-success' : 'bad is-danger'}"${title}${verifiedAt ? ` data-verified="${verifiedAt}"` : ''}>${badgeText}</span>`;
             }
             live = badge;
             action = `<div class="sdk-source-actions"><button class="btn-xxs" type="button" data-click="sdkConfigOpenEditSource" data-a0="${agentAccessEscape(source.source_id)}">编辑</button><button class="btn-xxs" type="button" data-click="sdkConfigDeleteSource" data-a0="${agentAccessEscape(source.source_id)}">删除</button></div>`;
@@ -265,7 +273,7 @@ async function sdkConfigSubmitEdit(event) {
         const password = document.getElementById('agent-sdk-edit-password')?.value || '';
         if (password) payload.password = password;
     }
-    if (submit) { submit.disabled = true; submit.textContent = '保存中…'; }
+    setActionButtonBusy(submit, true, '保存中…');
     try {
         const granted = window.requestElevatedAccess
             ? await window.requestElevatedAccess(`修改 SDK 源配置：${sourceId}`)
@@ -284,11 +292,11 @@ async function sdkConfigSubmitEdit(event) {
         }
         // 更新后的 Android 版本立即反映在版本统计卡和表格中。
         agentSdkSourcesLoaded = false;
-        await sdkConfigLoadSources();
+        await sdkConfigLoadSources(null, true);
     } catch (error) {
         showToast(`保存失败：${error.message || '未知错误'}`, 'error');
     } finally {
-        if (submit) { submit.disabled = false; submit.textContent = '保存修改'; }
+        setActionButtonBusy(submit, false);
     }
 }
 
@@ -304,7 +312,7 @@ function sdkConfigOnTypeChange() {
 function sdkConfigResetPathOptions() {
     const list = document.getElementById('agent-sdk-add-path-list');
     if (list) {
-        list.innerHTML = '<div class="agent-sdk-path-empty">请先填写服务器并按回车「发现目录」</div>';
+        list.innerHTML = '<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact">请先填写服务器并按回车「发现目录」</div>';
         list.dataset.count = '0';
     }
     const actions = document.getElementById('agent-sdk-add-path-actions');
@@ -414,9 +422,9 @@ async function sdkConfigDiscoverRootsInner() {
         showToast('请先填写编译服务器地址（user@host）', 'warning');
         return;
     }
-    if (button) { button.disabled = true; button.textContent = '发现中…'; }
+    setActionButtonBusy(button, true, '发现中…');
     if (list) {
-        list.innerHTML = '<div class="agent-sdk-path-empty">发现中…</div>';
+        list.innerHTML = '<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact">发现中…</div>';
         list.dataset.count = '0';
     }
     if (actions) actions.hidden = true;
@@ -430,7 +438,7 @@ async function sdkConfigDiscoverRootsInner() {
             candidates = Array.isArray(resp?.data?.candidates) ? resp.data.candidates : [];
         }
         if (!candidates.length) {
-            if (list) list.innerHTML = '<div class="agent-sdk-path-empty">未发现候选目录；可改用手动路径兜底</div>';
+            if (list) list.innerHTML = '<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact">未发现候选目录；可改用手动路径兜底</div>';
             if (hint) hint.textContent = '列表为空时，在「手动路径兜底」输入完整绝对路径。';
             return;
         }
@@ -447,10 +455,10 @@ async function sdkConfigDiscoverRootsInner() {
             if (hint) sdkConfigRefreshPathHint();
         }
     } catch (error) {
-        if (list) list.innerHTML = `<div class="agent-sdk-path-empty">发现失败：${agentAccessEscape(error.message || '')}</div>`;
+        if (list) list.innerHTML = `<div class="agent-sdk-path-empty ui-empty-state ui-empty-state--compact is-error">发现失败：${agentAccessEscape(error.message || '')}</div>`;
         if (hint) hint.textContent = '发现失败时可直接在「手动路径兜底」输入完整路径。';
     } finally {
-        if (button) { button.disabled = false; button.textContent = '发现目录'; }
+        setActionButtonBusy(button, false);
     }
 }
 
@@ -480,7 +488,7 @@ async function sdkConfigProbePath() {
         showToast('请先选择或填写 SDK 路径', 'warning');
         return;
     }
-    if (button) { button.disabled = true; button.textContent = '校验中…'; }
+    setActionButtonBusy(button, true, '校验中…');
     if (box) box.hidden = true;
     try {
         const resp = await apiCall('/api/sdk/manage/probe', 'POST', {
@@ -504,7 +512,7 @@ async function sdkConfigProbePath() {
         }
         if (box) box.hidden = false;
     } finally {
-        if (button) { button.disabled = false; button.textContent = '校验路径'; }
+        setActionButtonBusy(button, false);
     }
 }
 
@@ -522,7 +530,8 @@ async function sdkConfigSubmitAdd(event) {
     const revision = document.getElementById('agent-sdk-add-revision')?.value?.trim() || '';
     if (type === 'ssh_git' && !target) { showToast('请填写编译服务器地址（user@host）', 'warning'); return; }
     if (!paths.length) { showToast('请先「发现目录」并勾选，或在手动路径兜底里填写', 'warning'); return; }
-    if (submit) { submit.disabled = true; submit.textContent = paths.length > 1 ? `添加中（${paths.length} 条）…` : '添加中…'; }
+    setActionButtonBusy(submit, true, '添加中…');
+    if (submit && paths.length > 1) submit.title = `正在添加 ${paths.length} 条 SDK 源`;
     try {
         const granted = window.requestElevatedAccess
             ? await window.requestElevatedAccess(`添加 SDK 源码源：${paths.join('、')}`)
@@ -581,11 +590,12 @@ async function sdkConfigSubmitAdd(event) {
         const probeBox = document.getElementById('agent-sdk-add-probe-result');
         if (probeBox) probeBox.hidden = true;
         agentSdkSourcesLoaded = false;
-        sdkConfigLoadSources();
+        sdkConfigLoadSources(null, true);
     } catch (error) {
         showToast(`添加失败：${error.message || '未知错误'}`, 'error');
     } finally {
-        if (submit) { submit.disabled = false; submit.textContent = '添加'; }
+        setActionButtonBusy(submit, false);
+        if (submit) submit.removeAttribute('title');
     }
 }
 
@@ -616,7 +626,7 @@ async function sdkConfigDeleteSource(sourceId) {
         }
         delete agentSdkUserLiveCache[sourceId];
         agentSdkSourcesLoaded = false;
-        sdkConfigLoadSources();
+        sdkConfigLoadSources(null, true);
     } catch (error) {
         showToast(`删除失败：${error.message || '未知错误'}`, 'error');
     }

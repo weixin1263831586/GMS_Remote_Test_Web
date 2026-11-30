@@ -297,10 +297,10 @@ function updateRedmineToolbar() {
       action.disabled = false;
       action.title = '';
       if (currentTab === 'cases') {
-        action.textContent = '📚 导入';
+        action.textContent = '导入';
         action.title = '批量导入工单并进行结构化分析';
       } else {
-        action.innerHTML = '<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#search"></use></svg> 扫描';
+        action.textContent = '扫描';
         action.title = currentTab === 'runs'
           ? '扫描最近 48 小时工单并生成扫描记录'
           : '扫描最近 48 小时工单并更新工单分析';
@@ -834,8 +834,8 @@ function _claimBadgeHtml(text) {
   var refs = (m[2] || '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
   var chips = refs.map(function(r){ return '<span class="claim-ref">' + esc(r) + '</span>'; }).join(' ');
   // chip 后补真实空格:纯文本复制时徽章/chip/正文不粘连。
-  return '<span class="claim-line"><span class="claim-badge claim-'
-    + ({ '事实': 'fact', '推断': 'inference', '待验证': 'unverified' })[m[1]]
+  return '<span class="claim-line"><span class="claim-badge ui-status claim-'
+    + ({ '事实': 'fact is-success', '推断': 'inference is-info', '待验证': 'unverified is-warning' })[m[1]]
     + '">' + m[1] + '</span>' + ' '
     + chips + ' '
     + '<span class="claim-text">' + _inlineMd(esc(m[3])) + '</span></span>';

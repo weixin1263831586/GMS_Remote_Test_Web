@@ -3,7 +3,7 @@
                 <!-- 视图页签：同 users 页「用户列表 / Agent 接入」胶囊模板
                      （.users-view-tabs 通用分段按钮样式）。「历史邮件」为
                      owner 视图（本人邮件台账），管理员可切全量。 -->
-                <div class="users-view-tabs" id="audit-view-tabs" role="tablist" aria-label="安全审计视图" style="display: none;">
+                <div class="users-view-tabs ui-segmented" id="audit-view-tabs" role="tablist" aria-label="安全审计视图" style="display: none;">
                     <button id="audit-logs-tab" class="btn-xs active" type="button" role="tab" aria-selected="true" data-click="switchSecurityAuditView" data-a0="logs">审计日志</button>
                     <div id="audit-outbox-entry">
                         <button id="audit-outbox-tab" class="btn-xs" type="button" role="tab" aria-selected="false" data-click="switchSecurityAuditView" data-a0="outbox"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg> 历史邮件</button>
@@ -16,7 +16,7 @@
 
 
             <!-- 审计日志：统计、真实筛选及日志明细；视图切换仍在标题栏右上角。 -->
-            <div id="audit-main-view" class="audit-dashboard">
+            <div id="audit-main-view" class="audit-dashboard ui-workspace-stack">
                 <div class="audit-stats page-stat-row" aria-label="已保留审计日志统计">
                     <div class="page-stat-card workbench-stat audit-stat-card audit-stat-primary">
                         <span class="workbench-stat-icon" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#shield"></use></svg></span>
@@ -36,30 +36,30 @@
                     </div>
                 </div>
 
-                <div class="audit-filter-bar audit-log-filters" role="search" aria-label="筛选审计日志">
-                    <select id="audit-source-filter" class="combo-box" aria-label="来源" data-change="loadSecurityAudit" data-a0="true">
+                <div class="audit-filter-bar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter audit-log-filters" role="search" aria-label="筛选审计日志">
+                    <select id="audit-source-filter" class="combo-box ui-toolbar-select--regular" aria-label="来源" data-change="loadSecurityAudit" data-a0="true">
                         <option value="">全部来源</option>
                         <option value="web">Web</option>
                         <option value="cli">CLI</option>
                     </select>
-                    <select id="audit-type-filter" class="combo-box" aria-label="操作类型" data-change="loadSecurityAudit" data-a0="true">
+                    <select id="audit-type-filter" class="combo-box ui-toolbar-select--regular" aria-label="操作类型" data-change="loadSecurityAudit" data-a0="true">
                         <option value="">全部类型</option>
                         <option value="page_view">页面访问</option>
                         <option value="api">接口操作</option>
                         <option value="page_visit">入口访问</option>
                     </select>
-                    <input id="audit-search-input" class="entry-field" type="search" aria-label="搜索审计日志" placeholder="搜索用户 / IP / 接口 / 页面" data-keydown="loadSecurityAudit" data-key="Enter" data-a0="true" />
-                    <button class="btn-xs audit-toolbar-button" type="button" data-click="loadSecurityAudit" data-a0="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#refresh"></use></svg> 刷新</button>
-                    <button class="btn-xs audit-toolbar-button audit-toolbar-export" type="button" data-click="exportSecurityAudit"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#download"></use></svg> 导出</button>
+                    <input id="audit-search-input" class="entry-field ui-toolbar-search--grow" type="search" aria-label="搜索审计日志" placeholder="搜索用户 / IP / 接口 / 页面" data-keydown="loadSecurityAudit" data-key="Enter" data-a0="true" />
+                    <button class="btn-xs audit-toolbar-button" type="button" data-click="loadSecurityAudit" data-a0="true" data-busy-size="short">刷新</button>
+                    <button class="btn-xs audit-toolbar-button audit-toolbar-export" type="button" data-click="exportSecurityAudit" data-busy-size="short">导出</button>
                 </div>
 
-                <div class="audit-content-grid">
+                <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel" aria-label="安全审计日志">
-                        <div class="audit-panel-header">
+                        <div class="audit-panel-header ui-panel-heading">
                             <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>安全审计日志</strong></div>
                             <span class="audit-panel-caption">点击记录查看详情与关联日志</span>
                         </div>
-                        <div class="audit-table-wrap list-table-wrap" role="region" aria-label="审计日志表格" tabindex="0">
+                        <div class="audit-table-wrap list-table-wrap ui-panel-unframed" role="region" aria-label="审计日志表格" tabindex="0">
                             <table class="list-table audit-log-table">
                                 <thead><tr>
                                     <th style="width: 156px;">时间</th>
@@ -77,12 +77,12 @@
 
                     <aside class="audit-side-panels" aria-label="审计摘要与完整性">
                         <section class="audit-side-card audit-source-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>访问来源分布</strong></div>
-                            <div class="audit-source-body">
-                                <div class="audit-source-donut" data-empty="true" role="img" aria-label="等待审计统计数据">
-                                    <div class="audit-donut-center"><strong class="audit-donut-total">-</strong><span>审计记录</span></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>访问来源分布</strong></div>
+                            <div class="audit-source-body ui-distribution-chart">
+                                <div class="audit-source-donut ui-distribution-ring" data-empty="true" role="img" aria-label="等待审计统计数据">
+                                    <div class="audit-donut-center ui-distribution-center"><strong class="audit-donut-total">-</strong><span>审计记录</span></div>
                                 </div>
-                                <div class="audit-source-legend">
+                                <div class="audit-source-legend ui-distribution-legend">
                                     <div class="audit-legend-row"><span class="audit-legend-dot audit-legend-web"></span><span>Web</span><strong class="audit-web-legend">-</strong></div>
                                     <div class="audit-legend-row"><span class="audit-legend-dot audit-legend-cli"></span><span>CLI</span><strong class="audit-cli-legend">-</strong></div>
                                     <div class="audit-legend-row audit-other-row" hidden><span class="audit-legend-dot audit-legend-other"></span><span>其他</span><strong class="audit-other-legend">-</strong></div>
@@ -91,7 +91,7 @@
                             <div class="audit-side-footnote">来源分类与统计按当前保留日志计算，不随筛选变化</div>
                         </section>
                         <section class="audit-side-card audit-integrity-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>日志完整性</strong></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>日志完整性</strong></div>
                             <div class="audit-integrity-content">
                                 <div class="audit-integrity-copy">
                                     <div class="audit-integrity-state" data-state="idle" aria-live="polite"><span class="audit-integrity-mark" aria-hidden="true"></span><strong class="audit-integrity-label">尚未校验</strong></div>
@@ -102,7 +102,7 @@
                             <div class="audit-integrity-count" aria-live="polite">校验结果仅代表执行时的日志状态</div>
                         </section>
                         <section class="audit-side-card audit-notes-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#warning"></use></svg><strong>审计说明</strong></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#warning"></use></svg><strong>审计说明</strong></div>
                             <ul class="audit-notes-list">
                                 <li>记录 Web、CLI 来源的页面访问与接口操作</li>
                                 <li>查看详情和导出需具备管理员临时授权</li>
@@ -115,7 +115,7 @@
             </div>
 
             <!-- 邮件台账复用审计日志的统计卡、筛选栏、左右分栏及侧栏模板。 -->
-            <div id="audit-outbox-panel" class="audit-mail-workspace audit-dashboard" style="display: none;">
+            <div id="audit-outbox-panel" class="audit-mail-workspace audit-dashboard ui-workspace-stack" style="display: none;">
                 <div class="audit-stats page-stat-row" aria-label="当前筛选条件下的邮件统计">
                     <div class="page-stat-card workbench-stat audit-stat-card audit-stat-primary">
                         <span class="workbench-stat-icon" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#mail"></use></svg></span>
@@ -134,8 +134,8 @@
                         <span class="workbench-stat-copy"><span class="page-stat-label">最近记录</span><strong class="page-stat-value audit-mail-recent-value" id="audit-mail-latest">-</strong><span class="audit-stat-note">当前筛选最新记录（UTC）</span></span>
                     </div>
                 </div>
-                <div class="audit-filter-bar audit-mail-filters" role="search" aria-label="筛选历史邮件">
-                    <select id="email-outbox-channel-filter" class="combo-box" aria-label="邮件通道" data-change="loadAuditOutbox" data-a0="true">
+                <div class="audit-filter-bar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter audit-mail-filters" role="search" aria-label="筛选历史邮件">
+                    <select id="email-outbox-channel-filter" class="combo-box ui-toolbar-select--regular" aria-label="邮件通道" data-change="loadAuditOutbox" data-a0="true">
                         <option value="">全部通道</option>
                         <option value="manual">手动发送</option>
                         <option value="automation">自动化通知</option>
@@ -143,26 +143,26 @@
                         <option value="redmine_reminder">Redmine 提醒</option>
                         <option value="update_radar">更新雷达</option>
                     </select>
-                    <select id="email-outbox-sent-filter" class="combo-box" aria-label="发送结果" data-change="loadAuditOutbox" data-a0="true">
+                    <select id="email-outbox-sent-filter" class="combo-box ui-toolbar-select--regular" aria-label="发送结果" data-change="loadAuditOutbox" data-a0="true">
                         <option value="">全部结果</option>
                         <option value="true">成功</option>
                         <option value="false">失败</option>
                     </select>
-                    <input id="email-outbox-search-input" class="entry-field" type="search" aria-label="搜索邮件收件人或主题" placeholder="搜索收件人、主题" data-keydown="loadAuditOutbox" data-key="Enter" data-a0="true" />
+                    <input id="email-outbox-search-input" class="entry-field ui-toolbar-search--grow" type="search" aria-label="搜索邮件收件人或主题" placeholder="搜索收件人、主题" data-keydown="loadAuditOutbox" data-key="Enter" data-a0="true" />
                     <label id="email-outbox-all-users-label" style="display: none;">
                         <input type="checkbox" id="email-outbox-all-users" data-change="loadAuditOutbox" data-a0="true" />
                         全部用户
                     </label>
-                    <button class="btn-xs audit-toolbar-button" type="button" data-click="loadAuditOutbox" data-a0="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#refresh"></use></svg> 刷新</button>
-                    <button class="btn-xs audit-toolbar-button audit-toolbar-export" id="audit-mail-export-button" type="button" data-click="exportAuditOutbox"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#download"></use></svg> 导出</button>
+                    <button class="btn-xs audit-toolbar-button" type="button" data-click="loadAuditOutbox" data-a0="true" data-busy-size="short">刷新</button>
+                    <button class="btn-xs audit-toolbar-button audit-toolbar-export" id="audit-mail-export-button" type="button" data-click="exportAuditOutbox" data-busy-size="short">导出</button>
                 </div>
-                <div class="audit-content-grid">
+                <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel audit-mail-panel" aria-label="历史邮件台账">
-                        <div class="audit-panel-header">
+                        <div class="audit-panel-header ui-panel-heading">
                             <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg><strong>历史邮件台账</strong></div>
                             <div class="audit-mail-meta"><span class="audit-mail-scope">默认仅显示本人记录</span><strong class="audit-mail-count" aria-live="polite">加载中...</strong></div>
                         </div>
-                        <div class="audit-table-wrap list-table-wrap audit-mail-table-wrap" role="region" aria-label="邮件台账表格" tabindex="0">
+                        <div class="audit-table-wrap list-table-wrap ui-panel-unframed audit-mail-table-wrap" role="region" aria-label="邮件台账表格" tabindex="0">
                             <table class="list-table audit-mail-table">
                                 <thead><tr>
                                     <th style="width: 160px;">时间 (UTC)</th>
@@ -178,12 +178,12 @@
                     </section>
                     <aside class="audit-side-panels" aria-label="邮件台账摘要与说明">
                         <section class="audit-side-card audit-source-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg><strong>邮件结果分布</strong></div>
-                            <div class="audit-source-body">
-                                <div class="audit-source-donut audit-mail-donut" data-empty="true" role="img" aria-label="等待邮件统计数据">
-                                    <div class="audit-donut-center"><strong id="audit-mail-donut-total">-</strong><span>邮件总数</span></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg><strong>邮件结果分布</strong></div>
+                            <div class="audit-source-body ui-distribution-chart">
+                                <div class="audit-source-donut ui-distribution-ring audit-mail-donut" data-empty="true" role="img" aria-label="等待邮件统计数据">
+                                    <div class="audit-donut-center ui-distribution-center"><strong id="audit-mail-donut-total">-</strong><span>邮件总数</span></div>
                                 </div>
-                                <div class="audit-source-legend">
+                                <div class="audit-source-legend ui-distribution-legend">
                                     <div class="audit-legend-row"><span class="audit-legend-dot audit-legend-web"></span><span>成功</span><strong id="audit-mail-success-legend">-</strong></div>
                                     <div class="audit-legend-row"><span class="audit-legend-dot audit-legend-cli"></span><span>失败</span><strong id="audit-mail-failed-legend">-</strong></div>
                                 </div>
@@ -191,7 +191,7 @@
                             <div class="audit-side-footnote">统计范围：当前筛选条件下的全部邮件记录</div>
                         </section>
                         <section class="audit-side-card audit-integrity-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg><strong>台账状态</strong></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg><strong>台账状态</strong></div>
                             <div class="audit-mail-facts">
                                 <div><span>最新记录（UTC）</span><strong id="audit-mail-status-latest">-</strong></div>
                                 <div><span>数据来源</span><strong>本地发件台账</strong></div>
@@ -200,7 +200,7 @@
                             <div class="audit-integrity-count">刷新仅重新读取台账，不会重发邮件</div>
                         </section>
                         <section class="audit-side-card audit-notes-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>邮件说明</strong></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>邮件说明</strong></div>
                             <ul class="audit-notes-list">
                                 <li>记录系统发送邮件的通道、收件人、主题及结果</li>
                                 <li>筛选、统计和导出均按当前用户可见范围生效</li>
@@ -213,7 +213,7 @@
             </div>
 
             <!-- 运行产物磁盘审计：只读快照；沿用审计日志 / 历史邮件的布局组件。 -->
-            <div id="audit-disk-panel" class="audit-dashboard audit-disk-workspace" style="display: none;">
+            <div id="audit-disk-panel" class="audit-dashboard audit-disk-workspace ui-workspace-stack" style="display: none;">
                 <div class="audit-stats page-stat-row" aria-label="运行产物磁盘审计统计">
                     <div class="page-stat-card workbench-stat audit-stat-card audit-stat-primary">
                         <span class="workbench-stat-icon" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#chart"></use></svg></span>
@@ -232,8 +232,8 @@
                         <span class="workbench-stat-copy"><span class="page-stat-label">参考超龄大小</span><strong class="page-stat-value" id="audit-disk-aged">-</strong><span class="audit-stat-note">非可删除空间预估</span></span>
                     </div>
                 </div>
-                <div class="audit-filter-bar audit-disk-filters" role="search" aria-label="筛选磁盘产物">
-                    <select id="audit-disk-group" class="combo-box" aria-label="产物类别" data-change="filterDiskArtifactsByControls">
+                <div class="audit-filter-bar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter audit-disk-filters" role="search" aria-label="筛选磁盘产物">
+                    <select id="audit-disk-group" class="combo-box ui-toolbar-select--regular" aria-label="产物类别" data-change="filterDiskArtifactsByControls">
                         <option value="">全部类别</option>
                         <option value="固件">固件</option>
                         <option value="APK">APK</option>
@@ -243,22 +243,22 @@
                         <option value="日志">日志</option>
                         <option value="其他">其他</option>
                     </select>
-                    <select id="audit-disk-priority" class="combo-box" aria-label="风险关注级别" data-change="filterDiskArtifactsByControls">
+                    <select id="audit-disk-priority" class="combo-box ui-toolbar-select--regular" aria-label="风险关注级别" data-change="filterDiskArtifactsByControls">
                         <option value="">全部级别</option>
                         <option value="高">高关注</option>
                         <option value="中">中关注</option>
                         <option value="低">低关注</option>
                     </select>
-                    <input id="audit-disk-search" class="entry-field" type="search" aria-label="搜索产物和目录" placeholder="搜索产物名称 / 目录 / 策略" data-input="filterDiskArtifactsByControls" />
-                    <button id="audit-disk-refresh-btn" data-busy-size="icon" class="btn-xs audit-toolbar-button" type="button" data-click="loadDiskArtifactAudit" data-a0="true" aria-busy="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#refresh"></use></svg> 刷新</button>
+                    <input id="audit-disk-search" class="entry-field ui-toolbar-search--grow" type="search" aria-label="搜索产物和目录" placeholder="搜索产物名称 / 目录 / 策略" data-input="filterDiskArtifactsByControls" />
+                    <button id="audit-disk-refresh-btn" data-busy-size="short" class="btn-xs audit-toolbar-button" type="button" data-click="loadDiskArtifactAudit" data-a0="true" aria-busy="false">刷新</button>
                 </div>
-                <div class="audit-content-grid">
+                <div class="audit-content-grid ui-workspace-grid ui-workspace-grid--aside">
                     <section class="audit-log-panel audit-disk-table-panel" aria-label="运行产物分类扫描结果">
-                        <div class="audit-panel-header">
+                        <div class="audit-panel-header ui-panel-heading">
                             <div class="audit-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg><strong>运行产物分类</strong></div>
                             <div class="audit-mail-meta"><span id="audit-disk-scanned-at" role="status" aria-live="polite">等待扫描</span><strong class="audit-mail-count" id="audit-disk-count">-</strong></div>
                         </div>
-                        <div class="audit-table-wrap list-table-wrap" role="region" aria-label="磁盘产物明细" tabindex="0">
+                        <div class="audit-table-wrap list-table-wrap ui-panel-unframed" role="region" aria-label="磁盘产物明细" tabindex="0">
                             <table class="list-table audit-disk-table">
                                 <thead><tr>
                                     <th style="width: 220px;">产物类别</th>
@@ -274,14 +274,14 @@
                     </section>
                     <aside class="audit-side-panels" aria-label="产物范围和审计说明">
                         <section class="audit-side-card audit-integrity-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>分类详情</strong></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>分类详情</strong></div>
                             <div class="audit-mail-facts" id="audit-disk-detail" aria-live="polite">
                                 <div><span>提示</span><strong>选择左侧分类查看详情</strong></div>
                             </div>
                             <div class="audit-side-footnote">参考超龄文件不能直接判定为垃圾文件</div>
                         </section>
                         <section class="audit-side-card audit-source-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>扫描范围</strong></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>扫描范围</strong></div>
                             <div class="audit-mail-facts">
                                 <div><span>已接入</span><strong>Controller 数据目录 + 本机 Worker jobs</strong></div>
                                 <div><span>Controller 数据</span><strong id="audit-disk-controller-bytes">-</strong></div>
@@ -296,7 +296,7 @@
                             <div class="audit-side-footnote">系统盘已用空间包含 SDK、固件、套件及系统数据，不等于已统计产物；远端套件未接入</div>
                         </section>
                         <section class="audit-side-card audit-notes-card">
-                            <div class="audit-side-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>只读审计说明</strong></div>
+                            <div class="audit-side-heading ui-panel-heading"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>只读审计说明</strong></div>
                             <ul class="audit-notes-list">
                                 <li>仅扫描服务端预定义目录，不支持输入任意服务器路径</li>
                                 <li>刷新、筛选和查看详情不会修改或删除任何文件</li>

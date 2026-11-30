@@ -46,15 +46,15 @@ async function loadCases() {
 function renderFactsList(items, total) {
   const box = document.getElementById('casesList');
   if (!items.length) {
-    box.innerHTML = '<div class="muted" style="padding:14px">暂无已导入的工单。点击顶部「📚 导入」粘贴工单号,或导入最近20个我的指派。</div>';
+    box.innerHTML = '<div class="ui-empty-state">暂无已导入的工单。点击顶部「📚 导入」粘贴工单号,或导入最近20个我的指派。</div>';
     return;
   }
   box.innerHTML = items.map(f => {
     const sig = f.error_signature ? `<span class="case-sig">${esc(f.error_signature)}</span>` : '';
     const scope = [f.chip_platform, f.android_version, f.certification_type, f.module].filter(Boolean).map(esc).join(' / ');
     const conf = f.confidence ? `<span class="muted" style="float:right">置信度 ${f.confidence}</span>` : '';
-    return `<div class="case-card" data-click="showCaseFact" data-a0="${f.issue_id}">
-      <div class="case-head"><span class="case-status draft">${renderRedmineIssueLink(f.issue_id)}</span>${sig}${conf}</div>
+    return `<div class="case-card ui-card" data-click="showCaseFact" data-a0="${f.issue_id}">
+      <div class="case-head"><span class="case-status ui-status is-warning draft">${renderRedmineIssueLink(f.issue_id)}</span>${sig}${conf}</div>
       <div class="case-title">${esc(f.subject || '-')}</div>
       <div class="case-scope muted">${scope || '-'}</div>
       <div class="case-sources muted">${esc(f.problem_summary || '').slice(0,80)}</div>
@@ -65,7 +65,7 @@ function renderFactsList(items, total) {
 function renderCasesList(items, total) {
   const box = document.getElementById('casesList');
   if (!items.length) {
-    box.innerHTML = '<div class="muted" style="padding:14px">暂无成熟案例。请先点击顶部「📚 导入」结构化历史工单,再选中若干案例构建成熟案例。</div>';
+    box.innerHTML = '<div class="ui-empty-state">暂无成熟案例。请先点击顶部「📚 导入」结构化历史工单,再选中若干案例构建成熟案例。</div>';
     return;
   }
   box.innerHTML = items.map(c => {
@@ -73,8 +73,8 @@ function renderCasesList(items, total) {
     const badge = status === 'approved' ? '✅已审核' : status === 'draft' ? '📝草稿' : esc(status);
     const sig = c.canonical_error_signature ? `<span class="case-sig">${esc(c.canonical_error_signature)}</span>` : '';
     const scope = [c.chip_platform, c.android_version, c.certification_type, c.module].filter(Boolean).map(esc).join(' / ');
-    return `<div class="case-card" data-click="showCaseDetail" data-a0="${c.case_id}">
-      <div class="case-head"><span class="case-status ${status}">${badge}</span>${sig}</div>
+    return `<div class="case-card ui-card" data-click="showCaseDetail" data-a0="${c.case_id}">
+      <div class="case-head"><span class="case-status ui-status ${status === 'approved' ? 'is-success' : status === 'draft' ? 'is-warning' : ''} ${esc(status)}">${badge}</span>${sig}</div>
       <div class="case-title">${esc(c.title || '-')}</div>
       <div class="case-scope muted">${scope || '-'}</div>
       <div class="case-sources muted">来源: ${renderRedmineIssueLinks(c.source_issue_ids_json || [])}</div>
@@ -167,7 +167,7 @@ async function findSimilarCase(issueId) {
     if (!items.length) { setKnowledgeBody('<div class="muted">知识库暂无相似工单。请先批量导入历史单。</div>'); return; }
     setKnowledgeBody(items.map(s=>`<div class="ref-item">
       ${renderRedmineIssueLink(s.issue_id, {stopPropagation: false})}
-      <span class="ref-badge ${s.similarity_level}">${s.similarity_level==='high'?'高':s.similarity_level==='medium'?'中':'低'} ${s.score}</span>
+      <span class="ref-badge ui-status ${s.similarity_level === 'high' ? 'is-danger' : s.similarity_level === 'medium' ? 'is-warning' : ''} ${esc(s.similarity_level)}">${s.similarity_level==='high'?'高':s.similarity_level==='medium'?'中':'低'} ${s.score}</span>
       <span class="ref-title">${esc(s.subject||'')}</span>
       <span class="muted">[${esc(s.module||'-')}${s.error_signature?'/'+esc(s.error_signature):''}]</span>
     </div>`).join(''));
@@ -222,7 +222,7 @@ function renderIssueWorkbench(data) {
         <div class="similar-list">${similar.length ? similar.map(s => `
           <div class="ref-item">
             ${renderRedmineIssueLink(s.issue_id, {stopPropagation: false})}
-            <span class="ref-badge ${s.similarity_level || 'low'}">${esc(s.similarity_level || 'low')} ${s.score || 0}</span>
+            <span class="ref-badge ui-status ${s.similarity_level === 'high' ? 'is-danger' : s.similarity_level === 'medium' ? 'is-warning' : ''} ${esc(s.similarity_level || 'low')}">${esc(s.similarity_level || 'low')} ${s.score || 0}</span>
             <span class="ref-title">${esc(s.subject || '')}</span>
           </div>`).join('') : '<div class="muted">暂无相似历史工单。</div>'}</div>
         <div class="source-links">${sourceIds.length ? '来源: ' + renderRedmineIssueLinks(sourceIds, {stopPropagation: false}) : ''}</div>
@@ -269,7 +269,7 @@ async function draftReply(issueId, matureCaseId) {
     const data = await api(`/api/redmine-agent/issues/${issueId}/draft-reply`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(matureCaseId ? {mature_case_id: matureCaseId} : {})});
     const body = `<div class="muted" style="margin-bottom:6px">Redmine ${renderRedmineIssueLink(issueId, {stopPropagation: false})} · 来源: ${data.source==='mature_case'?'成熟案例 #'+(data.mature_case_id||''):'相似工单'} · 模块 ${esc(data.module||'-')} ${data.error_signature?'/ '+esc(data.error_signature):''}</div>
       <textarea id="replyDraftArea" rows="14" style="width:100%">${esc(data.reply_draft||'')}</textarea>
-      <div style="margin-top:8px"><button data-click="copyReplyDraft" data-r0="el">📋 复制</button></div>`;
+      <div style="margin-top:8px"><button data-click="copyReplyDraft" data-r0="el">复制</button></div>`;
     setKnowledgeBody(body);
   } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
 }
@@ -285,7 +285,7 @@ async function draftAgentReply(issueId, matureCaseId) {
     const body = `<div class="muted" style="margin-bottom:6px">Redmine ${renderRedmineIssueLink(issueId, {stopPropagation: false})} · 来源: ${esc(data.source || '-')} · 模块 ${esc(data.module||'-')} ${data.error_signature?'/ '+esc(data.error_signature):''}</div>
       ${data.patch_direction ? `<div class="field"><div class="field-label">补丁方向</div>${renderFormattedContent(data.patch_direction, 'field-content')}</div>` : ''}
       <textarea id="replyDraftArea" rows="16" style="width:100%">${esc(data.reply_draft||'')}</textarea>
-      <div style="margin-top:8px"><button data-click="copyReplyDraft" data-r0="el">📋 复制</button></div>`;
+      <div style="margin-top:8px"><button data-click="copyReplyDraft" data-r0="el">复制</button></div>`;
     setKnowledgeBody(body);
   } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
 }

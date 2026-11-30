@@ -117,11 +117,85 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.evaluate("switchPage('agent', null)")
             page.wait_for_timeout(400)
-            heights = page.evaluate(
-                "() => ['.agent-sessions-heading', '.agent-conversation-heading', "
-                "'.agent-run-header'].map(s => "
-                "document.querySelector(s).getBoundingClientRect().height)")
-            self.assertEqual([round(h) for h in heights], [48, 48, 48])
+            geometry = page.evaluate("""() => {
+                const selectors = ['.agent-sessions-heading', '.agent-conversation-heading', '.agent-run-header'];
+                const rows = selectors.map(s => document.querySelector(s).getBoundingClientRect());
+                return {heights: rows.map(r => r.height), bottoms: rows.map(r => r.bottom),
+                    controls: ['#agent-session-search', '#agent-model-check'].map(
+                        s => document.querySelector(s).getBoundingClientRect().height)};
+            }""")
+            self.assertEqual([round(h) for h in geometry["heights"]], [36, 36, 36])
+            self.assertLessEqual(max(geometry["bottoms"]) - min(geometry["bottoms"]), 1)
+            self.assertEqual([round(h) for h in geometry["controls"]], [28, 28])
+            expect(page.locator(".agent-sessions-heading")).to_have_text("会话列表")
+        finally:
+            page.close()
+
+    def test_compact_knowledge_and_suite_toolbars_share_geometry(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1792, "height": 960})
+            self.goto_shell(page)
+
+            def check(root, selectors, *, aligned=False):
+                metrics = page.locator(root).evaluate("""(root, selectors) => {
+                    const rows = selectors.map(s => root.querySelector(s));
+                    return rows.map(row => ({
+                        height: row.getBoundingClientRect().height,
+                        bottom: row.getBoundingClientRect().bottom,
+                        controls: [...row.querySelectorAll('.ui-workspace-control')]
+                            .filter(c => c.getClientRects().length)
+                            .map(c => c.getBoundingClientRect().height)
+                    }));
+                }""", selectors)
+                for row in metrics:
+                    self.assertAlmostEqual(row["height"], 36, delta=1, msg=metrics)
+                    for height in row["controls"]:
+                        self.assertAlmostEqual(height, 28, delta=1, msg=metrics)
+                if aligned:
+                    bottoms = [row["bottom"] for row in metrics]
+                    self.assertLessEqual(max(bottoms) - min(bottoms), 1, metrics)
+
+            def shared_layout(root):
+                return page.locator(root).evaluate("""stack => {
+                    const [toolbar, content] = stack.children;
+                    const panels = content.matches('.ui-workspace-panel')
+                        ? [toolbar, content] : [toolbar, ...content.children];
+                    const a = toolbar.getBoundingClientRect();
+                    const b = content.getBoundingClientRect();
+                    return {gap: b.top - a.bottom, toolbarHeight: a.height,
+                        left: b.left - a.left, right: b.right - a.right,
+                        panels: panels.map(panel => {
+                            const css = getComputedStyle(panel);
+                            return {border: css.border, radius: css.borderRadius, background: css.backgroundColor};
+                        })};
+                }""")
+
+            page.evaluate("switchPage('notes', null)")
+            page.locator('#page-notes [data-kb-view="personal"]').click()
+            expect(page.locator("#page-notes .kb-layout")).to_be_visible()
+            check("#page-notes", [".kb-layout > .ui-workspace-panel:nth-child(1) > .pane-bar",
+                                  ".kb-layout > .ui-workspace-panel:nth-child(2) > .pane-bar",
+                                  ".kb-editor-toolbar"], aligned=True)
+            check("#page-notes", [".kb-editor-tags"])
+            page.locator('#page-notes [data-kb-view="external"]').click()
+            expect(page.locator("#page-notes [data-kb-source-form]")).to_be_visible()
+            check("#page-notes", [".ui-workspace-toolbar-panel"])
+            external = shared_layout("#page-notes [data-kb-external]")
+            page.evaluate("switchPage('test-suites', null)")
+            expect(page.locator("#page-test-suites .suite-download-row")).to_be_visible()
+            check("#page-test-suites", [".ui-workspace-toolbar-panel"])
+            suites = shared_layout("#page-test-suites .ui-workspace-stack")
+            for layout in (external, suites):
+                self.assertAlmostEqual(layout["gap"], 8, delta=0.5)
+                self.assertAlmostEqual(layout["toolbarHeight"], 36, delta=0.5)
+                self.assertAlmostEqual(layout["left"], 0, delta=0.5)
+                self.assertAlmostEqual(layout["right"], 0, delta=0.5)
+                for panel in layout["panels"]:
+                    self.assertEqual(panel, external["panels"][0])
+                self.assertEqual(layout["panels"][0]["radius"], "8px")
+            check("#page-test-suites", [".suite-browser-toolbar", ".suite-browser-header"], aligned=True)
+            check("#page-test-suites", [".suite-sidebar-filter", ".suite-search-bar"], aligned=True)
         finally:
             page.close()
 

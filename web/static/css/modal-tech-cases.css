@@ -14,8 +14,8 @@
 /* Creation forms: paired metadata in tool editors; simple categories stay stacked. */
 .tech-dialog--category .tech-field-card,
 .tech-dialog--ut-category .tech-field-card { min-height: 54px; }
-.tech-dialog--tool .tech-form-section,
-.tech-dialog--ut-tool .tech-form-section { display: block; }
+.tech-dialog--tool .tech-form-section:not(.tech-aligned-fields),
+.tech-dialog--ut-tool .tech-form-section:not(.tech-aligned-fields) { display: block; }
 .tech-dialog--tool .tech-section-title,
 .tech-dialog--ut-tool .tech-section-title { grid-column: 1 / -1; margin-bottom: 0; }
 .tech-dialog--tool .tech-field-card,
@@ -47,7 +47,6 @@
 .tech-dialog--add-local-suite .tech-field-card { flex-wrap: wrap; }
 .tech-dialog--add-local-suite .tech-field-card > input { width: 100%; flex-basis: 100%; }
 .tech-dialog--extract-suite .tech-field-card { margin-bottom: 12px; }
-.tech-dialog--extract-suite .tech-field-card > label { min-width: 120px; }
 /* Firmware: source and targets across the top; AOA configuration spans the width. */
 #firmware-modal > .modal-content.tech-dialog--firmware { width: min(820px,calc(100vw - 32px)); max-width: min(820px,calc(100vw - 32px)); height: auto; }
 .firmware-preflight-grid { display: grid; grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); gap: 12px; }
@@ -330,7 +329,10 @@
 #route-check-dialog .route-probe-results { margin-top: 6px; }
 #route-check-dialog .ping-result { margin: 0; padding: 8px 0; border: 0; background: transparent; }
 #route-check-dialog .route-check-actions { margin: 0; min-height: 62px; padding: 10px 18px 22px; }
-#route-check-dialog .route-check-actions .btn-xxs { min-height: var(--ui-control-height-dialog); padding: 7px 12px;  }
+#route-check-dialog .route-check-actions .btn-xxs {
+  min-width: 96px; min-height: var(--ui-control-height-dialog); padding: 7px 12px;
+  gap: 6px; border-radius: 8px; letter-spacing: .2px; transform: none; box-shadow: none;
+}
 @media(max-width: 700px) {
  .report-import-choices { grid-template-columns: 1fr; gap: 14px; }
  .report-import-choice { min-height: 150px; }
@@ -419,7 +421,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 }
 #firmware-share-modal .firmware-share-table thead th {
   position: sticky; top: 0; z-index: 2;
-  background: var(--tech-panel);  color: var(--text-primary);
+    
   text-align: left;
 }
 /* Desktop: all five fields remain visible. Full paths and names stay available in title tooltips. */
@@ -497,10 +499,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   border: 1px solid #503c69; border-radius: 10px; background: #211c2c;
 }
 #username-detect-modal .tech-form-section--username-detect .tech-field-card {
-  margin: 0; gap: 12px; min-height: 65px; background: #252033;
-}
-#username-detect-modal .tech-form-section--username-detect .tech-field-card > label {
-  width: 156px; min-width: 156px;
+  margin: 0; row-gap: 12px; min-height: 65px; background: #252033;
 }
 #username-detect-modal .tech-form-section--username-detect .tech-field-card > input {
   min-width: 0; flex: 1; width: 100%;
@@ -567,7 +566,6 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   #username-detect-modal .modal-body { padding: 12px; }
   #username-detect-modal .tech-form-section--username-detect { padding: 6px; }
   #username-detect-modal .tech-form-section--username-detect .tech-field-card { flex-wrap: wrap; gap: 8px; }
-  #username-detect-modal .tech-form-section--username-detect .tech-field-card > label { flex: 1; width: auto; min-width: 0; }
   #username-detect-modal .tech-form-section--username-detect .tech-field-card > input { flex-basis: 100%; }
   #firmware-modal .firmware-preflight-grid > .tech-section { padding: 10px; }
 }
@@ -812,3 +810,21 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
     overflow-y: auto;
   }
 }
+
+@media (min-width: 801px) {
+  .tech-dialog--ut-tool .tech-aligned-fields > .tech-field-card:has(#ut-tool-filepath) > div { width: 100%; }
+}
+
+/* Shared audit and mail evidence detail layout. */
+.audit-detail-block { background: var(--light-bg); border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); padding: 10px; margin-bottom: 10px; }
+.audit-detail-block-title { margin-bottom: var(--ui-spacing-sm); color: var(--text-primary); }
+.audit-detail-block-code { margin: 0; max-height: 220px; word-break: break-word; line-height: 1.45; color: var(--text-secondary); }
+.audit-detail-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px dashed var(--border-color); }
+.audit-detail-label { color: var(--text-secondary); }
+.audit-detail-value { color: var(--text-primary); word-break: break-all; }
+
+/* AI report presentation is a reading surface, not an ordinary data table. */
+.tech-dialog--report-ai .ai-report-section { background: var(--light-bg); border: 0; padding: var(--ui-spacing-lg); margin-bottom: var(--ui-spacing-lg); }
+.tech-dialog--report-ai .ai-report-section-heading { margin-bottom: var(--ui-spacing-md); }
+.tech-dialog--report-ai .ai-report-root-heading { margin-bottom: var(--ui-spacing-sm); color: var(--danger-color); }
+.tech-dialog--report-ai .ai-report-index { background: var(--primary-gradient); color: var(--text-on-accent); width: var(--ui-control-height-icon); height: var(--ui-control-height-icon); border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }

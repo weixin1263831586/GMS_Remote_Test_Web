@@ -83,6 +83,10 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                                     groupHeight = group.getBoundingClientRect().height;
                                 }
                                 results.push({
+                                    headerTheme: [...head.rows[0].cells].every(cell => {
+                                        const style = getComputedStyle(cell);
+                                        return style.backgroundColor === 'rgb(43, 38, 55)' && style.color === 'rgb(255, 255, 255)' && style.backgroundImage === 'none';
+                                    }),
                                     groupHeight,
                                     name: selector,
                                     header: head.rows[0].getBoundingClientRect().height,
@@ -109,6 +113,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         suites.append(host);
                         try {
                             results.push({
+                                headerTheme: getComputedStyle(host.firstElementChild).backgroundColor === 'rgb(43, 38, 55)' && getComputedStyle(host.firstElementChild).color === 'rgb(255, 255, 255)',
                                 name: 'suite-file-table',
                                 header: host.firstElementChild.getBoundingClientRect().height,
                                 row: host.lastElementChild.getBoundingClientRect().height,
@@ -127,10 +132,11 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 self.assertEqual(len(samples), 11, samples)
                 for item in samples:
                     with self.subTest(width=width, table=item['name']):
-                        self.assertAlmostEqual(item['header'], 38, delta=1, msg=str(item))
+                        self.assertAlmostEqual(item['header'], 36, delta=1, msg=str(item))
                         self.assertAlmostEqual(item['row'], 36, delta=1, msg=str(item))
                         self.assertTrue(item['middle'], item)
                         self.assertTrue(item['padding'], item)
+                        self.assertTrue(item['headerTheme'], item)
                         if item.get('groupHeight') is not None:
                             self.assertAlmostEqual(item['groupHeight'], 36, delta=1, msg=str(item))
         finally:
@@ -155,12 +161,17 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                                 header: table.tHead.rows[0].getBoundingClientRect().height,
                                 row: table.tBodies[0].rows[0].getBoundingClientRect().height,
                                 align: getComputedStyle(table.tBodies[0].rows[0].cells[0]).verticalAlign,
+                                headerTheme: [...table.tHead.rows[0].cells].every(cell => {
+                                    const style = getComputedStyle(cell);
+                                    return style.backgroundColor === 'rgb(43, 38, 55)' && style.color === 'rgb(255, 255, 255)' && style.backgroundImage === 'none';
+                                }),
                             };
                         } finally { table.remove(); }
                     }""")
-                    self.assertAlmostEqual(result['header'], 38, delta=1, msg=str(result))
+                    self.assertAlmostEqual(result['header'], 36, delta=1, msg=str(result))
                     self.assertAlmostEqual(result['row'], 36, delta=1, msg=str(result))
                     self.assertEqual(result['align'], 'middle')
+                    self.assertTrue(result['headerTheme'], result)
         finally:
             page.close()
 
@@ -299,16 +310,21 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 });
             }""")
             self.assertGreaterEqual(len(data), 20)
+            plain_labels = {'刷新设备', '复制部署命令'}
             self.assertTrue(all((item['decorative'] and item['width'] > 5)
-                                or item['originalPower'] for item in data), data)
+                                or item['originalPower'] for item in data
+                                if item['label'] not in plain_labels), data)
+            for item in data:
+                if item['label'] in plain_labels:
+                    self.assertEqual(item['width'], 0, item)
+                    self.assertIsNone(item['emoji'], item)
             icons = {item['label']: item for item in data}
             for label, glyph in {
-                '刷新设备': '🔄', '全选设备': '✅', '恢复出厂': '🧹',
+                '全选设备': '✅', '恢复出厂': '🧹',
                 'Remount': '⚡',
                 '连接WiFi': '🛜', '锁定设备': '🔒', '解锁设备': '🔓',
                 '烧写固件': '🔥', '烧写 GSI': '🔥', '启动 VNC': '🚀',
                 '设备投屏': '📺', 'ADB 接入': '🔌', 'USB/IP': '📱',
-                '复制部署命令': '📋',
             }.items():
                 self.assertEqual(icons[label]['emoji'], glyph, (label, data))
             self.assertIsNone(icons['Remount']['symbol'])
@@ -470,7 +486,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             suite = page.locator('#refresh-suites-btn')
-            self.assertEqual(suite.locator('.test-action-icon').inner_text(), '🔄')
+            self.assertEqual(suite.inner_text().strip(), '刷新套件')
+            self.assertEqual(suite.locator('svg, .test-action-icon').count(), 0)
             states = (
                 (False, False, False, '开始测试', 'btn-primary', False),
                 (False, True, False, '启动中', 'btn-primary', True),
@@ -497,7 +514,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertEqual(result['icons'], 0, result)
                     self.assertEqual(result['disabled'], disabled, result)
                     self.assertIn(css_class, result['className'])
-                    self.assertLessEqual(result['width'], 100, result)
+                    self.assertAlmostEqual(result['width'], 90, delta=1, msg=str(result))
                     self.assertGreaterEqual(result['height'], 34, result)
             page.evaluate("""() => {
                 state.testStarting = false;

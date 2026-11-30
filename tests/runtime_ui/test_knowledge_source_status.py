@@ -92,17 +92,39 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                         };
                     });
                     const form = document.querySelector('#page-notes [data-kb-source-form]');
+                    const toolbarPanel = form.closest('.ui-workspace-toolbar-panel');
+                    const toolbar = toolbarPanel.getBoundingClientRect();
+                    const panel = wrap.getBoundingClientRect();
+                    const actionHeading = table.tHead.rows[0].cells[5];
+                    const labelRange = document.createRange();
+                    labelRange.selectNodeContents(actionHeading);
+                    const headingRect = actionHeading.getBoundingClientRect();
+                    const labelRect = labelRange.getBoundingClientRect();
                     return {rows, scrollable: wrap.scrollWidth > wrap.clientWidth,
+                        actionHeadingRightDelta: Math.abs(headingRect.right - parseFloat(getComputedStyle(actionHeading).paddingRight) - labelRect.right),
+                        panelGap: panel.top - toolbar.bottom,
+                        leftEdgeDelta: panel.left - toolbar.left,
+                        rightEdgeDelta: panel.right - toolbar.right,
+                        toolbarHeight: toolbar.height,
+                        toolbarBottomBorder: getComputedStyle(toolbarPanel).borderBottomWidth,
+                        panelTopBorder: getComputedStyle(wrap).borderTopWidth,
                         inputWidth: form.elements.name.getBoundingClientRect().width,
                         urlWidth: form.elements.url.getBoundingClientRect().width,
                         nameWidth: table.tHead.rows[0].cells[0].getBoundingClientRect().width,
                         actionWidth: table.tHead.rows[0].cells[5].getBoundingClientRect().width};
                 }""")
+                self.assertAlmostEqual(metrics["panelGap"], 8, delta=0.5)
+                self.assertAlmostEqual(metrics["leftEdgeDelta"], 0, delta=0.5)
+                self.assertAlmostEqual(metrics["rightEdgeDelta"], 0, delta=0.5)
+                self.assertAlmostEqual(metrics["toolbarHeight"], 36, delta=0.5)
+                self.assertEqual(metrics["toolbarBottomBorder"], "1px")
+                self.assertEqual(metrics["panelTopBorder"], "1px")
                 self.assertLessEqual(metrics["inputWidth"], 301)
                 if width >= 1440:
                     self.assertGreater(metrics["urlWidth"], metrics["inputWidth"])
                 self.assertGreaterEqual(metrics["nameWidth"], 299)
                 self.assertGreaterEqual(metrics["actionWidth"], 459)
+                self.assertLessEqual(metrics["actionHeadingRightDelta"], 1)
                 for row in metrics["rows"]:
                     self.assertTrue(row["fits"] and row["singleLine"] and row["aligned"], metrics)
                     self.assertAlmostEqual(row["right"], metrics["rows"][0]["right"], delta=1)
@@ -179,12 +201,15 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             page.evaluate("window.showConfirmDialog = async () => true")
             row = page.locator(".kb-source-table tr").filter(has_text="Android Internals Wiki")
             button = row.get_by_role("button", name="语义索引", exact=True)
-            button.click()
+            with page.expect_response(lambda response: response.url.endswith("?batch_size=128")
+                                      and state["coverage_complete"]):
+                button.click()
             expect(button).to_be_enabled(timeout=10000)
             self.assertEqual(calls, ["POST", "POST", "POST"])
             self.assertTrue(state["coverage_complete"])
             state.update(status="partial", indexed=128, coverage_complete=False)
-            button.click()
+            with page.expect_response("**/api/knowledge/external/wiki-semantic-index?batch_size=128"):
+                button.click()
             expect(button).to_be_enabled(timeout=10000)
             self.assertEqual(len(calls), 4)
         finally:

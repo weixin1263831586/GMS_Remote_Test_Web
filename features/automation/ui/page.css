@@ -88,26 +88,9 @@ body {
 .worker-dot.up::before { background: var(--ok); }
 .worker-dot.down { color: var(--danger); border-color: var(--danger); }
 .worker-dot.down::before { background: var(--danger); }
-button {
-    border: 1px solid var(--line);
-    background: var(--panel-3);
-    color: var(--text);
-    border-radius: 4px;
-    padding: 6px 10px;
-    cursor: pointer;
-
-}
 button:hover { border-color: var(--primary); color: #fff; }
 button.primary { background:var(--primary-gradient); border-color: var(--primary); }
 button.danger { background: rgb(239 68 68 / 18%); border-color: var(--danger); }
-
-.workflow-divider {
-    flex: 0 0 1px;
-    width: 1px;
-    height: 16px;
-    margin: 0 -3px;
-    background: var(--line-strong);
-}
 .workflow-surface {
     flex: 1 1 auto;
     min-height: 0;
@@ -153,16 +136,7 @@ button.danger { background: rgb(239 68 68 / 18%); border-color: var(--danger); }
     height: 100%;
     min-height: 0;
 }
-.panel-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--line);
-    background: var(--panel-2);
-
-}
+.panel-header { justify-content: space-between; }
 .guided-header { justify-content: flex-start; }
 .build-panel-header { justify-content: space-between; }
 .guided-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -214,15 +188,7 @@ button.danger { background: rgb(239 68 68 / 18%); border-color: var(--danger); }
 }
 .stack { display: grid; gap: 12px; }
 label { display: grid; gap: 5px; color: var(--muted);  }
-input, select, textarea {
-    width: 100%;
-    border: 1px solid var(--line);
-    background: var(--panel-3);
-    color: var(--text);
-    border-radius: 5px;
-    padding: 7px 9px;
-
-}
+input, select, textarea { width: 100%; }
 input:disabled, select:disabled, button:disabled {
     cursor: not-allowed;
     opacity: .48;
@@ -359,7 +325,6 @@ textarea { min-height: 76px; resize: vertical;  }
 }
 .advanced-test-options summary { cursor: pointer; color: var(--muted);  }
 .advanced-test-options label { margin-top: 8px; }
-.log-actions { display: flex; align-items: center; gap: 8px; }
 .create-run-button {
     min-height: var(--ui-control-height-large);
 
@@ -413,12 +378,6 @@ textarea { min-height: 76px; resize: vertical;  }
     background: color-mix(in srgb, var(--dark-bg) 35%, transparent);
 }
 .subtabs-label { color: var(--muted);   margin-right: 6px; }
-.empty-state {
-    color: var(--muted);
-    text-align: center;
-    padding: 48px 12px;
-
-}
 .build-monitor-body {
     display: grid;
     grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
@@ -442,11 +401,7 @@ textarea { min-height: 76px; resize: vertical;  }
 }
 .build-log-pane { min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .build-log-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 12px;
+    padding: var(--ui-spacing-sm) var(--ui-spacing-md);
     border-bottom: 1px solid var(--line);
 }
 .log-toolbar-actions { flex-wrap: wrap; justify-content: flex-end; }
@@ -460,25 +415,20 @@ textarea { min-height: 76px; resize: vertical;  }
 .log-view {
     height: auto;
     max-height: 100%;
-    min-height: 0;
-    overflow: auto;
     margin: 0;
     padding: 14px;
     border: 0;
     border-radius: 0 0 6px 0;
     background: var(--panel-2);
     color: var(--text);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
 
 
     line-height: 1.5;
-    overscroll-behavior: contain;
     scrollbar-gutter: stable;
 }
 .build-job {
     border: 1px solid var(--line);
-    border-radius: 5px;
+    border-radius: var(--ui-radius-card);
     padding: 8px;
     cursor: pointer;
 }
@@ -541,7 +491,7 @@ textarea { min-height: 76px; resize: vertical;  }
     align-items: center;
     padding: 12px;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--ui-radius-card);
     background: var(--panel-2);
 }
 .report-card:hover { border-color: var(--primary); background: var(--panel-3); }
@@ -556,7 +506,7 @@ textarea { min-height: 76px; resize: vertical;  }
     gap: 12px;
     padding: 10px;
     border: 1px solid var(--line);
-    border-radius: 6px;
+    border-radius: var(--ui-radius-card);
     background: var(--panel-2);
     cursor: pointer;
 }
@@ -589,19 +539,6 @@ textarea { min-height: 76px; resize: vertical;  }
     align-items: center;
     gap: 8px;
 }
-.badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 7px;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    color: var(--text);
-    white-space: nowrap;
-
-}
-.badge.completed { color: var(--ok); border-color: var(--ok); }
-.badge.failed, .badge.jenkins_failed, .badge.flash_failed, .badge.test_failed { color: var(--danger); border-color: var(--danger); }
-.badge.testing, .badge.flashing, .badge.jenkins_building { color: var(--warn); border-color: var(--warn); }
 .events {
     height: 100%;
     min-height: 0;
@@ -629,7 +566,6 @@ textarea { min-height: 76px; resize: vertical;  }
 .event-line-level.info { color: var(--primary-hover); }
 .event-line-message { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .event-line-detail { color: var(--subtle); }
-.event-log-empty { padding: 36px 12px; text-align: center; color: var(--muted); }
 .event-columns-hint { color: var(--subtle);  }
 #run-log-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 #run-log-links button,
@@ -697,17 +633,7 @@ textarea { min-height: 76px; resize: vertical;  }
 .dashboard-stats {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 10px;
-}
-.stat-card {
-    min-height: var(--ui-stat-height);
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+    gap: var(--ui-spacing-sm);
 }
 .stat-card .stat-value {
 
@@ -891,7 +817,6 @@ body.overlay-open { overflow: hidden; }
     .event-line-message { grid-column: 1 / -1; }
     .log-view { height: 60vh; min-height: 360px; }
     .overview-breakdowns { grid-template-columns: 1fr; }
-    .workflow-divider { display: none; }
     .event { grid-template-columns: 1fr; gap: 6px; }
     .report-card { grid-template-columns: 1fr; }
     .report-card-actions { width: 100%; }
@@ -903,8 +828,8 @@ body.overlay-open { overflow: hidden; }
 .history-filters label { display: flex; flex: 1 1 140px; flex-direction: column; gap: 5px; min-width: 0;  }
 .history-filters .history-search { flex: 2 1 260px; }
 .history-filters input, .history-filters select { width: 100%; box-sizing: border-box; }
-.history-filter-actions, .history-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.history-pager { padding: 12px 0; }
+.history-filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-spacing-sm); }
+.history-pager { padding: var(--ui-spacing-sm) 0; }
 .history-pager > span { margin-right: auto; color: var(--muted);  }
 .history-pager label { display: flex; align-items: center; gap: 6px;  }
 .history-pager select { width: auto; }
@@ -937,7 +862,6 @@ body.overlay-open { overflow: hidden; }
 .plan-import textarea { width: 100%; box-sizing: border-box; }
 
 @media (max-height: 820px) and (min-width: 981px) {
-    .panel-header { padding: 8px 10px; }
     .panel-body { padding: 9px; }
     .compact-stack,
     .build-config-fields { gap: 6px; }
@@ -954,6 +878,8 @@ button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
    Scope: only color, surfaces, controls and tables; do not change tab geometry,
    JS data hooks, canvas/terminal, modal visibility or scroll ownership. */
 :root {
+    --ui-button-bg: var(--panel-3);
+    --ui-field-bg: var(--panel-3);
     --bg: #15151b;
     --panel: #1b1b23;
     --panel2: #202027;
@@ -975,7 +901,6 @@ button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
     --bad: #f06b78;
     --danger: #f06b78;
 }
-:where(button, select, input, textarea) {  border-radius: 6px; }
 :where(button):not(:disabled) { transition: color .15s, background-color .15s, border-color .15s; }
 :where(button, select, input, textarea):focus-visible {
     outline: 2px solid var(--primary); outline-offset: 2px;
@@ -983,17 +908,14 @@ button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
 :where(section, .panel, .card, .stat-card, .table-wrap) {
     border-color: var(--border); box-shadow: none;
 }
-:where(th) { color: var(--muted);  }
 :where(td) { border-color: var(--border); }
 ::selection { background: rgba(139,116,232,.25); color: var(--text); }
 
 /* ATS：工作流区沿用 Agent 任务步骤的紧凑层级，保留 pane/Tab 结构。 */
 
-:where(.panel, .dash-stat-card, .stat-card, .overview-card, .run-card) {
+:where(.panel, .dash-stat-card, .overview-card, .run-card) {
     background: var(--panel); border: 1px solid var(--border);
-    border-radius: 8px; box-shadow: none;
+    border-radius: var(--ui-radius-card); box-shadow: none;
 }
 :where(.panel-header, .section-head) { background: var(--panel2); }
-:where(.status, .badge) { border-radius: 5px; font-variant-numeric: tabular-nums; }
-table th { color: var(--muted); background: var(--panel2);  }
 table tbody tr:hover { background: color-mix(in srgb, var(--primary) 5%, var(--panel)); }

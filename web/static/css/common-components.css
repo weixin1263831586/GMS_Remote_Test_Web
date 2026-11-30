@@ -3,7 +3,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 30px;
+    min-height: var(--ui-control-height);
     min-width: 0;
 }
 
@@ -14,7 +14,7 @@
     text-align: left;
     white-space: nowrap;
 
-    line-height: 30px;
+    line-height: var(--ui-control-height);
     display: flex;
     align-items: center;
     margin: 0;
@@ -23,16 +23,10 @@
 
 .entry-field {
     flex: 1;
-    min-width: 0;
     padding: 6px 4px;
-    background: var(--darker-bg);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-control);
-    color: var(--text-primary);
 
     transition: var(--transition-normal);
-    height: 30px;
-    box-sizing: border-box;
+    height: var(--ui-control-height);
     margin: 0;
 }
 
@@ -153,16 +147,10 @@ select option {
 
 .combo-box {
     flex: 1;
-    min-width: 0;
     padding: 5px 8px;
-    background: var(--darker-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    color: #fff;
 
     cursor: pointer;
-    height: 30px;
-    box-sizing: border-box;
+    height: var(--ui-control-height);
     display: flex;
     align-items: center;
     line-height: 1.4;
@@ -183,7 +171,7 @@ select option {
 
 .input-with-btn .entry-field {
     flex: 1;
-    height: 28px;
+    height: var(--ui-control-height-dense);
     margin: 0;
     padding: 4px 8px;
 }
@@ -192,7 +180,7 @@ select option {
     margin: 0;
     padding: 4px 8px;
     white-space: nowrap;
-    height: auto;
+    height: var(--ui-control-height-dense);
     align-self: center;
 }
 
@@ -239,24 +227,6 @@ select option {
 }
 
 /* ==================== Buttons ==================== */
-.btn-xxs, .btn-xs, .btn-small {
-    padding: 5px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    cursor: pointer;
-
-
-    background: var(--light-bg);
-    color: #fff;
-    transition: var(--transition-fast);
-    box-shadow: var(--shadow-sm);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1.4;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
 
 .btn-xxs {
     min-height: var(--ui-control-height-small);
@@ -264,7 +234,7 @@ select option {
 }
 
 .btn-xs {
-    padding: 6px 12px;
+    padding: 4px 10px;
     min-height: var(--ui-control-height-dense);
 }
 
@@ -272,13 +242,18 @@ select option {
     min-height: var(--ui-control-height-small);
 }
 
-.btn-xxs:hover, .btn-xs:hover, .btn-small:hover {
+:is(.btn-xxs, .btn-xs, .btn-small):hover:not(:disabled) {
+    transform: none;
+    box-shadow: none;
     background: var(--lighter-bg);
     border-color: var(--primary-light);
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-md);
 }
 
+.btn-tone-info, .btn-tone-info:hover:not(:disabled) { background: var(--info-color); color: var(--text-on-accent); }
+.btn-tone-warning, .btn-tone-warning:hover:not(:disabled) { background: var(--warning-color); color: var(--text-on-accent); }
+.btn-tone-success, .btn-tone-success:hover:not(:disabled) { background: var(--success-color); color: var(--text-on-accent); }
+:is(.btn-tone-info, .btn-tone-warning, .btn-tone-success):hover:not(:disabled) { filter: brightness(1.12); }
+ 
 /* 共享固件操作列：收窄 .btn-xxs（默认 min-width:80px），作用域限定。 */
 .firmware-share-actions .btn-xxs {
     min-width: 0;
@@ -286,19 +261,17 @@ select option {
 
 }
 
-.btn-xxs:active {
-    transform: translateY(0);
-}
-
-.btn-xxs:disabled {
+:is(.btn-xxs, .btn-xs, .btn-small, .btn-primary, .btn-danger):disabled {
     opacity: 0.4;
     cursor: not-allowed;
     transform: none;
 }
 
 .btn-primary, .btn-danger {
+    border-radius: var(--ui-radius-control);
+    transition: color .15s ease, border-color .15s ease, background-color .15s ease;
     color: var(--text-on-accent);
-    border: none;
+    border: 1px solid transparent;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -306,28 +279,30 @@ select option {
 }
 
 .btn-primary {
-    background: var(--primary-gradient);
+    background: var(--primary-strong);
+    border-color: var(--primary-color);
     color: var(--text-on-accent);
     box-shadow: none;
 
 }
 
 .btn-primary:hover:not(:disabled) {
-    background: var(--primary-gradient-hover);
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-glow);
+    background: color-mix(in srgb, var(--primary-strong) 80%, var(--primary-color));
+    transform: none;
+    box-shadow: none;
 }
 
 .btn-danger {
-    background: var(--danger-color);
-    color: var(--text-on-accent);
+    background: color-mix(in srgb, var(--danger-color) 12%, var(--card-bg));
+    border-color: color-mix(in srgb, var(--danger-color) 65%, var(--border-color));
+    color: var(--danger-color);
     box-shadow: none;
 }
 
 .btn-danger:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--danger-color) 82%, white);
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-md);
+    background: color-mix(in srgb, var(--danger-color) 22%, var(--card-bg));
+    transform: none;
+    box-shadow: none;
 }
 
 .btn-lg {
@@ -396,6 +371,7 @@ select option {
     gap: 10px;
 }
 
+.device-routing-toggle { gap: var(--ui-spacing-xs); user-select: none; }
 .adb-proxy-section-head .adb-proxy-section-title {
     margin-bottom: 0;
 }
@@ -521,19 +497,6 @@ select option {
 .device-routing-fields .modal-form-row label,
 .device-routing-modal-content > .modal-body > .modal-form-row > label {
     min-width: 66px;
-}
-
-.device-routing-checkbox-row {
-    align-items: center;
-}
-
-.device-routing-checkbox-label {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: 7px;
-    width: auto;
-    text-align: left;
 }
 
 .adb-proxy-host-grid .modal-form-row label {
@@ -951,7 +914,7 @@ select option {
     padding: 10px 12px;
     background: var(--bg-color, var(--light-bg));
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     box-shadow: 0 8px 24px rgba(0,0,0,0.32);
 }
 
@@ -984,6 +947,7 @@ select option {
 .modal-form-row input[type="password"],
 .modal-form-row input[type="number"],
 .modal-form-row input[type="search"],
+.modal-form-row input[type="url"],
 .modal-form-row select,
 .modal-form-row textarea {
     flex: 1;
@@ -1007,9 +971,9 @@ select option {
     background: var(--card-bg);
     border: 1px solid var(--border-color);
     border-left: 3px solid var(--accent, var(--primary-color));
-    border-radius: var(--radius-surface);
-    margin-bottom: 14px;
-    padding: 0 14px 12px;
+    border-radius: var(--ui-radius-card);
+    margin-bottom: var(--ui-spacing-sm, 8px);
+    padding: 0 14px var(--ui-spacing-sm, 8px);
     box-shadow: var(--shadow-sm);
     overflow: hidden;
 }
@@ -1023,8 +987,8 @@ select option {
     color: var(--text-primary);
 
 
-    margin: 0 -14px 12px;
-    padding: 9px 14px;
+    margin: 0 -14px var(--ui-spacing-sm, 8px);
+    padding: 6px 14px;
 }
 .config-section-title::before {
     content: '';
@@ -1141,14 +1105,6 @@ select option {
     margin-top: 10px;
 }
 
-.modal-fieldset-title {
-
-
-    letter-spacing: 0.5px;
-    color: var(--text-secondary);
-    margin-bottom: 8px;
-}
-
 /* 烧写弹框：AOA 恢复选项分组 */
 .firmware-aoa-options {
     margin-top: 4px;
@@ -1232,6 +1188,15 @@ select option {
 
 }
 
+.file-browser-item.file-browser-error {
+    display: flex;
+    cursor: default;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ui-spacing-sm);
+}
+.file-browser-route-action { margin-top: var(--ui-spacing-xs); }
+
 .file-browser-item:hover {
     background: var(--light-bg);
 }
@@ -1255,29 +1220,6 @@ select option {
     color: var(--text-muted);
 
     white-space: nowrap;
-}
-
-.file-browser-breadcrumb {
-    display: flex;
-    gap: 5px;
-    padding: 8px 10px;
-    background: var(--light-bg);
-    border-radius: 4px;
-    margin-bottom: 10px;
-
-}
-
-.file-browser-breadcrumb-item {
-    color: var(--primary-color);
-    cursor: pointer;
-}
-
-.file-browser-breadcrumb-item:hover {
-    text-decoration: underline;
-}
-
-.file-browser-breadcrumb-separator {
-    color: var(--text-muted);
 }
 
 /* ==================== Toast Notification ==================== */
@@ -1339,7 +1281,7 @@ select option {
     max-height: calc(100vh - 24px);
     background: var(--card-bg);
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     box-shadow: var(--shadow-lg);
     z-index: 10020;
     display: none;
@@ -1467,12 +1409,6 @@ select option {
     color: var(--text-muted);
 }
 
-.notification-empty {
-    padding: 28px 12px;
-    text-align: center;
-    color: var(--text-secondary);
-
-}
 
 /* ==================== Scrollbar ==================== */
 ::-webkit-scrollbar {
@@ -1584,3 +1520,41 @@ select option {
 @keyframes embedded-frame-loading-spin {
     to { transform: rotate(360deg); }
 }
+
+
+/* Model routing overview and the shared data-table geometry. */
+.model-catalog-toolbar { margin-bottom: var(--ui-spacing-sm); }
+.model-catalog-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--ui-spacing-xs) var(--ui-spacing-md);
+    margin: 0 0 var(--ui-spacing-sm);
+}
+.model-catalog-summary > div {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-xs) var(--ui-spacing-sm);
+    min-width: 0;
+}
+.model-catalog-summary dt { color: var(--text-secondary); }
+.model-catalog-summary dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.model-catalog-table-wrap { max-width: 100%; overflow-x: auto; }
+.model-catalog-table { width: 100%; min-width: 520px; table-layout: fixed; border-collapse: collapse; }
+.model-catalog-table :is(th,td) {
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.model-catalog-table th { background: var(--darker-bg); }
+.model-catalog-table th:nth-child(1) { width: 26%; }
+.model-catalog-table th:nth-child(3) { width: 110px; }
+.model-catalog-table th:nth-child(4) { width: 100px; }
+.model-catalog-table th:last-child { width: 100px; }
+.model-catalog-table :is(th,td):last-child { text-align: center; }
+.model-catalog-table :is(th,td):nth-child(4) { text-align: right; }
+.model-catalog-state[data-model-state="available"] { color: var(--success-color); }
+.model-catalog-state[data-model-state="unavailable"] { color: var(--danger-color); }
+.model-catalog-state:is([data-model-state="incomplete"],[data-model-state="credential_missing"]) { color: var(--warning-color); }
+.model-catalog-message:not(:empty) { margin-top: var(--ui-spacing-xs); color: var(--text-secondary); }
+@media (max-width: 900px) { .model-catalog-summary { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 560px) { .model-catalog-summary { grid-template-columns: minmax(0,1fr); } }

@@ -1,10 +1,7 @@
 /* 知识库案例与工单工作台。 */
-    .case-card { border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:8px; cursor:pointer; background:var(--card-bg); transition:border-color .15s; }
+    .case-card { margin-bottom:var(--ui-spacing-sm); cursor:pointer; transition:border-color .15s; }
     .case-card:hover { border-color:var(--primary-color); }
     .case-head { display:flex; gap:8px; align-items:center; margin-bottom:4px; }
-    .case-status {  padding:2px 6px; border-radius:4px; }
-    .case-status.approved { background:#064e3b; color:#6ee7b7; }
-    .case-status.draft { background:#3b2f12; color:#fcd34d; }
     .case-sig {  padding:2px 6px; border-radius:4px; background:var(--lighter-bg); color:var(--primary-light); }
     .case-title {   color:var(--text-primary); }
     .case-scope {  margin-top:2px; }
@@ -28,5 +25,4 @@
     .evidence-line, .reply-line, .attachment-evidence { border-top:1px dashed var(--border-color); padding-top:7px; margin-top:7px;  line-height:1.5; }
     .evidence-line span { color:var(--text-secondary); }
     .detected-errors { display:inline-block; margin-top:4px; padding:2px 6px; border-radius:4px; background:#3b1f1f; color:#fecaca;  }
-    .workbench-actions { display:flex; flex-wrap:wrap; gap:8px; border-top:1px solid var(--border); padding-top:10px; }
     @media (max-width:900px) { .workbench-grid { grid-template-columns:1fr; } .kv-line { grid-template-columns:1fr; } }

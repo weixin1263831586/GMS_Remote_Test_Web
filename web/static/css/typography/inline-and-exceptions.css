@@ -6,14 +6,12 @@ html[data-ui-type-root="cluster"] .section-head h2+p { font-size: var(--ui-type-
 html[data-ui-type-root="cluster"] .card-title { font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="cluster"] .meta { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] .cap { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="cluster"] .status { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="cluster"] th { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] button,
 html[data-ui-type-root="cluster"] select,
 html[data-ui-type-root="cluster"] input { font-family: inherit; }
 html[data-ui-type-root="cluster"] .hint { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="cluster"] .onboarding-grid label { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="cluster"] .dash-test-row .badge-mini { font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="cluster"] .cluster-main .dash-stat-card .label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="cluster"] #dashboard .resource-host-name { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] #dashboard .resource-summary { font-size: var(--ui-type-size-small); }
@@ -46,11 +44,10 @@ html[data-ui-type-root="devices"] body { font: var(--ui-type-size-body)/1.45 var
 html[data-ui-type-root="devices"] button { font: var(--ui-type-size-small)/1.4 var(--ui-type-font-sans); }
 html[data-ui-type-root="devices"] input,
 html[data-ui-type-root="devices"] textarea,
-html[data-ui-type-root="devices"] select { font: var(--ui-type-size-body)/1.4 var(--ui-type-font-sans); }
+html[data-ui-type-root="devices"] select { font: var(--ui-type-size-small)/1.4 var(--ui-type-font-sans); }
 html[data-ui-type-root="devices"] h1 { font-size: var(--ui-type-size-display); }
 html[data-ui-type-root="devices"] h2 { font-size: var(--ui-type-size-section); }
 html[data-ui-type-root="devices"] h3 { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="devices"] .port-state { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .port-meta { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .compact { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .terminal,
@@ -90,7 +87,6 @@ html[data-ui-type-root="shell"] dt { font-weight: var(--ui-type-weight-semibold)
 
 /* === Canonical typography ownership: embedded HTML style blocks === */
 /* web/shell/components/head.html [inline <style>] */
-html[data-ui-type-root="shell"] .btn-xs { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-medium); }
 html[data-ui-type-root="shell"] .cluster-mode-toggle .mode-label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .cluster-mode-toggle .mode-text { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .sidebar-settings-tab { font-weight: var(--ui-type-weight-semibold); }
@@ -113,7 +109,7 @@ html[data-ui-type-root="shell"] .project-guide-example h5 { font-size: var(--ui-
 html[data-ui-type-root="shell"] .project-guide-example p { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .project-guide-zoom-hint { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #guide-image-caption { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] .host-input { font-size: var(--ui-type-size-body); font-family: var(--ui-type-font-mono); }
+html[data-ui-type-root="shell"] .host-input { font-size: var(--ui-type-size-small); font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="shell"] .filter-btn { font-size: var(--ui-type-size-small); }
 
 /* web/shell/shell.html [inline <style>] */
@@ -139,10 +135,8 @@ html[data-ui-type-root="cluster"] .job-artifact-link { font: inherit; font-size:
 html[data-ui-type-root="gerrit"] body { font-family: var(--ui-type-font-sans); }
 html[data-ui-type-root="gerrit"] .header-title { font-size: var(--ui-type-size-page); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="gerrit"] select,
-html[data-ui-type-root="gerrit"] input { font-size: var(--ui-type-size-body); }
+html[data-ui-type-root="gerrit"] input { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="gerrit"] button { font-weight: var(--ui-type-weight-semibold); font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="gerrit"] .select-add-btn { font-size: var(--ui-type-size-section); }
-html[data-ui-type-root="gerrit"] .stat-card .value { font-size: var(--ui-type-size-stat); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="gerrit"] .stat-card .label { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="gerrit"] .trend-panel h2,
 html[data-ui-type-root="gerrit"] .list-section h2 { font-size: var(--ui-type-size-card); }
@@ -166,8 +160,6 @@ html[data-ui-type-root="gerrit"] :where(th) { font-weight: var(--ui-type-weight-
 
 /* features/gms/radar/ui/page.html [inline <style>] */
 html[data-ui-type-root="update-radar"] body { font: var(--ui-type-size-body)/1.6 var(--ui-type-font-sans); }
-html[data-ui-type-root="update-radar"] button { font-family: inherit; font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="update-radar"] :is(input,select,textarea) { font-family: inherit; font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="update-radar"] h1 { font-size: var(--ui-type-size-display); }
 html[data-ui-type-root="update-radar"] h2 { font-size: var(--ui-type-size-dialog); }
 html[data-ui-type-root="update-radar"] th { font-weight: var(--ui-type-weight-medium); }

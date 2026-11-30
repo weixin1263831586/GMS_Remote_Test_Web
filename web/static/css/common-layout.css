@@ -1,13 +1,4 @@
 /* ==================== Report Analysis Page ==================== */
-.report-result-card {
-    background: var(--light-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    padding: 12px;
-    margin-bottom: 8px;
-}
-.report-result-card:last-child { margin-bottom: 0; }
-.report-float-action { float: right; }
 #report-analysis-result [data-click="sendReportAnalysisEmail"] { margin-right: 6px; }
 .report-summary-grid {
     display: grid;
@@ -44,10 +35,6 @@
 
 /* 上传区状态/进度条规则统一在 common-page.css，此处仅保留外框几何。 */
 
-.analysis-upload-frame {
-    padding: 0;
-    margin-bottom: 10px;
-}
 #report-summary > div {
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
@@ -98,42 +85,7 @@
     overflow-wrap: anywhere;
     word-break: break-word;
 }
-.report-failure-card {
-    display: grid;
-    gap: 10px;
-    padding: 12px;
-    margin-bottom: 12px;
-    border-left: 3px solid var(--danger-color);
-    border-radius: 6px;
-    background: var(--darker-bg);
-}
-.report-failure-card-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
-    align-items: start;
-}
-.report-failure-title {
-    display: grid;
-    gap: 6px;
-    min-width: 0;
-    color: var(--text-secondary);
-}
-.report-failure-title span {
-    color: var(--text-primary);
-}
-.report-failure-title code {
-    color: var(--primary-color);
-
-    white-space: normal;
-    word-break: break-word;
-}
-.report-failure-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px;
-}
+.report-failure-card { display: grid; gap: var(--ui-spacing-sm); }
 .report-failure-action {
     min-height: var(--ui-control-height-small);
     padding: 4px 9px;
@@ -153,52 +105,7 @@
 .report-failure-action.diagnose {
     background: var(--primary-gradient);
 }
-.report-failure-reason-label {
-    margin-bottom: 5px;
-    color: var(--text-secondary);
-}
-@media (max-width: 760px) {
-    .report-failure-card-head {
-        grid-template-columns: 1fr;
-    }
-    .report-failure-actions {
-        justify-content: flex-start;
-    }
-}
 
-/* ==================== 日志进度条 ==================== */
-.log-progress-container {
-    padding: 12px 16px;
-    background: var(--darker-bg);
-    border-top: 1px solid var(--border-color);
-    border-radius: 6px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-top: 8px;
-    flex-shrink: 0; /* 防止被压缩 */
-}
-.log-progress-bar {
-    flex: 1;
-    height: 8px;
-    background: var(--light-bg);
-    border-radius: 4px;
-    overflow: hidden;
-    position: relative;
-}
-.log-progress-fill {
-    height: 100%;
-    background: var(--primary-gradient);
-    border-radius: 4px;
-    transition: width 0.3s ease;
-    width: 0%;
-}
-.log-progress-text {
-    min-width: 45px;
-    text-align: right;
-
-    color: var(--primary-light);
-}
 
 /* 检查路由连通性：冷灰底、紫色折角。宽度高度走 modal-s。 */
 #route-check-dialog .modal-content {
@@ -414,17 +321,6 @@
     pointer-events: none;
     z-index: 2;
 }
-#route-check-dialog .route-check-actions .btn-xxs {
-    min-width: 96px;
-    min-height: 38px;
-    padding: 0 18px;
-    gap: 6px;
-    border-radius: 8px;
-
-    letter-spacing: 0.2px;
-    transform: none;
-    box-shadow: none;
-}
 #route-check-dialog .route-check-actions .btn-xxs:not(.btn-primary) {
     color: #f4f1ff;
     background: transparent;
@@ -458,22 +354,13 @@
 #route-check-dialog .ping-result:not(:empty) {
     margin-top: 14px;
 }
-.btn-secondary {
-    background: var(--light-bg);
-    color: var(--text-secondary);
-    border: 1px solid var(--border-color);
-}
-.btn-secondary:hover {
-    background: var(--lighter-bg);
-    border-color: var(--border-light);
-}
 .ping-result {
     min-height: 100px;
 }
 .ping-testing {
     padding: 16px;
     background: var(--light-bg);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     text-align: center;
     color: var(--info-color);
 }
@@ -481,7 +368,7 @@
     padding: 16px;
     background: color-mix(in srgb, var(--success-color) 10%, transparent);
     border: 1px solid var(--success-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
 }
 .ping-success h4 {
     color: var(--success-color);
@@ -498,7 +385,7 @@
     padding: 16px;
     background: color-mix(in srgb, var(--danger-color) 10%, transparent);
     border: 1px solid var(--danger-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
 }
 .ping-failure h4 {
     color: var(--danger-color);
@@ -543,7 +430,7 @@
     padding: 16px;
     background: rgba(251, 191, 36, 0.15);
     border: 2px solid var(--warning-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
 }
 .route-warning p {
     margin: 8px 0;
@@ -594,47 +481,12 @@
     margin-top: 4px;
 }
 
-.terminal-opened {
-    margin-top: 16px;
-    padding: 16px;
-    background: rgba(34, 197, 94, 0.1);
-    border: 1px solid var(--success-color);
-    border-radius: 8px;
-}
-
-.terminal-opened h4 {
-    color: var(--success-color);
-    margin-bottom: 12px;
-}
-
-.terminal-opened p {
-    margin: 8px 0;
-
-}
-
-.terminal-opened pre {
-    background: var(--darker-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    padding: 12px;
-    margin: 12px 0;
-    color: var(--text-primary);
-
-}
-
-.terminal-opened code {
-    background: var(--darker-bg);
-    padding: 2px 6px;
-    border-radius: 4px;
-
-    color: var(--primary-color);
-}
 
 .ping-error {
     padding: 16px;
     background: color-mix(in srgb, var(--danger-color) 10%, transparent);
     border: 1px solid var(--danger-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     color: var(--danger-color);
 
     text-align: center;
@@ -642,49 +494,21 @@
 
 /* ==================== Tool Cards ==================== */
 .tool-card {
-    background: var(--card-bg);
-    border: 1px solid var(--border-color);
-    border-top: 3px solid var(--primary-color);
-    border-radius: 8px;
-    padding: 16px;
+    border-top: 2px solid var(--card-accent, var(--primary-color));
+    padding: var(--ui-spacing-sm);
     text-align: center;
-    cursor: pointer;
-    transition: var(--transition-normal);
+    cursor: grab;
+    transition: var(--transition-fast);
     position: relative;
     overflow: hidden;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
-    min-width: 120px;
-    max-width: 160px;
+    gap: var(--ui-spacing-xs);
+    min-height: 118px;
+    max-width: 130px;
 }
-
-.tool-card::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    background: var(--primary-gradient);
-    transform: scaleX(0);
-    transition: var(--transition-normal);
-}
-
-.tool-card:hover {
-    transform: translateY(-4px);
-    box-shadow: var(--shadow-md);
-    border-color: var(--primary-color);
-}
-
-.tool-card:hover::before {
-    transform: scaleX(1);
-}
-
-.tool-card:active {
-    transform: translateY(-2px);
-}
+.tool-card:hover { border-color: var(--card-accent, var(--primary-color)); }
 
 /* ==================== Emoji Picker ==================== */
 .emoji-picker-grid {
@@ -735,34 +559,13 @@
     transform: scale(0.95);
 }
 
-/* ==================== Tools Page Design ==================== */
-
-/* Category Tabs Styling */
-.category-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 16px;
-    border-radius: 8px;
-
-    cursor: pointer;
-    transition: var(--transition-normal);
-    border: 1px solid transparent;
-    white-space: nowrap;
-}
-
-.category-tab:hover {
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-md);
-}
-
-.category-tab.active {
-    box-shadow: var(--shadow-glow);
-}
-
 /* Category Sections */
 .category-section {
-    margin-bottom: 28px;
+    margin-bottom: var(--ui-spacing-sm);
+    padding: var(--ui-spacing-sm);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-card);
+    background: var(--light-bg);
 }
 
 .category-section:last-child {
@@ -772,31 +575,32 @@
 .category-header {
     display: flex;
     align-items: center;
-    margin-bottom: 12px;
-    padding-bottom: 8px;
+    justify-content: space-between;
+    gap: var(--ui-spacing-sm);
+    margin-bottom: var(--ui-spacing-xs);
+    padding-bottom: var(--ui-spacing-xs);
     border-bottom: 1px solid var(--border-color);
+    cursor: move;
 }
-
-.category-header span:first-child {
-
-    margin-right: 6px;
-}
-
-.category-header span:nth-child(2) {
-
-    color: var(--text-primary);
-}
+.tools-category-title { display: flex; align-items: center; min-width: 0; gap: var(--ui-spacing-xs); }
+.tools-category-icon { cursor: grab; }
+.tools-category-name { padding: 0; border: 0; background: transparent; color: var(--text-primary); cursor: pointer; }
+.tools-category-count { margin-left: var(--ui-spacing-xs); }
+.tools-empty-state { padding-block: var(--ui-spacing-lg); }
+.tools-empty-icon { margin-bottom: var(--ui-spacing-sm); }
+.tools-empty-title { margin-bottom: var(--ui-spacing-sm); }
 
 /* Tool Cards */
 .tool-icon {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     background: var(--light-bg);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-control);
+    pointer-events: none;
 
 }
 
@@ -809,12 +613,13 @@
 .tool-info {
     text-align: center;
     width: 100%;
+    pointer-events: none;
 }
 
 .tool-title {
 
     color: var(--text-primary);
-    margin-bottom: 4px;
+    margin-bottom: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -831,35 +636,30 @@
 
 .tool-actions {
     display: flex;
-    gap: 8px;
+    gap: var(--ui-spacing-xs);
     width: 100%;
+    margin-top: auto;
 }
-
 .tool-actions button {
     flex: 1;
-    padding: 6px;
-    min-height: var(--ui-control-height-icon);
-    border: none;
-    border-radius: 6px;
-
+    min-width: 0;
+    padding: 2px 3px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-control);
+    background: transparent;
+    color: var(--text-secondary);
     cursor: pointer;
     transition: var(--transition-fast);
+    white-space: nowrap;
 }
+.tool-actions .act-primary { flex: 2; background: var(--success-color); color: var(--text-on-accent); }
+.tool-actions .act-danger { color: var(--text-muted); }
 
 /* 网站导航和常用工具均会动态生成操作按钮；为 CSP 下无法依赖内联
    样式的首帧提供稳定尺寸，同时满足紧凑控件的最小点击目标。 */
 #tools-grid button,
 #ut-grid button {
     min-height: var(--ui-control-height-icon);
-}
-
-.btn-visit {
-    background: var(--primary-gradient);
-    color: var(--text-primary);
-}
-
-.btn-visit:hover {
-    opacity: 0.85;
 }
 
 .btn-edit {
@@ -893,10 +693,7 @@
     gap: 12px;
 }
 
-.tools-grid .tool-card {
-    min-width: 0;
-    max-width: none;
-}
+.tools-grid .tool-card { min-width: 0; }
 
 /* 工具卡片操作按钮（tools-render.js 渲染，data-tools-action 委托分发）。
    A compact 23px visible glyph is too small for keyboard/mouse/touch hit
@@ -989,18 +786,6 @@
         width: 100%;
     }
 
-    /* Tools */
-    .category-tab {
-        padding: 6px 12px;
-
-    }
-
-    .tool-card {
-        min-width: 110px;
-        max-width: 140px;
-        padding: 16px;
-        gap: 10px;
-    }
 
     .tool-icon {
         width: 32px;
@@ -1044,54 +829,17 @@
 
 /* ==================== Test Suite Browser ==================== */
 .suite-browser-layout {
-    display: grid;
-    grid-template-columns: minmax(20px, 320px) minmax(0, 1fr);
-    gap: 12px;
-    flex: 1 1 auto;
-    height: auto;
-    min-height: 0;
+    grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr);
     overflow: hidden;
 }
-.suite-browser-sidebar,
-.suite-browser-main {
-    background: var(--light-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    height: 100%;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-}
-.suite-browser-sidebar {
-    display: flex;
-    flex-direction: column;
-}
 .suite-browser-toolbar,
-.suite-browser-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 8px;
-    border-bottom: 1px solid var(--border-color);
-    flex-shrink: 0;
-}
+.suite-browser-header { justify-content: space-between; }
 .suite-browser-count,
-.suite-browser-path,
-.suite-file-meta {
+.suite-browser-path {
     color: var(--text-secondary);
 
 }
-.suite-browser-filter {
-    margin: 10px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--darker-bg);
-    color: var(--text-primary);
-
-    flex-shrink: 0;
-}
+.suite-browser-filter { padding: 8px 10px; flex-shrink: 0; }
 .suite-browser-list,
 .suite-file-list {
     flex: 1 1 auto;
@@ -1142,20 +890,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.suite-file-meta {
-    flex-shrink: 0;
-    white-space: nowrap;
-}
 .suite-suite-path,
 .suite-file-path {
     color: var(--text-secondary);
 
     margin-top: 2px;
     word-break: break-all;
-}
-.suite-browser-main {
-    display: flex;
-    flex-direction: column;
 }
 .suite-browser-breadcrumb {
     padding: 8px 10px;
@@ -1164,24 +904,7 @@
 
     word-break: break-all;
 }
-.suite-search-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border-color);
-    flex-shrink: 0;
-}
-.suite-file-search {
-    flex: 1;
-    min-width: 0;
-    padding: 7px 9px;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--darker-bg);
-    color: var(--text-primary);
-
-}
+.suite-file-search { padding: 7px 9px; }
 .suite-search-results {
     display: none;
     max-height: 160px;
@@ -1223,13 +946,6 @@
     gap: 6px;
     flex-shrink: 0;
 }
-.suite-empty {
-    padding: 20px;
-    text-align: center;
-    color: var(--text-secondary);
-
-}
-
 /* 报告诊断工作台。外框尺寸走 modal-workspace。 */
 
 .report-diagnosis-header {
@@ -1267,7 +983,7 @@
 .dx-hero {
     padding: 14px;
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     background: linear-gradient(135deg, color-mix(in srgb, var(--primary-color) 12%, transparent), color-mix(in srgb, var(--info-color) 8%, transparent));
     display: grid;
     gap: 12px;
@@ -1292,54 +1008,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-}
-
-.dx-status-pill,
-.dx-chip {
-    display: inline-flex;
-    align-items: center;
-    min-height: 22px;
-    padding: 3px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.18);
-    color: var(--text-secondary);
-
-    line-height: 1.3;
-    white-space: nowrap;
-}
-
-.dx-meta-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 8px;
-    min-width: 0;
-}
-
-.dx-meta-grid-compact {
-    grid-template-columns: minmax(120px, 0.55fr) minmax(0, 1fr);
-}
-
-.dx-metric {
-    padding: 10px 12px;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--darker-bg);
-    display: grid;
-    gap: 5px;
-    min-width: 0;
-}
-
-.dx-metric-label {
-    color: var(--text-secondary);
-
-}
-
-.dx-metric-value {
-    color: var(--text-primary);
-
-    line-height: 1.45;
-    word-break: break-word;
 }
 
 .dx-locator-list {
@@ -1376,50 +1044,6 @@
     white-space: nowrap;
 }
 
-.dx-tabs {
-    display: flex;
-    gap: 6px;
-    padding: 6px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--darker-bg);
-    position: sticky;
-    top: 0;
-    z-index: 1;
-}
-
-.dx-tab {
-    min-height: 30px;
-    padding: 6px 12px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text-secondary);
-
-    cursor: pointer;
-    transition: var(--transition-fast);
-}
-
-.dx-tab:hover {
-    color: var(--text-primary);
-    background: var(--lighter-bg);
-}
-
-.dx-tab.active {
-    color: #fff;
-    border-color: color-mix(in srgb, var(--primary-color) 55%, transparent);
-    background: color-mix(in srgb, var(--primary-color) 22%, transparent);
-}
-
-.dx-panel {
-    display: none;
-    min-width: 0;
-}
-
-.dx-panel.active {
-    display: block;
-}
-
 .dx-workflow {
     display: grid;
     gap: 14px;
@@ -1452,13 +1076,6 @@
     margin-bottom: 8px;
     flex-wrap: wrap;
 }
-.dx-exempt-badge {
-    background: var(--success-color);
-    color: #fff;
-
-    padding: 2px 10px;
-    border-radius: 999px;
-}
 .dx-exempt-title {
     color: var(--text-primary);
 
@@ -1471,7 +1088,7 @@
 .dx-exempt-item {
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     padding: 8px 10px;
 }
 .dx-exempt-item-head {
@@ -1634,7 +1251,7 @@
     min-width: 0;
     padding: 14px;
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     background: var(--darker-bg);
 }
 
@@ -1702,13 +1319,13 @@
     line-height: 1.7;
 }
 
+.dx-stack { overflow: auto; }
 .dx-stack,
 .dx-code {
     margin: 0;
     max-height: 420px;
-    overflow: auto;
     padding: 10px;
-    border-radius: 6px;
+    border-radius: var(--ui-radius-card);
     background: var(--light-bg);
 
     line-height: 1.55;
@@ -1716,9 +1333,6 @@
 
 .dx-code {
     color: var(--text-secondary);
-    white-space: pre-wrap;
-    word-break: break-word;
-    overflow: auto;
 }
 
 .dx-list {
@@ -1858,7 +1472,7 @@
 .dx-error {
     padding: 16px;
     border: 1px solid color-mix(in srgb, var(--danger-color) 35%, transparent);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--danger-color) 10%, transparent);
     color: var(--danger-color);
     text-align: left;
@@ -1877,7 +1491,7 @@
     min-height: 54px;
     padding: 12px;
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     background: var(--darker-bg);
     color: var(--text-secondary);
 
@@ -1905,19 +1519,7 @@
     }
 }
 
-@media (max-width: 700px) {
-    .dx-meta-grid-compact {
-        grid-template-columns: 1fr;
-    }
 
-    .dx-tabs {
-        overflow-x: auto;
-    }
-
-    .dx-tab {
-        white-space: nowrap;
-    }
-}
 /* Shared semantic suite palette: list, selected suite and report type. */
 :is(.suite-type-badge, .suite-header-type, .reports-type-cell) {
     --suite-type-color: var(--text-secondary);
@@ -1966,14 +1568,6 @@
         height: auto;
         min-height: 0;
         overflow: hidden;
-    }
-    .suite-browser-sidebar {
-        height: auto;
-        min-height: 0;
-    }
-    .suite-browser-main {
-        height: auto;
-        min-height: 0;
     }
 }
 

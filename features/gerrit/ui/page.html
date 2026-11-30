@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" class="loading-orbit-page" data-ui-type-root="gerrit">
+<html lang="zh-CN" class="loading-orbit-page ui-dashboard" data-ui-type-root="gerrit">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gerrit 看板</title>
-  <script src="/static/js/utils.js?v=20261126-action-busy"></script>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261112-purple-surfaces">
+  <script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-table-header-deeper">
   <style>
     :root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
     * { box-sizing:border-box; }
@@ -13,47 +13,25 @@
     html { scroll-padding-top:86px; }
 
     .header-title {   white-space:nowrap; margin:0; }
-    select,input { height:var(--ui-control-height); background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:0 8px;  }
     input { min-width:260px; }
-    button { height:var(--ui-control-height); border:0; border-radius:6px; padding:0 10px; color:white; background:var(--primary-gradient);  cursor:pointer;  }
-    button.secondary { background:var(--lighter-bg); }
-
-    .btn-group { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
     /* Redmine 同构：筛选与操作按钮整体右对齐聚在 Tab 行右侧，按钮组
        以左边框分隔。查询工具行是静态搬移（#profile 选项由 init 填充），
        个人/部门控件随数据渲染重建，值保留链在各自构造函数里。 */
-    .header-toolbar { flex:1 1 auto; display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; overflow-x:auto; overflow-y:hidden; padding-bottom:1px; scrollbar-width:thin; }
-    .header-toolbar .filter-bar { flex:0 1 auto; display:flex; align-items:center; justify-content:flex-start; gap:6px; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; min-width:0; flex-wrap:nowrap; }
-    .header-toolbar .filter-bar > div { display:flex; align-items:center; gap:6px; min-width:0; }
-    .header-toolbar .filter-bar > div[hidden] { display:none; }
-    .header-toolbar .filter-bar[hidden] { display:none; }
-    .header-toolbar .btn-group { flex:0 0 auto; flex-wrap:nowrap; justify-content:flex-end; gap:5px; padding-left:9px; margin-left:1px; border-left:1px solid var(--border); }
     /* 右对齐聚簇内的输入限宽，避免把 Tab 行挤爆（Redmine searchInput 同款）。 */
     #query { width:clamp(180px, 24vw, 320px); min-width:180px; }
     #queryBtn:disabled { cursor:wait; opacity:.7; }
     #owner { width:clamp(180px, 18vw, 260px); min-width:180px; }
-    .select-with-add { position:relative; display:inline-flex; align-items:center; }
-    .select-with-add select { padding-right:28px; min-width:180px; }
-    .select-add-btn { position:absolute; right:2px; top:50%; transform:translateY(-50%); background:none; border:0; color:var(--muted);  padding:0 6px; line-height:1; cursor:pointer; height:var(--ui-control-height-icon); min-width:22px; }
-    .select-add-btn:hover { color:var(--text); background:transparent; }
     .tab-content { display:none; }
     .tab-content.active { display:block; }
-    .stats-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:var(--ui-spacing-md); }
-    .stat-card { background:var(--panel); border:1px solid var(--border); border-radius:var(--ui-radius-card); height:var(--ui-stat-height); min-height:var(--ui-stat-height); padding:14px; text-align:center; }
-    .stat-card .value {   color:var(--primary); }
-    .stat-card .label { color:var(--muted);  margin-top:4px; }
-    .stat-card.ok .value { color:var(--ok); }
-    .stat-card.warn .value { color:var(--warn); }
-    .stat-card.bad .value { color:var(--bad); }
+    .stats-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:var(--ui-spacing-sm); }
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
     .trend-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:12px; margin-bottom:18px; }
-    .trend-panel { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:12px; min-height:180px; display:flex; flex-direction:column; }
-    .trend-panel h2, .list-section h2 { margin:0 0 10px;  }
+    :root { --ui-select-add-min-width: 180px; }
+.trend-panel h2, .list-section h2 { margin:0 0 10px;  }
     .dept-section-head { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
     .dept-section-head h2 { margin:0; }
     .dept-hint {  }
-    .trend-panel h2 { flex-shrink:0; line-height:30px; }
     .trend-body { overflow-y:auto; max-height:330px; flex:1; }
     .trend-body::-webkit-scrollbar { width:6px; }
     .trend-body::-webkit-scrollbar-track { background:var(--panel2); border-radius:3px; }
@@ -71,14 +49,13 @@
     .owner-title h2 { margin:0;  }
     table { width:100%; border-collapse:collapse; min-width:820px; }
     th,td { border-bottom:1px solid var(--border); text-align:left; }
-    th { color:var(--muted); background:var(--panel2); }
     a { color:var(--primary-light); text-decoration:none;  }
     a.member-link:hover { text-decoration:underline; }
     .muted { color:var(--muted);  line-height:1.6; }
-    .wrap { overflow:auto; border:1px solid var(--border); border-radius:8px; }
-    .dept-table-wrap { overflow:auto; border:1px solid var(--border); border-radius:8px; margin-bottom:18px; }
+    .wrap { overflow:auto; border:1px solid var(--border); border-radius:var(--ui-radius-card); }
+    .dept-table-wrap { overflow:auto; border:1px solid var(--border); border-radius:var(--ui-radius-card); margin-bottom:18px; }
     .dept-table { width:100%; border-collapse:collapse; min-width:760px;  }
-    .dept-table th { text-align:left; color:var(--muted); background:var(--panel2); border-bottom:1px solid var(--border); white-space:nowrap; }
+    .dept-table th { text-align:left;   border-bottom:1px solid var(--border); white-space:nowrap; }
     .dept-table td { white-space:nowrap; }
     .dept-table tbody tr:hover { background:var(--light-bg); }
     .dept-action-btn { width:48px; min-width:48px; max-width:48px; padding:0; text-align:center; overflow:hidden; white-space:nowrap; }
@@ -93,13 +70,12 @@
     .error { color:#fca5a5; }
     .status-line { margin-bottom:10px; }
     .status-line:empty { display:none; }
-    .conn-banner { display:none; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 16px 0; padding:10px 14px; border-radius:8px; border:1px solid var(--bad); background:rgba(239,68,68,.12); color:#fecaca;  }
+    .conn-banner { display:none; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 16px 0; padding:10px 14px; border-radius: var(--ui-radius-card); border:1px solid var(--bad); background:rgba(239,68,68,.12); color:#fecaca;  }
     .conn-banner.show { display:flex; }
     .conn-banner.ok { border-color:var(--ok); background:rgba(34,197,94,.12); color:#bbf7d0; }
     .conn-banner .conn-msg { flex:1; min-width:200px; line-height:1.5; }
     .conn-banner .conn-detail { color:var(--muted);  margin-top:2px; white-space:pre-line; }
     .conn-banner button { flex-shrink:0; }
-    .review-badge { display:inline-block; min-width:22px; padding:1px 7px; margin-left:6px; border-radius:999px; background:var(--warn); color:#1a1206;   line-height:1.5; }
     .modal-body { display:grid; gap:12px; }
     #trendDetailBody { max-height:calc(85vh - 62px); }
     .form-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
@@ -108,8 +84,8 @@
     .field.full { grid-column:1 / -1; }
     #routeCheckModal .modal-body { display:block; }
     #routeCheckModal .modal-header h3 { margin:0;   }
-    @media (max-width:800px) {  input { min-width:180px; width:100%; } .header-toolbar { flex:1 1 100%; justify-content:flex-start; flex-wrap:wrap; } .header-toolbar .filter-bar { flex-wrap:wrap; } .header-toolbar .btn-group { flex-wrap:wrap; border-left:0; padding-left:0; margin-left:0; } }
-    @media (max-width:560px) { .trend-grid { grid-template-columns:minmax(0,1fr); } .form-grid { grid-template-columns:1fr; } .field.full { grid-column:auto; } .modal-actions { flex-direction:column; } .modal-actions button { width:100%; }  button { min-height:40px; } .select-add-btn { height:40px; min-width:40px; } .trend-start-btn { width:40px; min-width:40px; min-height:40px; } .modal-close { width:40px; height:40px; min-width:40px; min-height:40px; } }
+    @media (max-width:800px) {  input { min-width:180px; width:100%; } .header-toolbar { flex-wrap:wrap; } .ui-dashboard .header-toolbar .filter-bar, .ui-dashboard .header-toolbar .btn-group { flex-wrap:wrap; } }
+    @media (max-width:560px) { .trend-grid { grid-template-columns:minmax(0,1fr); } .form-grid { grid-template-columns:1fr; } .field.full { grid-column:auto; } .modal-actions { flex-direction:column; } .modal-actions button { width:100%; }  .trend-start-btn { width:40px; min-width:40px; min-height:40px; } .modal-close { width:40px; height:40px; min-width:40px; min-height:40px; } }
     @media (max-height:560px) { .modal { align-items:stretch; } .modal-content { max-height:calc(100dvh - 16px); } }
 
 /* Agent/Device Inventory design alignment for isolated iframe documents.
@@ -145,33 +121,31 @@
 :where(section, .panel, .card, .stat-card, .table-wrap) {
     border-color: var(--border); box-shadow: none;
 }
-:where(th) { color: var(--muted);  }
 :where(td) { border-color: var(--border); }
 ::selection { background: rgba(139,116,232,.25); color: var(--text); }
 
 /* Gerrit 保留已有各视图/列表/对话框交互，只对齐公共视觉。 */
 
-:where(.stat-card, .trend-panel, .wrap, .dept-table-wrap) {
-    background: var(--panel); border-color: var(--border); border-radius: 8px; box-shadow: none;
+:where(.wrap, .dept-table-wrap) {
+    background: var(--panel); border-color: var(--border); border-radius: var(--ui-radius-card); box-shadow: none;
 }
-:where(table) th { background: var(--panel2); color: var(--muted); }
 :where(table) tbody tr:hover { background: color-mix(in srgb, var(--primary) 5%, var(--panel)); }
 
 </style>
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261114-orbit-viewport">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261126-table-divider">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261116-modal-tiers">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261125-inline-password-action">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261125-unified-password-control">
-<script src="/static/js/password-controls.js?v=20261125-unified-password-control" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261120-type-size-dedup-v1">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261126-table-geometry">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261120-type-size-dedup-v1">
-<script src="/static/js/workspace-tabs.js?v=20261114-unified-tabs" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261116-aligned-corner-path"></script>
-<script src="/static/js/dialog-frame.js?v=20261117-compact-dialogs"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261126-table-headers">
-                        <link rel="stylesheet" href="/static/css/typography.css?v=20261120-type-size-dedup-v2">
+<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-table-header-deeper">
+<script src="/static/js/password-controls.js?v=20261128-table-header-theme" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261128-table-header-deeper">
+<script src="/static/js/workspace-tabs.js?v=20261128-table-header-theme" defer></script>
+<script src="/static/js/dialog-prompts.js?v=20261128-table-header-theme"></script>
+<script src="/static/js/dialog-frame.js?v=20261128-table-header-theme"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-table-header-deeper">
+                        <link rel="stylesheet" href="/static/css/typography.css?v=20261128-body12">
 </head>
 <body>
 <header class="workspace-header">
@@ -191,8 +165,8 @@
     </div>
     <div class="btn-group">
       <button id="syncMembersBtn" data-busy-size="plain" class="secondary" data-click="syncRedmineMembers" data-r0="el" hidden>同步成员</button>
-      <button id="refreshBtn" data-busy-size="icon" class="secondary" data-click="refreshCurrentTab"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#refresh"></use></svg> 刷新</button>
-      <button class="secondary" data-click="showSettings" title="设置"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></button>
+      <button id="refreshBtn" data-busy-size="short" class="secondary" data-click="refreshCurrentTab">刷新</button>
+      <button class="ui-icon-button" data-click="showSettings" title="设置" aria-label="设置"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></button>
     </div>
   </div>
 </header>
@@ -201,7 +175,7 @@
     <div id="connMsg"></div>
     <div id="connDetail" class="conn-detail"></div>
   </div>
-  <button class="secondary" data-click="checkGerritRoute"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#network"></use></svg> 检查路由</button>
+  <button class="secondary" data-click="checkGerritRoute">检查路由</button>
 </div>
 <main>
   <section id="tab-personal" class="tab-content active ui-page-edge">
@@ -300,10 +274,10 @@
     <div class="modal-body" id="routeCheckBody"><div class="muted">正在探测 Gerrit 服务器可达性…</div></div>
   </div>
 </div>
-<script src="/static/js/shell/act-bridge.js?v=20260913-csp-bridge" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20260917-arrow-forward-v2"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20260916-modal-controller"></script>
-<script src="/gerrit-dashboard/render.js?v=20260930-ui-split"></script>
+<script src="/static/js/shell/act-bridge.js?v=20261128-table-header-theme" defer></script>
+<script src="/static/js/embedded-workspace.js?v=20261128-table-header-theme"></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=20261128-table-header-theme"></script>
+<script src="/gerrit-dashboard/render.js?v=20261128-shared-status"></script>
 <script src="/gerrit-dashboard/page.js?v=20261126-query-auth-status"></script>
 </body>
 </html>

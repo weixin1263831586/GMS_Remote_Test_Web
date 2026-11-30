@@ -23,15 +23,14 @@
                     <section id="sidebar-settings-panel-system" class="sidebar-settings-panel" data-sidebar-settings-panel="system" role="tabpanel" hidden>
                         <section data-system-settings-section="runtime">
                             <div id="system-config-body" aria-live="polite"></div>
-                            <div class="modal-buttons" id="system-config-footer" hidden>
-                                <button type="submit" class="btn-xxs btn-primary" form="system-runtime-config-form">保存运行配置</button>
-                            </div>
                         </section>
                         <section data-system-settings-section="models">
                             <div class="config-section">
                                 <div class="config-section-title">统一模型目录</div>
-                                <p class="modal-info-text">模型由 Controller 的 configs/local/config.json 中 ai_models 统一管理。对话 Agent、报告分析、Redmine 和检索分别使用授权的模型能力及路由，凭据不在页面回显。</p>
-                                <button type="button" class="btn-xxs" data-click="loadSystemModelCatalog">刷新模型状态</button>
+                                <div class="settings-action-row model-catalog-toolbar">
+                                    <small>模型由 Controller 的 <code>configs/local/config.json</code> 中 <code>ai_models</code> 统一管理；各业务按授权路由使用，凭据不回显。</small>
+                                    <button type="button" class="btn-xxs" data-click="loadSystemModelCatalog">刷新模型状态</button>
+                                </div>
                                 <div id="system-model-catalog" aria-live="polite"></div>
                             </div>
                         </section>
@@ -44,8 +43,7 @@
                         <section data-system-settings-section="external">
                             <div class="config-section">
                                 <div class="config-section-title">GMS 助手服务</div>
-                                <div class="modal-form-row"><label for="gms-assistant-url">服务地址:</label><input type="url" id="gms-assistant-url" autocomplete="off" /></div>
-                                <div class="modal-buttons"><button type="button" class="btn-xxs btn-primary" data-click="saveGmsAssistantConfig">保存</button></div>
+                                <div class="modal-form-row settings-action-row"><label for="gms-assistant-url">服务地址:</label><input type="url" id="gms-assistant-url" autocomplete="off" /><button type="button" class="btn-xxs btn-primary" data-click="saveGmsAssistantConfig">保存</button></div>
                             </div>
                         </section>
                     </section>

@@ -21,173 +21,11 @@
 }
 
 #apk-task-history-refresh {
-    /* 宽度钉死（busy 文案「刷新中」与「↻ 刷新」同为 64px 内），
-       刷新态切换不再引起控件尺寸跳动。 */
-    width: 64px;
-    min-width: 64px;
-    max-width: 64px;
-    overflow: hidden;
-    white-space: nowrap;
     min-height: var(--ui-control-height-small);
     height: var(--ui-control-height-small);
 }
 
-/* 分析页统一上传区模板（报告分析 / APK 分析共用）。 */
-.report-upload-zone,
-.apk-upload-zone {
-    background: var(--light-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    padding: 8px 12px;
-    text-align: center;
-    cursor: pointer;
-    transition: border-color 0.3s ease, background-color 0.3s ease, transform 0.3s ease;
-    position: relative;
-    overflow: hidden;
-    min-height: 80px;
-    max-height: 80px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.report-upload-zone.upload-empty,
-.apk-upload-zone.upload-empty {
-    height: 50vh;
-    min-height: 50vh;
-    max-height: 50vh;
-    flex: 0 0 50vh;
-}
-.report-upload-zone:hover,
-.apk-upload-zone:hover {
-    border-color: var(--primary-color);
-    background: var(--lighter-bg);
-}
-.report-upload-zone.drag-over,
-.apk-upload-zone.drag-over {
-    border-color: var(--primary-color);
-    background: color-mix(in srgb, var(--primary-color) 10%, transparent);
-    transform: scale(1.02);
-}
-.report-upload-zone.drag-over .report-upload-content,
-.apk-upload-zone.drag-over .apk-upload-content {
-    opacity: 0.5;
-}
-.report-upload-content,
-.apk-upload-content {
-    transition: var(--transition-normal);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    color: var(--text-secondary);
 
-
-    line-height: 1.6;
-}
-#page-report-analysis > .section-title {
-
-
-
-    line-height: 1.6;
-}
-.report-upload-content > div:first-child,
-.apk-upload-content > div:first-child {
-    flex: 0 0 28px;
-    width: 28px;
-
-    opacity: 0.8;
-    text-align: center;
-    align-self: center;
-}
-.report-upload-content .analysis-upload-copy,
-.apk-upload-content .analysis-upload-copy {
-    flex: 0 1 300px;
-    width: 300px;
-    max-width: 300px;
-    min-width: 0;
-    text-align: left;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.report-upload-zone.upload-empty .analysis-upload-copy,
-.apk-upload-zone.upload-empty .analysis-upload-copy {
-    min-height: 122px;
-}
-.analysis-upload-title {
-    height: 22px;
-
-
-
-    line-height: 22px;
-    white-space: nowrap;
-}
-.analysis-upload-copy .upload-instructions {
-    margin-top: 4px;
-    color: var(--text-secondary);
-
-
-
-    line-height: 1.6;
-}
-.report-upload-content button,
-.apk-upload-content button {
-    flex: 0 0 160px;
-    width: 160px;
-    margin-left: 6px;
-    align-self: center;
-    padding: 10px 20px;
-
-
-    line-height: 1.6;
-}
-/* 收起态：隐藏多行说明。 */
-.report-upload-zone:not(.upload-empty) .upload-instructions,
-.apk-upload-zone:not(.upload-empty) .upload-instructions {
-    display: none;
-}
-.report-upload-zone:not(.upload-empty) .report-upload-content,
-.apk-upload-zone:not(.upload-empty) .apk-upload-content {
-    gap: 10px;
-    padding: 0;
-}
-.report-upload-zone:not(.upload-empty) button,
-.apk-upload-zone:not(.upload-empty) button {
-    padding: 6px 12px;
-
-}
-/* 上传进度条：默认隐藏，上传期间由 JS 拉起。 */
-.report-upload-progress,
-.apk-upload-progress {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 4px;
-    background: var(--darker-bg);
-    border-radius: 0 0 7px 7px;
-    overflow: hidden;
-    opacity: 0;
-    transition: opacity 0.2s ease;
-}
-.report-upload-progress-bar,
-.apk-upload-progress-bar {
-    height: 100%;
-    background: linear-gradient(90deg, var(--primary-color), var(--primary-light));
-    transition: width 0.3s ease;
-}
-
-/* APK 分析状态卡片 */
-#apk-analysis-status {
-    animation: fadeIn 0.3s ease;
-}
-.apk-status-card {
-    background: var(--light-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    padding: 10px 12px;
-    margin-bottom: 10px;
-}
 #apk-analysis-status .section-title {
 
 
@@ -195,10 +33,6 @@
 }
 
 @media (max-width: 700px) {
-    .apk-page-header {
-        align-items: stretch;
-        flex-direction: column;
-    }
 
     .apk-task-history-controls {
         position: static;
@@ -213,51 +47,7 @@
 }
 
 /* APK 分析进度条 */
-#apk-analysis-progress-container {
-    margin-top: 12px;
-}
-#apk-analysis-progress-bar {
-    width: 0%;
-    height: 100%;
-    background: var(--success-color);
-    transition: width 0.3s ease;
-}
-
-/* APK 分析结果 Tab */
-.apk-tab-actions {
-    display: flex;
-    gap: 6px;
-    margin-bottom: 8px;
-}
-
-.filter-btn[data-apk-tab] {
-    padding: 6px 12px;
-    border-radius: 6px;
-    border: 1px solid var(--border-color);
-    background: var(--light-bg);
-    color: var(--text-secondary);
-
-
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-.filter-btn[data-apk-tab]:hover {
-    background: var(--lighter-bg);
-    border-color: var(--primary-color);
-}
-.filter-btn[data-apk-tab].active {
-    background: var(--primary-gradient);
-    color: #fff;
-    border-color: var(--primary-color);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--primary-color) 30%, transparent);
-}
-
-.apk-tab-panel {
-    background: var(--light-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    padding: 10px 12px;
-}
+#apk-analysis-progress-bar { width: 0%; }
 
 /* Manifest 信息 */
 #apk-manifest-info {
@@ -386,9 +176,6 @@
 }
 
 /* 文件查看器 */
-#apk-file-viewer {
-    animation: fadeIn 0.2s ease;
-}
 .apk-file-path {
 
 
@@ -400,24 +187,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-#apk-file-content {
-    flex: 1;
-    margin: 0;
-    padding: 15px;
-    border-radius: 6px;
-    background: var(--darker-bg);
-
-
-    line-height: 1.5;
-    color: var(--text-secondary);
-    white-space: pre;
-    word-wrap: normal;
-    tab-size: 4;
-    overflow: auto;
-    min-height: 0;
-    max-height: none;
-    box-sizing: border-box;
 }
 
 .apk-code-line {
@@ -497,72 +266,11 @@ body.apk-resizing {
     min-height: 0;
     overflow-y: auto;
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     padding: 8px;
     background: var(--darker-bg);
 }
 
-#apk-file-viewer {
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    padding: 10px;
-    background: var(--light-bg);
-    min-width: 0;
-    min-height: 0;
-    height: 100%;
-    overflow: hidden;
-}
-
-.apk-file-tabs {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-bottom: 8px;
-    overflow-x: auto;
-    border-bottom: 1px solid var(--border-color);
-    padding-bottom: 6px;
-}
-
-.apk-file-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 220px;
-    padding: 5px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 6px 6px 0 0;
-    background: var(--darker-bg);
-    color: var(--text-secondary);
-
-    cursor: pointer;
-    white-space: nowrap;
-}
-
-.apk-file-tab.active {
-    color: var(--text-primary);
-    background: var(--card-bg);
-    border-bottom-color: var(--primary-color);
-}
-
-.apk-file-tab-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.apk-file-tab-close {
-    flex: 0 0 auto;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    line-height: 15px;
-    text-align: center;
-    color: var(--text-secondary);
-}
-
-.apk-file-tab-close:hover {
-    background: var(--lighter-bg);
-    color: var(--danger-color);
-}
 
 /* APK 文件搜索结果 */
 .apk-search-result-item {
@@ -580,7 +288,6 @@ body.apk-resizing {
 .apk-search-result-item:last-child {
     border-bottom: none;
 }
-
 
 
 .apk-search-result-path {
@@ -622,21 +329,7 @@ body.apk-resizing {
 }
 
 /* APK 搜索输入框 */
-.apk-search-input {
-    width: 800px;
-    padding: 5px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: var(--darker-bg);
-    color: var(--text-primary);
 
-}
-
-.apk-search-input:focus {
-    outline: none;
-    border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 20%, transparent);
-}
 
 /* APK 搜索结果下拉框 */
 .apk-search-results {
@@ -651,18 +344,6 @@ body.apk-resizing {
     box-shadow: 0 4px 12px rgba(0,0,0,0.3);
 }
 
-/* APK Tab 动作栏 - 搜索框和按钮在同一行（补充 5417 行基准块的
-   align-items: center；重复的 display/gap/margin-bottom 已并入该块） */
-.apk-tab-actions {
-    align-items: center;
-    justify-content: space-between;
-}
-
-.apk-tab-actions .apk-search-container {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
 
 @media (max-width: 980px) {
     .apk-source-layout {
@@ -688,13 +369,9 @@ body.apk-resizing {
 .agent-chat-empty {
     margin: auto;
     max-width: 560px;
-    color: var(--text-secondary);
-
     line-height: 1.7;
-    text-align: center;
-    padding: 22px;
     border: 1px dashed var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     background: rgba(255, 255, 255, 0.02);
 }
 
@@ -715,7 +392,7 @@ body.apk-resizing {
     max-width: min(820px, 88%);
     min-width: 180px;
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     overflow: hidden;
     box-shadow: var(--shadow-sm);
 }
@@ -741,15 +418,6 @@ body.apk-resizing {
     border-color: color-mix(in srgb, var(--success-color) 38%, transparent);
 }
 
-.agent-message-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    padding: 7px 10px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    background: rgba(255, 255, 255, 0.025);
-}
 
 .agent-role {
 
@@ -860,7 +528,6 @@ body.apk-resizing {
 }
 
 
-
 .agent-run-stage-bar {
     display: flex;
     gap: 2px;
@@ -899,7 +566,7 @@ body.apk-resizing {
 }
 
 .agent-actions .btn-xs {
-    min-height: 24px;
+    min-height: var(--ui-control-height-icon);
     padding: 3px 9px;
 }
 
@@ -910,19 +577,8 @@ body.apk-resizing {
     padding: 7px 12px;
     opacity: 0.82;
     border: 1px solid var(--border-color);
-    border-radius: 8px;
+    border-radius: var(--ui-radius-card);
     background: var(--darker-bg);
-}
-
-/* 与左栏 .agent-conversation-heading 同构：固定 48px 单行头部（模型
-   行 24px + 上下留白），保证两个工作区标题行高严格一致。 */
-.agent-run-header {
-    height: 48px;
-    padding: 0 16px;
-    border-bottom: 1px solid var(--border-color);
-    display: flex;
-    align-items: center;
-    gap: 8px 14px;
 }
 
 .agent-run-title {
@@ -959,7 +615,6 @@ body.apk-resizing {
 
 .agent-model-line {
     flex: 0 1 auto;
-    min-height: 24px;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -983,85 +638,14 @@ body.apk-resizing {
 #agent-model-check.btn-xxs {
     flex: 0 0 auto;
     white-space: nowrap;
-    min-width: 44px;
-    min-height: 24px;
-    padding: 2px 7px;
+    padding-inline: 7px;
 
 }
 
 /* ==================== 用户与 Agent 接入管理 ==================== */
-.users-view-tabs {
-    /* in-flow 子容器：定位由 .page-header-actions 模板统一（底边对齐
-       内容框顶）。仅保留胶囊视觉（边框/分段按钮）。 */
-    display: flex;
-    align-items: center;
-    gap: 0;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--darker-bg);
-    overflow: hidden;
-}
-
-.users-view-tabs .btn-xs {
-    /* 24px 分段按钮 + 上下边框 = 26px 胶囊，与全站动作区控件同高同底边。 */
-    height: var(--ui-segmented-inner-height);
-    min-height: var(--ui-segmented-inner-height);
-    padding: 3px 9px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    box-shadow: none;
-    transition: none;
-}
-
-.users-view-tabs > div {
-    display: flex;
-    align-items: stretch;
-    border-left: 1px solid var(--border-color);
-}
-
-.users-view-tabs > div > .btn-xs {
-    flex: 1;
-}
-
-.users-view-tabs .btn-xs:hover {
-    border: 0;
-    background: var(--lighter-bg);
-    box-shadow: none;
-    transform: none;
-}
-
-.users-view-tabs .btn-xs.active {
-    /* 与桌面页 host-workspace-layouts（单屏/左右/上下/四屏）一致：
-       当前视图页签用主色渐变醒目标识。规则顺序在 :hover 之后，
-       悬停在 active 页签上时渐变背景不会被 hover 覆盖。 */
-    color: #fff;
-    background: var(--primary-gradient);
-    box-shadow: none;
-}
-
-#users-main-view,
-#agent-access-panel,
-#sdk-config-panel,
-#audit-main-view,
-#audit-outbox-panel,
-#audit-disk-panel {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    min-width: 0;
-}
-
 /* Agent 接入统计卡已并入 page-stat-row/workbench-stat 模板
    （与用户列表/设备/审计页同源），本页无专属统计卡规则。 */
 
-.users-table-wrap {
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--light-bg);
-}
 
 .users-table {
     width: 100%;
@@ -1077,8 +661,8 @@ body.apk-resizing {
 
 .users-table th {
     border-bottom: 1px solid var(--border-color);
-    color: var(--text-secondary);
-    background: var(--darker-bg);
+    
+    
 
     text-align: center;
 }
@@ -1120,11 +704,6 @@ body.apk-resizing {
     background: var(--danger-color, #e74c3c);
 }
 
-.users-empty-message {
-    padding: 40px;
-    text-align: center;
-    color: var(--text-secondary);
-}
 
 #agent-chat-messages {
     flex: 1;
@@ -1143,22 +722,6 @@ body.apk-resizing {
     border-top: 1px solid var(--border-color);
     background: var(--darker-bg);
 }
-#agent-input {
-    flex: 1;
-    min-height: 82px;
-    max-height: 220px;
-    resize: vertical;
-}
-.agent-send-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-.agent-send-actions .btn-primary {
-    min-width: 64px;
-    padding: 6px 16px;
-    white-space: nowrap;
-}
 .agent-send-actions .is-execute { background: var(--success-color); }
 #agent-steps {
     flex: 1;
@@ -1171,17 +734,12 @@ body.apk-resizing {
 #kb-space-list { padding: 6px; overflow-y: auto; }
 #kb-tree { flex: 1; padding: 4px 6px; overflow-y: auto; }
 #kb-doc-list { flex: 1; padding: 6px; overflow-y: auto; }
-.kb-editor-toolbar,
-.kb-editor-tags { padding: 8px; }
 #kb-editor {
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
 }
-#kb-doc-title { height: var(--ui-control-height);   }
-#kb-doc-tags,
-#kb-search-input { height: var(--ui-control-height-dense);  }
 #kb-doc-content {
     flex: 1;
     min-height: 0;
@@ -1202,44 +760,9 @@ body.apk-resizing {
     color: var(--text-secondary);
 
 }
-.api-toolbar { margin-bottom: 10px; }
-#api-search-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 10px 15px;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--darker-bg);
-    color: var(--text-primary);
-
-}
-.api-filter-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 10px;
-}
-.api-filter-spacer { flex: 1; }
 .filter-btn.tone-primary { background: var(--primary-gradient); color: #fff; }
 .filter-btn.tone-success { background: var(--success-color); color: #fff; }
-.suite-download-section {
-    margin-bottom: 10px;
-    padding: 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--card-bg);
-}
-.suite-download-row {
-    display: flex;
-    flex-wrap: nowrap;
-    gap: 8px;
-    align-items: center;
-    margin-bottom: 8px;
-}
-.suite-download-row > div:first-child { flex: 1; min-width: 200px; }
-#suite-download-url { width: 100%; height: var(--ui-control-height); }
-#btn-download-suite,
-#btn-extract-suite { height: var(--ui-control-height); min-width: 100px; white-space: nowrap; }
+#suite-download-url { width: 100%; }
 .suite-progress-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .suite-progress-status { min-width: 80px; color: var(--text-muted);  }
 .suite-progress-track { flex: 1; height: 6px; overflow: hidden; border-radius: 4px; background: var(--border-color); }
@@ -1346,8 +869,6 @@ body.apk-resizing {
 
     .test-btn-frame,
     .log-frame-header,
-    .report-upload-content,
-    .apk-upload-content,
     .suite-browser-header,
     .suite-search-bar {
         flex-wrap: wrap;
@@ -1359,27 +880,6 @@ body.apk-resizing {
         max-width: 100%;
     }
 
-    .report-upload-content .analysis-upload-copy,
-    .apk-upload-content .analysis-upload-copy {
-        min-width: 0;
-        flex: 1 1 180px;
-    }
-
-    .suite-download-section > div:first-child {
-        flex-wrap: wrap !important;
-    }
-
-    .suite-download-section > div:first-child > div,
-    .suite-download-section > div:first-child > button {
-        flex: 1 1 100%;
-        min-width: 0 !important;
-        max-width: 100%;
-    }
-
-    .suite-browser-filter {
-        width: calc(100% - 20px);
-        min-width: 0;
-    }
 
     .suite-browser-header > div {
         min-width: 0;
@@ -1394,11 +894,6 @@ body.apk-resizing {
         gap: 8px !important;
     }
 
-    .users-table-wrap,
-    .audit-table-wrap,
-    .list-table-wrap {
-        overflow: auto !important;
-    }
 
     .users-table-wrap table,
     .audit-table-wrap table,
@@ -1406,15 +901,6 @@ body.apk-resizing {
         min-width: 760px;
     }
 
-    .audit-filter-bar {
-        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    }
-
-    .audit-filter-bar > * {
-        width: 100%;
-        min-width: 0;
-        max-width: 100%;
-    }
 
     .kb-layout {
         grid-template-columns: 1fr;
@@ -1436,17 +922,6 @@ body.apk-resizing {
         flex-basis: 100%;
         min-width: 0;
     }
-}
-
-/* ==================== server-sync 声明式 hover ==================== */
-.hover-dim:hover {
-    opacity: 0.85;
-}
-
-.tool-card.sync-card:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-    border-color: var(--card-accent, var(--border-color));
 }
 
 /* api-docs 复制交互 */
@@ -1491,3 +966,9 @@ body.apk-resizing {
 .ui-ctrl-el.hover-soft:hover {
     background: var(--hover-bg, rgba(0, 0, 0, 0.04));
 }
+
+/* Knowledge history and evidence reading cards. */
+.kb-history-heading { margin-bottom: var(--ui-spacing-sm); }
+.kb-history-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border-color); }
+.kb-evidence-heading { margin-top: 10px; margin-bottom: 6px; }
+.kb-evidence-detail { border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); padding: 6px; margin-bottom: 6px; }

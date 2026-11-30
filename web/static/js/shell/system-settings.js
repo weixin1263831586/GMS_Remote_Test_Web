@@ -8,6 +8,8 @@ function resetSystemSettings() {
     systemSettingsGeneration++;
     systemConfigGeneration++;
     modelCatalogRequest++;
+    const catalog = document.getElementById('system-model-catalog');
+    if (catalog) { catalog.replaceChildren(); catalog.removeAttribute('aria-busy'); }
     systemSettingsLoad = null;
     const panel = document.getElementById('sidebar-settings-panel-system');
     if (panel) panel.scrollTop = 0;
@@ -16,8 +18,6 @@ function resetSystemSettings() {
     const frame = document.getElementById('system-redmine-settings-frame');
     if (frame) frame.removeAttribute('src');
     document.getElementById('system-config-body')?.replaceChildren();
-    const footer = document.getElementById('system-config-footer');
-    if (footer) footer.hidden = true;
     const input = document.getElementById('gms-assistant-url');
     if (input) { input.value = ''; delete input.dataset.loaded; }
 }
@@ -43,61 +43,103 @@ async function scrollSystemSettingsTo(sectionName) {
     panel.scrollTop += section.getBoundingClientRect().top - panel.getBoundingClientRect().top;
 }
 
+function renderSystemModelCatalog(output, data) {
+    const status = data.status || {};
+    const routes = status.routes || {};
+    const providers = Array.isArray(status.providers) ? status.providers : [];
+    const summary = document.createElement('dl');
+    summary.className = 'model-catalog-summary';
+    for (const [label, value] of [
+        ['默认 Provider', status.primary_provider], ['本地 Provider', status.local_provider],
+        ['KKAgent', status.kkagent_installed ? '已安装（不代表在线）' : '未检测到可执行文件'],
+        ['默认文本', routes.default_text], ['本地 RAG', routes.local_rag], ['私有图片', routes.private_vision],
+    ]) {
+        const item = document.createElement('div');
+        const name = document.createElement('dt');
+        const detail = document.createElement('dd');
+        name.textContent = label;
+        detail.textContent = value || '未配置';
+        item.append(name, detail);
+        summary.append(item);
+    }
+    const wrapper = document.createElement('div');
+    wrapper.className = 'model-catalog-table-wrap';
+    const table = document.createElement('table');
+    table.className = 'ui-table model-catalog-table';
+    table.setAttribute('aria-label', '模型目录及检测状态');
+    const header = table.createTHead().insertRow();
+    for (const label of ['Provider', '模型', '状态', '响应耗时', '操作']) {
+        const cell = document.createElement('th');
+        cell.scope = 'col';
+        cell.textContent = label;
+        header.append(cell);
+    }
+    const body = table.createTBody();
+    const labels = {disabled:'未启用', incomplete:'配置不完整', credential_missing:'缺少凭据', ready_to_probe:'待检测', available:'检测成功', unavailable:'检测失败'};
+    for (const provider of providers) {
+        const row = body.insertRow();
+        row.insertCell().textContent = provider.provider || '—';
+        row.insertCell().textContent = provider.model || '—';
+        const state = document.createElement('span');
+        state.className = 'model-catalog-state';
+        state.dataset.modelState = provider.state || '';
+        state.textContent = labels[provider.state] || provider.state || '未知';
+        row.insertCell().append(state);
+        row.insertCell().textContent = provider.checked && Number.isFinite(provider.latency_ms) ? provider.latency_ms + ' ms' : '—';
+        const probe = document.createElement('button');
+        probe.type = 'button';
+        probe.className = 'btn-xxs';
+        probe.textContent = '检测';
+        probe.setAttribute('aria-label', '检测 ' + provider.provider);
+        probe.disabled = !provider.enabled || !provider.configured || !provider.credential_configured;
+        probe.addEventListener('click', () => { void loadSystemModelCatalog(provider.provider); });
+        row.insertCell().append(probe);
+    }
+    if (!providers.length) {
+        const cell = body.insertRow().insertCell();
+        cell.colSpan = 5;
+        cell.className = 'settings-empty-state';
+        cell.textContent = '未配置模型。';
+    }
+    wrapper.append(table);
+    const message = document.createElement('div');
+    message.className = 'model-catalog-message';
+    message.setAttribute('role', 'status');
+    output.replaceChildren(summary, wrapper, message);
+}
+
 async function loadSystemModelCatalog(probeProvider = '') {
     const output = document.getElementById('system-model-catalog');
-    if (!output) return;
+    if (!output || output.getAttribute('aria-busy') === 'true') return;
     const request = ++modelCatalogRequest;
-    output.textContent = '正在读取统一模型目录…';
+    const message = output.querySelector('.model-catalog-message');
+    const buttons = [...output.querySelectorAll('button')].map(button => [button, button.disabled]);
+    buttons.forEach(([button]) => { button.disabled = true; });
+    output.setAttribute('aria-busy', 'true');
+    if (message) message.textContent = probeProvider ? '正在检测 ' + probeProvider + '…' : '正在刷新模型状态…';
+    else output.textContent = '正在读取统一模型目录…';
     try {
         const query = probeProvider ? '?probe=true&provider=' + encodeURIComponent(probeProvider) : '';
         const result = await apiCall('/api/config/ai' + query, 'GET', null, {silentToast: true});
         if (request !== modelCatalogRequest) return;
-        const data = result?.data || result || {};
-        const providers = data.status?.providers || [];
-        output.replaceChildren();
-        const summary = document.createElement('p');
-        summary.textContent = '默认 Provider：' + (data.status?.primary_provider || '未配置')
-            + '；本地 Provider：' + (data.status?.local_provider || '未配置');
-        output.append(summary);
-        const engine = document.createElement('p');
-        engine.textContent = 'KKAgent：' + (data.status?.kkagent_installed ? '已安装（不代表模型在线）' : '未检测到可执行文件');
-        output.append(engine);
-        const routes = data.status?.routes || {};
-        for (const [label, route] of [['默认文本', routes.default_text], ['本地 RAG', routes.local_rag], ['私有图片', routes.private_vision]]) {
-            const row = document.createElement('p');
-            row.textContent = label + '：' + (route || '未配置合格路由');
-            output.append(row);
-        }
-        const stateLabels = {disabled:'未启用', incomplete:'配置不完整', credential_missing:'缺少凭据', ready_to_probe:'待检测', available:'检测成功', unavailable:'检测失败'};
-        for (const provider of providers) {
-            const row = document.createElement('div');
-            row.className = 'modal-form-row';
-            const label = document.createElement('span');
-            label.textContent = [provider.provider, provider.model, stateLabels[provider.state] || provider.state,
-                provider.checked && Number.isFinite(provider.latency_ms) ? provider.latency_ms + ' ms' : ''].filter(Boolean).join(' · ');
-            const probe = document.createElement('button');
-            probe.type = 'button';
-            probe.className = 'btn-xxs';
-            probe.textContent = '检测';
-            probe.disabled = !provider.enabled || !provider.configured || !provider.credential_configured;
-            probe.addEventListener('click', () => { void loadSystemModelCatalog(provider.provider); });
-            row.append(label, probe);
-            output.append(row);
-        }
-        if (!providers.length) output.append(document.createTextNode('未配置模型。'));
+        renderSystemModelCatalog(output, result?.data || result || {});
     } catch (error) {
-        if (request === modelCatalogRequest) output.textContent = '模型目录读取失败：' + error.message;
+        if (request !== modelCatalogRequest) return;
+        (output.querySelector('.model-catalog-message') || output).textContent = '模型目录读取失败：' + error.message;
+    } finally {
+        if (request === modelCatalogRequest) {
+            output.removeAttribute('aria-busy');
+            buttons.forEach(([button, disabled]) => { if (button.isConnected) button.disabled = disabled; });
+        }
     }
 }
 
 async function loadSystemRuntimeConfig() {
     const modalBody = document.getElementById('system-config-body');
-    const footer = document.getElementById('system-config-footer');
-    if (!modalBody || !footer) return;
+    if (!modalBody) return;
     const generation = ++systemConfigGeneration;
     staticRoutesLoaded = false;
     emailSenderConfigLoaded = false;
-    footer.hidden = true;
     modalBody.textContent = '正在读取运行配置…';
 
     let config = {};
@@ -176,7 +218,10 @@ async function loadSystemRuntimeConfig() {
                 <label>实时日志上限:</label>
                 <input type="number" id="config-log-max-entries" min="50" max="10000" />
             </div>
-            <small>历史日志：首次加载状态时显示的条数；实时日志：页面每个Tab最多保留的条数。保存后即时生效。</small>
+            <div class="settings-action-row" id="system-config-footer">
+                <small>历史日志：首次加载状态时显示的条数；实时日志：页面每个Tab最多保留的条数。保存后即时生效。</small>
+                <button type="submit" class="btn-xxs btn-primary">保存运行配置</button>
+            </div>
         </div>
         </form>
 
@@ -209,10 +254,12 @@ async function loadSystemRuntimeConfig() {
                 <label>授权码/密码:</label>
                 <input type="password" id="config-email-password" placeholder="留空保持不变" autocomplete="new-password" />
             </div>
-            <small id="config-email-status">接收方邮箱在各业务处配置（如 Redmine 用户资料、运维告警 email_to），不在此处。</small>
-            <div class="modal-buttons"><button type="submit" class="btn-xxs btn-primary" disabled>保存 SMTP 配置</button></div>
-            <div style="margin-top:10px;display:flex;align-items:center;gap:8px;">
-                <button class="btn-xxs" id="email-outbox-refresh-btn" type="button">↻ 刷新历史邮件</button>
+            <div class="settings-action-row">
+                <small id="config-email-status">接收方邮箱在各业务处配置（如 Redmine 用户资料、运维告警 email_to），不在此处。</small>
+                <button type="submit" class="btn-xxs btn-primary" disabled>保存 SMTP 配置</button>
+            </div>
+            <div class="settings-filter-row">
+                <button class="btn-xxs" id="email-outbox-refresh-btn" type="button">刷新历史邮件</button>
                 <label class="email-outbox-filter-label" style="margin:0;">通道:
                     <select id="email-outbox-channel" >
                         <option value="">全部</option>
@@ -231,8 +278,8 @@ async function loadSystemRuntimeConfig() {
                     </select>
                 </label>
             </div>
-            <div id="email-outbox-list" style="margin-top:6px;max-height:220px;overflow:auto;border:1px solid var(--border-color,#333);border-radius:4px;">
-                <div style="padding:14px;text-align:center;color:var(--text-muted,#888);">点击「刷新历史邮件」查看本人邮件记录</div>
+            <div id="email-outbox-list" class="settings-outbox-list">
+                <div class="settings-empty-state">点击「刷新历史邮件」查看本人邮件记录</div>
             </div>
             <small>记录每次出站邮件（含失败尝试）：时间、通道、收件人、主题与结果；正文仅存预览。自动化/运维邮件回链到对应任务/事件。</small>
         </form>
@@ -287,8 +334,10 @@ async function loadSystemRuntimeConfig() {
                 <input type="text" id="static-route-gateway" placeholder="网关，例如 192.0.2.1" autocomplete="off" style="flex:1.5;" />
                 <button class="btn-xxs btn-primary" id="static-route-add-btn" type="button">添加</button>
             </div>
-            <small>程序启动和每次保存路由时自动应用。修改路由表需要 root 或相应的 sudoers 权限。</small>
-            <div class="modal-buttons"><button type="button" id="save-static-routes" class="btn-xxs btn-primary" disabled>保存并应用路由</button></div>
+            <div class="settings-action-row">
+                <small>程序启动和每次保存路由时自动应用。修改路由表需要 root 或相应的 sudoers 权限。</small>
+                <button type="button" id="save-static-routes" class="btn-xxs btn-primary" disabled>保存并应用路由</button>
+            </div>
         </div>
     `;
 
@@ -311,7 +360,6 @@ async function loadSystemRuntimeConfig() {
         if (input) input.value = value ?? '';
     });
 
-    footer.hidden = false;
     bindSystemConfigHandlers(modalBody);
     await Promise.allSettled([
         loadClientCredentials(), loadStaticRoutes(), loadEmailSenderConfig(), loadEmailOutbox(),
@@ -334,7 +382,7 @@ async function loadEmailOutbox() {
     const request = ++emailOutboxRequest;
     const channel = document.getElementById('email-outbox-channel')?.value || '';
     const sent = document.getElementById('email-outbox-sent')?.value || '';
-    listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--text-muted,#888);">加载中...</div>';
+    listEl.innerHTML = '<div class="settings-empty-state">加载中...</div>';
     try {
         const params = new URLSearchParams({limit: '30'});
         if (channel) params.set('channel', channel);
@@ -344,7 +392,7 @@ async function loadEmailOutbox() {
         const data = result?.data || {};
         const items = Array.isArray(data.items) ? data.items : [];
         if (!items.length) {
-            listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--text-muted,#888);">暂无发件记录（筛选条件下无匹配）</div>';
+            listEl.innerHTML = '<div class="settings-empty-state">暂无发件记录（筛选条件下无匹配）</div>';
             return;
         }
         const rows = items.map((item) => {
@@ -377,7 +425,7 @@ async function loadEmailOutbox() {
             <div class="history-mail-count" style="padding:4px 6px;color:var(--text-muted,#888);">共 ${Number(data.total) || 0} 条，显示最近 ${items.length} 条</div>`;
     } catch (error) {
         if (request !== emailOutboxRequest || !listEl.isConnected) return;
-        listEl.innerHTML = `<div style="padding:14px;text-align:center;color:var(--error-color,#f44336);">加载历史邮件失败: ${escapeJsAttr(error.message)}</div>`;
+        listEl.innerHTML = `<div class="settings-empty-state settings-empty-error">加载历史邮件失败: ${escapeJsAttr(error.message)}</div>`;
     }
 }
 

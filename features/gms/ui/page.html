@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GMS 更新中心</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261112-purple-surfaces">
-  <link rel="stylesheet" href="/static/css/data-table-page.css?v=20261126-table-geometry">
-  <link rel="stylesheet" href="/static/css/modal.css">
-  <link rel="stylesheet" href="/static/css/modal-tech.css">
-  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css">
-  <script src="/static/js/dialog-frame.js" defer></script>
-  <script src="/static/js/utils.js?v=20261126-action-busy"></script>
-  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261126-table-geometry">
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-table-header-deeper">
+  <link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-table-header-deeper">
+  <link rel="stylesheet" href="/static/css/data-table-page.css?v=20261128-table-header-deeper">
+  <link rel="stylesheet" href="/static/css/modal.css?v=20261128-table-header-deeper">
+  <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-table-header-deeper">
+  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-table-header-deeper">
+  <script src="/static/js/dialog-frame.js?v=20261128-table-header-theme" defer></script>
+  <script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
+  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-table-header-deeper">
   <style>
     :root { color-scheme: dark; --border:var(--border-color); --muted:var(--text-secondary); --bg:var(--dark-bg); --text:var(--text-primary); --head:var(--light-bg); --card:var(--card-bg); --primary:var(--primary-color); }
     /* All eight tabs share one left-aligned navigation and right-aligned action bar. */
@@ -71,26 +72,21 @@
     #critical-detail-dialog:not([open]) { display: none; }
     #critical-detail-dialog::backdrop { background: transparent; }
     .critical-matrix .gerrit-badge { white-space: nowrap; }
-    .critical-status-stack { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:2.8em; line-height:1.4; }
+    .critical-status-stack { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:calc(24px + 1.4em); line-height:1.4; }
+    .critical-status-stack > button.critical-text-button { display:flex; align-items:center; min-height:0; }
+    .critical-status-stack > .muted { line-height:1.4; }
     #gerrit-refresh { width:88px; flex:0 0 auto; white-space:nowrap; }
     #critical-legacy-toggle { flex: 0 0 auto; white-space: nowrap; background: var(--light-bg); color: var(--text-secondary); border: 1px solid var(--border-color); }
     #critical-legacy-toggle[aria-pressed="true"] { color: var(--primary-light); border-color: var(--primary-color); }
     #critical-legacy-toggle:disabled { opacity: .55; cursor: default; }
-    .gerrit-badge { font-weight: 600; }
-    .gerrit-merged { color: #3dd68c; }
-    .gerrit-partial { color: #f5c16c; }
-    .gerrit-open { color: #8eb4ff; }
-    .gerrit-missing { color: #ff8b9a; }
-    .gerrit-unknown { color: var(--muted); }
-    button.secondary { background:var(--lighter-bg); }
     button:disabled { opacity:.55; cursor:not-allowed; }
     .toast { position:fixed; left:50%; bottom:46px; transform:translateX(-50%); max-width:min(720px, calc(100vw - 32px)); background:var(--lighter-bg); color:#fff; border:1px solid var(--border); border-radius:6px; padding:9px 12px; box-shadow:0 8px 24px rgba(0,0,0,.35);  z-index:9999; display:none; }
     .toast.error { background:#3b1118; border-color:#7f1d1d; }
   </style>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261126-table-headers">
-                        <link rel="stylesheet" href="/static/css/typography.css?v=20261120-type-size-dedup-v2">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-table-header-deeper">
+                        <link rel="stylesheet" href="/static/css/typography.css?v=20261128-body12">
 </head>
-<body>
+<body class="ui-data-table-controls">
   <header class="ui-page-edge">
     <h1>GMS 更新中心</h1>
     <div id="summary" class="summary">加载中…</div>
@@ -139,7 +135,7 @@
         <button type="button" class="critical-filter" id="critical_version" aria-label="Android版本" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部版本</button>
         <button type="button" class="critical-filter" id="critical_kind" aria-label="补丁类型" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部类型</button>
         <button type="button" class="critical-filter" id="gerrit_status" aria-label="Gerrit合入状态" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none" disabled>全部状态</button>
-        <button id="gerrit-refresh" style="display:none" data-click="refreshCriticalGerrit">重新核对</button>
+        <button id="gerrit-refresh" style="display:none" class="secondary" data-click="refreshCriticalGerrit">重新核对</button>
         <button id="gms-query-btn" data-busy-size="short" data-click="runQuery" data-a0="true">查询</button>
         <button type="button" id="critical-legacy-toggle" style="display:none" aria-pressed="false" title="显示 Android 14 以下版本列，不改变合入统计">显示历史版本</button>
       </div>
@@ -167,7 +163,7 @@
       <div class="modal-footer"><button type="button" class="secondary" id="critical-detail-copy" hidden>复制详情</button><button type="button" class="secondary" id="critical-detail-done">关闭</button></div>
     </div>
   </dialog>
-  <script src="/static/js/shell/act-bridge.js?v=20260913-csp-bridge" defer></script>
-  <script src="/gms-update-center/page.js?v=20261125-unified-module"></script>
+  <script src="/static/js/shell/act-bridge.js?v=20261128-table-header-theme" defer></script>
+  <script src="/gms-update-center/page.js?v=20261128-component-audit"></script>
 </body>
 </html>

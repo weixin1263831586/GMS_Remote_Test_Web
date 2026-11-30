@@ -69,11 +69,52 @@ class ApiCatalogBrowserTests(RuntimeUiHarness):
             self.assertFalse(layout["redundantHeading"])
             self.assertLessEqual(layout["topDelta"], 1, layout)
             self.assertLessEqual(layout["heightDelta"], 1, layout)
-            # The UI geometry standard uses a 42px shared data-grid header.
+            # The UI geometry standard uses a 36px shared data-grid header.
             # The right method-distribution heading must match exactly.
-            self.assertAlmostEqual(layout["leftHeight"], 42, delta=1, msg=str(layout))
+            self.assertAlmostEqual(layout["leftHeight"], 36, delta=1, msg=str(layout))
             self.assertEqual(layout["columns"], 5, layout)
             self.assertIn("共", layout["pager"])
+        finally:
+            page.close()
+
+    def test_distribution_geometry_is_shared_with_security_audit(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, diameter, center in ((1440, 145, 105), (1280, 124, 88)):
+                page.set_viewport_size({"width": width, "height": 900})
+                for route in ("api-docs", "security-audit"):
+                    page.evaluate("(name) => switchPage(name)", route)
+                    chart = page.locator(f"#page-{route} .ui-distribution-chart:visible").first
+                    chart.wait_for(state="visible")
+                    geometry = chart.evaluate("""element => {
+                        const ring = element.querySelector('.ui-distribution-ring').getBoundingClientRect();
+                        const center = element.querySelector('.ui-distribution-center').getBoundingClientRect();
+                        const heading = element.parentElement.querySelector('.ui-panel-heading').getBoundingClientRect();
+                        return [ring.width, ring.height, center.width, center.height, heading.height];
+                    }""")
+                    with self.subTest(width=width, route=route):
+                        for actual, expected in zip(geometry, (diameter, diameter, center, center, 36)):
+                            self.assertAlmostEqual(actual, expected, delta=1, msg=str(geometry))
+        finally:
+            page.close()
+
+    def test_pagination_footer_is_conditional(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('api-docs')")
+            page.wait_for_function("allApiDocs.length > 21")
+            footer = page.locator('#api-docs-pagination')
+            for total in (0, 14, 20, 21):
+                page.evaluate("(total) => { apiDocsPageSize = 20; apiDocsPage = 1; displayApiDocs(allApiDocs.slice(0, total)); }", total)
+                self.assertEqual(footer.is_visible(), total > 20)
+                if total <= 20:
+                    self.assertEqual(footer.evaluate('el => el.getBoundingClientRect().height'), 0)
+            page.evaluate("() => { apiDocsPageSize = 50; apiDocsPage = 1; displayApiDocs(allApiDocs.slice(0, 21)); }")
+            self.assertTrue(footer.is_visible())
+            self.assertEqual(footer.locator('nav').count(), 0)
+            self.assertEqual(footer.locator('select').input_value(), '50')
         finally:
             page.close()
 
@@ -103,5 +144,22 @@ class ApiCatalogBrowserTests(RuntimeUiHarness):
             page.wait_for_timeout(400)
             self.assertGreater(page.locator("#api-docs-table-body tr").count(), 0)
             self.assertLessEqual(page.locator("#api-docs-table-body tr").count(), 20)
+            for query in ("__no_api_matches_fixture__", "", "/api/agent"):
+                page.locator("#api-search-input").fill(query)
+                page.wait_for_timeout(400)
+                rows = page.locator("#api-docs-table-body tr")
+                self.assertGreater(rows.count(), 0)
+                self.assertLessEqual(rows.count(), 20)
+                self.assertEqual(rows.evaluate_all("""rows => rows.filter(row =>
+                    !row.textContent.trim() && !row.querySelector('button,input,svg,a')).length"""), 0)
+                if query == "__no_api_matches_fixture__":
+                    self.assertEqual(rows.count(), 1)
+                    self.assertEqual(rows.first.locator("td").get_attribute("colspan"), "5")
+            page.evaluate("switchPage('users', null)")
+            page.evaluate("switchPage('api-docs', null)")
+            self.assertEqual(page.locator("#api-docs-table-body tr").evaluate_all(
+                """rows => rows.filter(row => !row.textContent.trim()
+                    && !row.querySelector('button,input,svg,a')).length"""
+            ), 0)
         finally:
             page.close()

@@ -18,8 +18,7 @@
                     <button id="aoa-tab" class="btn-xs" type="button" role="tab" aria-selected="false" data-click="aoaViewToggle" data-a0="true">AOA工作台</button>
                 </div>
             {% include 'components/page-header-end.html' %}
-            <div id="devices-main-view">
-                <div id="devices-scope-hint"></div>
+            <div id="devices-main-view" class="ui-workspace-stack">
                 <div class="page-stat-row">
                     <div class="page-stat-card inventory-stat">
                         <span class="inventory-stat-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#grid"></use></svg></span>
@@ -42,29 +41,29 @@
                         <div><div class="page-stat-label">Fastboot设备</div><div class="page-stat-value" id="fastboot-devices-count">-</div><small>Fastboot 启动模式</small></div>
                     </div>
                 </div>
-                <div class="inventory-toolbar">
-                    <div class="inventory-filters" role="search" aria-label="筛选设备库存">
-                        <label>系统<select id="inventory-system" data-change="filterDeviceInventory"><option value="">全部系统</option></select></label>
-                        <label>连接<select id="inventory-connection" data-change="filterDeviceInventory">
+                <div class="inventory-toolbar ui-panel-frame ui-workspace-toolbar ui-workspace-toolbar--filter">
+                    <div class="inventory-filters ui-toolbar-fields" role="search" aria-label="筛选设备库存">
+                        <label>系统<select id="inventory-system" class="combo-box" data-change="filterDeviceInventory"><option value="">全部系统</option></select></label>
+                        <label>连接<select id="inventory-connection" class="combo-box" data-change="filterDeviceInventory">
                             <option value="">全部连接</option><option value="usb">USB 直连</option><option value="network">网络 ADB</option><option value="usbip">USB/IP</option><option value="adb_proxy">ADB Proxy</option><option value="unknown">未知连接</option>
                         </select></label>
-                        <label>状态<select id="inventory-runtime" data-change="filterDeviceInventory">
+                        <label>状态<select id="inventory-runtime" class="combo-box" data-change="filterDeviceInventory">
                             <option value="">全部状态</option><option value="online">ADB 在线</option><option value="fastboot">Fastboot</option><option value="loader">Loader</option><option value="usb_only">USB / AOA</option><option value="unresponsive">ADB 无响应</option><option value="unauthorized">未授权</option><option value="offline">离线</option><option value="unknown">连接未知</option>
                         </select></label>
-                        <label>占用<select id="inventory-occupancy" data-change="filterDeviceInventory">
+                        <label>占用<select id="inventory-occupancy" class="combo-box" data-change="filterDeviceInventory">
                             <option value="">全部占用</option><option value="free">未占用</option><option value="occupied">已占用</option><option value="reserved">已预留</option><option value="external">外部占用</option>
                         </select></label>
-                        <label class="inventory-search"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#search"></use></svg><input id="inventory-search" type="search" aria-label="搜索设备库存" placeholder="搜索名称 / SN / IP / 主机 / 分组" data-input="filterDeviceInventory"></label>
+                        <label class="inventory-search ui-search-field"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#search"></use></svg><input id="inventory-search" class="combo-box" type="search" aria-label="搜索设备库存" placeholder="搜索名称 / SN / IP / 主机 / 分组" data-input="filterDeviceInventory"></label>
                     </div>
-                    <div class="inventory-selection-bar">
+                    <div class="inventory-selection-bar ui-toolbar-actions">
                         <span class="inventory-selection-count">已选择 <strong id="inventory-selected-count">0</strong> 台</span>
-                        <button id="inventory-create-group" type="button" class="btn-xxs" data-click="createInventoryGroup" disabled><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg>所选设备新建分组</button>
+                        <button id="inventory-create-group" type="button" class="btn-xxs" data-click="createInventoryGroup" aria-label="所选设备新建分组" title="将所选设备新建分组" disabled>新建分组</button>
                         <button id="inventory-clear-selection" type="button" class="btn-xxs" data-click="clearInventorySelection" disabled>清除选择</button>
                         <button type="button" class="btn-xxs" data-click="resetDeviceInventoryFilters">重置筛选</button>
-                        <button type="button" class="btn-xxs inventory-refresh" data-click="loadDevicesManagement"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#refresh"></use></svg>刷新列表</button>
+                        <button type="button" class="btn-xxs inventory-refresh" data-click="loadDevicesManagement" data-busy-size="short">刷新</button>
                     </div>
                 </div>
-                <div class="devices-table-wrap list-table-wrap">
+                <div class="devices-table-wrap list-table-wrap ui-workspace-content ui-workspace-panel--scroll">
                     <table class="list-table device-management-table">
                         <colgroup><col style="width:30px"><col style="width:115px"><col style="width:115px"><col style="width:84px"><col style="width:100px"><col style="width:100px"><col style="width:92px"><col style="width:92px"><col style="width:114px"><col style="width:106px"><col style="width:70px"><col style="width:246px"></colgroup>
                         <thead><tr>
@@ -84,10 +83,10 @@
                         <tbody id="devices-table-body"><tr><td colspan="12" class="table-placeholder">加载中...</td></tr></tbody>
                     </table>
                 </div>
-                <div class="inventory-footer">
+                <div class="inventory-footer ui-pagination-footer" hidden>
                     <span id="inventory-total" role="status" aria-live="polite">正在加载设备…</span>
                     <label>每页<select aria-label="每页设备数" data-change="changeInventoryPageSize" data-r0="value"><option value="20">20 台</option><option value="50">50 台</option><option value="100">100 台</option></select></label>
-                    <nav id="inventory-pages" aria-label="设备列表分页"></nav>
+                    <nav id="inventory-pages" class="ui-pagination" aria-label="设备列表分页"></nav>
                 </div>
             </div>
 

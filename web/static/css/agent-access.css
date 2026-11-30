@@ -1,14 +1,4 @@
 /* Agent enrollment: overview, focused configuration, and connection records. */
-#agent-access-panel,
-#sdk-config-panel {
-    gap: 14px;
-    overflow: auto;
-}
-
-#agent-access-panel > *,
-#sdk-config-panel > * { flex-shrink: 0; }
-
-.agent-access-toolbar,
 .agent-access-card-heading,
 .agent-access-form-actions,
 .agent-access-code-value,
@@ -23,19 +13,15 @@
 /* 裸文字块与公共页面外框的呼吸量：标题/说明这类无边框文字直接从
    15px 容器边贴到外框线上。只缩进文字块本身，统计卡片、表格等自带
    边框的组件保持贴边原样。 */
-.agent-access-list-label { padding-left: 8px; }
+
 #agent-access-create-toggle { flex-shrink: 0; white-space: nowrap; }
 
-/* 面板是 flex gap 容器，统计卡行的 margin-bottom（page-stat-row 模板
-   为非 flex 容器自带）会被叠加成 24px；清零后节奏为 14px。 */
-#agent-access-panel .page-stat-row,
-#sdk-config-panel .page-stat-row { margin-bottom: 0; }
 
 .agent-access-create-card,
 .agent-access-code-card {
     padding: 18px;
     border: 1px solid var(--border-color);
-    border-radius: 10px;
+    border-radius: var(--ui-radius-card);
     background: var(--light-bg);
 }
 
@@ -87,13 +73,13 @@
 .agent-access-input-suffix b {  color: var(--text-secondary); }
 .agent-access-days-field input { max-width: 120px; }
 
-.agent-access-scope-fieldset { min-width: 0; margin: 20px 0 12px; padding: 14px; border: 1px solid var(--border-color); border-radius: 8px; }
+.agent-access-scope-fieldset { min-width: 0; margin: 20px 0 12px; padding: 14px; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); }
 .agent-access-scope-fieldset > legend { padding: 0 6px;   }
 
 .agent-access-details > summary { width: fit-content; padding: 10px 0; color: var(--primary-light); cursor: pointer;  }
 .agent-access-details > summary span { margin-left: 8px; color: var(--text-secondary);  }
 .agent-access-details[open] > summary { margin-bottom: 5px; }
-.agent-access-target-details { padding: 0 14px; border: 1px solid var(--border-color); border-radius: 8px; }
+.agent-access-target-details { padding: 0 14px; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); }
 .agent-access-target-details > summary { width: auto; }
 .agent-access-target-details .agent-access-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 14px; }
 .agent-access-scope-heading { justify-content: flex-end; padding: 0 0 12px; }
@@ -122,51 +108,37 @@
 .agent-access-code-next { padding-top: 14px; border-top: 1px solid var(--border-color); color: var(--text-secondary);  line-height: 1.6; }
 .agent-access-code-next .btn-xs { flex-shrink: 0; }
 
-.agent-access-list-section { display: flex; flex-direction: column; min-height: 220px; flex: 1 0 auto; }
 .agent-access-list-label {
     min-width: 0;
-    /* 标题与计数说明同行（基线对齐）；窄屏放不下时自然换行。 */
     display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 4px 10px;
+    align-items: center;
+    gap: var(--ui-spacing-sm);
+    white-space: nowrap;
 }
-.agent-access-list-label > span { color: var(--text-secondary);  }
-.agent-access-list-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
-#agent-access-search { width: 210px; min-width: 0; }
-#agent-access-status-filter { width: 104px; }
-#agent-access-refresh { min-width: 76px; white-space: nowrap; }
-.agent-access-table-wrap { min-height: 150px; overflow: auto; border: 1px solid var(--border-color); border-radius: 8px; background: var(--light-bg); }
+.agent-access-list-label > h3 { flex-shrink:0; }
+.agent-access-list-label > span { color:var(--text-secondary); min-width:0; overflow:hidden; text-overflow:ellipsis; }
+
+
 .agent-access-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: auto; }
-.agent-access-table th { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--border-color); color: var(--text-secondary); background: var(--darker-bg);   text-align: left; }
+.agent-access-table th { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--border-color);     text-align: left; }
 .agent-access-table td { color: var(--text-primary);  line-height: 1.5; white-space: nowrap; }
 .agent-access-table th { white-space: nowrap; }
+.agent-access-table :is(th,td):last-child { text-align: center; }
 .agent-access-table tbody tr:hover { background: color-mix(in srgb, var(--primary-color) 4%, transparent); }
 .agent-token-id,
 .agent-token-secondary { display: inline; margin-left: 8px; color: var(--text-secondary);  line-height: 1.5; white-space: nowrap; }
-.agent-token-status { display: inline-block; padding: 3px 8px; border-radius: 5px; color: var(--success-color); background: color-mix(in srgb, var(--success-color) 10%, transparent);  white-space: nowrap; }
-.agent-token-status.expired { color: var(--warning-color); background: color-mix(in srgb, var(--warning-color) 10%, transparent); }
-.agent-token-status.revoked { color: var(--text-secondary); background: var(--darker-bg); }
 .agent-token-scope-link { border: 0; padding: 0; background: none; color: var(--primary-light);  cursor: pointer; }
 .agent-token-scope-link:hover { text-decoration: underline; }
 .agent-access-token-scope-list { padding-left: 18px;  }
 .agent-access-token-scope-list li { margin: 12px 0; }
 .agent-access-token-scope-list code { display: block; margin-top: 3px; color: var(--text-secondary);  overflow-wrap: anywhere; }
-.agent-access-empty { height: 120px; text-align: center; color: var(--text-secondary) !important; }
 
-@media (max-width: 1100px) {
-    .agent-access-toolbar { flex-wrap: wrap; }
-    .agent-access-list-actions { flex: 1; }
-    #agent-access-search { flex: 1; }
-}
 
 @media (max-width: 1000px) {
     .agent-access-scopes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 600px) {
-    #agent-access-panel,
-    #sdk-config-panel { gap: 12px; }
     .agent-access-create-card,
     .agent-access-code-card { padding: 14px; }
     .agent-access-card-heading { flex-wrap: wrap; gap: 8px; }
@@ -177,40 +149,16 @@
     .agent-access-form-actions,
     .agent-access-code-next { align-items: flex-start; flex-direction: column; gap: 10px; }
     .agent-access-form-actions > div { align-self: flex-end; }
-    .agent-access-list-actions { flex-wrap: wrap; }
-    #agent-access-search { flex: 1 1 100%; width: 100%; }
+
     #agent-access-code-result {  letter-spacing: 1px; }
 }
 
 /* ==================== SDK 源码源面板（添加SDK / 路径校验） ==================== */
 
-.agent-access-status-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: 999px;
+.agent-access-status-badge { cursor: help; }
 
 
-    white-space: nowrap;
-    cursor: help;
-}
 
-.agent-access-status-badge.ok {
-    background: rgba(46, 125, 50, 0.12);
-    color: #2e7d32;
-}
-
-.agent-access-status-badge.bad {
-    background: rgba(198, 40, 40, 0.12);
-    color: #c62828;
-}
-
-/* SDK 源后台校验进行中（pending/stale）：中性色，与 ok/bad 明确区分。 */
-.agent-access-status-badge.pending {
-    background: rgba(120, 120, 120, 0.12);
-    color: #616161;
-}
 
 #agent-sdk-add-probe-result {
     margin-top: 12px;
@@ -234,11 +182,6 @@
     overflow-y: auto;
 }
 
-.agent-sdk-path-empty {
-    padding: 6px 8px;
-    color: var(--text-secondary);
-
-}
 
 .agent-sdk-path-item {
     display: grid;
@@ -298,17 +241,10 @@
 #sdk-config-panel .sdk-source-table col:nth-child(6) { width: calc(11% - 17.6px); }
 #sdk-config-panel .sdk-source-table col:nth-child(7) { width: calc(10% - 16px); }
 #sdk-config-panel .sdk-source-table col:nth-child(8) { width: 160px; }
-#sdk-config-panel .sdk-source-table td:not(:last-child) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#sdk-config-panel .sdk-source-table td:last-child {
-    white-space: nowrap;
-}
 #sdk-config-panel .sdk-source-actions {
     display: flex;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: center;
     gap: 6px;
     min-width: 0;
     white-space: nowrap;

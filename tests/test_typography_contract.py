@@ -33,13 +33,14 @@ class TypographyContractTests(unittest.TestCase):
     def test_required_tokens_cover_semantic_text_roles(self):
         css = STYLE.read_text(encoding="utf-8")
         for name, value in {
-            "compact": 11, "small": 12, "body": 13, "card": 14,
+            "compact": 11, "small": 12, "card": 14,
             "section": 15, "dialog": 16, "page": 18, "stat": 24,
         }.items():
             with self.subTest(role=name):
                 self.assertRegex(
                     css, rf"--ui-type-size-{name}:\s*{value}px\s*;",
                 )
+        self.assertIn("--ui-type-size-body: var(--ui-type-size-small);", css)
         self.assertIn("--ui-type-font-mono:", css)
         self.assertIn("--ui-type-line-page: 24px", css)
         self.assertIn("button:not(.modal-close)", (STYLE.parent / "typography/roles-and-pages.css").read_text(encoding="utf-8"))
@@ -82,15 +83,27 @@ class TypographyContractTests(unittest.TestCase):
             "shell-workspaces.css", "shared-diagrams.css",
             "inline-and-exceptions.css",
         )
-        # Asset versions change when individual typography chunks are edited.
-        # Validate all five imported paths and nonempty versions instead of
-        # pinning a stale cache-busting token in the contract itself.
+        # All UI roots and typography chunks share one cache generation.
         imports = re.findall(
             r'@import url\("/static/css/typography/([^"?]+)\?v=([A-Za-z0-9._-]+)"\);',
             css,
         )
         self.assertEqual([path for path, _version in imports], list(parts))
         self.assertEqual(css.count("@import url("), len(parts))
+        versions = {version for _, version in imports}
+        self.assertEqual(len(versions), 1)
+        roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html",
+                 "features/devices/deployment/api.py", "features/devices/debug/api.py",
+                 "web/static/css/common.css")
+        for path in roots:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            refs = re.findall(
+                r'/static/css/[a-zA-Z0-9_/.\-]+\.css(?:\?v=([a-zA-Z0-9_.\-]+))?(?=["\'])',
+                source,
+            )
+            with self.subTest(path=path):
+                self.assertTrue(refs)
+                self.assertEqual(set(refs), versions)
         for part in parts:
             with self.subTest(part=part):
                 file = STYLE.parent / "typography" / part
@@ -208,9 +221,8 @@ class TypographyContractTests(unittest.TestCase):
         exceptions = (STYLE.parent / "typography/inline-and-exceptions.css").read_text(encoding="utf-8")
         required = (
             (shell, 'html[data-ui-type-root="shell"] .adb-proxy-assignments { font-size: var(--ui-type-size-body); }'),
-            (shell, 'html[data-ui-type-root="shell"] .page-header-actions select { font-size: var(--ui-type-size-body); }'),
-            (shell, 'html[data-ui-type-root="shell"] .list-table th { font-size: var(--ui-type-size-small); }'),
-            (shell, 'html[data-ui-type-root="shell"] .users-table th { font-size: var(--ui-type-size-small); }'),
+            (shell, 'html[data-ui-type-root="shell"] .page-header-actions select { font-size: var(--ui-type-size-small); }'),
+            (pages, 'html[data-ui-type-root] table :is(th, td) { font-size: var(--ui-type-size-small); }'),
             (shell, 'html[data-ui-type-root="shell"] .btn-terminal { font-size: var(--ui-type-size-small);'),
             (shell, 'html[data-ui-type-root="shell"] .tools-add-category { font-size: var(--ui-type-size-small);'),
             (diagrams, '.device-routing-notes { font-size: var(--ui-type-size-body); }'),
@@ -223,6 +235,11 @@ class TypographyContractTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertIn(rule, stylesheet)
         self.assertNotIn('.page-header-actions :is(button, select)', shell)
+        for selector in (".list-table th", ".users-table th"):
+            self.assertNotIn(
+                f'html[data-ui-type-root="shell"] {selector} {{ font-size:',
+                shell,
+            )
         weekly = (ROOT / "web/static/js/shell/weekly-report.js").read_text(encoding="utf-8")
         self.assertNotRegex(weekly, r"\bfont-(?:size|weight)\s*:")
         self.assertIn('data-ui-type-size=', weekly)
@@ -264,16 +281,25 @@ class TypographyContractTests(unittest.TestCase):
         main = (STYLE.parent / "typography/roles-and-pages.css").read_text(encoding="utf-8")
         exceptions = (STYLE.parent / "typography/inline-and-exceptions.css").read_text(encoding="utf-8")
         self.assertIn('html[data-ui-type-root="review"] button { font-size: var(--ui-type-size-small);', main)
-        self.assertIn('html[data-ui-type-root="review"] :is(input,select,textarea) { font-size: var(--ui-type-size-body);', main)
+        self.assertIn('html[data-ui-type-root="review"] :is(input,select,textarea) { font-size: var(--ui-type-size-small);', main)
         self.assertIn('html[data-ui-type-root="gerrit"] .gerrit-wiki-btn { font-size: var(--ui-type-size-small); }', exceptions)
-        self.assertIn('html[data-ui-type-root="update-radar"] button { font-family: inherit; font-size: var(--ui-type-size-small); }', exceptions)
+        self.assertIn('html[data-ui-type-root] button:not(.modal-close) { font-size: var(--ui-type-size-small); }', main)
+        self.assertIn('html[data-ui-type-root] :is(input, select, textarea) { font-size: var(--ui-type-size-small); }', main)
+        self.assertNotIn('html[data-ui-type-root="update-radar"] button {', exceptions)
+        self.assertNotIn('html[data-ui-type-root="update-radar"] :is(input,select,textarea)', exceptions)
+        radar = (ROOT / "features/gms/radar/ui/page.html").read_text(encoding="utf-8")
+        self.assertIn('class="ui-standalone-controls"', radar)
+        self.assertNotIn('button.primary{background:', radar)
+        self.assertNotIn('button:disabled{opacity:', radar)
 
     def test_operational_copy_and_responsive_tabs_use_standard_roles(self):
         shell = (STYLE.parent / "typography/shell-layout.css").read_text(encoding="utf-8")
         spaces = (STYLE.parent / "typography/shell-workspaces.css").read_text(encoding="utf-8")
         diagrams = (STYLE.parent / "typography/shared-diagrams.css").read_text(encoding="utf-8")
         exceptions = (STYLE.parent / "typography/inline-and-exceptions.css").read_text(encoding="utf-8")
-        self.assertIn('.category-tab { font-size: var(--ui-type-size-small);', shell)
+        self.assertNotIn('.category-tab {', shell)
+        self.assertIn('.tools-category-count { font-size: var(--ui-type-size-compact);', shell)
+        self.assertIn('.tool-actions button { font-size: var(--ui-type-size-small);', shell)
         self.assertNotRegex(shell, r"@media[^\n]*\.category-tab\s*\{")
         for role in (".file-browser-error-host", ".file-browser-error-help", ".history-mail-count"):
             self.assertIn(role, shell)

@@ -1,31 +1,31 @@
 
 <!doctype html>
-<html lang="zh-CN" class="loading-orbit-page" data-ui-type-root="redmine">
+<html lang="zh-CN" class="loading-orbit-page ui-dashboard" data-ui-type-root="redmine">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RedmineAgent</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261112-purple-surfaces">
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-table-header-deeper">
   <style>
 {{REDMINE_CSS}}
   </style>
-  <link rel="stylesheet" href="/redmine-agent/assets/case-library.css">
-  <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css">
-  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261114-orbit-viewport">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261126-table-divider">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261116-modal-tiers">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261125-inline-password-action">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261125-unified-password-control">
-<script src="/static/js/password-controls.js?v=20261125-unified-password-control" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261120-type-size-dedup-v1">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261126-table-geometry">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261120-type-size-dedup-v1">
-<script src="/static/js/workspace-tabs.js?v=20261114-unified-tabs" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261116-aligned-corner-path"></script>
-<script src="/static/js/utils.js?v=20261126-action-busy"></script>
- <script src="/static/js/dialog-frame.js?v=20261117-compact-dialogs"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261126-table-headers">
-                        <link rel="stylesheet" href="/static/css/typography.css?v=20261120-type-size-dedup-v2">
+  <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261128-css-reference-cleanup">
+  <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261128-component-audit">
+  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-table-header-deeper">
+<script src="/static/js/password-controls.js?v=20261128-table-header-theme" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261128-table-header-deeper">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261128-table-header-deeper">
+<script src="/static/js/workspace-tabs.js?v=20261128-table-header-theme" defer></script>
+<script src="/static/js/dialog-prompts.js?v=20261128-table-header-theme"></script>
+<script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
+ <script src="/static/js/dialog-frame.js?v=20261128-table-header-theme"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-table-header-deeper">
+                        <link rel="stylesheet" href="/static/css/typography.css?v=20261128-body12">
 </head>
 <body>
 <header class="workspace-header">
@@ -59,9 +59,9 @@
     </div>
     <div id="statsToolbar" class="filter-bar" hidden></div>
     <div class="btn-group">
-      <button id="scanBtn" class="secondary" data-click="runRedmineContextAction" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#search"></use></svg> 扫描</button>
-      <button id="refreshBtn" class="secondary" data-click="refreshCurrentTab" title="绕过缓存，重新从 Redmine 拉取当前页数据"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#refresh"></use></svg> 刷新</button>
-      <button class="secondary" data-click="showResetModal"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg> 重置</button>
+      <button id="scanBtn" class="secondary" data-click="runRedmineContextAction" hidden data-busy-size="short">扫描</button>
+      <button id="refreshBtn" data-busy-size="short" class="secondary" data-click="refreshCurrentTab" title="绕过缓存，重新从 Redmine 拉取当前页数据">刷新</button>
+      <button class="secondary danger" data-click="showResetModal" data-busy-size="short">重置</button>
     </div>
   </div>
 </header>
@@ -91,12 +91,12 @@
     <summary>⚙️ 高级同步</summary>
     <div class="redmine-advanced-sync-body">
       <input type="text" id="syncAssigneeInput" placeholder="同步负责人" title="姓名或登录名；留空则同步当前登录用户">
-      <button id="syncBtn" data-busy-size="long" class="secondary" data-click="triggerSync" title="全量同步指派工单并分析新工单，耗时较长"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#refresh"></use></svg> 全量同步</button>
+      <button id="syncBtn" data-busy-size="plain" class="secondary" data-click="triggerSync" title="全量同步指派工单并分析新工单，耗时较长">全量同步</button>
       <span class="muted">首次初始化、数据修复或切换负责人时使用</span>
     </div>
   </details>
   <div id="issuesList"></div>
-  <div id="issuesPagination" class="pagination"></div>
+  <div id="issuesPagination" class="pagination ui-pagination ui-pagination--center"></div>
 </div>
 
 <div id="tab-cases" class="tab-content ui-page-edge">
@@ -148,7 +148,7 @@
           <span class="daily-brief-title">🤖 Redmine 单号分析</span>
           <form id="singleIssueAnalysisForm" class="daily-brief-single-form">
             <label for="singleIssueAnalysisId" class="sr-only">Redmine 单号</label>
-            <input id="singleIssueAnalysisId" type="text" inputmode="numeric" pattern="[0-9]+" required placeholder="Redmine 单号，如 647338" style="width:200px;max-width:100%">
+            <input id="singleIssueAnalysisId" type="text" inputmode="numeric" pattern="[0-9]+" required placeholder="Redmine 单号，如 647338">
             <button id="singleIssueAnalysisHintButton" type="button" class="ka-btn" data-click="openSingleIssueAnalysisHint" aria-haspopup="dialog">辅助说明</button>
             <select id="singleIssueAnalysisMode" aria-label="分析方式">
               <option value="incremental">增量分析</option>
@@ -166,7 +166,7 @@
             <button id="singleIssueAnalysisStart" type="submit" class="ka-btn primary">开始分析</button>
           </form>
         </div>
-        <div id="singleIssueAnalysisPagination" class="pagination single-issue-analysis-pagination"></div>
+        <div id="singleIssueAnalysisPagination" class="pagination ui-pagination single-issue-analysis-pagination"></div>
         <div id="singleIssueAnalysisHistory" class="single-issue-analysis-history" aria-live="polite"></div>
       </div>
       <section class="daily-brief-summary" aria-label="每日晨报">
@@ -315,19 +315,19 @@
   </div>
 </div>
 
-<script src="/static/js/shell/act-bridge.js?v=20260913-csp-bridge" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20260917-arrow-forward-v2"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20260916-modal-controller"></script>
-<script src="/redmine-agent/assets/core.js?v=20261126-policy-reference-label"></script>
+<script src="/static/js/shell/act-bridge.js?v=20261128-table-header-theme" defer></script>
+<script src="/static/js/embedded-workspace.js?v=20261128-table-header-theme"></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=20261128-table-header-theme"></script>
+<script src="/redmine-agent/assets/core.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/settings.js"></script>
-<script src="/redmine-agent/assets/issues.js"></script>
+<script src="/redmine-agent/assets/issues.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/statistics.js"></script>
-<script src="/redmine-agent/assets/knowledge.js"></script>
-<script src="/redmine-agent/assets/daily-brief-session.js?v=20261116-aligned-corner-path"></script>
+<script src="/redmine-agent/assets/knowledge.js?v=20261128-component-audit"></script>
+<script src="/redmine-agent/assets/daily-brief-session.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/daily-brief-timeline.js"></script>
-<script src="/redmine-agent/assets/analysis-timeline.js?v=20261116-aligned-corner-path"></script>
+<script src="/redmine-agent/assets/analysis-timeline.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/single-issue.js?v=20261116-aligned-corner-path"></script>
-<script src="/redmine-agent/assets/daily-brief.js?v=20261120-agent-nav-auto-refresh"></script>
+<script src="/redmine-agent/assets/daily-brief.js?v=20261127-component-convergence"></script>
 <script src="/redmine-agent/assets/page.js?v=20261120-agent-nav-auto-refresh"></script>
 
 <!-- Batch Import Modal -->

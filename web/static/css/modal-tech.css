@@ -174,7 +174,7 @@
 }
 :is(.modal, .modal-backdrop) .modal-content :is(button.btn-xxs, button.btn-xs, button.btn-small, button.secondary, .modal-actions > button, .modal-footer > button, .modal-buttons > button) {
     border: 1px solid var(--border-light);
-    border-radius: 7px;
+    border-radius: var(--ui-radius-control);
     background: var(--lighter-bg);
     color: var(--text-primary);
     box-shadow: none;
@@ -228,9 +228,7 @@
 #tailscale-info-modal .modal-form-row > input { flex: 1; min-width: 0; }
 #tailscale-info-modal .modal-form-row > button { flex: 0 0 auto; }
 #username-detect-modal .modal-form-row label {
-    min-width: 86px;
     color: var(--text-primary);
-
 }
 /* This variant already owns four clipped corners and a custom body. */
 #route-check-dialog .route-check-actions .btn-primary {

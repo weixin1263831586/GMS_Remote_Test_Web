@@ -10,6 +10,7 @@ import json
 import os
 import re
 import tempfile
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,15 +32,26 @@ WORKSPACES = {
     "devices": ("features/devices/ui/page.html", "/devices-console"),
     "update-monitor": ("features/gms/ui/page.html", "/gms-update-center"),
 }
-SOURCE_MODAL = re.compile(r'<div\b[^>]*\bid="([^"]+)"[^>]*\bclass="([^"]+)"', re.S)
+class _ModalDiscovery(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.ids = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "div":
+            return
+        attributes = dict(attrs)
+        classes = set((attributes.get("class") or "").split())
+        modal_id = attributes.get("id")
+        if modal_id and classes.intersection({"modal", "modal-backdrop"}):
+            self.ids.append(modal_id)
 
 
 def discover(source: Path) -> list[str]:
-    markup = source.read_text(encoding="utf-8")
-    return [
-        modal_id for modal_id, classes in SOURCE_MODAL.findall(markup)
-        if "modal" in classes.split() or "modal-backdrop" in classes.split()
-    ]
+    parser = _ModalDiscovery()
+    parser.feed(source.read_text(encoding="utf-8"))
+    parser.close()
+    return parser.ids
 
 
 SHELL_CASES = sorted(
@@ -81,6 +93,20 @@ GEOMETRY = r"""content => {
     }
     return false;
   };
+  // Measure the real text-to-control gap rather than just the label box.
+  // Report every visible horizontal field, including embedded workspace dialogs.
+  const labelGaps = [...content.querySelectorAll('.tech-field-card,.modal-form-row,.tech-tailscale-row,.auth-field')].flatMap(row => {
+    const label = row.querySelector(':scope > label');
+    const field = row.querySelector(':scope > input:not([type=hidden],[type=checkbox],[type=radio]),:scope > select,:scope > textarea,:scope > .password-input-wrap,:scope > .input-with-btn');
+    if (!active(label) || !active(field) || label.contains(field)) return [];
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const text = range.getBoundingClientRect(), input = rect(field);
+    if (text.width <= 0 || text.bottom <= input.top || text.top >= input.bottom || input.left < text.left) return [];
+    return [{label:label.textContent.trim(), field:field.id || field.querySelector('input')?.id || '',
+             gap:Math.round(input.left-text.right), labelWidth:Math.round(rect(label).width),
+             inputWidth:Math.round(input.width)}];
+  });
   const leaked = [...content.querySelectorAll('button,input,select,textarea,[role=button]')]
       .filter(active).filter(el => {
         const b = rect(el);
@@ -100,7 +126,27 @@ GEOMETRY = r"""content => {
           return (cs.overflowY==='auto' || cs.overflowY==='scroll')
              && el.scrollHeight > el.clientHeight + 3;
       });
+  const tables = [...content.querySelectorAll('table')].filter(table =>
+      active(table) && table.tHead && !table.closest('.md-table,.info-table,.input-table,.aoa-command-table'))
+      .map(table => {
+          const rows = [...table.tBodies].flatMap(body => [...body.rows]);
+          const headers = [...table.tHead.rows];
+          const cells = headers.length === 1 && [...headers[0].cells].every(c => c.colSpan === 1 && c.rowSpan === 1)
+              ? [...headers[0].cells] : [];
+          const comparable = rows.filter(row => active(row) && cells.length
+              && row.cells.length === cells.length && [...row.cells].every(c => c.colSpan === 1 && c.rowSpan === 1));
+          const blank = rows.filter(row => !row.matches('.group-row,[contenteditable],[aria-busy=true]')
+              && !row.closest('[contenteditable=true]') && !row.textContent.trim()
+              && !row.querySelector('input,select,textarea,button,svg,img,canvas,[role],a,[title],[aria-label],[contenteditable]'));
+          return {name: table.id || table.className, rows: rows.length,
+              blankDom: blank.length, blankVisible: blank.filter(active).length,
+              headings: cells.map(c => ({label: c.textContent.trim(), align: getComputedStyle(c).textAlign})),
+              maxColumnDelta: Math.max(0, ...comparable.flatMap(row => [...row.cells].map((c, j) =>
+                  Math.max(Math.abs(rect(c).left - rect(cells[j]).left),
+                      Math.abs(rect(c).right - rect(cells[j]).right)))))};
+      });
   return {
+    tables,
     bounds:outer, viewport:{width:innerWidth,height:innerHeight},
     tech:content.classList.contains('tech-dialog'),
     frame:!!content.querySelector(':scope > .tech-frame'),
@@ -116,7 +162,7 @@ GEOMETRY = r"""content => {
     footer:footer ? {bounds:rect(footer),
       justify:getComputedStyle(footer).justifyContent,
       position:getComputedStyle(footer).position,controls} : null,
-    nestedActions,leaked,
+    nestedActions,leaked,labelGaps,
   };
 }"""
 
@@ -153,8 +199,18 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
         if modal_id == "sidebar-visibility-modal":
             page.evaluate("openSidebarVisibilityModal('system', 'runtime')")
             expect(page.locator("#system-config-body input").first).to_be_visible()
-            expect(page.locator("#system-config-footer")).to_be_visible()
+            expect(page.locator("#system-runtime-config-form #system-config-footer")).to_be_visible()
             panel = page.locator("#sidebar-settings-panel-system")
+            expect(panel.locator(".modal-buttons")).to_have_count(0)
+            for selector in ("#system-config-footer", "#system-smtp-form .settings-action-row",
+                             ".config-section-accent-routes .settings-action-row",
+                             '[data-system-settings-section="external"] .settings-action-row'):
+                row = panel.locator(selector)
+                expect(row).to_be_visible()
+                assert row.evaluate("(el) => getComputedStyle(el).display === 'flex'")
+                assert row.evaluate("(el) => getComputedStyle(el).paddingTop === '0px' && getComputedStyle(el).paddingBottom === '0px'")
+                if page.viewport_size["width"] >= 1000:
+                    assert row.evaluate("(el) => el.clientHeight <= el.querySelector('button').offsetHeight + 12")
             expect(panel.locator("[data-system-settings-section]")).to_have_count(4)
             expect(panel.locator(".sidebar-settings-tabs")).to_have_count(0)
             page.wait_for_function("document.querySelector('#sidebar-settings-panel-system').scrollHeight > document.querySelector('#sidebar-settings-panel-system').clientHeight")
@@ -278,6 +334,9 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                     or metrics["glyphCustom"] or metrics["glyphEmoji"], key)
             self.assertEqual(metrics["leaked"], [], key)
             self.assertEqual(metrics["nestedActions"], [], key)
+            for table in metrics["tables"]:
+                self.assertEqual(table["blankVisible"], 0, f"{key}: {table}")
+                self.assertLessEqual(table["maxColumnDelta"], 2, f"{key}: {table}")
             footer = metrics["footer"]
             if footer:
                 self.assertEqual(footer["justify"], "flex-end", key)
@@ -398,8 +457,10 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                 self.assertTrue((output / record["screenshot"]).is_file())
 
     def test_inventory_matches_all_shell_source_templates(self):
-        self.assertGreaterEqual(len(list(SHELL_ROOT.glob("*.html"))), 40)
-        self.assertGreaterEqual(len(SHELL_CASES), 40)
+        templates = {path.relative_to(ROOT).as_posix() for path in SHELL_ROOT.glob("*.html")}
+        self.assertTrue(templates, "shell dialog templates are missing")
+        self.assertEqual(templates, {source for source, _ in SHELL_CASES},
+                         "every shell dialog template must contribute a test case")
         self.assertEqual(
             len({modal_id for _, modal_id in SHELL_CASES}),
             len(SHELL_CASES),
@@ -408,7 +469,7 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            observed = set(page.locator(".modal[id]").evaluate_all(
+            observed = set(page.locator(".modal[id], .modal-backdrop[id]").evaluate_all(
                 "els => els.map(el => el.id)"))
             expected = {modal_id for _, modal_id in SHELL_CASES}
             self.assertEqual(expected - observed, set(), "missing source-owned modal")

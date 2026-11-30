@@ -168,8 +168,7 @@ async function fetchAgentModelStatus(probe, quiet) {
     const button = $('agent-model-check');
     if (!label || !button) return;
     if (probe) {
-        button.disabled = true;
-        button.textContent = '检测中';
+        setActionButtonBusy(button, true, '检测中');
         label.textContent = '分析模型：检测中…';
         label.dataset.state = 'loading';
     }
@@ -189,8 +188,7 @@ async function fetchAgentModelStatus(probe, quiet) {
         if (probe && !quiet) showToast(`模型检测失败: ${error.message}`, 'warning');
     } finally {
         agentModelStatusLoaded = true;
-        button.disabled = false;
-        button.textContent = '检测';
+        setActionButtonBusy(button, false);
     }
 }
 
@@ -369,7 +367,7 @@ function renderAgentMessages(session) {
     const previousTop = container.scrollTop;
     const messages = session?.messages || [];
     if (!messages.length) {
-        container.innerHTML = '<div class="agent-chat-empty">可以问：每个页面功能、rk3572设备、最近报告、测试套件、VPN状态；也可以说：跑 CtsWifiTestCases，失败 retry 2 次并分析报告</div>';
+        container.innerHTML = '<div class="agent-chat-empty ui-empty-state">可以问：每个页面功能、rk3572设备、最近报告、测试套件、VPN状态；也可以说：跑 CtsWifiTestCases，失败 retry 2 次并分析报告</div>';
         return;
     }
 
@@ -655,7 +653,7 @@ function renderAgentSteps(session) {
         return `
             <article class="agent-step" data-status="${escapeHtml(step.status || 'pending')}">
                 <span class="agent-step-marker" aria-hidden="true">${GmsUi.icon(presentation[1])}</span>
-                <div class="agent-step-card">
+                <div class="agent-step-card ui-card">
                     <div class="agent-step-heading">
                         <span class="agent-step-title">${escapeHtml(step.title || '')}</span>
                         ${GmsUi.badge(...presentation)}
@@ -746,7 +744,7 @@ function renderAgentSessionDirectory() {
     const items = agentSessionDirectory.filter(item =>
         !keyword || String(item.title || '').toLowerCase().includes(keyword));
     if (!items.length) {
-        listEl.innerHTML = `<div class="agent-session-empty">${keyword ? '没有匹配的会话' : '暂无历史会话'}</div>`;
+        listEl.innerHTML = `<div class="agent-session-empty ui-empty-state">${keyword ? '没有匹配的会话' : '暂无历史会话'}</div>`;
         return;
     }
     listEl.innerHTML = items.map(item => {

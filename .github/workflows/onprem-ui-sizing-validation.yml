@@ -4,66 +4,26 @@ on:
   push:
     branches: [main, 'audit/**', 'ui/**']
     paths:
-      - 'web/static/css/ui-sizing.css'
-      - 'web/static/css/aoa-workbench.css'
-      - 'tests/runtime_ui/test_aoa_workbench.py'
-      - 'tests/runtime_ui/test_aoa_calibrate_locate.py'
-      - 'web/static/css/workspace-panels.css'
-      - 'web/static/js/shell/utility-tools.js'
-      - 'web/shell/components/tools-page-body.html'
-      - 'web/shell/pages/tools.html'
-      - 'web/shell/pages/websites.html'
-      - 'web/static/css/common.css'
-      - 'web/static/css/common-layout.css'
-      - 'web/shell/components/head.html'
-      - 'web/static/css/common-page.css'
-      - 'web/static/css/common-components.css'
-      - 'web/static/css/device-inventory.css'
-      - 'web/static/css/other-workspaces.css'
-      - 'web/static/css/api-docs-workbench.css'
-      - 'web/static/css/apk-workbench.css'
-      - 'web/static/css/modal-tech-dialogs.css'
-      - 'web/static/css/modal-tech-cases.css'
-      - 'web/static/css/workspace-tabs.css'
-      - 'web/static/css/host-desktop-workspace.css'
-      - 'web/static/css/host-terminal-workspace.css'
-      - 'web/static/js/shell/shell-terminal-workspace.js'
-      - 'web/static/js/shell/shell-workspace.js'
-      - 'tests/runtime_ui/test_desktop_workspace_visual.py'
-      - 'tests/runtime_ui/test_terminal_workspace_visual.py'
-      - 'web/static/css/analysis-workbench-tokens.css'
-      - 'web/static/css/report-workbench.css'
-      - 'web/static/js/pages/report-analysis.js'
-      - 'tests/runtime_ui/test_report_workbench.py'
-      - 'web/static/css/vpn-proxy-panel.css'
-      - 'web/static/css/agent-access.css'
+      - 'web/static/css/**'
+      - 'web/static/js/**'
+      - 'web/shell/**'
+      - 'tests/runtime_ui/**'
+      - 'features/devices/ui/page.html'
+      - 'features/devices/ui/page.js'
+      - 'features/redmine/ui/settings.html'
       - 'features/cluster/ui/page.html'
       - 'features/gerrit/ui/page.html'
       - 'features/redmine/ui/page.html'
       - 'features/gms/radar/ui/page.html'
       - 'features/**/ui/*.css'
+      - 'features/**/ui/*.html'
+      - 'features/**/ui/*.js'
       - 'tests/test_typography_contract.py'
       - 'tests/test_ui_sizing_contract.py'
-      - 'tests/runtime_ui/test_ui_sizing_rendered.py'
-      - 'tests/runtime_ui/test_page_outer_inset.py'
-      - 'tests/runtime_ui/test_header_action_alignment.py'
       - 'tests/architecture/test_shared_page_edge.py'
-      - 'tests/runtime_ui/test_ui_controls_matrix.py'
-      - 'tests/runtime_ui/test_apk_workbench.py'
-      - 'tests/runtime_ui/test_api_catalog.py'
-      - 'web/static/js/pages/architecture-scene-data.js'
+      - 'tests/architecture/test_ui_icon_semantics.py'
       - 'web/templates/architecture.html'
       - 'docs/architecture/*-topology.mmd'
-      - 'tests/runtime_ui/test_architecture_views.py'
-      - 'tests/runtime_ui/test_modal_compact_layout.py'
-      - 'tests/runtime_ui/test_outbox_detail_races.py'
-      - 'tests/runtime_ui/test_suite_browser_search_race.py'
-      - 'web/static/js/pages/security-audit.js'
-      - 'web/static/js/pages/audit-disk.js'
-      - 'web/static/css/audit-disk.css'
-      - 'web/shell/pages/security-audit.html'
-      - 'tests/runtime_ui/test_disk_audit_refresh.py'
-      - 'web/static/js/pages/test-suite-browser.js'
       - 'features/reports/analysis_agent.py'
       - 'features/reports/tests/test_analysis_agent.py'
       - '.github/workflows/onprem-ui-sizing-validation.yml'
@@ -116,21 +76,32 @@ jobs:
           "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
             tests/test_ui_sizing_contract.py \
             tests/test_typography_contract.py \
+            tests/architecture/test_ui_icon_semantics.py \
             features/reports/tests/test_analysis_agent.py \
             tests/runtime_ui/test_architecture_views.py \
             tests/runtime_ui/test_aoa_workbench.py::RuntimeAoaWorkbenchTests::test_command_grid_keeps_labels_comments_and_actions_on_one_line \
             tests/runtime_ui/test_aoa_calibrate_locate.py \
             tests/runtime_ui/test_ui_sizing_rendered.py \
+            tests/runtime_ui/test_cluster.py::RuntimeClusterTests::test_cluster_worker_row_distinguishes_hidden_external_test \
+            tests/runtime_ui/test_knowledge_source_status.py \
+            tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_short_agent_and_sdk_tables_have_no_reserved_blank_rows \
+            tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_sdk_first_load_keeps_toolbar_and_table_stationary \
             tests/runtime_ui/test_page_outer_inset.py \
             tests/runtime_ui/test_header_action_alignment.py \
             tests/architecture/test_shared_page_edge.py \
             tests/runtime_ui/test_desktop_workspace_visual.py \
             tests/runtime_ui/test_terminal_workspace_visual.py \
             tests/runtime_ui/test_ui_controls_matrix.py \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_suite_refresh_and_test_toggle_have_requested_icons_and_bounds \
+            tests/runtime_ui/test_workspace_tabs.py \
+            tests/runtime_ui/test_terminal.py::RuntimeTerminalTests::test_devices_console_tabs_keep_multiple_console_sessions \
+            tests/runtime_ui/test_automation_history.py::RuntimeAutomationHistoryTests::test_history_controls_use_common_panel_and_pagination_roles \
             tests/runtime_ui/test_modal_compact_layout.py \
             tests/runtime_ui/test_apk_workbench.py \
             tests/runtime_ui/test_report_workbench.py \
             tests/runtime_ui/test_api_catalog.py \
+            tests/runtime_ui/test_device_inventory.py::RuntimeDeviceInventoryTests::test_pagination_footer_only_reserves_space_when_needed \
+            tests/runtime_ui/test_system_settings.py \
             tests/runtime_ui/test_outbox_detail_races.py \
             tests/runtime_ui/test_disk_audit_refresh.py \
             tests/runtime_ui/test_suite_browser_search_race.py \

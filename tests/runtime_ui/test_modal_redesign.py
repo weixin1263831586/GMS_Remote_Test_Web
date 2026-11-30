@@ -452,6 +452,85 @@ class ModalRedesignTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_project_guide_map_allocates_space_to_descriptions(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            for viewport in [
+                {"width": 1672, "height": 941},
+                {"width": 1024, "height": 768},
+                {"width": 390, "height": 844},
+            ]:
+                with self.subTest(viewport=viewport):
+                    page.set_viewport_size(viewport)
+                    page.evaluate("openSidebarVisibilityModal('guide')")
+                    table = page.locator(".project-guide-map")
+                    expect(table).to_be_visible()
+                    widths = table.evaluate("""table => {
+                        const row = table.rows[0];
+                        return [...row.cells].map(cell => {
+                            const box = cell.getBoundingClientRect();
+                            return {width:box.width, top:box.top, bottom:box.bottom,
+                                    left:box.left, right:box.right};
+                        });
+                    }""")
+                    self.assertLessEqual(abs(widths[0]["width"] - widths[2]["width"]), 1)
+                    self.assertLessEqual(abs(widths[1]["width"] - widths[3]["width"]), 1)
+                    if viewport["width"] > 760:
+                        self.assertAlmostEqual(widths[0]["width"], 140, delta=2)
+                        self.assertGreater(widths[1]["width"], widths[0]["width"])
+                        self.assertAlmostEqual(widths[0]["top"], widths[2]["top"], delta=1)
+                    else:
+                        self.assertGreaterEqual(widths[2]["top"], widths[0]["bottom"] - 1)
+                        self.assertGreater(widths[1]["width"], widths[0]["width"])
+                    self.assertTrue(table.evaluate("el => el.scrollWidth <= el.clientWidth + 2"))
+                    page.evaluate("closeSidebarVisibilityModal()")
+        finally:
+            page.close()
+
+    def test_system_model_catalog_table_and_probe_layout(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            def model_fixture(route):
+                checked = "probe=true" in route.request.url
+                route.fulfill(json={"success": True, "data": {"status": {
+                    "primary_provider": "local_fixture", "local_provider": "local_fixture",
+                    "kkagent_installed": True,
+                    "routes": {"default_text": "local_fixture", "local_rag": "local_fixture",
+                               "private_vision": "local_fixture"},
+                    "providers": [
+                        {"provider": "local_fixture", "model": "local-model",
+                         "enabled": True, "configured": True, "credential_configured": True,
+                         "checked": checked, "latency_ms": 42 if checked else None,
+                         "state": "available" if checked else "ready_to_probe"},
+                        {"provider": "remote_fixture", "model": "remote-model",
+                         "enabled": True, "configured": True, "credential_configured": False,
+                         "state": "credential_missing"},
+                    ],
+                }}})
+            page.route("**/api/config/ai*", model_fixture)
+            for viewport in [{"width": 1672, "height": 941}, {"width": 390, "height": 844}]:
+                with self.subTest(viewport=viewport):
+                    page.set_viewport_size(viewport)
+                    page.evaluate("openSidebarVisibilityModal('system', 'models')")
+                    catalog = page.locator("#system-model-catalog")
+                    expect(catalog.locator(".model-catalog-summary > div")).to_have_count(6)
+                    expect(catalog.locator("table thead th")).to_have_count(5)
+                    expect(catalog.locator("tbody tr")).to_have_count(2)
+                    expect(catalog.get_by_role("button", name="检测 remote_fixture")).to_be_disabled()
+                    self.assertTrue(catalog.locator(".model-catalog-table-wrap").evaluate(
+                        "el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1"
+                    ))
+                    catalog.get_by_role("button", name="检测 local_fixture").click()
+                    expect(catalog.locator("tbody tr").first).to_contain_text("检测成功")
+                    expect(catalog.locator("tbody tr").first).to_contain_text("42 ms")
+                    page.evaluate("closeSidebarVisibilityModal()")
+        finally:
+            page.close()
+
     def test_redmine_settings_field_cards_never_overlap(self):
         """Each tall settings card must keep its controls inside its own border.
 
@@ -470,7 +549,26 @@ class ModalRedesignTests(RuntimeUiHarness):
                     page.goto(self.base_url + "/redmine-agent?settings=1", wait_until="domcontentloaded")
                     content = page.locator("#redmine-system-settings")
                     expect(content).to_be_visible()
-                    rows = page.locator("#redmine-system-settings fieldset > .tech-field-stack").evaluate_all(
+                    expect(content.locator(".modal-buttons")).to_have_count(0)
+                    actions = content.locator(".settings-action-row")
+                    expect(actions).to_have_count(4)
+                    for action in actions.all():
+                        self.assertTrue(action.evaluate("""el => {
+                            const box = el.getBoundingClientRect();
+                            const button = el.querySelector('button').getBoundingClientRect();
+                            return getComputedStyle(el).display === 'flex'
+                                && button.right <= box.right + 1
+                                && button.bottom <= box.bottom + 1
+                                && getComputedStyle(el).paddingTop === '0px'
+                                && getComputedStyle(el).paddingBottom === '0px';
+                        }"""))
+                        if viewport["width"] >= 1000:
+                            self.assertTrue(action.evaluate("""el => {
+                                const status = el.querySelector('[role="status"]');
+                                return Boolean(status?.textContent.trim())
+                                    || el.clientHeight <= el.querySelector('button').offsetHeight + 4;
+                            }"""))
+                    rows = page.locator("#redmine-system-settings .settings-field-row").evaluate_all(
                         """nodes => nodes.map(node => {
                           const parent = node.getBoundingClientRect();
                           const children = [...node.children]
@@ -478,12 +576,17 @@ class ModalRedesignTests(RuntimeUiHarness):
                             .map(el => el.getBoundingClientRect());
                           return {label: node.querySelector('label')?.textContent?.trim(),
                                   top: parent.top, bottom: parent.bottom,
-                                  childBottom: Math.max(...children.map(box => box.bottom))};
+                                  childBottom: Math.max(...children.map(box => box.bottom)),
+                                  childRight: Math.max(...children.map(box => box.right)),
+                                  right: parent.right,
+                                  columns: getComputedStyle(node).gridTemplateColumns.split(' ').length};
                         })"""
                     )
                     self.assertGreaterEqual(len(rows), 8, rows)
                     for row in rows:
                         self.assertLessEqual(row["childBottom"], row["bottom"] + 1, row)
+                        self.assertLessEqual(row["childRight"], row["right"] + 1, row)
+                        self.assertEqual(row["columns"], 3 if viewport["width"] > 900 else 2 if viewport["width"] > 560 else 1, row)
                     for above, below in itertools.pairwise(rows):
                         self.assertLessEqual(above["bottom"], below["top"] + 1, [above, below])
                     scrolling = page.locator("html").evaluate(
@@ -491,8 +594,10 @@ class ModalRedesignTests(RuntimeUiHarness):
                           scrollTop: el.scrollTop, scrollHeight: el.scrollHeight,
                           clientHeight: el.clientHeight}; }"""
                     )
-                    self.assertGreater(scrolling["scrollHeight"], scrolling["clientHeight"])
-                    self.assertGreater(scrolling["scrollTop"], 0)
+                    if scrolling["scrollHeight"] > scrolling["clientHeight"]:
+                        self.assertGreater(scrolling["scrollTop"], 0)
+                    else:
+                        self.assertEqual(scrolling["scrollTop"], 0)
         finally:
             page.close()
 

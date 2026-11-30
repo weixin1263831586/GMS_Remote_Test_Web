@@ -161,33 +161,31 @@ function openRedmineReplyModal(moduleName, testCaseName, failureIndex, issueIdFr
                 <button type="button" class="modal-close" aria-label="关闭" data-click="_actCloseModal" data-a0="${modalId}">&times;</button>
             </div>
             <div class="modal-body">
-                <div style="margin-bottom: 16px;">
-                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary);">Redmine Issue ID</label>
+                <div class="api-reply-field">
+                    <label>Redmine Issue ID</label>
                     <input type="text" id="${issueInputId}" data-redmine-issue-input placeholder="输入 Redmine Issue ID"
-                           style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--darker-bg); color: var(--text-primary); ">
+                           class="api-reply-input">
                 </div>
-                <div style="margin-bottom: 16px;">
-                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary);">回复内容</label>
+                <div class="api-reply-field">
+                    <label>回复内容</label>
                     <textarea id="${replyTextId}" data-redmine-reply-text rows="10" placeholder="输入回复内容..."
-                              style="width: 100%; padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--darker-bg); color: var(--text-primary); white-space: pre-wrap; resize: vertical;"></textarea>
+                              class="api-reply-text"></textarea>
                 </div>
-                <div style="margin-bottom: 16px;">
-                    <label style="display: block; margin-bottom: 6px; color: var(--text-primary);">📎 附件</label>
+                <div class="api-reply-field">
+                    <label>📎 附件</label>
                     <input type="file" id="${fileInputId}" data-redmine-files multiple
                            style="display: none;"
                            data-change="updateRedmineFileList" data-a0="${fileInputId}" data-a1="${fileListId}">
-                    <div id="${fileInputId}-drop" class="redmine-drop-zone tech-upload-zone" role="button" tabindex="0" data-keydown="_actClickById" data-key="13,32" data-prevent data-redmine-drop
+                    <div id="${fileInputId}-drop" class="redmine-drop-zone tech-upload-zone api-reply-upload" role="button" tabindex="0" data-keydown="_actClickById" data-key="13,32" data-prevent data-redmine-drop
                          data-click="_actClickById" data-a0="${fileInputId}"
-                         style="padding: 20px 14px; background: var(--secondary-bg); color: var(--text-muted); border: 2px dashed var(--border-color); border-radius: 6px; cursor: pointer; width: 100%; text-align: center; transition: all 0.2s; user-select: none;">
+                         >
                         📎 拖拽文件到此处，或点击选择文件
                     </div>
-                    <div id="${fileListId}" style="margin-top: 8px;"></div>
+                    <div id="${fileListId}" class="api-reply-files"></div>
                 </div>
-                <div style="display: flex; gap: 10px; justify-content: flex-end;">
-                    <button data-click="_actCloseModal" data-a0="${modalId}"
-                            style="padding: 8px 16px; background: var(--secondary-bg); color: var(--text-primary); border: none; border-radius: 6px; cursor: pointer; ">取消</button>
-                    <button data-click="confirmAndSendRedmineReply" data-a0="${modalId}"
-                            style="padding: 8px 16px; background: var(--primary-gradient); color: var(--text-on-accent); border: none; border-radius: 6px; cursor: pointer; ">确认并发送</button>
+                <div class="ui-action-group api-reply-actions">
+                    <button type="button" class="btn-xs" data-click="_actCloseModal" data-a0="${modalId}">取消</button>
+                    <button type="button" class="btn-xs btn-primary" data-click="confirmAndSendRedmineReply" data-a0="${modalId}">确认并发送</button>
                 </div>
             </div>
         </div>
@@ -598,8 +596,13 @@ function updateApiStats(apis) {
     updateApiMethodDistribution(apis);
 }
 
-function createBadge(text, colorVar, size = 'xs') {
-    return `<span style="background: var(--${colorVar}); color: white; padding: ${BADGE_PADDINGS[size]}; border-radius: 3px; font-size: ${BADGE_SIZES[size]};">${escapeHtml(text)}</span>`;
+function createBadge(text, colorVar) {
+    const tone = {
+        'danger-color': 'is-danger',
+        'info-color': 'is-info',
+        'primary-color': 'is-accent',
+    }[colorVar] || '';
+    return `<span class="ui-status ${tone}">${escapeHtml(text)}</span>`;
 }
 
 /**
@@ -735,7 +738,7 @@ function generateParamsHtml(details) {
 
         parts.push(`
             <div class="api-param-row" style="margin-bottom: 4px;">
-                <span class="ui-mono" style="font-weight: var(--ui-type-weight-semibold); color: var(--primary-color);">${escapeHtml(param.name)}</span>
+                <span class="ui-mono" data-ui-type-weight="semibold" style="color: var(--primary-color);">${escapeHtml(param.name)}</span>
                 ${typeBadge} ${requiredBadge}
                 <span style="color: var(--text-secondary); margin-left: 4px;">${escapeHtml(param.desc)}</span>
                 <span style="color: var(--text-secondary);">${escapeHtml(param.in || '')}</span>
@@ -804,6 +807,12 @@ function goApiDocsPage(page) {
 function renderApiDocsPager(total) {
     const footer = document.getElementById('api-docs-pagination');
     if (!footer) return;
+    const visibility = GmsUi.paginationVisibility(total, apiDocsPageSize, 20);
+    footer.hidden = !visibility.footer;
+    if (!visibility.footer) {
+        footer.replaceChildren();
+        return;
+    }
     const pages = Math.max(1,Math.ceil(total/apiDocsPageSize));
     const start = total ? (apiDocsPage-1)*apiDocsPageSize+1 : 0;
     const end = Math.min(total,apiDocsPage*apiDocsPageSize);
@@ -818,12 +827,12 @@ function renderApiDocsPager(total) {
     footer.innerHTML = '<div class="api-page-info"><span>共 '+total.toLocaleString('zh-CN')+' 条 · '+start+'–'+end+' 条</span>'
         +'<label for="api-docs-page-size">每页</label><select id="api-docs-page-size" aria-label="每页显示条数">'
         +[20,50,100].map(n=>'<option value="'+n+'"'+(n===apiDocsPageSize?' selected':'')+'>'+n+'</option>').join('')
-        +'</select></div><nav class="api-page-actions" aria-label="接口分页">'
+        +'</select></div>' + (visibility.navigation ? '<nav class="api-page-actions ui-pagination" aria-label="接口分页">'
         +'<button type="button" data-api-page="1" aria-label="首页"'+(apiDocsPage===1?' disabled':'')+'>«</button>'
         +'<button type="button" data-api-page="'+(apiDocsPage-1)+'" aria-label="上一页"'+(apiDocsPage===1?' disabled':'')+'>‹</button>'
         +nav.join('')
         +'<button type="button" data-api-page="'+(apiDocsPage+1)+'" aria-label="下一页"'+(apiDocsPage===pages?' disabled':'')+'>›</button>'
-        +'<button type="button" data-api-page="'+pages+'" aria-label="尾页"'+(apiDocsPage===pages?' disabled':'')+'>»</button></nav>';
+        +'<button type="button" data-api-page="'+pages+'" aria-label="尾页"'+(apiDocsPage===pages?' disabled':'')+'>»</button></nav>' : '');
     footer.querySelector('select')?.addEventListener('change',ev=>changeApiDocsPageSize(ev.target));
     footer.querySelectorAll('button[data-api-page]').forEach(el => el.addEventListener('click',()=>goApiDocsPage(el.dataset.apiPage)));
 }
