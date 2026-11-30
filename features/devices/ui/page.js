@@ -871,7 +871,7 @@
             nextTab.scrollIntoView({block: 'nearest', inline: 'nearest'});
             switchView(nextTab === portsTab ? 'ports' : 'console', nextTab.dataset.portKey || '');
         });
-        $('refresh-ports').addEventListener('click', () => loadPorts());
+        $('refresh-ports').addEventListener('click', () => withActionButtonBusy($('refresh-ports'), '刷新中', () => loadPorts()));
         // header 控制台操作区：按钮作用于当前激活会话（data-console-action 分发）。
         const consoleToolbar = $('console-toolbar');
         consoleToolbar.addEventListener('click', async event => {

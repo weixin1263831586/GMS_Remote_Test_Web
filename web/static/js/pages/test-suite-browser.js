@@ -277,7 +277,7 @@ let _browserSuitesWorkerId = '';
 // already switched to worker B.
 let _browserSuitesRequestGeneration = 0;
 
-async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPageLifecycle?.signalFor('test-suites')) {
+async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPageLifecycle?.signalFor('test-suites'), strictRefresh = false) {
     const workerId = $('suite-worker-select')?.value || workspaceLocalWorkerId();
     // Suite Browser 是浏览上下文：只维护 page-local 的选择器，
     // 不改全局 Test Workspace（worker_id），否则浏览 Worker B
@@ -292,7 +292,10 @@ async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPage
     if (isLocalWorkspaceWorker(workerId)) {
         const generation = ++_browserSuitesRequestGeneration;
         const url = force ? '/api/test/suites?force_refresh=1' : '/api/test/suites';
-        const response = await apiCall(url, 'GET', null, {signal});
+        const response = await apiCall(url, 'GET', null, {signal, silentToast: strictRefresh});
+        if (response?.success === false || !Array.isArray(response?.suites)) {
+            throw new Error(response?.error || '未收到有效的套件清单');
+        }
         signal?.throwIfAborted();
         if (generation !== _browserSuitesRequestGeneration) {
             // A newer request superseded this one; drop the stale result.
@@ -311,11 +314,12 @@ async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPage
     // force 时触发真正的 Worker 端套件扫描，再读回写后的清单。
     if (force) {
         try {
-            await apiCall(
+            const result = await apiCall(
                 `/api/cluster/workers/${encodeURIComponent(workerId)}/refresh?inventory=suites`,
-                'POST', null, {signal});
+                'POST', null, {signal, silentToast: strictRefresh});
+            if (result?.success === false) throw new Error(result.error || 'Worker 套件扫描失败');
         } catch (refreshError) {
-            if (isApiRequestCancelled(refreshError, signal)) throw refreshError;
+            if (strictRefresh || isApiRequestCancelled(refreshError, signal)) throw refreshError;
             debugLog(`[suite-browser] worker refresh failed: ${refreshError.message}`);
         }
     }
@@ -366,8 +370,23 @@ function syncSuiteWorkerSelectOnly(workerId) {
 
 window.switchSuiteWorker = switchSuiteWorker;
 
-async function refreshTestSuiteBrowser(preferredSuiteRoot = '') {
-    await loadSuitesForBrowserWorker(true);
+async function refreshTestSuiteBrowser(preferredSuiteRoot = '', manual = false) {
+    if (this?.matches?.('button[data-busy-size]')) {
+        const signal = window.GmsPageLifecycle?.signalFor('test-suites');
+        return withActionButtonBusy(this, '刷新中', async () => {
+            try {
+                const refreshed = await refreshTestSuiteBrowser(preferredSuiteRoot, true);
+                if (refreshed && !signal?.aborted) {
+                    showToast(`测试套件已刷新 · 共 ${_browserSuitesCache.length} 个`, 'success');
+                }
+            } catch (error) {
+                if (!isApiRequestCancelled(error, signal)) {
+                    showToast(`测试套件刷新失败：${error.message}`, 'error');
+                }
+            }
+        });
+    }
+    await loadSuitesForBrowserWorker(true, undefined, manual);
     renderTestSuiteBrowserList();
     const normalizedPreferredRoot = (preferredSuiteRoot || '').replace(/\/+$/, '');
     if (normalizedPreferredRoot) {
@@ -379,22 +398,22 @@ async function refreshTestSuiteBrowser(preferredSuiteRoot = '') {
                 || toolsPath.startsWith(`${normalizedPreferredRoot}/`);
         });
         if (preferredSuite) {
-            await selectTestSuiteForBrowser(preferredSuite.tools_path, '');
-            return;
+            return await selectTestSuiteForBrowser(preferredSuite.tools_path, '');
         }
     }
 
     const suitePath = state.suiteBrowser.selectedSuitePath || '';
     if (!suitePath) {
         clearSuiteBrowserSelection('请选择左侧测试套件');
-        return;
+        return true;
     }
 
     const selectedSuite = _browserSuitesCache.find(s => s.tools_path === suitePath);
     if (selectedSuite) {
-        await selectTestSuiteForBrowser(suitePath, state.suiteBrowser.currentPath || '');
+        return await selectTestSuiteForBrowser(suitePath, state.suiteBrowser.currentPath || '');
     } else {
         clearSuiteBrowserSelection('已选择的测试套件不存在');
+        return true;
     }
 }
 
@@ -547,7 +566,7 @@ async function selectTestSuiteForBrowser(suitePath, path = '', options = {}) {
     if (typeEl) { typeEl.textContent = displayType.toUpperCase(); typeEl.dataset.type = suiteTypeColorKey(displayType); typeEl.hidden = false; }
 
     renderTestSuiteBrowserList();
-    await loadSuiteBrowserDirectory(path || '');
+    return await loadSuiteBrowserDirectory(path || '');
 }
 
 function handleSuiteFileSearchKeydown(event) {
@@ -724,6 +743,7 @@ async function loadSuiteBrowserDirectory(path = '') {
         state.suiteBrowser.suiteRoot = data.suite_root || '';
         renderSuiteBreadcrumb(state.suiteBrowser.currentPath);
         renderSuiteFiles(data.items || []);
+        return true;
     } catch (error) {
         if (isApiRequestCancelled(error, signal)) throw error;
         if (requestGeneration !== suiteBrowserDirectoryRequestGeneration) return;

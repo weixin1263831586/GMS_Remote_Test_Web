@@ -4,24 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GMS ATS</title>
-    <link rel="stylesheet" href="/static/css/theme.css?v=20261128-ui-audit">
+    <link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency">
     <style>
 {{AUTOMATION_CSS}}
     </style>
-<link rel="stylesheet" href="/static/css/modal.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-ui-audit">
-<script src="/static/js/password-controls.js?v=20261128-table-header-theme" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261128-ui-audit">
-<script src="/static/js/workspace-tabs.js?v=20261128-table-header-theme" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261128-table-header-theme"></script>
-<script src="/static/js/dialog-frame.js?v=20261128-table-header-theme"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-ui-audit">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=20261130-ui-consistency">
+<script src="/static/js/password-controls.js?v=20261130-ui-consistency" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261130-ui-consistency">
+<script src="/static/js/workspace-tabs.js?v=20261130-ui-consistency" defer></script>
+<script src="/static/js/dialog-prompts.js?v=20261130-ui-consistency"></script>
+<script src="/static/js/dialog-frame.js?v=20261130-ui-consistency"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261130-ui-consistency">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency">
 </head>
 <body class="ui-standalone-controls" data-automation-ready="false">
     <main class="ats-shell">
@@ -39,7 +39,7 @@
     <div class="ats-actions workspace-actions">
         <span id="worker-indicator" class="worker-dot down" title="Worker 状态">Worker</span>
         <span id="ops-indicator" class="worker-dot down" title="运维状态">运维</span>
-        <button type="button" data-click="loadAll">刷新</button>
+        <button type="button" data-click="loadAll" data-busy-size="short">刷新</button>
         <details class="ats-more-menu">
             <summary class="ats-more-btn">更多</summary>
             <div class="ats-more-dropdown">
@@ -129,7 +129,7 @@
                     </div>
                 </div>
                 <div class="panel-body compact-stack">
-                    <div class="form-row">
+                    <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>固件流程
                             <select id="automation-flash-mode" data-change="handleFlashModeChange">
                                 <option value="firmware">编译/选择固件并烧写</option>
@@ -148,7 +148,7 @@
                         <span>仅在未填写已有固件时使用</span>
                     </div>
                     <div id="automation-build-fields" class="build-config-fields">
-                        <div class="form-row build-source-row">
+                        <div class="form-row ui-form-grid ui-form-grid--wide build-source-row">
                             <label>编译服务器
                                 <select id="build-server"></select>
                                 <span class="field-hint">选择执行本次固件编译的 SSH 主机</span>
@@ -158,7 +158,7 @@
                                 <span id="build-template-hint" class="field-hint">模板限定初始化、编译超时和产物规则</span>
                             </label>
                         </div>
-                        <div class="form-row build-target-row">
+                        <div class="form-row ui-form-grid ui-form-grid--wide build-target-row">
                             <label>源码目录
                                 <div class="inline-field">
                                     <select id="build-workspace"></select>
@@ -207,11 +207,11 @@
                                 <span id="device-selection-label" class="device-field-title">目标设备（烧写模式限选 1 台）</span>
                                 <span class="field-hint">未勾选时按 Profile 规则自动选择空闲设备</span>
                             </div>
-                            <button type="button" data-click="loadDevices" data-a0="true">刷新</button>
+                            <button type="button" data-click="loadDevices" data-a0="true" data-busy-size="short">刷新</button>
                         </div>
                         <div id="automation-device-list" class="checkbox-list device-checkbox-grid"></div>
                     </fieldset>
-                    <div class="form-row">
+                    <div class="form-row ui-form-grid ui-form-grid--wide">
                         <label>测试类型
                             <select id="automation-test-type" data-change="onTestTypeChange">
                                 <option value="CTS">CTS</option>
@@ -334,7 +334,7 @@
                     </div>
                 </div>
                 <div class="log-actions">
-                    <button type="button" data-click="loadRuns">刷新</button>
+                    <button type="button" data-click="loadRuns" data-busy-size="short">刷新</button>
                 </div>
             </div>
             <div id="runs-blocker-banner"></div>
@@ -550,9 +550,9 @@
         </div>
     </aside>
 
-    <script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
-    <script src="/static/js/shell/act-bridge.js?v=20261128-table-header-theme" defer></script>
-    <script src="/static/js/embedded-workspace.js?v=20261128-table-header-theme"></script>
+    <script src="/static/js/utils.js?v=20261130-ui-consistency"></script>
+    <script src="/static/js/shell/act-bridge.js?v=20261130-ui-consistency" defer></script>
+    <script src="/static/js/embedded-workspace.js?v=20261130-ui-consistency"></script>
     <script src="/automation/state.js?v=20261128-shared-status"></script>
     <script src="/automation/patch-utils.js"></script>
     <script src="/automation/view-restore.js"></script>

@@ -116,6 +116,8 @@ def test_test_workspace_action_icons_preserve_color_and_semantics():
     source = (ROOT / "web/shell/pages/test.html").read_text(encoding="utf-8")
     emoji_mapping = {
         "remountDevices": "⚡",
+        "wakeDevices": "📲",
+        "refreshDevices": "🔄",
         "selectAllDevices": "✅",
         "factoryResetDevices": "🧹",
         "connectWifi": "🛜",
@@ -136,6 +138,12 @@ def test_test_workspace_action_icons_preserve_color_and_semantics():
         assert button is not None, action
         assert f'<span class="test-action-icon" aria-hidden="true">{emoji}</span>' in button.group(1), action
 
+    assert source.count('data-click="initAndStartVnc"') == 1
+    assert "重启 VNC" not in source
+    adb_actions = source.split('class="adb-button-frame"', 1)[1].split("</div>", 1)[0]
+    actions = re.findall(r'data-click="([^"]+)"', adb_actions)
+    assert actions.index("wakeDevices") + 1 == actions.index("rebootDevices")
+
     # Reboot preserves the original red ⏻ glyph; Remount uses colorful ⚡.
     assert ('data-click="rebootDevices"><span class="reboot-icon" '
             'aria-hidden="true">⏻</span> 重启设备</button>') in source
@@ -147,7 +155,7 @@ def test_test_workspace_action_icons_preserve_color_and_semantics():
     assert 'ui.svg#mount' not in source
     assert 'USB/IP' in source
     assert '复制部署命令' in source
-    plain_actions = {"refreshDevices": "刷新设备", "copyDeployCommand": "复制部署命令"}
+    plain_actions = {"copyDeployCommand": "复制部署命令"}
     for action, label in plain_actions.items():
         button = re.search(r'<button\b[^>]*data-click="' + action + r'"[^>]*>(.*?)</button>', source, re.DOTALL)
         assert button and button.group(1).strip() == label, action
@@ -164,9 +172,11 @@ def test_test_workspace_action_icons_preserve_color_and_semantics():
 def test_dynamic_device_button_labels_preserve_color_icons():
     source = (ROOT / "web/shell/pages/test.html").read_text(encoding="utf-8")
     refresh = re.search(r'<button[^>]*id="refresh-devices-btn"[^>]*>(.*?)</button>', source, re.DOTALL)
-    assert refresh and refresh.group(1).strip() == "刷新设备"
+    assert refresh and refresh.group(1).strip() == (
+        '<span class="test-action-icon" aria-hidden="true">🔄</span> 刷新设备'
+    )
     devices = (ROOT / "web/static/js/pages/test-suite-browser-devices.js").read_text(encoding="utf-8")
-    assert "setActionButtonBusy(button, true, '刷新中')" in devices
+    assert "withActionButtonBusy(button, '刷新中', async () =>" in devices
     assert "await loadDevices(true, {source: 'manual'})" in devices
     assert "setActionButtonBusy(button, false)" in devices
     sources = {
@@ -207,6 +217,9 @@ def test_ordinary_action_labels_do_not_reintroduce_decorative_icons():
             source = path.read_text(encoding="utf-8")
             for match in re.finditer(r"<button\b([^>]*?)>(.*?)</button>", source, re.S):
                 attrs, body = match.groups()
+                # Explicit exception for the test device toolbar refresh action.
+                if path == ROOT / "web/shell/pages/test.html" and 'id="refresh-devices-btn"' in attrs:
+                    continue
                 if re.search(r'role="tab"|workspace-tab|filter-btn|aria-pressed|modal-close', attrs):
                     continue
                 visible = re.sub(r"<[^>]+>", "", body).strip()

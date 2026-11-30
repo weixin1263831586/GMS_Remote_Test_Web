@@ -57,7 +57,21 @@ jobs:
           python -m venv "$RUNNER_TEMP/gms-ui-sizing-venv"
           "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pip install --disable-pip-version-check -r requirements-dev.txt
           "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m playwright install chromium
+      - name: Verify actual refresh clicks first
+        shell: bash
+        env:
+          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p "$GMS_UI_PREVIEW_DIR"
+          "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
+            tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_delegated_refresh_keeps_geometry_until_request_finishes \
+            tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_api_catalog_refresh_real_click \
+            --junitxml="$GMS_UI_PREVIEW_DIR/click-junit.xml"
       - name: Verify UI geometry, report evidence and race regressions
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
@@ -73,6 +87,7 @@ jobs:
             features/reports/tests/test_analysis_agent.py \
             tests/runtime_ui/test_architecture_views.py \
             tests/runtime_ui/test_aoa_workbench.py::RuntimeAoaWorkbenchTests::test_command_grid_keeps_labels_comments_and_actions_on_one_line \
+            tests/runtime_ui/test_aoa_workbench.py::RuntimeAoaWorkbenchTests::test_three_column_top_toolbars_share_compact_geometry \
             tests/runtime_ui/test_aoa_calibrate_locate.py \
             tests/runtime_ui/test_ui_sizing_rendered.py \
             tests/runtime_ui/test_typography_rendered.py \
@@ -80,7 +95,12 @@ jobs:
             tests/runtime_ui/test_knowledge_source_status.py \
             tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_compact_knowledge_and_suite_toolbars_share_geometry \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_short_agent_and_sdk_tables_have_no_reserved_blank_rows \
+            tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_composer_uses_shared_spacing \
+            tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_execution_timeline_uses_shared_spacing \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_sdk_first_load_keeps_toolbar_and_table_stationary \
+            tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_security_audit_unelevated_state_offers_a_working_elevation_button \
+            tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_anonymous_mode_opens_elevation_dialog_before_desktop_request \
+            tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_desktop_prompts_before_protected_vnc_requests \
             tests/runtime_ui/test_page_outer_inset.py \
             tests/runtime_ui/test_header_action_alignment.py \
             tests/architecture/test_shared_page_edge.py \
@@ -88,6 +108,10 @@ jobs:
             tests/runtime_ui/test_terminal_workspace_visual.py \
             tests/runtime_ui/test_ui_controls_matrix.py \
             tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_suite_refresh_and_test_toggle_have_requested_icons_and_bounds \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_test_device_action_toolbar_is_one_row_without_label_clipping \
+            tests/runtime_ui/test_devices.py::RuntimeDevicesTests::test_manual_remote_device_refresh_waits_for_scan_failure \
+            tests/runtime_ui/test_devices.py::RuntimeDevicesTests::test_wake_button_uses_selected_device_and_reports_verified_state \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_test_console_compact_layout_gives_more_space_to_logs \
             tests/runtime_ui/test_workspace_tabs.py \
             tests/runtime_ui/test_terminal.py::RuntimeTerminalTests::test_devices_console_tabs_keep_multiple_console_sessions \
             tests/runtime_ui/test_automation_history.py::RuntimeAutomationHistoryTests::test_history_controls_use_common_panel_and_pagination_roles \

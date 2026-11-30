@@ -104,7 +104,8 @@ def _new_message(role: str, content: str, kind: str = "text", data: dict[str, An
     }
 
 
-def _append_step(session: dict[str, Any], title: str, status: str = "done", detail: str = "", data: dict[str, Any] | None = None) -> None:
+def _append_step(session: dict[str, Any], title: str, status: str = "done", detail: str = "",
+                 data: dict[str, Any] | None = None, *, started_at: str | None = None) -> None:
     now = _now_iso()
     step = {
         "id": str(uuid.uuid4()),
@@ -113,9 +114,7 @@ def _append_step(session: dict[str, Any], title: str, status: str = "done", deta
         "detail": detail,
         "data": data or {},
         "created_at": now,
-        # 耗时统计起点：与 created_at 同值，但语义独立（created_at 是
-        # 排序/展示时间戳，started_at 专供 duration 计算）。
-        "started_at": now,
+        "started_at": started_at or now,
     }
     safe = display_record(session, step)
     session.setdefault("steps", []).append(safe)

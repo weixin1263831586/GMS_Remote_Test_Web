@@ -91,9 +91,11 @@ _NAV_ALIASES: dict[str, str] = {
     "主机集群": "cluster", "集群": "cluster", "cluster": "cluster", "worker": "cluster",
     "redmine": "redmine-agent", "redmine看板": "redmine-agent", "部门看板": "redmine-agent",
     "gerrit": "gerrit-dashboard", "gerrit看板": "gerrit-dashboard", "代码评审": "gerrit-dashboard",
-    "个人知识库": "notes", "知识库": "notes", "wiki": "notes", "笔记": "notes",
-    "agent": "agent", "对话agent": "agent",
+    "知识空间": "notes", "个人知识库": "notes", "知识库": "notes", "wiki": "notes", "笔记": "notes",
+    "agent": "agent", "私人助理": "agent", "对话agent": "agent", "对话 agent": "agent",
 }
+
+_KNOWLEDGE_NAME = r"(?:知识空间|(?:个人)?知识库|wiki)"
 
 
 # ==================== Parameter Extraction ====================
@@ -277,7 +279,7 @@ def _extract_query_text(text: str) -> str:
 
 def _extract_knowledge_text(text: str) -> str:
     match = re.search(
-        r"(?:知识库|wiki)?\s*(?:搜索|查找|查询|问答|提问|问)\s*[:：]?\s*(.+)$",
+        rf"(?:问\s*{_KNOWLEDGE_NAME}|{_KNOWLEDGE_NAME}?\s*(?:搜索|查找|查询|问答|提问|问))\s*[:：]?\s*(.+)$",
         text,
         re.IGNORECASE,
     )
@@ -433,8 +435,8 @@ def resolve(message: str, session: dict[str, Any]) -> ResolvedIntent:
                 stage="rule",
             )
 
-    if re.search(r"知识库|wiki", lowered_text, re.IGNORECASE):
-        asks = bool(re.search(r"问答|提问|基于.*回答|问(?:知识库|wiki)", text, re.IGNORECASE))
+    if re.search(_KNOWLEDGE_NAME, lowered_text, re.IGNORECASE):
+        asks = bool(re.search(rf"问答|提问|基于.*回答|问\s*{_KNOWLEDGE_NAME}", text, re.IGNORECASE))
         tool_name = "knowledge_ask" if asks else "knowledge_search"
         tool = registry.get(tool_name)
         query = _extract_knowledge_text(text)

@@ -10,7 +10,7 @@ Worker、设备租约、CTS/GTS/VTS/STS、固件、构建与报告；Web 和 Cod
 - 本地 USB、Windows / Linux USB/IP 和 ADB Proxy 设备接入，跨 Worker 库存与租约。
 - Rockchip 固件与 GSI 烧写、AOA 输入与刷机后恢复、ATS 多阶段工作流。
 - 构建服务器、远程桌面与终端、用户权限、安全审计和运维观测。
-- Redmine、Gerrit、APK/SDK 分析、知识检索、每日晨报及对话 Agent。
+- Redmine、Gerrit、APK/SDK 分析、知识检索、每日晨报及私人助理。
 - 独立 Agent Runtime：CLI、MCP、Service Token、一次性 enrollment 与操作审批。
 
 ## 系统架构

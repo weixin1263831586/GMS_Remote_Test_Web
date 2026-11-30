@@ -21,8 +21,8 @@
                 'cluster': '主机集群 - GMS 远程测试',
                 'redmine-agent': 'Redmine - GMS 远程测试',
                 'gerrit-dashboard': 'Gerrit看板 - GMS 远程测试',
-                'notes': '个人知识库 - GMS 远程测试',
-                'agent': '对话Agent - GMS 远程测试'
+                'notes': '知识空间 - GMS 远程测试',
+                'agent': '私人助理 - GMS 远程测试'
             };
             const saveCurrentPageCookie = (pageName) => {
                 document.cookie = 'gms_current_page=' + encodeURIComponent(pageName) + '; path=/; max-age=31536000; SameSite=Lax';
@@ -37,7 +37,7 @@
             const hashPage = hash.split('?')[0];
             // 深链 run 参数：#automation?run=<id> → 暂存给 automation
             // iframe 首帧消费（见 features/automation/ui/page.js），实现
-            // 从对话 Agent / 外部分享直达某个运行的时间线。
+            // 从私人助理 / 外部分享直达某个运行的时间线。
             try {
                 const hashQuery = new URLSearchParams(hash.split('?')[1] || '');
                 const deepRun = String(hashQuery.get('run') || '').trim();

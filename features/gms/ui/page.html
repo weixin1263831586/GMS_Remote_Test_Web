@@ -4,24 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GMS 更新中心</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-ui-audit">
-  <link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-ui-audit">
-  <link rel="stylesheet" href="/static/css/data-table-page.css?v=20261128-ui-audit">
-  <link rel="stylesheet" href="/static/css/modal.css?v=20261128-ui-audit">
-  <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-ui-audit">
-  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-ui-audit">
-  <script src="/static/js/dialog-frame.js?v=20261128-table-header-theme" defer></script>
-  <script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
-  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-ui-audit">
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/form-controls.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/data-table-page.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/modal.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261130-ui-consistency">
+  <script src="/static/js/dialog-frame.js?v=20261130-ui-consistency" defer></script>
+  <script src="/static/js/utils.js?v=20261130-ui-consistency"></script>
+  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261130-ui-consistency">
   <style>
     :root { color-scheme: dark; --border:var(--border-color); --muted:var(--text-secondary); --bg:var(--dark-bg); --text:var(--text-primary); --head:var(--light-bg); --card:var(--card-bg); --primary:var(--primary-color); }
     /* All eight tabs share one left-aligned navigation and right-aligned action bar. */
-    .mainline-toolbar { flex:0 0 auto; min-width:0; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); }
+    .mainline-toolbar { flex:0 0 auto; flex-wrap:wrap; justify-content:space-between; margin-bottom:var(--ui-spacing-sm); }
     .mainline-toolbar > .tabs { flex:0 1 auto; max-width:100%; }
-    .mainline-toolbar > .filters { display:flex; flex:0 1 auto; flex-wrap:wrap; justify-content:flex-end; align-items:center; min-width:0; max-width:100%; margin:0 0 0 auto; gap:var(--ui-spacing-sm); }
-    .mainline-toolbar .filters > * { flex:0 0 auto; min-width:0; max-width:100%; width:auto; box-sizing:border-box; }
+    .mainline-toolbar > .filters { flex:0 1 auto; justify-content:flex-end; max-width:100%; margin:0 0 0 auto; }
+    .mainline-toolbar .filters > :not([data-busy-size]) { flex:0 0 auto; min-width:0; max-width:100%; width:auto; box-sizing:border-box; }
     .mainline-toolbar .filters #q { width:240px; }
-    .mainline-toolbar .filters :is(input,select) { padding-inline:var(--ui-spacing-sm); }
     .mainline-toolbar .filters #critical_year { width:94px; }
     .mainline-toolbar .filters #critical_month { width:112px; }
     .mainline-toolbar .filters #critical_version { width:112px; }
@@ -34,11 +33,11 @@
     .mainline-toolbar .filters #exemption_id { width:110px; }
     .mainline-toolbar .filters #issue_type { width:100px; }
     .mainline-toolbar .filters #product_section { width:120px; }
-    .mainline-toolbar :is(.filters,.tabs) button { padding-inline:var(--ui-spacing-sm); white-space:nowrap; }
+    .mainline-toolbar :is(.filters,.tabs) button:not([data-busy-size]) { padding-inline:var(--ui-spacing-sm); white-space:nowrap; }
     .mainline-toolbar .filters .critical-filter { position:relative; text-align:left; padding-right:24px; overflow:hidden; text-overflow:ellipsis; background:var(--bg); color:var(--text); border:1px solid var(--border); }
     .critical-filter::after { content:""; position:absolute; right:10px; top:50%; width:6px; height:6px; border-right:1px solid currentColor; border-bottom:1px solid currentColor; transform:translateY(-70%) rotate(45deg); pointer-events:none; }
     .critical-filter[aria-expanded="true"]::after { transform:translateY(-25%) rotate(225deg); }
-    .critical-filter-panel { position:fixed; z-index:100; box-sizing:border-box; max-height:min(320px, calc(100vh - 16px)); overflow-x:hidden; overflow-y:auto; padding:2px; background:var(--bg); border:1px solid var(--border); border-radius:6px; box-shadow:0 6px 18px #0005; }
+    .critical-filter-panel { position:fixed; z-index:100; box-sizing:border-box; max-height:min(320px, calc(100vh - 16px)); overflow-x:hidden; overflow-y:auto; padding:2px; background:var(--bg); border:1px solid var(--border); border-radius:var(--ui-radius-control); box-shadow:0 6px 18px #0005; }
     .critical-filter-panel[hidden] { display:none; }
     .critical-filter-panel label, .critical-filter-panel .critical-filter-clear { display:flex; align-items:center; gap:4px; box-sizing:border-box; min-width:0; padding:var(--ui-spacing-sm) 4px; width:100%; text-align:left; cursor:pointer; color:var(--text); white-space:normal; overflow-wrap:anywhere; }
     .critical-filter-panel label:hover, .critical-filter-panel .critical-filter-clear:hover { background:var(--head); }
@@ -52,7 +51,6 @@
       .mainline-toolbar > .filters { width:100%; }
       .mainline-toolbar .filters #q { flex:1 1 100%; width:100%; }
     }
-    select { appearance:auto; }
     .table-detail-link { display:block; max-width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; background:transparent; color:inherit; border:0; height:auto; padding:0; font:inherit; cursor:pointer; }
     .table-detail-link:hover { text-decoration:underline; }
     .table-detail-link:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
@@ -75,16 +73,14 @@
     .critical-status-stack { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:calc(24px + 1.4em); line-height:1.4; }
     .critical-status-stack > button.critical-text-button { display:flex; align-items:center; min-height:0; }
     .critical-status-stack > .muted { line-height:1.4; }
-    #gerrit-refresh { width:88px; flex:0 0 auto; white-space:nowrap; }
     #critical-legacy-toggle { flex: 0 0 auto; white-space: nowrap; background: var(--light-bg); color: var(--text-secondary); border: 1px solid var(--border-color); }
     #critical-legacy-toggle[aria-pressed="true"] { color: var(--primary-light); border-color: var(--primary-color); }
     #critical-legacy-toggle:disabled { opacity: .55; cursor: default; }
-    button:disabled { opacity:.55; cursor:not-allowed; }
-    .toast { position:fixed; left:50%; bottom:46px; transform:translateX(-50%); max-width:min(720px, calc(100vw - 32px)); background:var(--lighter-bg); color:#fff; border:1px solid var(--border); border-radius:6px; padding:9px 12px; box-shadow:0 8px 24px rgba(0,0,0,.35);  z-index:9999; display:none; }
+    .toast { position:fixed; left:50%; bottom:46px; transform:translateX(-50%); max-width:min(720px, calc(100vw - 32px)); background:var(--lighter-bg); color:#fff; border:1px solid var(--border); border-radius:var(--ui-radius-control); padding:9px 12px; box-shadow:0 8px 24px rgba(0,0,0,.35);  z-index:9999; display:none; }
     .toast.error { background:#3b1118; border-color:#7f1d1d; }
   </style>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-ui-audit">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261128-ui-audit">
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261130-ui-consistency">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency">
 </head>
 <body class="ui-data-table-controls">
   <header class="ui-page-edge">
@@ -98,7 +94,7 @@
 
   </header>
   <main class="ui-page-edge">
-    <div class="mainline-toolbar">
+    <div class="mainline-toolbar ui-toolbar">
       <div class="tabs">
         <button data-tab="changes" data-click="setTab" data-a0="changes">变更记录</button>
         <button data-tab="requirements" data-click="setTab" data-a0="requirements">GMS要求</button>
@@ -109,7 +105,7 @@
         <button data-tab="patch" data-click="setTab" data-a0="patch">安全补丁 (CVE)</button>
         <button data-tab="critical" data-click="setTab" data-a0="critical">Critical_Patch</button>
       </div>
-      <div class="filters">
+      <div class="filters ui-toolbar-actions">
         <input id="q" placeholder="全局搜索" aria-label="全局搜索全部八类数据" title="跨八个表格搜索">
         <select id="source_key" aria-label="数据来源" style="display:none">
           <option value="">全部来源</option>
@@ -135,7 +131,7 @@
         <button type="button" class="critical-filter" id="critical_version" aria-label="Android版本" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部版本</button>
         <button type="button" class="critical-filter" id="critical_kind" aria-label="补丁类型" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none">全部类型</button>
         <button type="button" class="critical-filter" id="gerrit_status" aria-label="Gerrit合入状态" aria-expanded="false" aria-controls="critical-filter-panel" style="display:none" disabled>全部状态</button>
-        <button id="gerrit-refresh" style="display:none" class="secondary" data-click="refreshCriticalGerrit">重新核对</button>
+        <button id="gerrit-refresh" style="display:none" class="secondary" data-busy-size="plain" data-click="refreshCriticalGerrit">重新核对</button>
         <button id="gms-query-btn" data-busy-size="short" data-click="runQuery" data-a0="true">查询</button>
         <button type="button" id="critical-legacy-toggle" style="display:none" aria-pressed="false" title="显示 Android 14 以下版本列，不改变合入统计">显示历史版本</button>
       </div>
@@ -144,10 +140,10 @@
     <div class="table-wrap">
       <div id="tables-area" class="tables-area"><span class="muted">加载中…</span></div>
     </div>
-    <div class="pager">
-      <button data-click="page" data-a0="-1">上一页</button>
+    <div class="pager ui-pagination">
+      <button data-busy-size="short" data-click="page" data-a0="-1">上一页</button>
       <span id="pageinfo" class="muted"></span>
-      <button data-click="page" data-a0="1">下一页</button>
+      <button data-busy-size="short" data-click="page" data-a0="1">下一页</button>
     </div>
     <div id="toast" class="toast" role="status"></div>
   </main>
@@ -163,7 +159,7 @@
       <div class="modal-footer"><button type="button" class="secondary" id="critical-detail-copy" hidden>复制详情</button><button type="button" class="secondary" id="critical-detail-done">关闭</button></div>
     </div>
   </dialog>
-  <script src="/static/js/shell/act-bridge.js?v=20261128-table-header-theme" defer></script>
+  <script src="/static/js/shell/act-bridge.js?v=20261130-ui-consistency" defer></script>
   <script src="/gms-update-center/page.js?v=20261128-component-audit"></script>
 </body>
 </html>

@@ -25,8 +25,8 @@ EXPECTED_SIDEBAR_PAGES = {
     "cluster": "主机集群",
     "redmine-agent": "Redmine看板",
     "gerrit-dashboard": "Gerrit看板",
-    "notes": "个人知识库",
-    "agent": "对话Agent",
+    "notes": "知识空间",
+    "agent": "私人助理",
 }
 
 
@@ -55,11 +55,27 @@ class AgentIntentTests(unittest.TestCase):
         cases = {
             "集群状态": ("cluster_status", {}),
             "ATS运行记录": ("automation_runs", {}),
+            "知识空间搜索 GTS 前置条件": (
+                "knowledge_search",
+                {"q": "GTS 前置条件"},
+            ),
+            "知识空间问答：CTS 网络怎么配置": (
+                "knowledge_ask",
+                {"question": "CTS 网络怎么配置"},
+            ),
             "知识库搜索 GTS 前置条件": (
                 "knowledge_search",
                 {"q": "GTS 前置条件"},
             ),
             "知识库问答：CTS 网络怎么配置": (
+                "knowledge_ask",
+                {"question": "CTS 网络怎么配置"},
+            ),
+            "问个人知识库：CTS 网络怎么配置": (
+                "knowledge_ask",
+                {"question": "CTS 网络怎么配置"},
+            ),
+            "问知识空间：CTS 网络怎么配置": (
                 "knowledge_ask",
                 {"question": "CTS 网络怎么配置"},
             ),
@@ -69,6 +85,14 @@ class AgentIntentTests(unittest.TestCase):
                 intent = resolve(message, {})
                 self.assertEqual(intent.tool_name, tool_name)
                 self.assertEqual(intent.params, params)
+
+    def test_previous_nav_labels_keep_routing_after_rename(self):
+        from features.assistant.intent import resolve
+
+        for label, page in (("对话Agent", "agent"), ("对话 Agent", "agent"), ("个人知识库", "notes")):
+            with self.subTest(label=label):
+                intent = resolve(f"打开 {label}", {})
+                self.assertEqual((intent.tool_name, intent.params["page"]), ("navigate", page))
 
     def test_agent_navigation_aliases_cover_all_sidebar_pages(self):
         from features.assistant.intent import _NAV_ALIASES, resolve

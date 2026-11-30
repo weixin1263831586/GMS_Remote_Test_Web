@@ -1,4 +1,4 @@
-# 0019. 对话 Agent 会话持久化与崩溃恢复
+# 0019. 私人助理 会话持久化与崩溃恢复
 
 - 状态: 已接受
 - 日期: 2026-10-17
@@ -6,7 +6,7 @@
 
 ## 背景
 
-对话 Agent（`features/assistant/`）的会话状态此前只存在于 Controller 进程内存
+私人助理（`features/assistant/`）的会话状态此前只存在于 Controller 进程内存
 （`session_registry._agent_sessions`）。Controller 重启后，`session_id` 与
 `cluster_job_id` / `attempt_id` / 执行阶段的关联丢失，浏览器侧会话显示
 「过期」，但集群 Job 仍在运行，无人续接监控、retry 与失败分析。
@@ -57,8 +57,8 @@
 跨进程会话共享。恢复的边界是：**监控连续性依赖同一个 Controller 进程
 （重启后由锚点重建），而测试任务本身的权威状态始终在 Cluster Job 的
 持久状态机与测试报告里**。Controller 主机整体故障时，Worker 侧任务
-执行与报告采集不受影响，用户从测试页/集群页（而非对话 Agent）仍能
-看到任务结果；对话 Agent 只承诺「重启后续接监控到终态」，不承诺
+执行与报告采集不受影响，用户从测试页/集群页（而非私人助理）仍能
+看到任务结果；私人助理 只承诺「重启后续接监控到终态」，不承诺
 重建对话历史或 retry 计划。
 
 ## 后果

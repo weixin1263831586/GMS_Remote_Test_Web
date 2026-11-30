@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from http.client import HTTPConnection, HTTPException
+
 
 NOVNC_WEB_PORT = 6080
 
@@ -28,3 +30,17 @@ def novnc_url(
     if params:
         return f'http://{host}:{web_port}/vnc.html?{"&".join(params)}'
     return f'http://{host}:{web_port}/vnc.html'
+
+
+def novnc_http_ready(host: str = "127.0.0.1", port: int = NOVNC_WEB_PORT, *,
+                     source_address: tuple[str, int] | None = None) -> bool:
+    """Check the noVNC web application, not just its listening socket."""
+    connection = HTTPConnection(host, port, timeout=1, source_address=source_address)
+    try:
+        connection.request("GET", "/vnc.html")
+        response = connection.getresponse()
+        return response.status == 200 and b"novnc" in response.read(32768).lower()
+    except (OSError, HTTPException):
+        return False
+    finally:
+        connection.close()

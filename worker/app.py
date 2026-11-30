@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import socket
 import stat
@@ -19,6 +20,7 @@ from urllib.parse import quote, urlencode
 
 from foundation.log_setup import resolve_log_level
 from foundation.networking import parse_vpn_connection_names, probe_tcp_quality
+from foundation.novnc import novnc_http_ready
 from foundation.process_inventory import (
     discover_tradefed_processes,
     process_inventory_capability_status,
@@ -65,7 +67,7 @@ _log_level = resolve_log_level(os.environ.get("GMS_LOG_LEVEL"))
 logging.basicConfig(level=_log_level, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger().setLevel(_log_level)
 logger = logging.getLogger("gms-worker")
-AGENT_VERSION = "0.5.1"
+AGENT_VERSION = "0.5.2"
 
 
 VNC_PORT = 5900
@@ -130,45 +132,112 @@ def _rfb_handshake_ok(port: int = VNC_PORT, timeout: float = 1.0) -> bool:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
             s.settimeout(timeout)
-            return s.recv(12).startswith(b"RFB ")
+            greeting = bytearray()
+            while len(greeting) < 12:
+                chunk = s.recv(12 - len(greeting))
+                if not chunk:
+                    break
+                greeting.extend(chunk)
+            return len(greeting) == 12 and greeting.startswith(b"RFB ")
     except OSError:
         return False
 
 
-def restart_local_vnc() -> dict:
-    """Kill stale x11vnc/websockify and restart them. Runs on the worker host itself."""
+_VNC_SERVICE_LOCK = threading.Lock()
+
+
+def _managed_novnc_healthy(unit_file: Path) -> bool:
+    """Probe the private address configured by the Worker installer."""
+    try:
+        for line in unit_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("ExecStart="):
+                for arg in shlex.split(line.split("=", 1)[1]):
+                    if arg.endswith(f":{NOVNC_PORT}"):
+                        host = arg.rsplit(":", 1)[0].strip("[]")
+                        if not host:
+                            return False
+                        addresses = socket.getaddrinfo(host, NOVNC_PORT, type=socket.SOCK_STREAM)
+                        # The managed unit permits loopback and Controller clients.
+                        # A self-connection to the private IP otherwise uses that IP as its source.
+                        return any(novnc_http_ready(endpoint[0], NOVNC_PORT,
+                                                   source_address=("::1" if family == socket.AF_INET6 else "127.0.0.1", 0))
+                                   for family, _, _, _, endpoint in addresses)
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def manage_local_vnc(*, force_restart: bool = False) -> dict:
+    """Ensure managed desktop services; restart only unhealthy components."""
     units = (
         "gms-worker-xvfb.service",
         "gms-worker-x11vnc.service",
         "gms-worker-novnc.service",
     )
     unit_root = Path.home() / ".config/systemd/user"
-    if all((unit_root / unit).is_file() for unit in units):
-        completed = subprocess.run(
-            ["systemctl", "--user", "restart", *units],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        time.sleep(1)
-        rfb_ok = _rfb_handshake_ok()
+    if not all((unit_root / unit).is_file() for unit in units):
         return {
-            "x11vnc_running": rfb_ok,
-            "websockify_listening": _port_listening(NOVNC_PORT),
-            "rfb_ok": rfb_ok,
-            "systemd_exit_code": completed.returncode,
-            "error": completed.stderr.strip(),
+            "x11vnc_running": False,
+            "websockify_listening": False,
+            "rfb_ok": False,
+            "error": "managed noVNC systemd units are missing; redeploy this Worker",
         }
 
-    return {
-        "x11vnc_running": False,
-        "websockify_listening": False,
-        "rfb_ok": False,
-        "error": (
-            "managed noVNC systemd units are missing; redeploy this Worker "
-            "to install the private, token-protected services"
-        ),
-    }
+    def health() -> tuple[bool, bool]:
+        return _rfb_handshake_ok(), _managed_novnc_healthy(unit_root / units[2])
+
+    def run(action: str, targets: tuple[str, ...], timeout: int = 10):
+        return subprocess.run(
+            ["systemctl", "--user", action, *targets],
+            capture_output=True, text=True, timeout=timeout,
+        )
+
+    def wait_health(attempts: int = 4) -> tuple[bool, bool]:
+        for attempt in range(attempts):
+            state = health()
+            if all(state) or attempt == attempts - 1:
+                return state
+            time.sleep(0.5)
+        raise AssertionError("unreachable")
+
+    if not _VNC_SERVICE_LOCK.acquire(blocking=False):
+        return {"rfb_ok": False, "websockify_listening": False, "error": "VNC operation already in progress"}
+    try:
+        completed = None
+        if force_restart:
+            completed = run("restart", units, timeout=20)
+        else:
+            rfb_ok, web_ok = health()
+            if rfb_ok and web_ok:
+                return {
+                    "x11vnc_running": True, "websockify_listening": True,
+                    "rfb_ok": True, "message": "VNC 服务已在运行",
+                }
+            # start is idempotent and leaves already-active units running.
+            completed = run("start", units)
+            rfb_ok, web_ok = wait_health()
+            unhealthy = tuple(unit for unit, ok in zip(units[1:], (rfb_ok, web_ok)) if not ok)
+            if unhealthy:
+                completed = run("restart", unhealthy)
+        rfb_ok, web_ok = wait_health()
+        error = (completed.stderr or "").strip()
+        if not (rfb_ok and web_ok):
+            error = error or "VNC RFB handshake or noVNC port is not ready"
+        return {
+            "x11vnc_running": rfb_ok,
+            "websockify_listening": web_ok,
+            "rfb_ok": rfb_ok,
+            "systemd_exit_code": completed.returncode,
+            "message": "VNC 服务已就绪" if rfb_ok and web_ok else "",
+            "error": error,
+        }
+    finally:
+        _VNC_SERVICE_LOCK.release()
+
+
+def restart_local_vnc() -> dict:
+    """Explicit administrator-requested restart of all managed units."""
+    return manage_local_vnc(force_restart=True)
 
 
 def stop_local_worker_services() -> None:
@@ -235,6 +304,8 @@ class WorkerAgent:
         capabilities = {"execution_options_v1": True,
                         "module_progress_v1": True,
                         "suite_cache_sha256_v1": True,
+                        "vnc_ensure_v2": True,
+                        "wake_screen_state_v1": True,
                         **aoa_status,
                         "adb": has_adb,
                         "fastboot": shutil.which("fastboot") is not None,
@@ -398,7 +469,7 @@ class WorkerAgent:
                 self.suites = scan_suites(self.config)
                 self.last_suite_scan = time.monotonic()
                 result = {"suites": self.suites}
-            elif kind == "device_action" or kind == "connect_vpn":
+            elif kind in {"device_action", "connect_vpn", "ensure_vnc", "restart_vnc"}:
                 # 长耗时命令（设备动作 adb 序列可到 120-180s、nmcli up
                 # 60s）：后台线程执行，主循环立即返回继续心跳/poll。
                 # 同步执行会让心跳缺口超过 Controller 的
@@ -528,8 +599,6 @@ class WorkerAgent:
                 else:
                     result = aoa_control.request(control_id, str(payload.get("action") or ""),
                                                  revision=payload.get("revision"))
-            elif kind == "restart_vnc":
-                result = restart_local_vnc()
             elif kind == "check_vpn":
                 try:
                     proc = subprocess.run(
@@ -594,7 +663,7 @@ class WorkerAgent:
             self._ack_command(command["id"], "failed", error=str(exc))
 
     def run_slow_command(self, command: dict):
-        """后台执行长耗时命令（device_action / connect_vpn）。
+        """后台执行设备操作、VPN 和 VNC 命令。
 
         fencing 已在 handle() 校验通过后才派发本线程；完成语义与
         handle() 同步路径一致：save 终态 → （device_action 释放
@@ -649,6 +718,10 @@ class WorkerAgent:
                 else:
                     result = execute_device_action(
                         payload.get("action", ""), payload.get("devices", []), payload)
+            elif kind == "ensure_vnc":
+                result = manage_local_vnc()
+            elif kind == "restart_vnc":
+                result = restart_local_vnc()
             else:
                 result = self._connect_vpn_result(command)
             self.runtime.save_command(command["id"], "completed", result)

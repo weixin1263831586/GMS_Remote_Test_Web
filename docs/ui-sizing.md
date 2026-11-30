@@ -9,7 +9,7 @@
 | 普通按钮、筛选输入、选择框 | `--ui-control-height` | 32px |
 | 表格行内操作 / 紧凑工作区工具栏控件 | `--ui-control-height-dense` | 28px |
 | 紧凑工作区单行工具栏 | `--ui-workspace-toolbar-height` | 36px |
-| Shell 页头/密集微控件 | `--ui-control-height-small` | 26px |
+| Shell 页头/密集控件 | `--ui-control-height-dense` | 28px |
 | 内联图标/面包屑 | `--ui-control-height-icon` | 24px |
 | 紧凑弹框操作 | `--ui-control-height-dialog` | 34px |
 | 弹框标准表单 | `--ui-control-height-dialog-field` | 36px |
@@ -21,7 +21,7 @@
 | 公共工作区页签宽度 | `--workspace-tab-width` | 110px |
 | 常规 KPI 卡片 | `--ui-stat-height` | 95px |
 | 紧凑 KPI 备选（非页头默认） | `--ui-stat-height-compact` | 70px |
-| 分段页签内部 | `--ui-segmented-inner-height` | 24px |
+| 分段页签内部 | `--ui-segmented-inner-height` | 26px |
 | 卡片标题区 | `--ui-card-heading-height` | 42px |
 | 与数据表并列的辅助面板标题 | `--ui-table-header-height` | 36px |
 | 弹框操作区最小高度 | `--ui-modal-actions-min-height` | 58px |
@@ -29,7 +29,7 @@
 | 弹框关闭图标 | `--ui-modal-close-size` | 30px |
 | 移动端触控目标（普通/危险） | `--ui-touch-target-height` / `--ui-touch-target-danger-height` | 40 / 44px |
 | AOA 命令行按钮/编辑框（720p 特例） | `--ui-aoa-command-button-height` / `--ui-aoa-command-editor-height` | 20 / 22px |
-| AOA 配置列（正常/低视口） | `--ui-aoa-config-control-height` / `--ui-aoa-config-control-height-short` | 27 / 30px |
+| AOA 普通配置及操作控件 | `--ui-control-height-dense` | 28px |
 
 页面外围唯一尺寸定义为 `ui-sizing.css` 中的 `--ui-page-edge: 8px`。该文件只实现全局通用模板：Shell 页面以公共 `.page-content.container` 选择器生效；独立工作区使用 `.ui-page-edge` 标记内容区域。**不允许在统一尺寸文件列出业务页面 ID、模块名称或各页独立覆写。** 各业务样式不得独立声明页面外围 padding/margin，四边统一 8px；卡片、表格、弹框、终端内部内容间距不是页面外围间距，继续由组件自身管理。具有固定顶部页签栏的独立页面仅对内容区域应用这一模板，避免外框与内部页签栏重复叠加留白。
 
@@ -37,7 +37,9 @@
 
 ## 公共工作区布局
 
-外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。分栏内的紧凑工具栏总高 36px，内部控件 28px。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。对话 Agent、个人知识库和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识库文档栏和 Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
+外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。分栏内的紧凑工具栏总高 36px，内部控件 28px。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识库文档栏和 Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
+
+短文字动作预留 56px（刷新、查询及三个汉字状态），普通文字动作预留 72px；图标及长文字动作保留 82/92px。状态文字必须完整显示且不改变按钮几何。
 
 ## 设计边界
 
@@ -46,7 +48,7 @@
    `text-overflow: ellipsis`；不能通过缩小字号压缩内容。
 2. **同角色同高度**：同一行的普通搜索输入、过滤下拉和动作按钮在桌面使用 32px。560px 及以下，公共筛选栏普通控件使用 40px，危险操作使用 44px。
    紧凑分栏工具区使用 `.ui-workspace-toolbar` 和 `.ui-workspace-control`，统一 36px 单行栏及 28px 控件；窄屏允许工具栏内容换行扩展。
-   Shell 顶部标题动作区沿用 26px，避免增加整页头部高度。
+   Shell 页头统一 28px 布局高度、24px 文字行高；动作区参与正常布局，正文边框按同一页头高度计算。窄屏动作区可横向滚动；APK 双行页头使用文字行高、公共间距和控件高度之和。
 3. **卡片内容优先**：用户、设备、审计、系统接口四页的 KPI 统一 95px。
    大量数据/趋势图的卡片由内容决定高度；70px 紧凑 KPI 只供显式独立小卡片选用。例外基于组件角色，不能根据页面
    空间随意改字号或另造尺寸值。
@@ -57,7 +59,7 @@
 
 ## 合理例外与禁止操作
 
-- **AOA 录制/标定 720p**：命令行内 20/22px 操作、27/30px 配置列为已登记的命名尺寸角色。不能为满足变量覆盖率把它们增至 32px；如需变更，必须检验 720p 无滚动溢出及命令回放可用。
+- **AOA 录制/标定 720p**：命令行内 20/22px 操作保留特殊尺寸；普通配置与操作控件共用 28px 紧凑控件角色。变更必须检验 720p 布局及命令回放可用。
 - **集群 Worker 卡片**：卡片行内动作不等于顶部普通按钮。保留信息密度和 CPU/内存基线，不改变设备/任务状态语义。
 - **API 明细/代码/日志**：代码行、JSON、时间戳可在自己的阅读区域滚动或换行；普通按钮/表格列标题不得新增自动换行。
 - **Tailscale/固件/报告拷贝等弹框**：沿用原有紧凑/标准/宽松布局层级。尺寸变量替代字面量时不能改变绝对几何；不得通过统一高度撑开空白。

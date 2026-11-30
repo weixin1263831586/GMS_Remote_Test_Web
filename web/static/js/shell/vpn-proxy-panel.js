@@ -145,6 +145,9 @@ function vpnProxyRender(data) {
 }
 
 async function refreshVpnProxyPanel() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => refreshVpnProxyPanel());
+    }
     const generation = ++vpnProxyRequestGeneration;
     try {
         const payload = await apiCall('/api/tools/vpn-proxy/status');

@@ -162,6 +162,12 @@ async def device_action(body: ClusterDeviceAction, request: Request):
     worker = repository.get_worker(body.worker_id)
     if not worker or worker.get("status") not in {"online", "busy", "draining"}:
         raise HTTPException(409, "worker is not online")
+    capabilities = worker.get("capabilities") or {}
+    if not is_local and body.action == "wake_screen" and not capabilities.get("wake_screen_state_v1"):
+        raise ApiError.conflict("Worker 不支持亮屏状态验证，请更新 Worker")
+    if (not is_local and body.action == "scrcpy_start" and capabilities.get("vnc_ensure_v1")
+            and not capabilities.get("vnc_ensure_v2")):
+        raise ApiError.conflict("Worker 投屏服务权限契约过旧，请更新 Worker")
     known = {item["id"]: item for item in repository.list_devices(body.worker_id)}
     is_read_only = body.action in READ_ONLY_DEVICE_ACTIONS
     # automation_run_id 只用于派生幂等 operation_id，不进入 Worker payload。

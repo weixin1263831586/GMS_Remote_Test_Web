@@ -102,7 +102,6 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     '#apk-task-history-refresh',
                     '#users-list-refresh',
                     '#refresh-suites-btn',
-                    '#refresh-devices-btn',
                     '#page-api-docs .api-search-toolbar .api-action',
                     '#page-security-audit .audit-toolbar-button',
                     '#page-devices .inventory-refresh'
@@ -143,6 +142,163 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             page.close()
 
 
+    def test_all_shell_geometry_inventory(self):
+        """Capture the actual DOM geometry of every shell page without business actions."""
+        page = self.new_page()
+        evidence = {}
+        try:
+            self.goto_shell(page)
+            ids = page.locator(".main-container > .page-content").evaluate_all(
+                "roots => roots.map(root => root.id)"
+            )
+            self.assertGreaterEqual(len(ids), 20)
+            directory = os.getenv("GMS_UI_PREVIEW_DIR")
+            if directory:
+                Path(directory).mkdir(parents=True, exist_ok=True)
+            for width, height in ((1440, 900), (1792, 900), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                evidence[str(width)] = {}
+                for name in ids:
+                    # Activation without network actions: runtime-specific fixture tests
+                    # separately exercise dynamic lists, dialogs and iframe contents.
+                    page.evaluate("""name => {
+                        document.querySelectorAll('.main-container > .page-content').forEach(
+                            root => root.classList.toggle('active', root.id === name));
+                    }""", name)
+                    sample = page.evaluate("""name => {
+                        const root = document.getElementById(name);
+                        const visible = node => {
+                            const r = node.getBoundingClientRect();
+                            return r.width > 0 && r.height > 0 &&
+                                getComputedStyle(node).visibility !== 'hidden';
+                        };
+                        const records = selectors => [...root.querySelectorAll(selectors)]
+                            .filter(visible).map(node => {
+                                const style = getComputedStyle(node);
+                                const r = node.getBoundingClientRect();
+                                return {
+                                    tag: node.tagName, id: node.id, classes: node.className,
+                                    label: (node.innerText || node.getAttribute('aria-label') || '').trim().slice(0, 48),
+                                    role: node.dataset.busySize || '',
+                                    width: r.width, height: r.height,
+                                    font: style.fontFamily, size: style.fontSize,
+                                    weight: style.fontWeight, radius: style.borderTopLeftRadius,
+                                    gap: style.gap, padding: style.padding, margin: style.margin,
+                                    overflow: node.scrollWidth > node.clientWidth + 1,
+                                };
+                            });
+                        return {
+                            controls: records('button,input:not([type=hidden]),select'),
+                            panels: records('.ui-workspace-stack,.ui-workspace-grid,.ui-workspace-panel,.ui-panel-frame,.page-stat-row,.ui-pagination-footer'),
+                            headers: records('table > thead th,.suite-file-table-head'),
+                            statuses: records('.ui-status'),
+                        };
+                    }""", name)
+                    evidence[str(width)][name] = sample
+                    if directory and width == 1792:
+                        page.screenshot(path=str(Path(directory) / f"geometry-{name}-{width}.png"))
+            if directory:
+                (Path(directory) / "all-shell-geometry.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+        finally:
+            page.close()
+
+    def test_delegated_refresh_keeps_geometry_until_request_finishes(self):
+        """Real mouse click, network request, list update, error and recovery."""
+        from playwright.sync_api import expect
+
+        page = self.new_page()
+        evidence = []
+        pending = []
+        requests = []
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        def hold(route):
+            requests.append(route.request.url)
+            pending.append(route)
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('test-suites', null)")
+            button = page.locator('#page-test-suites button[data-click="refreshTestSuiteBrowser"]')
+            expect(button).to_be_visible()
+            page.wait_for_function("typeof loadSuitesForBrowserWorker === 'function' && suiteBrowserInitPromise === null")
+            # Use the local browsing context; no physical device writes.
+            page.evaluate("""() => {
+                const select = document.getElementById('suite-worker-select');
+                if (select) select.value = workspaceLocalWorkerId();
+                clearSuiteBrowserSelection('请选择左侧测试套件');
+            }""")
+            page.route("**/api/test/suites?force_refresh=1", hold)
+            before = button.bounding_box()
+            for index, status in enumerate((200, 200, 503, 200)):
+                with page.expect_request("**/api/test/suites?force_refresh=1"):
+                    button.click()
+                expect(button).to_be_disabled()
+                expect(button).to_have_text("刷新中")
+                expect(button).to_have_attribute("aria-busy", "true")
+                self.assertEqual(len(pending), 1, requests)
+                during = button.bounding_box()
+                self.assertAlmostEqual(before["width"], during["width"], delta=1)
+                directory = os.getenv("GMS_UI_PREVIEW_DIR")
+                if directory:
+                    page.screenshot(path=str(Path(directory) / f"suite-click-{index}-busy.png"))
+                route = pending.pop()
+                payload = {"success": True, "suites": [{"tools_path": "/fixture/cts/tools",
+                           "test_type": "cts", "version": "17_r1"}]}
+                if status != 200:
+                    payload = {"success": False, "error": "fixture refresh failure"}
+                route.fulfill(status=status, json=payload)
+                expect(button).to_be_enabled()
+                expect(button).to_have_text("刷新")
+                expect(page.locator("#suite-browser-count")).to_have_text("1")
+                expect(page.locator("#suite-browser-list")).to_contain_text("17_r1")
+                expect(page.locator("#toast")).to_contain_text(
+                    "测试套件已刷新" if status == 200 else "测试套件刷新失败")
+                self.assertAlmostEqual(before["width"], button.bounding_box()["width"], delta=1)
+                evidence.append({"status": status, "request": requests[-1], "width": during["width"],
+                                 "toast": page.locator("#toast").inner_text()})
+                if directory:
+                    page.screenshot(path=str(Path(directory) / f"suite-click-{index}-result.png"))
+            self.assertEqual(len(requests), 4)
+            self.assertEqual(errors, [])
+            if os.getenv("GMS_UI_PREVIEW_DIR"):
+                (Path(os.environ["GMS_UI_PREVIEW_DIR"]) / "suite-click-evidence.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+        finally:
+            page.close()
+
+    def test_api_catalog_refresh_real_click(self):
+        from playwright.sync_api import expect
+
+        page = self.new_page()
+        pending = []
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('api-docs', null)")
+            expect(page.locator("#total-apis-count")).not_to_have_text("-")
+            page.route("**/api/system/docs", lambda route: pending.append(route))
+            button = page.locator('#page-api-docs button[data-click="loadApiDocs"]')
+            before = button.bounding_box()
+            with page.expect_request("**/api/system/docs"):
+                button.click()
+            expect(button).to_have_text("刷新中")
+            expect(button).to_be_disabled()
+            self.assertEqual(len(pending), 1)
+            pending.pop().fulfill(status=200, json={"success": True, "apis": [
+                {"path": "/api/fixture/refresh", "method": "GET", "title": "Refresh fixture",
+                 "category": "other", "description": "Refresh fixture"}]})
+            expect(button).to_be_enabled()
+            expect(page.locator("#total-apis-count")).to_have_text("1")
+            expect(page.locator("#api-docs-table-body")).to_contain_text("/api/fixture/refresh")
+            expect(page.locator("#toast")).to_contain_text("系统接口已刷新")
+            self.assertAlmostEqual(before["width"], button.bounding_box()["width"], delta=1)
+            directory = os.getenv("GMS_UI_PREVIEW_DIR")
+            if directory:
+                page.screenshot(path=str(Path(directory) / "api-refresh-real-click.png"))
+        finally:
+            page.close()
+
     def test_refresh_action_rendering_and_screenshots(self):
         page = self.new_page()
         samples = {}
@@ -153,6 +309,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 ("users", "#users-list-refresh"),
                 ("apk-analysis", "#apk-task-history-refresh"),
                 ("api-docs", "#page-api-docs .api-search-toolbar .api-action"),
+                ("devices", "#page-devices .inventory-refresh"),
+                ("test-suites", '#page-test-suites button[data-click="refreshTestSuiteBrowser"]'),
             )
             for name, selector in targets:
                 page.evaluate("(name) => switchPage(name, null)", name)
@@ -163,6 +321,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 ("cluster", "/cluster", "#refresh"),
                 ("redmine", "/redmine-agent", "#refreshBtn"),
                 ("gerrit", "/gerrit-dashboard", "#refreshBtn"),
+                ("devices-console", "/devices-console", "#refresh-ports"),
+                ("gms-update-center", "/gms-update-center", "#gms-refresh-btn"),
+                ("gms-update-radar", "/gms-update-radar", "#refresh"),
             ):
                 page.goto(self.base_url + route, wait_until="domcontentloaded")
                 page.locator(selector).first.wait_for(state="visible")
@@ -183,6 +344,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(record["outlined"], record)
                         self.assertTrue(record["filled"], record)
                         self.assertTrue(record["fits"], record)
+                        if record["role"] == "short":
+                            self.assertAlmostEqual(record["width"], 56, delta=1, msg=record)
+                            self.assertIn(round(record["height"]), (28, 32), record)
         finally:
             page.close()
 
@@ -196,6 +360,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 const rect = button.getBoundingClientRect();
                 return {
                     label: button.textContent.trim(),
+                    role: button.dataset.busySize || '',
                     icons: button.querySelectorAll('svg, .test-action-icon').length,
                     width: rect.width, height: rect.height,
                     radius: style.borderTopLeftRadius,
@@ -230,9 +395,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     document.body.append(host);
                     const records = [];
                     for (const [size, idle, busy, done, width] of [
-                        ['short', '刷新', '刷新中', '已刷新', 64],
-                        ['short', '重置', '重置中', '已重置', 64],
-                        ['plain', '下载套件', '下载中', '下载完成', 76],
+                        ['short', '刷新', '刷新中', '已刷新', 56],
+                        ['short', '重置', '重置中', '已重置', 56],
+                        ['plain', '下载套件', '下载中', '下载完成', 72],
                         ['long', '确认并发送', '发送中', '发送成功', 92]
                     ]) {
                         const button = document.createElement('button');
@@ -279,6 +444,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     const button = getComputedStyle(host.querySelector('.select-add-btn'));
                     const result = {
                         panelPadding: panel.paddingTop, panelMinHeight: panel.minHeight,
+                        trendRows: panel.getPropertyValue("--ui-trend-visible-rows").trim(),
                         panelRadius: panel.borderRadius, buttonHeight: button.height,
                         buttonFont: button.fontSize, buttonPosition: button.position
                     };
@@ -286,8 +452,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     return result;
                 }""")
                 with self.subTest(route=route):
-                    self.assertEqual(result["panelPadding"], "12px", result)
-                    self.assertEqual(result["panelMinHeight"], "180px", result)
+                    self.assertEqual(result["panelPadding"], "8px", result)
+                    self.assertEqual(result["panelMinHeight"], "0px", result)
+                    self.assertEqual(result["trendRows"], "12", result)
                     self.assertEqual(result["panelRadius"], "6px", result)
                     self.assertEqual(result["buttonHeight"], "24px", result)
                     self.assertEqual(result["buttonFont"], "14px", result)

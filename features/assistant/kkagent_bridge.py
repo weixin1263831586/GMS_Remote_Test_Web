@@ -1,4 +1,4 @@
-"""kkagent 会话桥接层：对话 Agent ↔ kkagent headless 会话。
+"""kkagent 会话桥接层：私人助理 ↔ kkagent headless 会话。
 
 定位：kkagent 负责"理解、规划、诊断"——多轮自然语言澄清与只读取证；
 实际执行始终由 Controller 工具层完成，设备工作流走 automation/cluster。这里复用
@@ -132,6 +132,11 @@ async def run_turn(
         "timeout": ("回合超时", "kkagent 回合超时"),
         "internal": ("调用失败", "kkagent 调用失败，请检查模型连接或隔离策略"),
         "empty_response": ("未返回文本结果", "kkagent 未返回文本结果"),
+        "context_limit_exceeded": ("上下文超限", "模型输入超过上下文上限"),
+        "provider_overloaded": ("上游限流或过载", "模型服务当前限流或过载"),
+        "llm_timeout": ("模型流式响应超时", "模型服务流式响应超时"),
+        "max_turns": ("引擎步数耗尽", "kkagent 达到内部步数上限"),
+        "interrupted": ("回合中断", "kkagent 回合已中断"),
     }
     detail, message = error_messages.get(
         result.error_code, ("调用失败", "kkagent 调用失败，请检查模型连接或隔离策略")

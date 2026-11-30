@@ -4,10 +4,10 @@
     align-items: center;
     display: flex;
     flex: none;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     justify-content: space-between;
-    min-height: 22px;
-    margin-bottom: 4px;
+    min-height: var(--ui-control-height-dense);
+    margin-bottom: var(--ui-spacing-xs);
     padding: 0;
 }
 
@@ -41,7 +41,7 @@
 .aoa-workbench-grid {
     display: grid;
     flex: 1;
-    gap: 12px;
+    gap: var(--ui-spacing-sm);
     grid-template-columns: minmax(240px, .9fr) minmax(0, 1.45fr) minmax(320px, 1fr);
     grid-template-rows: minmax(0, 1fr);
     min-height: 0;
@@ -54,44 +54,36 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     min-height: 0;
     min-width: 0;
     overflow: auto;
-    padding: 12px;
+    padding: var(--ui-spacing-sm);
 }
 .aoa-column > * { flex-shrink: 0; }
 .aoa-screen-column { container-type: inline-size; }
-.aoa-config-column { gap: 6px; padding: 8px 10px; }
-.aoa-config-column .aoa-config-group, .aoa-config-column .aoa-target-section { gap: 6px; }
-.aoa-config-column .aoa-config-group { padding-bottom: 8px; }
-.aoa-config-column .aoa-form-grid, .aoa-config-column .aoa-device-selectors { gap: 6px; }
-.aoa-config-column label, .aoa-config-column .aoa-field { gap: 3px; line-height: 16px; }
-.aoa-config-name-row, .aoa-profile-picker { align-items: center; display: flex; gap: 6px; min-width: 0; }
+.aoa-config-column .aoa-form-grid, .aoa-config-column .aoa-device-selectors { gap: var(--ui-spacing-xs) var(--ui-spacing-sm); }
+.aoa-config-name-row, .aoa-profile-picker { align-items: center; display: flex; gap: var(--ui-spacing-sm); min-width: 0; }
 .aoa-config-name-row > input, .aoa-profile-picker > select { flex: 1; }
-.aoa-config-name-row > button, .aoa-profile-picker > button { flex: none; }
-.aoa-config-column .aoa-profile-summary { overflow: hidden; padding: 6px 8px; text-overflow: ellipsis; white-space: nowrap; }
+.aoa-config-name-row > label, .aoa-config-name-row > button, .aoa-profile-picker > button { flex: none; white-space: nowrap; }
 
 .aoa-column-heading {
-    align-items: center;
-    border-bottom: 1px solid var(--border-color);
-    display: flex;
-    flex: none;
-    gap: 8px;
     justify-content: space-between;
-    min-height: var(--ui-control-height);
-    padding-bottom: 8px;
+    padding-inline: 0;
 }
 /* 标题 + 副标题同一行（基线对齐）；副标题超宽时截断省略，
    保证三列 header 一行显示且等高。 */
 .aoa-column-heading > div:first-child {
-    align-items: baseline;
+    align-items: center;
     display: flex;
-    gap: 6px;
+    flex: 1 1 auto;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
 }
-.aoa-column-heading strong {  line-height: 20px; white-space: nowrap; }
+.aoa-column-heading strong { min-width: 0; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aoa-column-heading > div:first-child > span {
+    flex: 0 1 auto;
+    min-width: 0;
     color: var(--text-secondary);
 
     line-height: 18px;
@@ -99,23 +91,26 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.aoa-inline-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; }
+.aoa-inline-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--ui-spacing-xs); }
 /* 回放控制按钮（暂停/继续/停止）藏在 ③ 列动作组里，仅回放时出现：
    .btn-xxs 的 display:inline-flex 会覆盖 hidden 属性，需要显式豁免。 */
 .aoa-inline-actions button[hidden] { display: none !important; }
 .aoa-heading-divider { background: var(--border-color); flex: none; height: 16px; width: 1px; }
 
 #aoa-panel button {
-    border-radius: 6px;
+    border-radius: var(--ui-radius-control);
     box-shadow: none;
 
     line-height: 18px;
     margin: 0;
-    min-height: var(--ui-aoa-config-control-height-short);
     min-width: 0;
-    padding: 5px 10px;
+    padding-inline: 10px;
     transform: none;
     white-space: nowrap;
+}
+#aoa-panel button:not(:where(.ui-workspace-control, .ui-control--dense)) {
+    min-height: var(--ui-control-height-dense);
+    padding-block: 2px;
 }
 #aoa-panel button:hover { transform: none; }
 #aoa-panel button:focus-visible, #aoa-panel input:focus-visible, #aoa-panel select:focus-visible {
@@ -128,10 +123,13 @@
     border-radius: var(--ui-radius-control);
     color: var(--text-primary);
 
-    height: var(--ui-control-height);
     line-height: 20px;
     margin: 0;
-    padding: 5px 9px;
+    padding-inline: 9px;
+}
+#aoa-panel :is(input[type="text"], input[type="number"], select):not(:where(.ui-workspace-control, .ui-control--dense)) {
+    height: var(--ui-control-height);
+    padding-block: 5px;
 }
 #aoa-panel input::placeholder { color: var(--text-secondary); opacity: .8; }
 
@@ -141,6 +139,17 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 .aoa-form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.aoa-record-selectors {
+    padding-inline: 0;
+    gap: var(--ui-spacing-sm);
+}
+.aoa-screen-column .aoa-record-selectors label {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-spacing-xs);
+    white-space: nowrap;
+}
+.aoa-record-selectors select { flex: 1 1 0; min-width: 0; }
 .aoa-field-wide { grid-column: 1 / -1; }
 .aoa-column label, .aoa-field {
     color: var(--text-secondary);
@@ -195,7 +204,7 @@
 /* header 内的动作组不换行：空间不足时由副标题（可截断）让位，
    三列 header 保持单行等高；≤480px 断点恢复 wrap 兜底。 */
 .aoa-column-heading > .aoa-inline-actions,
-.aoa-column-heading > .aoa-screen-actions { flex-wrap: nowrap; }
+.aoa-column-heading > .aoa-screen-actions { flex: none; flex-wrap: nowrap; }
 /* 投屏开关两种文案（▶ 实时投屏 / ⏹ 投屏中）宽度不同：固定最小宽度，
    切换状态时不挤压旁边的「刷新」按钮、不引起整行回流。 */
 #aoa-toggle-live { min-width: 88px; text-align: center; }
@@ -235,29 +244,27 @@
     transform-origin: 0 50%;
     z-index: 2;
 }
-.aoa-screen-toolbar { align-items: center; display: flex; flex-wrap: nowrap; gap: 4px; }
-.aoa-screen-toolbar .btn-xxs { flex: 1 1 0; min-width: 0; padding-left: 2px; padding-right: 2px; }
+.aoa-screen-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: var(--ui-spacing-xs); }
+#aoa-panel .aoa-screen-toolbar .btn-xxs { flex: 1 1 62px; min-width: 62px; padding-inline: 2px; }
 /* 两列输入行底部对齐：各列 flex 末尾自动贴底（列高由外层 grid 拉齐），
    媒体查询降级为单列堆叠时列高=内容高，auto margin 自然失效不受影响。 */
 .aoa-text-input, .aoa-command-add {
     display: grid;
-    gap: 6px;
-    grid-template-columns: 1fr auto;
+    gap: var(--ui-spacing-sm);
+    grid-template-columns: minmax(0, 1fr) auto;
     margin-top: auto;
 }
-.aoa-replay-actions { margin-top: 1px; }
-.aoa-config-group, .aoa-target-section { display: grid; flex: none; gap: 10px; min-width: 0; }
-.aoa-config-group { border-bottom: 1px solid var(--border-color); padding-bottom: 12px; }
+.aoa-config-group, .aoa-target-section { display: grid; flex: none; gap: var(--ui-spacing-xs); min-width: 0; }
 .aoa-semantic-tools { display: block; }
 .aoa-semantic-tools summary { cursor: pointer;   line-height: 20px; }
 .aoa-semantic-tools > :not(summary) { margin-top: 10px; }
 .aoa-semantic-tools textarea, .aoa-semantic-tools > select { box-sizing: border-box; width: 100%; min-width: 0; }
-.aoa-semantic-tools textarea { resize: vertical; max-height: 240px; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 5px; }
+.aoa-semantic-tools textarea { resize: vertical; max-height: 240px; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); }
 .aoa-target-section { flex: none; }
-.aoa-replay-runner { align-items: end; display: grid; gap: 10px; grid-template-columns: minmax(80px, 1fr) auto; }
+.aoa-replay-runner { align-items: end; display: grid; gap: var(--ui-spacing-sm); grid-template-columns: minmax(80px, 1fr) auto; }
 .aoa-replay-actions { flex-wrap: nowrap; justify-content: flex-end; }
 .aoa-subheading {   line-height: 20px; }
-.aoa-profile-summary, .aoa-result, .aoa-calibration-status {
+.aoa-profile-summary, .aoa-result {
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
     border-radius: 6px;
@@ -352,17 +359,7 @@
 #aoa-debug-end { flex: none; }
 
 @media (min-width: 761px) and (max-height: 800px) {
-    .aoa-config-column { gap: 6px; }
-    .aoa-config-column .aoa-config-group, .aoa-config-column .aoa-target-section,
-    .aoa-config-column .aoa-form-grid, .aoa-config-column .aoa-device-selectors { gap: 4px; }
-    .aoa-config-column .aoa-config-group { padding-bottom: 6px; }
-    .aoa-config-column label, .aoa-config-column .aoa-field { gap: 2px; }
-    #aoa-panel .aoa-config-column input, #aoa-panel .aoa-config-column select { height: var(--ui-aoa-config-control-height-short); }
-    .aoa-config-column > .aoa-result { min-height: 36px; }
-}
-
-@container (max-width: 340px) {
-    .aoa-screen-column .aoa-device-selectors { grid-template-columns: minmax(0, 1fr); }
+    .aoa-config-column > .aoa-result { min-height: var(--ui-workspace-toolbar-height); }
 }
 
 @media (max-width: 1180px) {
@@ -381,11 +378,9 @@
     .aoa-command-column { grid-column: auto; height: clamp(480px, 75dvh, 760px); }
 }
 @media (max-width: 480px) {
-    .aoa-column { padding: 10px; }
     .aoa-column-heading { align-items: flex-start; flex-wrap: wrap; }
     .aoa-device-selectors, .aoa-form-grid, .aoa-replay-runner { grid-template-columns: minmax(0, 1fr); }
     .aoa-replay-actions { justify-content: flex-start; }
-
 }
 
 .aoa-command-state { flex: none;  color: var(--text-secondary); line-height: 22px; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; width: 5.5em; }
@@ -403,43 +398,35 @@
 /* Three work areas keep their own scroll surfaces and existing control IDs. */
 #aoa-panel .aoa-workbench-header > div:first-child { flex: 1; min-width: 0; }
 #aoa-panel .aoa-header-status { flex: 1; align-self: center; max-width: 45%; }
-#aoa-panel .aoa-screen-column .aoa-column-heading,
-#aoa-panel .aoa-command-column .aoa-column-heading { flex-wrap: wrap; }
-#aoa-panel .aoa-screen-column .aoa-column-heading > div:first-child { flex: 1 0 120px; }
-#aoa-panel .aoa-command-column .aoa-column-heading > div:first-child { flex: 1 0 185px; }
-#aoa-panel .aoa-screen-toolbar { flex-wrap: wrap; }
-#aoa-panel .aoa-screen-toolbar .btn-xxs { flex: 1 1 62px; min-width: 62px; }
-#aoa-panel .aoa-config-column > .aoa-column-heading > div { width: 100%; justify-content: space-between; }
 #aoa-panel .aoa-screen-stage { background: var(--darker-bg); border-color: var(--border-color); }
-#aoa-panel .aoa-calibration-status { border-radius: var(--ui-radius-control); background: var(--light-bg); border: 1px solid var(--border-color); }
-.aoa-operation-block { padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--light-bg); }
-.aoa-operation-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.aoa-operation-block > .aoa-muted { margin-top: 4px; }
-#aoa-panel .aoa-save-block { padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--light-bg); }
-#aoa-panel .aoa-target-section { padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--light-bg); }
-#aoa-panel .aoa-profile-library { padding: 10px; border: 1px solid var(--border-color); border-radius: 6px; }
-#aoa-panel .aoa-semantic-tools { border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 10px; }
-/* ③ 配置列紧凑化：新增录制块后整列内容超出 720p 视口高度，会把
-   列压出内部滚动条（运行时 UI 契约要求 scrollHeight ≤ clientHeight）。
-   统一压薄各块的 padding/间隙/控件高度；两行次要说明文案仅在
-   高视口（≥820px）保留。 */
-#aoa-panel .aoa-config-column .aoa-config-group,
-#aoa-panel .aoa-config-column .aoa-target-section { gap: 4px; padding-bottom: 6px; }
-#aoa-panel .aoa-config-column label,
-#aoa-panel .aoa-config-column .aoa-field { gap: 2px; line-height: 15px; }
-#aoa-panel .aoa-config-column input,
-#aoa-panel .aoa-config-column select { height: var(--ui-aoa-config-control-height); }
-#aoa-panel .aoa-save-block .aoa-subheading { line-height: 16px; }
-#aoa-panel .aoa-save-block .aoa-form-grid { gap: 4px 6px; }
-#aoa-panel .aoa-profile-summary { padding: 4px 6px; }
-#aoa-panel .aoa-semantic-tools { padding: 6px 10px; }
+.aoa-calibration-status {
+    display: block;
+    border-radius: var(--ui-radius-control);
+    background: var(--light-bg);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    min-width: 0;
+    line-height: var(--ui-control-height-dense);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.aoa-config-column :is(.aoa-config-group, .aoa-target-section) {
+    padding: var(--ui-spacing-sm);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-card);
+}
+.aoa-config-column :is(.aoa-save-block, .aoa-target-section) { background: var(--light-bg); }
+.aoa-config-column :is(label, .aoa-field) { gap: 2px; line-height: 15px; }
+.aoa-config-column .aoa-subheading { line-height: 16px; }
+.aoa-config-column .aoa-profile-summary {
+    overflow: hidden;
+    padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 @media (max-height: 820px) {
-    #aoa-panel .aoa-operation-block > .aoa-muted,
     #aoa-panel .aoa-save-block > .aoa-muted { display: none; }
-    /* 矮视口再加一档余量：720p 下可用高度仅 ~617px。 */
-    #aoa-panel .aoa-config-column { gap: 5px; }
-    #aoa-panel .aoa-target-section { padding: 6px 8px; }
-    #aoa-panel .aoa-semantic-tools { padding: 5px 8px; }
 }
 @media (min-width: 1181px) {
     #aoa-panel .aoa-workbench-grid { grid-template-columns: minmax(240px, .78fr) minmax(360px, 1.22fr) minmax(330px, 1.08fr); }

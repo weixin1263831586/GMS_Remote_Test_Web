@@ -9,6 +9,72 @@ from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class UiSizingRenderedTests(RuntimeUiHarness):
+    def test_all_shell_headers_reserve_control_height_without_frame_overlap(self):
+        page = self.new_page()
+        evidence = {}
+        try:
+            self.goto_shell(page)
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900),
+                                  (960, 720), (680, 800), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                samples = page.evaluate("""async () => {
+                    await document.fonts.ready;
+                    const pages = [...document.querySelectorAll('.main-container > .page-content')];
+                    const active = pages.map(node => node.classList.contains('active'));
+                    const results = [];
+                    try {
+                        for (const root of pages) {
+                            const header = root.querySelector(':scope > .page-header-row');
+                            if (!header) continue;
+                            pages.forEach(node => node.classList.toggle('active', node === root));
+                            const actions = header.querySelector('.page-header-actions');
+                            const rect = node => node.getBoundingClientRect();
+                            const b = rect(header);
+                            const title = rect(header.querySelector('.section-title'));
+                            const frame = getComputedStyle(root, '::after');
+                            const frameTop = rect(root).top + parseFloat(frame.top);
+                            const controls = actions ? [...actions.querySelectorAll('button, select, label')]
+                                .filter(node => rect(node).width > 0 && rect(node).height > 0) : [];
+                            const a = actions && rect(actions);
+                            results.push({
+                                id: root.id, headerHeight: b.height,
+                                expectedHeight: root.id === 'page-apk-analysis' && innerWidth <= 600 ? 56 : 28,
+                                frameGap: frameTop - b.bottom,
+                                titleInside: title.top >= b.top - .5 && title.bottom <= b.bottom + .5,
+                                titleSeparated: !a || a.width === 0 || (a.top >= title.bottom - .5 ||
+                                    a.left >= title.right - .5),
+                                actionInside: !a || (a.top >= b.top - .5 && a.bottom <= b.bottom + .5
+                                    && a.right <= b.right + .5),
+                                controlsInside: controls.every(node => rect(node).top >= b.top - .5
+                                    && rect(node).bottom <= b.bottom + .5),
+                                frameOverlap: controls.some(node => rect(node).bottom > frameTop + .5),
+                            });
+                        }
+                    } finally {
+                        pages.forEach((node, index) => node.classList.toggle('active', active[index]));
+                    }
+                    return results;
+                }""")
+                evidence[str(width)] = samples
+                self.assertGreaterEqual(len(samples), 21)
+                for sample in samples:
+                    with self.subTest(width=width, page=sample["id"]):
+                        self.assertAlmostEqual(sample["headerHeight"], sample["expectedHeight"], delta=1)
+                        self.assertAlmostEqual(sample["frameGap"], 1, delta=1)
+                        self.assertTrue(sample["titleInside"], sample)
+                        self.assertTrue(sample["titleSeparated"], sample)
+                        self.assertTrue(sample["actionInside"], sample)
+                        self.assertTrue(sample["controlsInside"], sample)
+                        self.assertFalse(sample["frameOverlap"], sample)
+            target = os.getenv("GMS_UI_PREVIEW_DIR")
+            if target:
+                out = Path(target)
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "all-shell-header-geometry.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+        finally:
+            page.close()
+
     def test_test_config_spacing_is_compact_on_desktop(self):
         """Keep the configuration rows aligned and leave more space for logs."""
         page = self.new_page()
@@ -217,6 +283,51 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 (Path(target) / "computed-utility-insets.json").write_text(
                     json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
+        finally:
+            page.close()
+
+    def test_shared_workspace_footers_align_with_document_details(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('notes', null)")
+            page.locator('#page-notes [data-kb-view="personal"]').click()
+            page.locator('#page-notes .kb-layout').wait_for(state="visible")
+            for width in (1920, 1792, 1440):
+                page.set_viewport_size({"width": width, "height": 856})
+                for expanded in (False, True):
+                    with self.subTest(width=width, expanded=expanded):
+                        geometry = page.evaluate("""async expanded => {
+                            await document.fonts.ready;
+                            const details = document.getElementById('kb-side-info');
+                            details.hidden = !expanded;
+                            details.textContent = expanded ? '关联与附件详情 '.repeat(100) : '';
+                            const footers = [...document.querySelectorAll('#page-notes .kb-layout .ui-workspace-footer')];
+                            const rects = footers.map(node => node.getBoundingClientRect());
+                            return {
+                                heights: rects.map(r => r.height),
+                                tops: rects.map(r => r.top),
+                                bottoms: rects.map(r => r.bottom),
+                                buttons: footers.flatMap(node => [...node.querySelectorAll('button')])
+                                    .map(node => node.getBoundingClientRect().height),
+                                detailsVisible: details.getBoundingClientRect().height > 0,
+                                detailsBottom: details.getBoundingClientRect().bottom,
+                            };
+                        }""", expanded)
+                        self.assertEqual(len(geometry["heights"]), 3, geometry)
+                        for height in geometry["heights"]:
+                            self.assertAlmostEqual(height, 36, delta=.5)
+                        for key in ("tops", "bottoms"):
+                            self.assertLessEqual(max(geometry[key]) - min(geometry[key]), 1, geometry)
+                        for height in geometry["buttons"]:
+                            self.assertAlmostEqual(height, 28, delta=.5)
+                        self.assertEqual(geometry["detailsVisible"], expanded, geometry)
+                        if expanded:
+                            self.assertAlmostEqual(geometry["detailsBottom"], geometry["tops"][2], delta=1)
+            page.evaluate("switchPage('test-suites', null)")
+            footer = page.locator('#page-test-suites .suite-sidebar-footer.ui-workspace-footer')
+            footer.wait_for(state="visible")
+            self.assertAlmostEqual(footer.bounding_box()["height"], 36, delta=.5)
         finally:
             page.close()
 
@@ -469,6 +580,96 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_dashboard_trends_show_twelve_complete_rows(self):
+        """Redmine and Gerrit share a twelve-row viewport and compact settings action."""
+        fixtures = {
+            "/api/redmine-agent/config/stats": {"stale_days": 3},
+            "/api/redmine-agent/statistics/workload": {"configured": True, "open_count": 8},
+            "/api/redmine-agent/statistics/department-overdue": {"configured": True, "summary": {"open_count": 9}},
+            "/api/gerrit-dashboard/config": {"default_owner": "ui@example.test"},
+            "/api/gerrit-dashboard/statistics/personal": {"summary": {"total_count": 8}},
+            "/api/gerrit-dashboard/statistics/department": {"summary": {"total_count": 10}},
+            "/api/gerrit-dashboard/review-queue": {"count": 1},
+        }
+        views = (
+            ("redmine-agent", "stats", "#statsContent"),
+            ("redmine-agent", "department", "#departmentContent"),
+            ("gerrit-dashboard", "personal", "#personalContent"),
+            ("gerrit-dashboard", "department", "#departmentContent"),
+        )
+        page = self.new_page()
+        evidence = {}
+
+        def reply(route):
+            route.fulfill(json={"success": True, "data": fixtures.get(urlsplit(route.request.url).path, {})})
+
+        try:
+            page.route("**/api/redmine-agent/**", reply)
+            page.route("**/api/gerrit-dashboard/**", reply)
+            for module, tab, root in views:
+                page.goto(f"{self.base_url}/{module}?tab={tab}", wait_until="domcontentloaded")
+                grid = page.locator(root + " .trend-grid")
+                grid.wait_for(state="visible")
+                grid.evaluate("""grid => {
+                    const periods = [['date', 16], ['week', 16], ['month', 16], ['year', 12]];
+                    grid.innerHTML = periods.map(([key, count]) => {
+                        const rows = Array.from({length: count}, (_, i) => ({
+                            [key]: String(2000 + i), count: i + 1
+                        }));
+                        return renderTrend(key, rows, key, 'ui_geometry_' + key);
+                    }).join('');
+                }""")
+                for width, height in ((1792, 856), (1440, 900), (390, 844)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    geometry = grid.evaluate("""grid => [...grid.querySelectorAll('.trend-panel')].map(panel => {
+                        const body = panel.querySelector('.trend-body');
+                        const button = panel.querySelector('.trend-start-btn');
+                        body.scrollTop = 0;
+                        const rect = body.getBoundingClientRect();
+                        const rows = [...body.querySelectorAll('.bar-row')];
+                        const rowRects = rows.map(row => row.getBoundingClientRect());
+                        const complete = rowRects.filter(row => row.top >= rect.top - .5 && row.bottom <= rect.bottom + .5).length;
+                        const partial = rowRects.filter(row => row.top < rect.bottom - .5 && row.bottom > rect.bottom + .5).length;
+                        body.scrollTop = body.scrollHeight;
+                        const last = rows.at(-1).getBoundingClientRect();
+                        const lastVisible = last.top >= rect.top - .5 && last.bottom <= rect.bottom + .5;
+                        const scroll = body.scrollTop;
+                        body.scrollTop = 0;
+                        return {complete, partial, total: rows.length, scroll, lastVisible,
+                            viewport: rect.height, rowHeight: rowRects[0].height,
+                            panelHeight: panel.getBoundingClientRect().height,
+                            buttonWidth: button.getBoundingClientRect().width,
+                            buttonHeight: button.getBoundingClientRect().height};
+                    })""")
+                    evidence[f"{module}/{tab}/{width}"] = geometry
+                    with self.subTest(module=module, tab=tab, width=width):
+                        self.assertEqual(len(geometry), 4)
+                        for index, item in enumerate(geometry):
+                            self.assertEqual(item["total"], 16 if index < 3 else 12)
+                            self.assertEqual(item["complete"], 12, item)
+                            self.assertEqual(item["partial"], 0, item)
+                            self.assertAlmostEqual(item["viewport"], 264, delta=0.5)
+                            self.assertAlmostEqual(item["rowHeight"], 22, delta=0.5)
+                            self.assertEqual(item["scroll"] > 0, index < 3, item)
+                            self.assertTrue(item["lastVisible"], item)
+                            size = 40 if width <= 560 else 28
+                            self.assertAlmostEqual(item["buttonWidth"], size, delta=0.5)
+                            self.assertAlmostEqual(item["buttonHeight"], size, delta=0.5)
+                            self.assertAlmostEqual(item["panelHeight"], geometry[0]["panelHeight"], delta=0.5)
+                target = os.getenv("GMS_UI_PREVIEW_DIR")
+                if target:
+                    page.set_viewport_size({"width": 1792, "height": 856})
+                    out = Path(target)
+                    out.mkdir(parents=True, exist_ok=True)
+                    grid.screenshot(path=str(out / f"dashboard-trends-{module}-{tab}.png"))
+            target = os.getenv("GMS_UI_PREVIEW_DIR")
+            if target:
+                (Path(target) / "computed-dashboard-trend-geometry.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8",
+                )
+        finally:
+            page.close()
+
     def test_common_pagination_geometry(self):
         page = self.new_page()
         try:
@@ -569,8 +770,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                                 errors.append(f"{width}px {name}: KPI height {h} != 95")
                     if name == "users":
                         for h in measured["tabHeights"]:
-                            if abs(h - 24) > 1:
-                                errors.append(f"{width}px users: segmented tab {h} != 24")
+                            if abs(h - 26) > 1:
+                                errors.append(f"{width}px users: segmented tab {h} != 26")
                     if width in (1440, 390):
                         target = os.getenv("GMS_UI_PREVIEW_DIR")
                         if target:
@@ -710,7 +911,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 for badge in geometry:
                     self.assertTrue(badge["role"], badge)
                     self.assertGreaterEqual(badge["height"], 24, badge)
-                    self.assertEqual(badge["radius"], 5, badge)
+                    self.assertEqual(badge["radius"], 6, badge)
                     self.assertEqual(badge["nowrap"], "nowrap", badge)
                     self.assertEqual(badge["display"], "inline-flex", badge)
                 self.assertEqual(len({badge["tone"] for badge in geometry}), 3, geometry)

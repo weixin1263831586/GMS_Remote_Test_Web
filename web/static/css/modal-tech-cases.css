@@ -88,7 +88,7 @@
 /* Device routing: paired endpoints above device inventory and live assignments. */
 :is(.tech-dialog--adb-proxy,.tech-dialog--usbip-attach) .device-routing-fields {
   display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px;
-  padding: 8px 10px; border: 1px solid var(--tech-edge-soft); border-radius: 9px; background: var(--tech-panel);
+  padding: 8px 10px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel);
 }
 :is(.tech-dialog--adb-proxy,.tech-dialog--usbip-attach) .device-routing-fields .tech-field-card {
   display: grid; grid-template-columns: 22px minmax(0,1fr); align-items: center; gap: 6px 8px;
@@ -140,8 +140,8 @@
 .tech-dialog--device-config .dcfg-tabs { margin: 12px 18px 0; padding: 6px; border: 1px solid var(--tech-edge-soft); border-radius: 8px; background: var(--tech-panel); }
 .tech-dialog--device-config .dcfg-body { background: var(--tech-input); }
 .tech-dialog--device-config :is(.dcfg-tree,.dcfg-section,.dcfg-panel) { border-color: var(--tech-edge-soft); }
-.tech-dialog--weekly-report .modal-body > div:first-of-type { padding: 14px; border: 1px solid var(--tech-edge-soft); border-radius: 9px; background: var(--tech-panel); }
-.tech-dialog--weekly-report #weekly-report-content { margin-top: 8px; border: 1px solid var(--tech-edge-soft); border-radius: 9px; padding: 20px !important; background: var(--tech-input); }
+.tech-dialog--weekly-report .modal-body > div:first-of-type { padding: 14px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
+.tech-dialog--weekly-report #weekly-report-content { margin-top: 8px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); padding: 20px !important; background: var(--tech-input); }
 .tech-dialog--test-results #test-results-list { margin-bottom: 20px; border-color: var(--tech-edge-soft) !important; background: var(--tech-input); }
 /* Test-result window actions share one geometry. Keep their header rail
    clear of the decorative SVG; only this modal receives the override. */
@@ -205,8 +205,8 @@
   #test-results-modal .test-results-header-actions { gap: 6px; }
 }
 
-.tech-dialog--sidebar-visibility .sidebar-settings-tabs { padding: 6px; border: 1px solid var(--tech-edge-soft); border-radius: 9px; background: var(--tech-panel); }
-.tech-dialog--sidebar-visibility .sidebar-visibility-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; padding-top: 16px; }
+.tech-dialog--sidebar-visibility .sidebar-settings-tabs { padding: 6px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
+.tech-dialog--sidebar-visibility .sidebar-visibility-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--ui-spacing-sm); padding-top: var(--ui-spacing-lg); }
 .tech-dialog--ui-control .modal-body { background: var(--tech-input); }
 .tech-dialog--usage-examples .modal-body { line-height: 1.85; }
 .tech-dialog--guide-image .modal-body { background: var(--tech-input); }
@@ -221,24 +221,24 @@
 .tech-dialog--install-guide :is(pre,code),
 .tech-dialog--sshd-install-guide :is(pre,code),
 .tech-dialog--usage-examples :is(pre,code) { background: var(--tech-input); color: var(--primary-light); border-color: var(--tech-edge-soft); }
-.tech-dialog--confirm #confirm-message { margin: 0 !important; padding: 20px; background: var(--tech-panel) !important; border: 1px solid #985367; border-left: 3px solid #df8b9c; color: #f3c3cd; border-radius: 9px; }
+.tech-dialog--confirm #confirm-message { margin: 0 !important; padding: 20px; background: var(--tech-panel) !important; border: 1px solid #985367; border-left: 3px solid #df8b9c; color: #f3c3cd; border-radius: var(--ui-radius-card); }
 .tech-dialog--confirm #confirm-ok-btn { background: #9c3653 !important; border-color: #de8ca3 !important; box-shadow: none; }
 /* Agent enrollment separates identity, permissions, and Worker/device limits. */
-.tech-dialog--agent-enrollment :is(.agent-access-scope-fieldset,.agent-access-target-details) { margin-top: 18px; border-color: var(--tech-edge-soft); background: var(--tech-panel); border-radius: 10px; }
+.tech-dialog--agent-enrollment :is(.agent-access-scope-fieldset,.agent-access-target-details) { margin-top: var(--ui-spacing-lg); border-color: var(--tech-edge-soft); background: var(--tech-panel); border-radius: var(--ui-radius-card); }
 .tech-dialog--sdk-source .sdk-source-section { margin-bottom: 16px; }
 .tech-dialog--sdk-source .agent-access-form-grid { margin: 0; }
 .tech-dialog--sdk-source .agent-sdk-path-list { background: var(--tech-input); border-color: var(--tech-edge-soft); }
-.tech-dialog--agent-scopes .modal-body { display: grid; gap: 10px; }
-.tech-dialog--update-radar-settings .radar-task-fieldset { background: var(--tech-panel); border-color: var(--tech-edge-soft); border-radius: 9px; }
+.tech-dialog--agent-scopes .modal-body { display: grid; gap: var(--ui-spacing-sm); }
+.tech-dialog--update-radar-settings .radar-task-fieldset { background: var(--tech-panel); border-color: var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 /* Embedded workspaces: metadata cards, connection form, date-range pair, detail table. */
-.tech-dialog:is([class*='tech-dialog--redmine-'],[class*='tech-dialog--gerrit-']) .form-grid { gap: 14px; }
+.tech-dialog:is([class*='tech-dialog--redmine-'],[class*='tech-dialog--gerrit-']) .form-grid:not(.tech-form-grid) { gap: var(--ui-spacing-md); }
 .tech-dialog--redmine-user .modal-body,
 .tech-dialog--redmine-project .modal-body { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-content: start; }
 .tech-dialog--redmine-department .tech-field-card { margin-bottom: 12px; }
 .tech-dialog--redmine-reset .modal-info-text { border-left-color: #ed8799; background: #32232b; }
 .tech-dialog--gerrit-settings .tech-field-card { margin-bottom: 12px; }
 .tech-dialog--redmine-trend-range .modal-body,
-.tech-dialog--gerrit-trend-range .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.tech-dialog--gerrit-trend-range .form-grid:not(.tech-form-grid) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-spacing-md); }
 .tech-dialog--redmine-trend-detail .modal-body,
 .tech-dialog--gerrit-trend-detail .modal-body { background: var(--tech-input); }
 .tech-dialog--redmine-batch-import textarea { min-height: 160px; }
@@ -248,13 +248,13 @@
 .tech-dialog--gerrit-personal .tech-field-card,
 .tech-dialog--gerrit-department .tech-field-card,
 .tech-dialog--gerrit-owner .tech-field-card { min-height: 54px; }
-.tech-dialog--gerrit-route .form-group { padding: 14px; border: 1px solid var(--tech-edge-soft); border-radius: 9px; margin-bottom: 12px; }
+.tech-dialog--gerrit-route .form-group { padding: 14px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); margin-bottom: 12px; }
 .tech-dialog--cluster-onboarding .onboarding-grid { gap: 12px; }
 .tech-dialog--cluster-onboarding .onboarding-grid > label,
-.tech-dialog--cluster-worker-config .onboarding-grid > label { padding: 14px; border: 1px solid var(--tech-edge-soft); background: var(--tech-panel); border-radius: 9px; }
+.tech-dialog--cluster-worker-config .onboarding-grid > label { padding: 14px; border: 1px solid var(--tech-edge-soft); background: var(--tech-panel); border-radius: var(--ui-radius-card); }
 .tech-dialog--cluster-onboarding .command-box { margin-top: 18px; border-color: var(--tech-edge-soft); background: var(--tech-input); }
 .tech-dialog--cluster-worker-config .actions { padding: 12px 0; justify-content: flex-end; }
-.tech-dialog--serial-binding .modal-body > label:not(.switch-row) { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--tech-edge-soft); border-radius: 9px; background: var(--tech-panel); }
+.tech-dialog--serial-binding .modal-body > label:not(.switch-row) { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
 @media(max-width: 800px) {
   .tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath) { flex-wrap: wrap; }
   .tech-dialog--ut-tool .tech-field-card:has(#ut-tool-filepath) > div { flex: 1 1 100%; width: 100%; }
@@ -290,7 +290,7 @@
   width: 38px; height: 38px; line-height: 1;  color: inherit;
 
 }
-.tech-dialog--redmine-auth .modal-form-row { gap: 12px; padding: 12px; background: var(--tech-panel); border: 1px solid var(--tech-edge-soft); border-radius: 9px; }
+.tech-dialog--redmine-auth .modal-form-row { gap: 12px; padding: 12px; background: var(--tech-panel); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 .tech-dialog--redmine-auth .modal-form-row > label { min-width: 72px; color: var(--primary-light); }
 .tech-dialog--report-reply .modal-body,
 .tech-dialog--redmine-reply .modal-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(200px,.6fr); gap: 12px; align-content: start; }
@@ -299,7 +299,7 @@
 .tech-dialog--report-reply .modal-body > div:has([type=file]),
 .tech-dialog--redmine-reply .modal-body > div:has([type=file]) { grid-column: 2; grid-row: 2; }
 .tech-dialog--redmine-reply .modal-body > .modal-buttons { grid-column: 1 / -1; }
-.tech-upload-zone { min-height: 150px; display: grid; place-content: center; border: 1px dashed var(--primary-light) !important; border-radius: 9px; background: var(--tech-panel) !important; color: var(--text-secondary) !important; padding: 20px; text-align: center; }
+.tech-upload-zone { min-height: 150px; display: grid; place-content: center; border: 1px dashed var(--primary-light) !important; border-radius: var(--ui-radius-card); background: var(--tech-panel) !important; color: var(--text-secondary) !important; padding: 20px; text-align: center; }
 .tech-dialog--audit-detail .modal-body,
 .tech-dialog--outbox-detail .modal-body { padding: 16px 18px !important; }
 .tech-dialog--audit-detail .modal-body > div,
@@ -320,7 +320,7 @@
 #route-check-dialog .route-check-badge { width: 28px; height: 28px; background: var(--tech-accent-soft); box-shadow: none; }
 #route-check-dialog .route-check-title-sep { height: 22px; }
 #route-check-dialog .modal-body { padding: 14px 18px; gap: 12px; display: flex; flex-direction: column; }
-#route-check-dialog .route-check-form .form-group { display: grid; grid-template-columns: 108px minmax(0,1fr); gap: 4px 12px; margin: 0; padding: 12px 14px; background: var(--tech-panel); border: 1px solid var(--tech-edge-soft); border-radius: 9px; }
+#route-check-dialog .route-check-form .form-group { display: grid; grid-template-columns: 108px minmax(0,1fr); gap: 4px 12px; margin: 0; padding: 12px 14px; background: var(--tech-panel); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); }
 #route-check-dialog .route-check-form label { align-self: center;  margin: 0; }
 #route-check-dialog .route-check-form .route-check-field { background: var(--tech-input); border-color: var(--tech-edge-soft); min-height: var(--ui-control-height-dialog-field); }
 #route-check-dialog .route-check-form input[type=text] {  background: transparent; padding: 8px 12px; }
@@ -358,10 +358,10 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 .tech-dialog--input .tech-field-stack { display: grid; }
 .tech-dialog--input .tech-field-stack > :is(input,textarea) { width: 100%; }
 .tech-dialog--input textarea { min-height: 160px; resize: vertical; }
-.gms-danger-prompt .tech-intro { padding: 18px; background: #33232e; color: #f2c0cf; border: 1px solid #a15c73; border-radius: 9px; }
+.gms-danger-prompt .tech-intro { padding: 18px; background: #33232e; color: #f2c0cf; border: 1px solid #a15c73; border-radius: var(--ui-radius-card); }
 .gms-danger-prompt button[type=submit] { background: #93314e !important; border-color: #ed9bb1 !important; }
 .dx-summary-cards { display: grid; gap: 12px; margin-bottom: 18px; }
-.dx-summary-card { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 2px 12px; align-items: center; padding: 10px; border: 1px solid var(--tech-edge-soft); border-radius: 9px; background: var(--tech-panel); }
+.dx-summary-card { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 2px 12px; align-items: center; padding: 10px; border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-card); background: var(--tech-panel); }
 .dx-summary-card > .ui-icon { grid-row: 1 / span 2; width: 28px; height: 28px; color: var(--primary-light); }
 .dx-summary-card > span {  color: var(--text-secondary); }
 .dx-summary-card > strong {  color: var(--text-primary); overflow-wrap: anywhere; }
@@ -508,7 +508,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   border-radius: 7px; background: #282137; color: #d2c3e4;
 }
 #tailscale-info-modal .tech-tailscale-row {
-  border-color: #5b4475; background: #241e32; border-radius: 9px;
+  border-color: #5b4475; background: #241e32; border-radius: var(--ui-radius-card);
 }
 #firmware-modal > .modal-content.tech-dialog--firmware {
   width: min(820px,calc(100vw - 32px)); max-width: min(820px,calc(100vw - 32px));
@@ -532,7 +532,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   background: #38281f; border-color: #e3a64d; color: #f7d09a;
 }
 #report-copy-modal .report-transfer-panel {
-  border: 1px solid #624b7e; border-radius: 9px; background: #251f33;
+  border: 1px solid #624b7e; border-radius: var(--ui-radius-card); background: #251f33;
 }
 #report-copy-modal .tech-dialog--report-copy .tech-field-card {
   background: #211a2e; border: 1px solid #54406b; padding: 9px;
@@ -709,22 +709,6 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   gap: 4px;
   margin: 0;
 }
-#file-browser-modal .file-browser-nav-actions > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  padding: 0;
-}
-#file-browser-modal .file-browser-nav-actions .ui-icon {
-  width: 16px;
-  height: 16px;
-  flex: none;
-}
 #file-browser-modal .file-browser-worker-row {
   flex: none;
   min-height: 38px;
@@ -759,12 +743,6 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   #file-browser-modal .file-browser-location-label { display: none; }
   #file-browser-modal .file-browser-location-toolbar { gap: 5px; }
   #file-browser-modal .file-browser-nav-actions { gap: 3px; }
-  #file-browser-modal .file-browser-nav-actions > button {
-    width: 32px;
-    min-width: 32px;
-    height: 32px;
-    min-height: 32px;
-  }
 }
 #sidebar-visibility-modal .sidebar-settings-footer[hidden] { display: none !important; }
 /* System settings has one scroll owner below the primary tabs. */

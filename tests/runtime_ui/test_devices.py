@@ -535,52 +535,30 @@ class RuntimeDevicesTests(RuntimeUiHarness):
 
     def test_adb_proxy_device_is_visible_for_tests_but_blocks_usb_actions(self):
         page = self.new_page()
+        devices = [
+            {"device_id": "ats-worker-246:RK3576GMS1", "serial": "RK3576GMS1",
+             "worker_id": "ats-worker-246", "transport": "adb_proxy",
+             "adb_proxy_source_worker_id": "ats-worker-controller"},
+            {"device_id": "LOCAL-2", "serial": "LOCAL-2", "transport": "local_usb"},
+            {"device_id": "LOCAL-3", "serial": "LOCAL-3", "transport": "local_usb"},
+            {"device_id": "ats-worker-246:USBIP001", "serial": "USBIP001",
+             "worker_id": "ats-worker-246", "transport": "usbip", "is_usbip": True,
+             "usbip_source_host": "tester@192.0.2.10"},
+        ]
+        for device in devices:
+            device.update(status="online", protocol="adb", locked=False)
+        # Keep the fixture stable when the Shell's background refresh completes.
+        page.route("**/api/devices/list*", lambda route: route.fulfill(json=devices))
         try:
             page.set_viewport_size({"width": 1920, "height": 1080})
             self.goto_shell(page)
             page.evaluate(
-                """
-                state.devices = [
-                    {
-                        device_id: 'ats-worker-246:RK3576GMS1',
-                        serial: 'RK3576GMS1',
-                        worker_id: 'ats-worker-246',
-                        status: 'online',
-                        protocol: 'adb',
-                        transport: 'adb_proxy',
-                        adb_proxy_source_worker_id: 'ats-worker-controller',
-                        locked: false
-                    },
-                    {
-                        device_id: 'LOCAL-2',
-                        serial: 'LOCAL-2',
-                        status: 'online',
-                        protocol: 'adb',
-                        transport: 'local_usb',
-                        locked: false
-                    },
-                    {
-                        device_id: 'LOCAL-3',
-                        serial: 'LOCAL-3',
-                        status: 'online',
-                        protocol: 'adb',
-                        transport: 'local_usb',
-                        locked: false
-                    },
-                    {
-                        device_id: 'ats-worker-246:USBIP001',
-                        serial: 'USBIP001',
-                        status: 'online',
-                        protocol: 'adb',
-                        transport: 'usbip',
-                        is_usbip: true,
-                        usbip_source_host: 'tester@192.0.2.10',
-                        locked: false
-                    }
-                ];
-                state.selectedDevices = new Set(['ats-worker-246:RK3576GMS1']);
-                renderDevices();
-                """
+                """devices => {
+                    state.devices = devices;
+                    state.selectedDevices = new Set(['ats-worker-246:RK3576GMS1']);
+                    renderDevices();
+                }""",
+                devices,
             )
 
             device = page.locator(
@@ -1356,6 +1334,97 @@ class RuntimeDevicesTests(RuntimeUiHarness):
             page.wait_for_timeout(200)
             page.close()
 
+    def test_manual_remote_device_refresh_waits_for_scan_failure(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                workspaceWorkerId = () => 'worker-remote';
+                isLocalWorkspaceWorker = () => false;
+                state.clusterStatus = {enabled: true};
+                window.__refreshNotices = [];
+                showToast = (message, tone) => window.__refreshNotices.push([message, tone]);
+                window.__deviceListReads = 0;
+                loadDevices = async () => { window.__deviceListReads++; return []; };
+                apiCall = (url) => {
+                    if (url.includes('/worker-remote/refresh?inventory=devices')) {
+                        return new Promise((resolve, reject) => { window.__rejectScan = reject; });
+                    }
+                    return Promise.resolve({});
+                };
+            }""")
+            button = page.locator("#refresh-devices-btn")
+            button.click()
+            expect(button).to_be_disabled()
+            page.wait_for_function("typeof window.__rejectScan === 'function'")
+            self.assertEqual(page.evaluate("window.__deviceListReads"), 0)
+            self.assertEqual(page.evaluate("window.__refreshNotices"), [])
+            page.evaluate("window.__rejectScan(new Error('scan failed'))")
+            expect(button).to_be_enabled()
+            notices = page.evaluate("window.__refreshNotices")
+            self.assertTrue(any(tone == "error" and "scan failed" in message for message, tone in notices))
+            self.assertFalse(any(tone == "success" for _, tone in notices))
+        finally:
+            page.close()
+
+    def test_remote_screen_cast_completion_keeps_new_worker_selection(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            outcome = page.evaluate("""async () => {
+                let worker = 'worker-start';
+                workspaceWorkerId = () => worker;
+                selectedClusterWorker = () => worker;
+                selectedTestDeviceIds = () => ['device-1'];
+                const requests = [];
+                let complete;
+                executeClusterCommandAndWait = payload => {
+                    requests.push(payload);
+                    return new Promise(resolve => { complete = resolve; });
+                };
+                const casting = showDeviceScreen();
+                worker = 'worker-next';
+                complete({summary: {success: 1}});
+                await casting;
+                return {requests, current: document.querySelector('.page-content.active').id};
+            }""")
+            self.assertEqual(outcome, {"requests": [
+                {"worker_id": "worker-start", "devices": ["device-1"], "action": "scrcpy_start"},
+            ], "current": "page-test"})
+        finally:
+            page.close()
+
+    def test_wake_button_uses_selected_device_and_reports_verified_state(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                selectedTestDeviceIds = () => ['WAKE-TEST'];
+                selectedClusterWorker = () => '';
+                window.__wakeNotices = [];
+                showToast = (message, tone) => window.__wakeNotices.push([message, tone]);
+                window.__wakeRequests = [];
+                apiCall = async (url, method, body) => {
+                    if (url === '/api/devices/wake-screen') {
+                        window.__wakeRequests.push({method, body});
+                        return {data: {results: [{device: 'WAKE-TEST', success: false,
+                            screen: 'on', keyguard: 'locked'}]}};
+                    }
+                    return {};
+                };
+            }""")
+            button = page.locator("#btn-wake-devices")
+            button.click()
+            expect(button).to_be_enabled()
+            page.wait_for_function("window.__wakeNotices.length > 0")
+            self.assertEqual(page.evaluate("window.__wakeRequests"), [
+                {"method": "POST", "body": {"devices": ["WAKE-TEST"]}},
+            ])
+            self.assertIn("仍锁屏 1 台", page.evaluate("window.__wakeNotices[0][0]"))
+            self.assertEqual(page.evaluate("window.__wakeNotices[0][1]"), "warning")
+        finally:
+            page.close()
+
     def test_manual_device_refresh_reports_busy_then_restores_control(self):
         page = self.new_page()
         try:
@@ -1373,12 +1442,14 @@ class RuntimeDevicesTests(RuntimeUiHarness):
             )
             button = page.locator("#refresh-devices-btn")
             expect(button).to_be_disabled()
-            expect(button).to_have_text("刷新中")
+            expect(button).to_contain_text("刷新中")
+            expect(button.locator(".test-action-icon")).to_have_text("🔄")
             self.assertEqual(button.get_attribute("aria-busy"), "true")
 
             page.evaluate("window.__resolveManualDeviceRefresh([])")
             expect(button).to_be_enabled()
             expect(button).to_contain_text("刷新设备")
+            expect(button.locator(".test-action-icon")).to_have_text("🔄")
             self.assertIsNone(button.get_attribute("aria-busy"))
         finally:
             page.evaluate(

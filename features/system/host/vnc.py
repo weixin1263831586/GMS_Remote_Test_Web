@@ -13,6 +13,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import uuid
 from typing import Any
@@ -20,7 +21,7 @@ from typing import Any
 from foundation.common_utils import CommonUtils
 from foundation.config import config_manager, get_ubuntu_user
 from foundation.networking import is_local_host
-from foundation.novnc import NOVNC_WEB_PORT, novnc_url
+from foundation.novnc import NOVNC_WEB_PORT, novnc_http_ready, novnc_url
 from foundation.processes import command_reports_running, start_detached_process
 
 from .ssh import ssh_manager
@@ -292,6 +293,9 @@ sudo git clone https://github.com/novnc/websockify.git noVNC/utils/websockify'''
         return {'success': False, 'error': str(e)}
 
 
+_LOCAL_VNC_LOCK = threading.Lock()
+
+
 class VNCManager:
     """Manages VNC start/stop, scrcpy device screens, locally and over SSH."""
 
@@ -345,7 +349,19 @@ class VNCManager:
         """Ensure local VNC is available without interrupting an existing server."""
         return self._start_local_vnc(force_restart=False)
 
+    def restart_local_vnc(self) -> dict[str, Any]:
+        """Explicitly restart the local desktop service."""
+        return self._start_local_vnc(force_restart=True)
+
     def _start_local_vnc(self, force_restart: bool = False) -> dict[str, Any]:
+        if not _LOCAL_VNC_LOCK.acquire(blocking=False):
+            return {"success": False, "error": "VNC operation already in progress"}
+        try:
+            return self._start_local_vnc_locked(force_restart)
+        finally:
+            _LOCAL_VNC_LOCK.release()
+
+    def _start_local_vnc_locked(self, force_restart: bool = False) -> dict[str, Any]:
         """启动本地VNC服务
 
         Args:
@@ -375,6 +391,7 @@ class VNCManager:
 
             local_ip = CommonUtils.get_local_ip() or 'localhost'
 
+            x11vnc_running = websockify_running = False
             # 强制重启时清理现有 VNC 进程。
             if force_restart:
                 logger.info("[VNC] Force restart: killing old x11vnc and websockify processes...")
@@ -393,7 +410,7 @@ class VNCManager:
                 # 检查websockify是否运行
                 websockify_running = (
                     self._is_local_process_running(WEBSOCKIFY_PATTERN)
-                    and self._is_local_port_listening(NOVNC_WEB_PORT)
+                    and novnc_http_ready()
                 )
 
                 # 如果x11vnc正在运行，检查是否使用了密码模式
@@ -418,6 +435,10 @@ class VNCManager:
                     self._kill_local_processes(X11VNC_DISPLAY_PATTERN, force=True)
                     time.sleep(0.5)
 
+                if not websockify_running and self._is_local_process_running(WEBSOCKIFY_PATTERN):
+                    self._kill_local_processes(WEBSOCKIFY_PATTERN, force=True)
+                    time.sleep(0.5)
+
                 # 如果已经运行且是免密码模式，返回成功
                 if x11vnc_running and websockify_running:
                     return {
@@ -431,53 +452,58 @@ class VNCManager:
                         'local': True
                     }
 
-            x11vnc_cmd = [
-                'x11vnc',
-                '-display', VNC_DISPLAY,
-                '-forever',
-                '-shared',
-                '-rfbport', str(VNC_PORT),
-                '-localhost',
-                '-nopw',
-                *X11VNC_PERF_FLAGS,
-                *X11VNC_INPUT_FLAGS,
-                *X11VNC_KEYMAP_FLAGS,
-                '-bg'
-            ]
-            subprocess.run(x11vnc_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
-            logger.info("[VNC] Started x11vnc")
-            repeat_result = subprocess.run(
-                ['xset', '-display', VNC_DISPLAY, 'r', 'on'],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-            )
-            if repeat_result.returncode:
-                logger.warning("[VNC] Failed to enable X11 key auto repeat")
-            time.sleep(0.5)
+            if not x11vnc_running:
+                x11vnc_cmd = [
+                    'x11vnc',
+                    '-display', VNC_DISPLAY,
+                    '-forever',
+                    '-shared',
+                    '-rfbport', str(VNC_PORT),
+                    '-localhost',
+                    '-nopw',
+                    *X11VNC_PERF_FLAGS,
+                    *X11VNC_INPUT_FLAGS,
+                    *X11VNC_KEYMAP_FLAGS,
+                    '-bg'
+                ]
+                subprocess.run(x11vnc_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+                logger.info("[VNC] Started x11vnc")
+                repeat_result = subprocess.run(
+                    ['xset', '-display', VNC_DISPLAY, 'r', 'on'],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+                if repeat_result.returncode:
+                    logger.warning("[VNC] Failed to enable X11 key auto repeat")
+                time.sleep(0.5)
 
-            websockify_cmd = self._build_local_websockify_cmd(novnc_web_dir)
-            start_detached_process(
-                websockify_cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                name=f'websockify_{NOVNC_WEB_PORT}',
-            )
-            logger.info("[VNC] Started websockify")
-            time.sleep(0.5)
+            if not websockify_running:
+                websockify_cmd = self._build_local_websockify_cmd(novnc_web_dir)
+                start_detached_process(
+                    websockify_cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    name=f'websockify_{NOVNC_WEB_PORT}',
+                )
+                logger.info("[VNC] Started websockify")
+                time.sleep(0.5)
 
-            # 验证服务是否运行
-            x11vnc_running = (
-                self._is_local_process_running(X11VNC_DISPLAY_PATTERN)
-                and self._is_local_port_listening(VNC_PORT)
-                and self._is_local_rfb_healthy()
-            )
-
-            websockify_running = (
-                self._is_local_process_running(WEBSOCKIFY_PATTERN)
-                and self._is_local_port_listening(NOVNC_WEB_PORT)
-            )
+            for attempt in range(5):
+                x11vnc_running = (
+                    self._is_local_process_running(X11VNC_DISPLAY_PATTERN)
+                    and self._is_local_port_listening(VNC_PORT)
+                    and self._is_local_rfb_healthy()
+                )
+                websockify_running = (
+                    self._is_local_process_running(WEBSOCKIFY_PATTERN)
+                    and novnc_http_ready()
+                )
+                if x11vnc_running and websockify_running:
+                    break
+                if attempt < 4:
+                    time.sleep(0.5)
 
             if x11vnc_running and websockify_running:
                 return {
@@ -616,10 +642,14 @@ class VNCManager:
             is_local = is_local_host(host)
 
             if is_local:
-                # 停止本地VNC
-                self._kill_local_processes(X11VNC_DISPLAY_PATTERN)
-                self._kill_local_processes(WEBSOCKIFY_PATTERN)
-                return {'success': True, 'message': '✅ 本地VNC已停止'}
+                if not _LOCAL_VNC_LOCK.acquire(blocking=False):
+                    return {"success": False, "error": "VNC operation already in progress"}
+                try:
+                    self._kill_local_processes(X11VNC_DISPLAY_PATTERN)
+                    self._kill_local_processes(WEBSOCKIFY_PATTERN)
+                    return {'success': True, 'message': '✅ 本地VNC已停止'}
+                finally:
+                    _LOCAL_VNC_LOCK.release()
             else:
                 # 停止远程VNC
                 ssh = self.ssh_manager.get_connection(config)

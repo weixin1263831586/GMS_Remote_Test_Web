@@ -1,4 +1,4 @@
-:root{color-scheme:dark;--bg:var(--dark-bg);--panel:var(--card-bg);--panel2:var(--light-bg);--border:var(--border-color);--text:var(--text-primary);--muted:var(--text-secondary);--blue:var(--primary-color);--green:var(--success-color);--red:var(--danger-color);--yellow:var(--warning-color)}*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--page-background);color:var(--text);}header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);background:var(--panel)}h1{margin:0 0 3px}h2{margin:0}p{margin:0;color:var(--muted)}main{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);height:100%;overflow:hidden}section{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:14px}.actions,.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.section-head{margin-bottom:12px}.section-head h2+p{margin-top:3px;}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:9px}.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:12px}.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px;color:var(--muted);}.capabilities{margin-top:9px;display:flex;gap:5px;flex-wrap:wrap}.cap{padding:2px 6px;border-radius:3px;background:var(--lighter-bg);color:var(--muted);}.cap.ok{color:var(--green)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.table-wrap{overflow:auto;border:1px solid var(--border);border-radius:5px}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}button:hover{border-color:var(--blue)}button.primary{background:var(--primary-strong);border-color:var(--blue);color:var(--text-on-accent)}.form-row{display:flex;gap:7px;flex-wrap:wrap}.hint{margin-top:8px;}.onboarding-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.onboarding-grid label,.onboarding-grid .password-field{display:grid;gap:4px;color:var(--muted);}.command-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px}.command-box code{flex:1;overflow:auto;white-space:nowrap;color:#b8c7e8}pre{max-height:330px;overflow:auto;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px;padding:10px;white-space:pre-wrap}.deploy-progress{color:var(--yellow)}#toast{position:fixed;right:18px;bottom:18px;background:var(--lighter-bg);padding:9px 13px;border-radius:5px;display:none;z-index:10}@media(max-width:900px){.grid{grid-template-columns:1fr}.meta,.onboarding-grid{grid-template-columns:1fr 1fr}}
+:root{color-scheme:dark;--bg:var(--dark-bg);--panel:var(--card-bg);--panel2:var(--light-bg);--border:var(--border-color);--text:var(--text-primary);--muted:var(--text-secondary);--blue:var(--primary-color);--green:var(--success-color);--red:var(--danger-color);--yellow:var(--warning-color)}*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--page-background);color:var(--text);}header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);background:var(--panel)}h1{margin:0 0 3px}h2{margin:0}p{margin:0;color:var(--muted)}main{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);height:100%;overflow:hidden}section{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:var(--ui-spacing-md)}.actions,.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.section-head{margin-bottom:12px}.section-head h2+p{margin-top:3px;}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-spacing-sm)}.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:12px}.meta{display:block;margin-top:var(--ui-spacing-sm);color:var(--muted)}.capabilities{margin-top:9px;display:flex;gap:5px;flex-wrap:wrap}.cap{padding:2px 6px;border-radius:3px;background:var(--lighter-bg);color:var(--muted);}.cap.ok{color:var(--green)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--ui-radius-card)}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}button:hover{border-color:var(--blue)}button.primary{background:var(--primary-strong);border-color:var(--blue);color:var(--text-on-accent)}.form-row{display:flex;gap:7px;flex-wrap:wrap}.hint{margin-top:8px;}.onboarding-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-spacing-sm)}.onboarding-grid label,.onboarding-grid .password-field{display:grid;gap:4px;color:var(--muted);}.command-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px}.command-box code{flex:1;overflow:auto;white-space:nowrap;color:#b8c7e8}pre{max-height:330px;overflow:auto;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px;padding:10px;white-space:pre-wrap}.deploy-progress{color:var(--yellow)}#toast{position:fixed;right:18px;bottom:18px;background:var(--lighter-bg);padding:9px 13px;border-radius:5px;display:none;z-index:10}@media(max-width:900px){.grid{grid-template-columns:1fr}.onboarding-grid{grid-template-columns:1fr 1fr}}
 :where(button,a[href],input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--blue);outline-offset:2px}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 .dash-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--ui-spacing-sm)}
 .dash-stat-card .num-label{display:flex;align-items:baseline;gap:6px}
@@ -7,7 +7,7 @@
 .dash-stat-card .sub{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dash-stat-card .sub .warn{color:var(--yellow)}
 .dash-stat-card .sub .bad{color:var(--red)}
-.dash-charts-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:0;min-height:0}
+.dash-charts-row{display:grid;grid-template-columns:1fr 1fr;gap:var(--ui-spacing-sm);margin-bottom:0;min-height:0}
 .dash-row-top{flex:1 1 0}
 .dash-row-bottom{flex:1.4 1 0}
 .dash-panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:10px 12px;min-width:0;min-height:0;display:flex;flex-direction:column}
@@ -92,7 +92,7 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 :root{--cluster-purple:#9479e9;--cluster-green:#3acb98;--cluster-blue:#5b9af0;--cluster-amber:#e8b956}
 .cluster-main{height:100%;min-height:0;overflow:hidden;gap:0;background:var(--bg)}
 #cluster-toolbar{flex:0 0 auto;min-height:0;padding:0;border:0;border-radius:0;background:transparent}
-#cluster-toolbar .dash-tabs-actions{display:flex;gap:7px;align-items:center;min-width:0;margin-left:auto}
+#cluster-toolbar .dash-tabs-actions{display:flex;gap:var(--ui-spacing-sm);align-items:center;min-width:0;margin-left:auto}
 #cluster-toolbar .stable-action{height:var(--ui-control-height);white-space:nowrap}
 #cluster-toolbar .compact-filter{width:195px;min-width:125px;height:var(--ui-control-height)}
 #tab-management .section-head .ui-icon{width:14px;height:14px;flex:none}
@@ -118,7 +118,7 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 #dashboard .dash-trend-tabs{box-sizing:border-box;min-height:41px}
 /* 主机资源概览 3 台主机需无滚动放下：筛选条与汇总脚注比趋势页签更紧凑。 */
 #dashboard .dash-gauges-host-tabs{padding:6px 13px 3px}
-#dashboard .dash-trend-btn{padding:4px 10px;border-radius:5px;min-height:var(--ui-control-height-small);background:#252430;border:1px solid #3a3848;color:#c4c0d0}
+#dashboard .dash-trend-btn{padding:4px 10px;border-radius:var(--ui-radius-control);min-height:var(--ui-control-height-dense);background:#252430;border:1px solid #3a3848;color:#c4c0d0}
 #dashboard .dash-trend-btn.active{background:#795ac6;color:#fff;border-color:#997ee9}
 #dashboard .dash-trend-btn:hover:not(.active){color:#fff;background:#323040}
 #dashboard .dash-resource-list{padding:0 13px 8px;overflow:auto;flex:1;min-height:0;width:100%}
@@ -159,7 +159,7 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 /* One panel header template: every management panel head is
    --ui-card-heading-height tall, one text line, and its trailing control
    (filter / refresh / detail actions) uses --ui-control-height. */
-#tab-management .cluster-pnl .section-head{flex:none;display:flex;flex-wrap:nowrap;align-items:center;height:var(--ui-card-heading-height);min-height:var(--ui-card-heading-height);padding:0 13px;margin:0;border-bottom:1px solid #383541;gap:10px;overflow:hidden}
+#tab-management .cluster-pnl .section-head{flex:none;display:flex;flex-wrap:nowrap;align-items:center;height:var(--ui-card-heading-height);min-height:var(--ui-card-heading-height);padding:0 13px;margin:0;border-bottom:1px solid #383541;gap:var(--ui-spacing-sm);overflow:hidden}
 #tab-management .section-head h2{display:flex;align-items:center;gap:8px;white-space:nowrap;flex:0 0 auto}
 #tab-management .section-head h2 .ui-icon{color:#b4a1f4}
 #tab-management .heading-count{color:#9d91c8;}
@@ -168,7 +168,7 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 /* Narrow viewports keep the same one-row template: the head grows just
    enough for the 40px touch control instead of wrapping onto a second row. */
 @media(max-width:700px){
-  #tab-management .cluster-pnl .section-head{height:calc(var(--ui-touch-target-height) + 4px);min-height:calc(var(--ui-touch-target-height) + 4px);padding:0 9px;gap:7px}
+  #tab-management .cluster-pnl .section-head{height:calc(var(--ui-touch-target-height) + 4px);min-height:calc(var(--ui-touch-target-height) + 4px);padding:0 9px;gap:var(--ui-spacing-sm)}
 }
 #tab-management .cluster-workers-panel{flex:0 1 auto;min-height:0;max-height:min(31%,240px);overflow:hidden}
 #tab-management .cluster-workers-list{flex:1 1 auto;min-height:0;padding:0 11px 7px;overflow:auto;overscroll-behavior:contain}
@@ -179,11 +179,9 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 #tab-management .worker-extra{width:310px;white-space:normal;background:#23222d;padding:8px;border:1px solid #393643;border-radius:5px;line-height:1.5}
 #tab-management .worker-extra .host-tests{margin-top:6px;padding-top:5px;border-top:1px solid #403d4b;}
 #tab-management .worker-summary-state{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
-#tab-management .worker-summary-state .assessment{padding:3px 6px}
 #tab-management .worker-usage{min-width:120px;color:#c8c3d4;white-space:nowrap}
 #tab-management .worker-service-list{display:flex;flex-wrap:wrap;gap:4px;min-width:155px}
 #tab-management .worker-service-list .cap{padding:3px 5px;border-radius:4px}
-#tab-management .worker-actions{display:flex;align-items:center;gap:4px;white-space:nowrap}
 #tab-management .cluster-management-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:stretch;gap:var(--ui-spacing-sm);flex:1 1 0;min-height:0;overflow:hidden}
 #tab-management .cluster-management-operations{min-height:0}
 #tab-management .cluster-management-grid .cluster-pnl{min-height:0}
@@ -216,19 +214,17 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 #tab-management .worker-meta-details summary:hover,#tab-management .worker-meta-details[open] summary{background:#302b41;color:#dacbff;border-color:#594777}
 #tab-management .worker-meta-details[open] .worker-extra{position:fixed;z-index:70;top:var(--worker-popover-top,48px);left:var(--worker-popover-left,12px);width:360px;max-width:min(360px,calc(100vw - 24px));max-height:min(55dvh,340px);overflow-y:auto;box-shadow:0 14px 30px #0009;border-color:#514761}
 #tab-management .worker-summary-state{display:flex;flex-wrap:nowrap;align-items:center;gap:5px;white-space:nowrap;overflow:hidden}
-#tab-management .worker-summary-state .assessment{white-space:nowrap;flex:none;}
+#tab-management .worker-summary-state .assessment{flex:none;}
 #tab-management .worker-usage{min-width:0;white-space:nowrap;}
 #tab-management .worker-counts{white-space:nowrap;color:#d2cddc;font-variant-numeric:tabular-nums;}
 #tab-management .worker-service-list{display:flex;flex-wrap:nowrap;gap:4px;min-width:0;white-space:nowrap}
-#tab-management .worker-actions{display:flex;justify-content:flex-end;align-items:center;gap:4px;white-space:nowrap}
+#tab-management .worker-actions{white-space:nowrap}
 
 #tab-management .worker-cpu,#tab-management .worker-counts{text-align:center;font-variant-numeric:tabular-nums}
 #tab-management .worker-memory{font-variant-numeric:tabular-nums}
 #tab-management .worker-memory-percent{display:block;color:#ded9ee}
 #tab-management .worker-memory-detail{display:block;margin-top:3px;color:#a9a4ba;white-space:nowrap}
 #tab-management .worker-service-list{min-width:0;flex-wrap:nowrap}
-#tab-management .worker-actions{gap:4px}
-#tab-management .worker-actions button{flex:none;min-width:0;padding:3px 6px;}
 #tab-management .worker-actions .worker-delete{color:#f18c9c;border-color:rgba(239,104,123,.45)}
 #tab-management .worker-actions .worker-delete:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:1570px){#tab-management .cluster-workers-list{overflow-x:auto}}
@@ -304,24 +300,6 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar .workspace-tab[data
 html[data-cluster-initial-tab="management"] #cluster-toolbar #cluster-search[hidden]{display:block!important}
 html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hidden]{display:inline-flex!important}
 
-/* Compact, text-only refresh controls: no redundant icon or fixed width.
-   Their width follows the label, while Tab switching and busy state keep
-   the same geometry to avoid layout shift. Scope these rules to cluster. */
-#cluster-toolbar #refresh,
-#tab-management #reload-library{
-  display:inline-flex;
-  flex:0 0 auto;
-  align-items:center;
-  justify-content:center;
-  width:max-content;
-  min-width:0;
-  max-width:100%;
-  height:var(--ui-control-height);
-  padding:4px 12px;
-  white-space:nowrap;
-  box-sizing:border-box;
-
-}
 #cluster-toolbar #refresh[aria-busy="true"],
 #tab-management #reload-library[aria-busy="true"]{
   opacity:.65;
@@ -356,7 +334,7 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hi
 #tab-management .worker-card[data-health="warning"]{--worker-accent:#b19a69}
 #tab-management .worker-card[data-health="danger"]{--worker-accent:#bd7b85}
 #tab-management .worker-card:hover{background:#26232f;border-color:#625971;border-top-color:var(--worker-accent)}
-#tab-management .worker-card-header{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;min-width:0;min-height:0}
+#tab-management .worker-card-header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--ui-spacing-sm);min-width:0;min-height:0}
 #tab-management .worker-card-identity{display:flex;align-items:center;flex:1 1 auto;gap:7px;min-width:0;min-height:0}
 #tab-management .worker-card-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 27px;width:27px;height:27px;border-radius:6px;background:#302b3d;color:#b0a1d5}
 #tab-management .worker-card-icon .ui-icon{width:15px;height:15px}
@@ -367,14 +345,13 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hi
 #tab-management .worker-card .worker-meta-details{display:inline-block;flex:0 0 auto;min-width:0}
 #tab-management .worker-card .worker-meta-details summary{padding:0 2px;color:#b0aac7;}
 #tab-management .worker-card .worker-meta-details summary:hover{color:#dfd0ff}
-#tab-management .worker-card .worker-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:0 0 auto;width:max-content;max-width:100%;min-width:0;margin:0}
+#tab-management .worker-card .worker-actions{flex:0 0 auto;width:max-content;margin:0}
 #tab-management .worker-card .worker-actions button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:auto;min-width:48px;height:var(--ui-control-height-dense);min-height:0;padding:3px 7px;margin:0;white-space:nowrap;background:var(--light-bg);border:1px solid var(--border-light);border-radius:var(--ui-radius-control);color:#d4cedf}
 #tab-management .worker-card .worker-actions button:not(:disabled):hover{background:var(--lighter-bg);border-color:var(--primary-light);color:var(--text-primary)}
 #tab-management .worker-card .worker-actions .worker-delete{color:#eea2ac;border-color:#6a4652;background:rgba(104,45,65,.18)}
 #tab-management .worker-card .worker-actions .worker-delete:not(:disabled):hover{background:rgba(137,53,75,.21);border-color:#af7180}
 #tab-management .worker-card-state{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;min-height:0}
 #tab-management .worker-card .worker-summary-state{display:flex;align-items:center;flex:1 1 auto;gap:4px;min-width:0;overflow:hidden;white-space:nowrap;flex-wrap:nowrap}
-#tab-management .worker-card .worker-summary-state .assessment{padding:2px 6px;flex:0 0 auto;border-radius:4px}
 #tab-management .worker-card .worker-service-list{display:flex;align-items:center;gap:4px;flex:0 0 auto;white-space:nowrap;min-width:0}
 #tab-management .worker-card .worker-service-list .cap{padding:2px 6px;border-radius:4px}
 /* Keep the three utilization tracks and both capacity labels in one row. */

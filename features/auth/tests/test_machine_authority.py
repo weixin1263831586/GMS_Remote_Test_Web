@@ -215,7 +215,7 @@ def test_required_capabilities_minimized_for_flash_only_and_empty_build():
     assert "tests.cancel" not in required
     assert "firmware.stage" in required
 
-    # 空 build 字典（对话 Agent 占位）不触发 build 阶段，不得要求 build
+    # 空 build 字典（私人助理 占位）不触发 build 阶段，不得要求 build
     # 能力（镜像 orchestrator._run_has_build）。
     no_build = automation_required_capabilities({"build": {}})
     assert "build.execute" not in no_build

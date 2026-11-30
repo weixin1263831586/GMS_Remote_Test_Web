@@ -17,6 +17,7 @@ from features.assistant.report_query import apply_report_goal_params
 from features.assistant.response import external_knowledge_warnings
 from features.assistant.route_invocation import _UNSUPPORTED_DIRECT_TOOLS
 from features.assistant.session_log import _append_message, _append_step, _format_params
+from features.assistant.session_registry import _now_iso
 from features.assistant.tools import registry
 from features.assistant.workflow_draft import build_workflow_draft, extract_workflow_entities, summarize_draft
 from features.assistant.workflow_execution import (
@@ -37,7 +38,7 @@ from foundation.redaction import redact_sensitive_data
 MAX_ROUNDS = 8
 logger = logging.getLogger(__name__)
 _project_tasks: dict[str, asyncio.Task] = {}
-_PROTOCOL = """你是整个 GMS 项目的对话 Agent。根据用户目标发现和组合项目工具，不按固定命令模板回答。
+_PROTOCOL = """你是整个 GMS 项目的私人助理。根据用户目标发现和组合项目工具，不按固定命令模板回答。
 只能输出一个 JSON 对象，type 取以下值：
 discover: {"type":"discover","query":"设备 固件 AOA"} 检索工具完整参数；
 describe: {"type":"describe","tools":["工具名"]} 获取完整参数；
@@ -71,7 +72,7 @@ failure_details_loaded=false 时仅取得摘要；继续诊断需读取失败用
 Controller 会给最终回答附上实际可用的报告入口按钮，不要根据页面通用描述猜测查看方式。
 公开 Android CDD、RAM 兼容性与系统机制查询使用 android_internals_search；公开规范使用 sources=["web_documents"]，明确 Android 版本时传 android_api_level（Android 16 为 36）。GMS 认证政策是独立授权来源，不能用 CDD 代替。若用户指定 Partner URL 或 GMS 条款，平台优先走人类授权原文读取；共享扫描正文不得送入模型。
 机制 Wiki 用于解释原理；个人 Wiki 与 Redmine 历史案例不是官方规范。不要无目的地遍历这些知识库。
-复杂 Android 规范或系统属性问题优先用 android_internals_search 的 query="analyze:完整问题" 启动本地智能 RAG，检索公开 CDD 和 AOSP 技术文档；若管理员明确授权 Wiki 本地模型处理，可指定 sources=["android_internals"] 分析系统机制，Wiki 仅为背景证据。跨版本对比不传单一 android_api_level。只把 rag.claims 中已模型复核的陈述作为候选结论，检查实际引用与适用条件；无结论时明确缺口。授权导入文件应在个人知识库的本地智能问答中显式选择，不能通过 Agent 通用检索扩大受限资料范围。
+复杂 Android 规范或系统属性问题优先用 android_internals_search 的 query="analyze:完整问题" 启动本地智能 RAG，检索公开 CDD 和 AOSP 技术文档；若管理员明确授权 Wiki 本地模型处理，可指定 sources=["android_internals"] 分析系统机制，Wiki 仅为背景证据。跨版本对比不传单一 android_api_level。只把 rag.claims 中已模型复核的陈述作为候选结论，检查实际引用与适用条件；无结论时明确缺口。授权导入文件应在知识空间的本地智能问答中显式选择，不能通过 Agent 通用检索扩大受限资料范围。
 规范检索使用具体英文术语及设备类别，必要时补搜相关章节、条款和条件；有命中不代表覆盖完整。引用原文、章节、版本、适用设备及 MUST/SHOULD 等强度；不得用背景知识替代正式要求，不得把未检索到当作不存在。公开 CDD 与受限 GMS 授权政策分开说明，不推测未获授权的政策。
 检查 sources_status 和 evidence_plan；区分无命中、未配置、索引异常、部分覆盖和查询失败。没有完整证据时明确缺口，不能声称已全面核验。若缺口影响用户问题，优先调用已有工具按条款引用、实际源码版本或更精确关键词补证；避免无变化地重复同一检索。检索覆盖率不代表事实正确，背景资料不能单独证明根因。
 涉及 SDK 与 Gerrit 修复关联时，先获取可复现的 SDK 子仓及完整 commit，再用 Gerrit 的 commit:<完整SHA> 查询当前 patchset；只将 evidence_plan.sdk_gerrit_links 中同仓同提交的关系作为版本关联。该关系不证明设备已经集成修复，也不能把不同仓、分支名、短 SHA 或相似主题当成同一提交。
@@ -89,12 +90,14 @@ def _schema(tool) -> dict[str, Any]:
 
 
 def _parse(text: str) -> dict[str, Any]:
-    raw = text.strip()
-    if raw.startswith("```"):
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+    raw = text.strip().lstrip("\ufeff")
+    fence = re.fullmatch(r"```(?:json)?\s*([\s\S]+?)\s*```", raw, re.IGNORECASE)
+    if fence:
+        raw = fence[1]
     value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise ValueError("model response must be an object")
+    if not isinstance(value, dict) or value.get("type") not in (
+            "discover", "describe", "call", "question", "answer", "navigate", "workflow"):
+        raise ValueError("model response must be a recognized JSON decision")
     return value
 
 
@@ -313,15 +316,21 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                     decision = state.pending_call
                     state.pending_call = None
                 else:
-                    result = await recovery.infer(session, state, _context(session, observations))
+                    result, decision = await recovery.infer(session, state, _context(session, observations), _parse)
                     if session.get("status") == "cancelled":
                         return True
                     if not result.ok:
                         failure = True
-                        recovery.fail(session, state, result.error or "模型未响应", result.error_code)
+                        public_answer = None
+                        if (req.action in (None, "", "agent_retry") and not getattr(req, "execute", False)
+                                and not state.completed):
+                            from features.assistant.public_knowledge import lookup_vendor_property
+
+                            public_answer = await lookup_vendor_property(session, request, message)
+                        recovery.fail(session, state, result.error or "模型未响应", result.error_code,
+                                      fallback_answer=public_answer or "")
                         return True
                     session["agent_backend"] = {"mode": "kkagent", "state": "ready"}
-                    decision = _parse(result.text)
                     state.rounds += 1
                 kind = decision.get("type")
                 supplementing = any(item.get("evidence_followup") for item in observations
@@ -375,8 +384,7 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                                             + _format_params(params) + "\n请确认执行。", kind="plan", data={"plan": plan}, private_params=params)
                         return True
                     key = recovery.operation_key(tool.name, params)
-                    if (tool.is_readonly and key in state.successful_retrievals
-                            and any(item.get("evidence_followup") for item in observations)):
+                    if key in state.successful_retrievals and (supplementing or tool.name == "android_internals_search"):
                         observations.append({"tool": tool.name,
                                              "error": "相同检索已执行，请缩小范围、翻页或核验原文。"})
                         continue
@@ -386,6 +394,7 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                     if not tool.is_readonly:
                         # An interrupted write has an uncertain outcome; do not dispatch it again.
                         state.completed[key] = {"tool": tool.name, "error": "操作已开始但回执未确认，请先查询状态，禁止重复提交"}
+                    started_at = _now_iso()
                     outcome = await executor.execute(session, request, tool.name, params)
                     if tool.name == "reports_list":
                         state.report_actions = list(outcome.quick_actions) if outcome.success else []
@@ -409,7 +418,8 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                                        if tool.name == "android_internals_search" else [])
                     step_status = "done" if outcome.success and not source_warnings else "warning"
                     _append_step(session, tool.display_name, step_status,
-                                 (outcome.formatted_text or outcome.error or "操作完成")[:1000])
+                                 (outcome.formatted_text or outcome.error or "操作完成")[:1000],
+                                 started_at=started_at)
                     if (not outcome.success and isinstance(outcome.data, dict)
                             and outcome.data.get("status_code") == 403 and outcome.data.get("elevation_required") is True):
                         state.completed.pop(key, None)  # Guard refused before execution.

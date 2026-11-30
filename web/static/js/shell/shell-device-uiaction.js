@@ -140,6 +140,9 @@
         }
 
         async function refreshUiControl() {
+            if (this?.matches?.('button[data-busy-size]')) {
+                return withActionButtonBusy(this, '刷新中', () => refreshUiControl());
+            }
             if (!uiControlSerial) return;
             const refreshId = ++uiControlRefreshId;
             const serial = uiControlSerial;

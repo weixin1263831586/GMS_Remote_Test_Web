@@ -360,14 +360,89 @@ function openAgentImagePreview(button) {
     image.src = thumbnail.getAttribute('src');
 }
 
+function renderAgentInline(text) {
+    const parts = text.split(/(`[^`]+`|\*\*)/);
+    let remainingMarkers = parts.filter((part, index) => index % 2 && part === '**').length;
+    let strong = false;
+    return parts.map((part, index) => {
+        if (index % 2 === 0) return escapeHtml(part);
+        if (part !== '**') return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
+        if (remainingMarkers-- === 1 && !strong) return '**';
+        strong = !strong;
+        return strong ? '<strong>' : '</strong>';
+    }).join('');
+}
+
+function renderAgentAnswer(content) {
+    const blocks = [];
+    let paragraph = [];
+    let list = '';
+    let code = null;
+    let fence = '';
+    const closeList = () => {
+        if (list) blocks.push(`</${list}>`);
+        list = '';
+    };
+    const flushParagraph = () => {
+        if (paragraph.length) blocks.push(`<p>${paragraph.join('<br>')}</p>`);
+        paragraph = [];
+    };
+    const flushCode = () => {
+        blocks.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+        code = null;
+    };
+    for (const line of content.split(/\r\n?|\n/)) {
+        const trimmed = line.trim();
+        if (code) {
+            if (trimmed.startsWith(fence) && /^`+$/.test(trimmed)) flushCode();
+            else code.push(line);
+            continue;
+        }
+        const opening = trimmed.match(/^(`{3,})[^`]*$/);
+        const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
+        const item = trimmed.match(/^(?:[-+*]|(\d{1,9})[.)])\s+(.+)$/);
+        if (item) {
+            flushParagraph();
+            const tag = item[1] ? 'ol' : 'ul';
+            if (list !== tag) {
+                closeList();
+                list = tag;
+                blocks.push(tag === 'ol' ? `<ol start="${Number(item[1])}">` : '<ul>');
+            }
+            blocks.push(`<li>${renderAgentInline(item[2])}</li>`);
+            continue;
+        }
+        closeList();
+        if (opening || heading || !trimmed) flushParagraph();
+        if (opening) {
+            fence = opening[1];
+            code = [];
+        } else if (heading) {
+            const level = Math.min(heading[1].length + 2, 6);
+            blocks.push(`<h${level}>${renderAgentInline(heading[2])}</h${level}>`);
+        } else if (trimmed) {
+            paragraph.push(renderAgentInline(line));
+        }
+    }
+    closeList();
+    if (code) flushCode();
+    flushParagraph();
+    return `<div class="agent-answer">${blocks.join('')}</div>`;
+}
+
 function renderAgentMessages(session) {
     const container = $('agent-chat-messages');
     if (!container) return;
 
     const previousTop = container.scrollTop;
+    const sessionKey = String(session?.session_id || '');
+    const followLatest = container.dataset.renderedSession !== sessionKey
+        || container.scrollHeight - container.clientHeight - previousTop <= 24;
+    container.dataset.renderedSession = sessionKey;
     const messages = session?.messages || [];
     if (!messages.length) {
         container.innerHTML = '<div class="agent-chat-empty ui-empty-state">可以问：每个页面功能、rk3572设备、最近报告、测试套件、VPN状态；也可以说：跑 CtsWifiTestCases，失败 retry 2 次并分析报告</div>';
+        container.scrollTop = 0;
         return;
     }
 
@@ -381,7 +456,7 @@ function renderAgentMessages(session) {
         const targetPage = data.page || '';
         const quickActions = data.quick_actions || [];
         const tone = getAgentMessageTone(message);
-        const roleLabel = isUser ? '你' : 'Agent';
+        const roleLabel = isUser ? '你' : '助理';
         const isPlanLike = kind === 'plan' || plan;
         let actions = '';
 
@@ -452,7 +527,6 @@ function renderAgentMessages(session) {
                 <div class="agent-policy-evidence" aria-live="polite"></div>`;
         }
 
-        const escapedContent = escapeHtml(message.content || '').replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
         const attachments = isUser && Array.isArray(data.image_attachments)
             ? data.image_attachments.slice(0, 3).filter(image => /^[a-f0-9]{32}$/.test(image?.id || '')) : [];
         const imageCount = isUser && Number.isInteger(data.image_count) && data.image_count > 0
@@ -463,7 +537,10 @@ function renderAgentMessages(session) {
             return '<button type="button" class="agent-image-preview" aria-label="查看图片 ' + (index + 1) + '" title="查看图片 ' + (index + 1) + '">'
                 + '<img src="' + url + '" loading="lazy" alt="查看图片 ' + (index + 1) + '"></button>';
         }).join('') + '</div>' : '';
-        const contentHtml = (isPlanLike ? renderAgentPlanContent(message.content || '') : escapedContent)
+        const content = String(message.content ?? '');
+        const messageHtml = isPlanLike ? renderAgentPlanContent(content)
+            : isUser ? escapeHtml(content) : renderAgentAnswer(content);
+        const contentHtml = messageHtml
             + imageCount + imageHtml + (data.question ? renderAgentQuestion(message, session) : '');
         const toneClass = tone ? ` ${tone}` : '';
         const bodyClass = isPlanLike ? 'agent-message-body plan-body' : 'agent-message-body';
@@ -485,8 +562,8 @@ function renderAgentMessages(session) {
         button.addEventListener('click', () => openAgentImagePreview(button));
     });
     bindAgentPolicyLookup(container, () => agentSessionId);
-    container.scrollTop = document.querySelector('.agent-image-viewer-modal.show')
-        ? previousTop : container.scrollHeight;
+    container.scrollTop = followLatest && !document.querySelector('.agent-image-viewer-modal.show')
+        ? container.scrollHeight : previousTop;
 
     const lastAutoOpen = [...messages].reverse().find(message =>
         message.role !== 'user'
@@ -588,6 +665,7 @@ function agentArtifactDownloadHtml(download) {
 function formatAgentDuration(seconds) {
     const value = Number(seconds);
     if (!Number.isFinite(value) || value < 0) return '';
+    if (value > 0 && value < 1) return '不足 1 秒';
     if (value < 60) return `${Math.round(value)} 秒`;
     const minutes = Math.floor(value / 60);
     const rest = Math.round(value % 60);
@@ -813,7 +891,7 @@ function exportAgentSessionTranscript() {
         return;
     }
     const lines = [
-        '# GMS 对话Agent 会话记录',
+        '# GMS 私人助理 会话记录',
         `会话：${session.session_id}`,
         `导出时间：${new Date().toLocaleString('zh-CN')}`,
         '',

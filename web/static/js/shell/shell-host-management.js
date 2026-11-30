@@ -79,14 +79,14 @@
                 state.elevated = false;
                 state.elevatedUntil = null;
             }
-            if (state.elevated) return true;
+            if (state.elevated && state.currentUser) return true;
             // Recover a server grant created before this tab updated its local
             // state. Expired local grants are rejected by the protected API
             // and handled by recoverTerminalElevation.
-            if (!force) {
+            if (!force && state.currentUser) {
                 try {
                     const status = await fetchAuthStatus();
-                    if (status.elevated) {
+                    if (status.authenticated && status.elevated) {
                         _markElevated(status.elevated_until);
                         return true;
                     }

@@ -356,6 +356,9 @@ function renderAdbProxySourceDevices(selection = null) {
 }
 
 async function refreshAdbProxyAssignments() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => refreshAdbProxyAssignments());
+    }
     const container = document.getElementById('adb-proxy-assignments');
     const hadRenderedAssignments = container?.dataset.loaded === 'true';
     if (container) {

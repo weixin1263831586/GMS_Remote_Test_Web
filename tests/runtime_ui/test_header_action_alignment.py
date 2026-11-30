@@ -1,7 +1,7 @@
 """One title-action geometry template for segmented navigation headers.
 
 Desktop/Terminal layout buttons and Users/Audit/Knowledge tab capsules must
-start at exactly the same top edge and use the same 26px outer control height.
+start at exactly the same top edge and use the same 28px outer control height.
 """
 
 import json
@@ -47,6 +47,7 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                                 // Reveal permission-controlled groups, without masking a missing flex role.
                                 if (oldDisplay === 'none') group.style.removeProperty('display');
                                 try {
+                                    actions.scrollLeft = actions.scrollWidth;
                                     const rootBox = root.getBoundingClientRect();
                                     const actionBox = actions.getBoundingClientRect();
                                     const groupBox = group.getBoundingClientRect();
@@ -58,6 +59,9 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                                         top: groupBox.top - rootBox.top,
                                         right: rootBox.right - groupBox.right,
                                         actionTop: actionBox.top - rootBox.top,
+                                        headerBottom: root.querySelector('.page-header-row').getBoundingClientRect().bottom,
+                                        frameTop: rootBox.top + parseFloat(getComputedStyle(root, '::after').top),
+                                        groupBottom: groupBox.bottom,
                                         height: groupBox.height,
                                         buttons, count: buttons.length,
                                         display: getComputedStyle(group).display,
@@ -92,6 +96,8 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                         self.assertTrue(item["oneRow"], item)
                         self.assertTrue(item["contained"], item)
                         self.assertTrue(item["nonOverlapping"], item)
+                        self.assertLessEqual(item["groupBottom"], item["headerBottom"] + .5, item)
+                        self.assertLessEqual(item["groupBottom"], item["frameTop"] + .5, item)
                         if name in ("users", "security-audit", "notes"):
                             self.assertTrue(item["segmented"], item)
                             self.assertEqual(item["display"], "flex", item)
@@ -101,11 +107,11 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                         self.assertAlmostEqual(item["right"], 8, delta=0.75, msg=str(item))
                         self.assertAlmostEqual(item["actionTop"], 8,
                                                delta=0.75, msg=str(item))
-                        self.assertAlmostEqual(item["height"], 26,
+                        self.assertAlmostEqual(item["height"], 28,
                                                delta=0.75, msg=str(item))
                         for buttonHeight in item["buttons"]:
                             self.assertAlmostEqual(
-                                buttonHeight, 24, delta=0.75,
+                                buttonHeight, 26, delta=0.75,
                                 msg=str(item),
                             )
                 self.assertLessEqual(max(tops) - min(tops), 0.75, geometry)

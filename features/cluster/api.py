@@ -542,6 +542,16 @@ def _local_execute(command_type: str, payload: dict) -> dict:
                 str(payload.get("access_token") or ""),
             )
         return execute_adb_proxy_action(action, payload, pair_code=pair_code)
+    if command_type in {"ensure_vnc", "restart_vnc"}:
+        from features.system import vnc_manager
+
+        result = (vnc_manager.restart_local_vnc() if command_type == "restart_vnc"
+                  else vnc_manager.ensure_local_vnc())
+        return {
+            **result,
+            "rfb_ok": bool(result.get("x11vnc_running")),
+            "websockify_listening": bool(result.get("websockify_running")),
+        }
     if command_type == "check_vpn":
         from features.system import check_local_vpn_connected
 

@@ -168,6 +168,9 @@ function renderWorkerStatus(data) {
 }
 
 async function loadAll(silent = false) {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => loadAll(silent));
+    }
     try {
         await loadDashboard();
     } catch (_) { /* 概览失败不阻断主流程 */ }

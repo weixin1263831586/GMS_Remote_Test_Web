@@ -1,7 +1,7 @@
 <div class="container page-content page-ui-rework" id="page-notes">
-            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📚</span> 个人知识库{% include 'components/page-header-actions.html' %}
-                <div class="users-view-tabs ui-segmented" role="tablist" aria-label="知识库视图">
-                    <button class="btn-xs active" type="button" role="tab" aria-selected="true" data-kb-view="personal">个人知识库</button>
+            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📚</span> 知识空间{% include 'components/page-header-actions.html' %}
+                <div class="users-view-tabs ui-segmented" role="tablist" aria-label="知识空间视图">
+                    <button class="btn-xs active" type="button" role="tab" aria-selected="true" data-kb-view="personal">知识空间</button>
                     <button class="btn-xs" type="button" role="tab" aria-selected="false" data-kb-view="external">外部知识源</button>
                 </div>
             {% include 'components/page-header-end.html' %}
@@ -9,14 +9,14 @@
                 <div class="ui-workspace-panel">
                     <div class="pane-bar spread ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
                         <span class="pane-title">知识库</span>
-                        <button class="btn-xs pane-icon-btn ui-workspace-control" data-click="kbNewSpace">＋</button>
+                        <button class="btn-xs ui-icon-button ui-icon-button--dense ui-workspace-control" data-click="kbNewSpace" type="button" aria-label="新建知识库" title="新建知识库"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg></button>
                     </div>
                     <div id="kb-space-list"></div>
                     <div class="pane-label">目录</div>
                     <div id="kb-tree" class="ui-workspace-scroll"></div>
-                    <div class="pane-foot">
-                        <button class="btn-xs" data-click="kbNewFolder">新目录</button>
-                        <button class="btn-xs btn-primary" data-click="kbNewDoc">新文档</button>
+                    <div class="ui-workspace-toolbar ui-workspace-footer ui-workspace-footer--fill">
+                        <button class="btn-xs ui-workspace-control" data-click="kbNewFolder">新目录</button>
+                        <button class="btn-xs btn-primary ui-workspace-control" data-click="kbNewDoc">新文档</button>
                     </div>
                 </div>
                 <div class="ui-workspace-panel">
@@ -25,8 +25,8 @@
                         <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="kbSearch">搜索</button>
                     </div>
                     <div id="kb-doc-list"><div class="suite-empty">加载中...</div></div>
-                    <div class="pane-foot single">
-                        <button class="btn-xs" data-click="kbOpenUpload">上传文件入库</button>
+                    <div class="ui-workspace-toolbar ui-workspace-footer ui-workspace-footer--fill">
+                        <button class="btn-xs ui-workspace-control" data-click="kbOpenUpload">上传文件入库</button>
                     </div>
                 </div>
                 <div class="ui-workspace-panel">
@@ -44,7 +44,10 @@
                         </div>
                         <textarea id="kb-doc-content" placeholder="记录知识、排查过程、配置、命令、结论..."></textarea>
                     </div>
-                    <div id="kb-side-info">选择或新建一篇文档。</div>
+                    <div id="kb-side-info" hidden></div>
+                    <div class="ui-workspace-toolbar ui-workspace-footer">
+                        <span class="ui-workspace-footer-text" data-kb-doc-footer role="status">选择或新建一篇文档。</span>
+                    </div>
                 </div>
             </div>
             <section class="ui-workspace-stack" data-kb-external hidden>

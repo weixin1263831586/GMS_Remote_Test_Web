@@ -72,7 +72,7 @@ ARTIFACT_KINDS = (
      "包含 SQLite、WAL/SHM；文件年龄绝不代表可删库"),
     ("redmine_other", "Redmine 其他文件", "Agent", "历史保留", "中", 90,
      "未匹配既有证据/附件/报告类型的 Redmine 数据"),
-    ("agent_transcripts", "对话 Agent 会话记录", "Agent", "手动删除", "中", 90,
+    ("agent_transcripts", "私人助理 会话记录", "Agent", "手动删除", "中", 90,
      "对话记录与恢复锚点分开存储；不按文件年龄自动删除"),
     ("security_audit_logs", "安全审计日志与轮换", "日志", "日志轮换", "低", 30,
      "Controller 审计日志及轮换文件，需保留审计完整性"),

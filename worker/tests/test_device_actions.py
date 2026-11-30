@@ -38,6 +38,43 @@ def test_device_action_strips_worker_namespace_and_uses_argv():
     assert run.call_args.kwargs["check"] is False
 
 
+def test_wake_screen_targets_only_selected_devices_and_reports_failures():
+    probe = [{"serial": serial, "state": "available"} for serial in ("ABC", "DEF", "OTHER")]
+    responses = [
+        subprocess.CompletedProcess([], 0, stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr=""),
+        subprocess.CompletedProcess([], 1, stdout="", stderr="device offline"),
+    ]
+    with patch("worker.device_actions.probe_devices", return_value=probe), patch(
+        "worker.device_actions.subprocess.run", side_effect=responses
+    ) as run:
+        result = execute_device_action("wake_screen", ["worker-246:ABC", "worker-246:DEF"])
+    from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
+
+    assert [call.args[0] for call in run.call_args_list] == [
+        ["adb", "-s", "ABC", "shell", WAKE_SCREEN_SHELL_COMMAND],
+        ["adb", "-s", "DEF", "shell", WAKE_SCREEN_SHELL_COMMAND],
+    ]
+    assert result["summary"] == {"total": 2, "success": 1, "failed": 1}
+    assert result["results"][1]["output"] == "device offline"
+
+
+def test_wake_screen_isolates_missing_device_timeout_and_locked_screen():
+    probe = [{"serial": serial, "state": "available"} for serial in ("A", "B", "C")]
+    responses = [
+        subprocess.TimeoutExpired("adb", 25),
+        subprocess.CompletedProcess([], 0, stdout="GMS_SCREEN=on\nGMS_KEYGUARD=locked", stderr=""),
+        subprocess.CompletedProcess([], 0, stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr=""),
+    ]
+    with patch("worker.device_actions.probe_devices", return_value=probe), patch(
+        "worker.device_actions.subprocess.run", side_effect=responses
+    ):
+        result = execute_device_action("wake_screen", ["MISSING", "A", "B", "C"])
+    assert result["summary"] == {"total": 4, "success": 1, "failed": 3}
+    assert result["results"][2]["screen"] == "on"
+    assert result["results"][2]["keyguard"] == "locked"
+    assert result["results"][3]["success"]
+
+
 def test_factory_reset_formats_userdata_in_fastbootd_and_verifies_reboot():
     probe = [{"serial": "ABC", "state": "available"}]
 

@@ -1,7 +1,7 @@
 <div class="container page-content" id="page-agent">
-            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">💬</span> 对话Agent{% include 'components/page-header-actions.html' %}
+            {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">💬</span> 私人助理{% include 'components/page-header-actions.html' %}
                 <button class="btn-xs" data-click="newAgentSession">新会话</button>
-                <button class="btn-xs btn-danger-quiet" data-click="cancelAgentSession">取消Agent</button>
+                <button class="btn-xs btn-danger-quiet" data-click="cancelAgentSession">取消任务</button>
                 <button class="btn-xs" data-click="exportAgentSessionTranscript">导出记录</button>
             {% include 'components/page-header-end.html' %}
 
@@ -11,7 +11,7 @@
                         <strong>会话列表</strong>
                     </div>
                     <div class="agent-session-search ui-workspace-toolbar ui-workspace-divider">
-                        <input id="agent-session-search" class="entry-field ui-workspace-control" type="search" placeholder="搜索会话标题" data-input="renderAgentSessionDirectory" autocomplete="off">
+                        <input id="agent-session-search" class="entry-field ui-workspace-control" type="search" aria-label="搜索会话标题" placeholder="搜索会话标题" data-input="renderAgentSessionDirectory" autocomplete="off">
                     </div>
                     <div id="agent-session-list" class="ui-workspace-scroll">
                         <div class="agent-session-empty">暂无历史会话</div>
@@ -27,14 +27,13 @@
                                 <button id="agent-model-check" data-busy-size="short" class="btn-xxs ui-workspace-control" type="button" data-click="loadAgentModelStatus" data-a0="true">检测</button>
                             </div>
                         </div>
-                        <span class="ui-meta">描述目标，确认计划，跟踪执行</span>
                     </div>
                     <div id="agent-chat-messages">
                         <div class="agent-chat-empty ui-empty-state">输入测试需求，例如：跑 CtsWifiTestCases，找一台空闲设备，失败 retry 2 次，还失败就报告分析</div>
                     </div>
                     <div id="agent-image-previews" class="agent-image-previews" hidden aria-label="待发送图片"></div>
                     <div class="agent-composer">
-                        <textarea id="agent-input" class="entry-field" rows="1" placeholder="描述你的目标：设备与固件、测试、报告、构建、工单或知识查询&#10;Ctrl+V 粘贴图片 · Shift+Enter 换行 · Enter 发送"></textarea>
+                        <textarea id="agent-input" class="entry-field" rows="1" aria-label="发送给私人助理的消息" placeholder="描述你的目标：设备与固件、测试、报告、构建、工单或知识查询&#10;Ctrl+V 粘贴图片 · Shift+Enter 换行 · Enter 发送"></textarea>
                         <div class="agent-send-actions">
                             <button class="btn-primary" data-click="sendAgentMessage" data-a0="false"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#message"></use></svg>发送</button>
                             <button class="btn-xs agent-execute-action" data-click="sendAgentMessage" data-a0="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg>执行</button>
@@ -46,7 +45,7 @@
                         <div class="agent-run-title">执行步骤</div>
                         <span id="agent-status">idle</span>
                     </div>
-                    <div id="agent-steps">
+                    <div id="agent-steps" class="ui-workspace-scroll">
                         <div class="suite-empty">等待任务</div>
                     </div>
                 </div>

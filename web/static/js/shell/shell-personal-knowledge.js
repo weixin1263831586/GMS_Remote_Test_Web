@@ -1,4 +1,4 @@
-        // ==================== 个人知识库 ====================
+        // ==================== 知识空间 ====================
         const kbState = {
             initialized: false,
             policyImport: false,
@@ -281,7 +281,7 @@
                         event.currentTarget).catch(error => showToast(error.message, 'warning'));
                 }));
                 const personal = body.insertRow();
-                for (const value of ['个人知识库', '本账号普通文档', '当前修订', '—', '支持混合检索']) {
+                for (const value of ['知识空间', '本账号普通文档', '当前修订', '—', '支持混合检索']) {
                     const cell = personal.insertCell();
                     cell.textContent = value;
                     cell.title = value;
@@ -540,8 +540,8 @@
             kbState.currentNodeId = '';
             kbState.currentFavorite = false;
             kbState.dirty = false;
-            const info = document.getElementById('kb-side-info');
-            if (info) info.innerHTML = '选择或新建一篇文档。';
+            const info = kbSetInfoStatus('选择或新建一篇文档。', false);
+            if (info) info.replaceChildren();
         }
 
         async function kbOpenDoc(docId) {
@@ -559,8 +559,16 @@
             kbLoadDocs();
         }
 
-        function kbRenderInfo(doc) {
+        function kbSetInfoStatus(message, showDetails = true) {
+            const footer = document.querySelector('[data-kb-doc-footer]');
+            if (footer) footer.textContent = message;
             const info = document.getElementById('kb-side-info');
+            if (info) info.hidden = !showDetails;
+            return info;
+        }
+
+        function kbRenderInfo(doc) {
+            const info = kbSetInfoStatus('文档信息');
             if (!info) return;
             const links = doc.links || [];
             const attachments = doc.attachments || [];
@@ -646,10 +654,12 @@
         }
 
         async function kbShowHistory() {
-            if (!kbState.currentDocId) { showToast('请先选择文档', 'warning'); return; }
-            const data = await kbFetch('/api/knowledge/docs/' + encodeURIComponent(kbState.currentDocId) + '/versions');
+            const docId = kbState.currentDocId;
+            if (!docId) { showToast('请先选择文档', 'warning'); return; }
+            const data = await kbFetch('/api/knowledge/docs/' + encodeURIComponent(docId) + '/versions');
+            if (kbState.currentDocId !== docId) return;
             const versions = data.versions || [];
-            const info = document.getElementById('kb-side-info');
+            const info = kbSetInfoStatus('版本历史');
             if (!info) return;
             info.innerHTML = `<div data-ui-type-weight="semibold" class="kb-history-heading">版本历史</div>` + (versions.length
                 ? versions.map(version => `<div class="kb-history-row">
@@ -725,14 +735,25 @@
             if (!question || !question.trim()) return;
             const includeImports = await window.showConfirmDialog('授权知识源',
                 '是否同时检索本人已授权导入的规范及公开网页？取消则仅检索当前个人知识空间。');
-            const info = document.getElementById('kb-side-info');
-            if (info) info.textContent = '本地 RAG 正在规划、检索和复核，请以实际完成结果为准。';
-            const data = await kbFetch('/api/knowledge/ask', {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({question: question.trim(), space_id: includeImports ? '' : kbState.currentSpace,
-                    include_external: !!includeImports, include_authorized_imports: !!includeImports})
-            });
-            if (info) {
+            const info = kbSetInfoStatus('知识问答处理中');
+            const progress = document.createTextNode('本地 RAG 正在规划、检索和复核，请以实际完成结果为准。');
+            info?.replaceChildren(progress);
+            let data;
+            try {
+                data = await kbFetch('/api/knowledge/ask', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({question: question.trim(), space_id: includeImports ? '' : kbState.currentSpace,
+                        include_external: !!includeImports, include_authorized_imports: !!includeImports})
+                });
+            } catch (error) {
+                if (info?.firstChild === progress) {
+                    kbSetInfoStatus('智能问答失败');
+                    info.textContent = error.message;
+                }
+                return;
+            }
+            if (info?.firstChild === progress) {
+                kbSetInfoStatus('智能问答结果');
                 const contexts = Array.isArray(data.contexts) ? data.contexts : [];
                 const steps = Array.isArray(data.rag?.steps) ? data.rag.steps : [];
                 const labels = {plan: '问题规划', search: '检索', read: '原文阅读', inspect: '证据检查',

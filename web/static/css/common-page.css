@@ -1,30 +1,21 @@
 /* ==================== APK Analysis ==================== */
-/* 页头已组件化（page-header-row）；动作区定位锚点为标题行。 */
 .apk-task-history-controls {
     min-width: 0;
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 0;
-    /* 全站页头动作区统一 11px 字号（tests/runtime_ui/test_workspaces.py 契约）。 */
-
     color: var(--text-secondary);
 }
 
 #apk-task-history {
     width: min(360px, 42vw);
     min-width: 180px;
-    min-height: var(--ui-control-height-small);
-    height: var(--ui-control-height-small);
+    min-height: var(--ui-control-height-dense);
+    height: var(--ui-control-height-dense);
     padding: 3px 8px;
 
 }
-
-#apk-task-history-refresh {
-    min-height: var(--ui-control-height-small);
-    height: var(--ui-control-height-small);
-}
-
 
 #apk-analysis-status .section-title {
 
@@ -35,9 +26,8 @@
 @media (max-width: 700px) {
 
     .apk-task-history-controls {
-        position: static;
         justify-content: flex-start;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
     }
 
     #apk-task-history {
@@ -499,10 +489,6 @@ body.apk-resizing {
 }
 
 /* Agent 步骤面板：ATS Run 实时进展条（阶段模型与 ATS 页一致） */
-.agent-run-progress {
-    margin-top: 6px;
-}
-
 .agent-run-progress-empty {
     color: var(--text-secondary);
 
@@ -714,23 +700,7 @@ body.apk-resizing {
     overflow-y: auto;
     background: rgba(0, 0, 0, 0.08);
 }
-.agent-composer {
-    display: flex;
-    gap: 8px;
-    align-items: flex-end;
-    padding: 10px;
-    border-top: 1px solid var(--border-color);
-    background: var(--darker-bg);
-}
 .agent-send-actions .is-execute { background: var(--success-color); }
-#agent-steps {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    overflow-y: auto;
-}
 #kb-space-list { padding: 6px; overflow-y: auto; }
 #kb-tree { flex: 1; padding: 4px 6px; overflow-y: auto; }
 #kb-doc-list { flex: 1; padding: 6px; overflow-y: auto; }
@@ -753,13 +723,15 @@ body.apk-resizing {
     resize: none;
 }
 #kb-side-info {
+    flex: 0 1 auto;
+    min-height: 0;
     max-height: 28%;
-    padding: 8px;
+    padding: var(--ui-spacing-sm);
     overflow: auto;
     border-top: 1px solid var(--border-color);
     color: var(--text-secondary);
-
 }
+#kb-side-info[hidden] { display: none; }
 .filter-btn.tone-primary { background: var(--primary-gradient); color: #fff; }
 .filter-btn.tone-success { background: var(--success-color); color: #fff; }
 #suite-download-url { width: 100%; }

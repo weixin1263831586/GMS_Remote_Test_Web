@@ -930,7 +930,7 @@ class HumanOnlyRunSurfaceTests(unittest.TestCase):
             self.assertIn('devices.lease', response.body.decode())
 
     def test_service_layer_rejects_non_human_creators(self):
-        """服务层 human-only 边界（对话 Agent 直连 service 的路径）。
+        """服务层 human-only 边界（私人助理 直连 service 的路径）。
 
         路由层 require_human_principal 只覆盖 REST 入口；工作流执行直接
         调 AutomationService，必须在服务内部同样拒绝四类非人类主体：

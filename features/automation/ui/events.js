@@ -156,13 +156,13 @@ function renderEventSourceStrip(run) {
     }
     const chips = [];
     if (run.source_type === 'assistant_chat') {
-        chips.push('<span class="test-outcome unknown">来自对话 Agent</span>');
+        chips.push('<span class="test-outcome unknown">来自私人助理</span>');
     } else if (run.source_type === 'auto_retry') {
         chips.push('<span class="test-outcome unknown">失败用例自动重试</span>');
     }
     const buttons = [];
     if (run.source_type === 'assistant_chat') {
-        buttons.push('<button type="button" class="btn-xs" data-click="jumpToAgentFromEvents">回到对话 Agent ↗</button>');
+        buttons.push('<button type="button" class="btn-xs" data-click="jumpToAgentFromEvents">回到私人助理 ↗</button>');
     }
     if (run.report_timestamp) {
         buttons.push(`<button type="button" class="btn-xs" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(run.id)}">分析报告</button>`);
@@ -213,7 +213,7 @@ async function renderRelatedOpsAlerts(run) {
 }
 
 function jumpToAgentFromEvents() {
-    // 经父 shell 导航回对话 Agent 页；workspace 上下文已由 loadEvents 写入
+    // 经父 shell 导航回私人助理 页；workspace 上下文已由 loadEvents 写入
     // automation_run_id，Agent 页可继续跟踪同一任务的会话。
     window.GmsEmbeddedWorkspace?.navigate('agent', {origin_page: 'automation'});
 }

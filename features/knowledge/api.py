@@ -393,7 +393,7 @@ async def sync_personal_semantic(request: Request, batch_size: int = Query(128, 
         result = await asyncio.to_thread(
             lambda: PersonalSemantic(_service.store, owner).sync(batch_size=batch_size))
     except Exception:
-        return error_response("个人知识库语义索引未完成，请检查本地模型配置", 502)
+        return error_response("知识空间语义索引未完成，请检查本地模型配置", 502)
     return success_response(data=result)
 
 

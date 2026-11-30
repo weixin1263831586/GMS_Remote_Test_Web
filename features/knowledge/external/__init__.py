@@ -1,7 +1,7 @@
 """外部知识源联邦层（ADR 0014）。
 
 跨 feature 只能经 ``features.knowledge`` 公共面使用本子包；
-provider 之间零横向依赖，与个人知识库存储层零耦合。
+provider 之间零横向依赖，与知识空间存储层零耦合。
 """
 
 from __future__ import annotations

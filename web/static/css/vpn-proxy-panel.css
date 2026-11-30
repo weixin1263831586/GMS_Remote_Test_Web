@@ -12,13 +12,13 @@
 .tech-dialog--vpn-proxy .vpn-proxy-panel-section {
   border: 1px solid var(--tech-edge-soft);
   background: var(--tech-panel);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-card);
   padding: 12px;
   min-width: 0;
 }
 .tech-dialog--vpn-proxy .vpn-proxy-panel-heading {
   display: flex; justify-content: space-between; align-items: center;
-  flex-wrap: wrap; gap: 10px; margin-bottom: 8px;
+  flex-wrap: wrap; gap: var(--ui-spacing-sm); margin-bottom: var(--ui-spacing-sm);
 }
 .tech-dialog--vpn-proxy .vpn-proxy-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tech-dialog--vpn-proxy .vpn-proxy-status-grid {
@@ -26,7 +26,7 @@
 }
 .tech-dialog--vpn-proxy .vpn-proxy-stat {
   background: var(--tech-input); border: 1px solid var(--tech-edge-soft);
-  border-radius: 7px; padding: 9px; min-width: 0;
+  border-radius: var(--ui-radius-card); padding: 9px; min-width: 0;
 }
 .tech-dialog--vpn-proxy .vpn-proxy-stat span { display: block;  color: var(--text-secondary); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong {  overflow-wrap: anywhere; }
@@ -49,7 +49,7 @@
 .tech-dialog--vpn-proxy .vpn-proxy-client-toggle:not(:disabled):hover {
   border-color:var(--primary-light);
 }
-.tech-dialog--vpn-proxy .vpn-proxy-install-list { display:grid; gap:6px; }
+.tech-dialog--vpn-proxy .vpn-proxy-install-list { display:grid; gap:var(--ui-spacing-sm); }
 .tech-dialog--vpn-proxy .vpn-proxy-install-row {
   display:grid; grid-template-columns:28px 72px minmax(0,1fr) 82px;
   align-items:center; gap:8px; padding:6px 8px; min-width:0;

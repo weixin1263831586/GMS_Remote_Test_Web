@@ -439,6 +439,9 @@ window.restoreTestResultsModal = function restoreTestResultsModal() {
 };
 
 async function loadTestResults(force = false, showSpinner = true) {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => loadTestResults(force, showSpinner));
+    }
     const suitePath = state.suiteBrowser.selectedSuitePath;
     const suite = _browserSuitesCache.find(s => s.tools_path === suitePath);
     const cacheKey = testResultsCacheKey(suitePath, suite);

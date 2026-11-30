@@ -56,7 +56,7 @@ Web「系统架构 → 平台总览」的「模块职责与依赖」按接入、
 套件 `results` / `logs`，从测试套件浏览器访问；已登记报告由 Controller
 索引，从报告管理访问。
 
-对话 Agent 默认由 kkagent 根据项目工具注册表规划，Controller 继续负责
+私人助理 默认由 kkagent 根据项目工具注册表规划，Controller 继续负责
 鉴权、资源预检和执行；需确认的计划在预检通过后由用户确认。对话引擎与
 报告分析模型分别展示状态，失败可显式重试，见 [ADR 0031](adr/0031-conversation-project-agent.md)。
 工单分析使用匹配版本的 APK / SDK 证据，发布前逐段复核候选结论；复核不
@@ -116,7 +116,7 @@ Infrastructure
 - [ADR-0005 USB/IP 固件烧写所有权](adr/0005-usbip-firmware-ownership.md)
 - [ADR-0013 Daily Brief 统一诊断流水线](adr/0013-daily-brief-batch-matches-single-issue-diagnosis.md)
 - [ADR-0014 外部知识联邦（background only）](adr/0014-external-knowledge-federation.md)
-- [ADR-0019 对话 Agent 会话持久化与崩溃恢复](adr/0019-agent-session-persistence-recovery.md)
+- [ADR-0019 私人助理 会话持久化与崩溃恢复](adr/0019-agent-session-persistence-recovery.md)
   （`data/assistant/agent_sessions.json` 恢复锚点：0600 + 原子替换 +
   跨进程 flock；监控连续性是 Controller 进程内语义，任务权威状态仍在
   Cluster Job 与报告）

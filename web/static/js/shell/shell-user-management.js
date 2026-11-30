@@ -8,6 +8,11 @@
         let usersAccessDenied = false;
 
         async function loadUsersList(elevationRetried = false) {
+            if (this?.matches?.('button[data-busy-size]')) {
+                return withActionButtonBusy(this, '刷新中', async () => {
+                    if (await loadUsersList(elevationRetried)) showToast('用户列表已刷新', 'success');
+                });
+            }
             const tbody = document.getElementById('users-table-body');
             if (tbody) tbody.setAttribute('aria-busy', 'true');
             try {
@@ -64,6 +69,7 @@
                 usersAccessDenied = false;
                 if (data.users) {
                     displayUsersList(data.users);
+                    return true;
                 }
             } catch (e) {
                 console.error('[Users] Error loading users:', e);

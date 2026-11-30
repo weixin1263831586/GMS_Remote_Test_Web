@@ -145,7 +145,7 @@
         async function loadDeviceOverrides(context = dcfgCaptureContext()) {
             if (!dcfgContextIsCurrent(context) || !context.serial) return;
             const loadId = ++dcfgOverrideLoadId;
-            dcfgSetButtonBusy('dcfg-ovr-refresh', true, '↻ 刷新');
+            dcfgSetButtonBusy('dcfg-ovr-refresh', true, '刷新');
             const box = document.getElementById('dcfg-ovr-results');
             const hadRenderedEntries = box.dataset.loaded === 'true';
             box.setAttribute('aria-busy', 'true');
@@ -177,7 +177,7 @@
                 dcfgRenderOvrEntries(enR.data.entries || []);
             } finally {
                 if (dcfgContextIsCurrent(context) && loadId === dcfgOverrideLoadId) {
-                    dcfgSetButtonBusy('dcfg-ovr-refresh', false, '↻ 刷新');
+                    dcfgSetButtonBusy('dcfg-ovr-refresh', false, '刷新');
                     box.setAttribute('aria-busy', 'false');
                 }
             }
@@ -385,7 +385,7 @@
             if (!dcfgContextIsCurrent(context)) return;
             if (dcfgPkgLoading === context.generation) return;
             dcfgPkgLoading = context.generation;
-            dcfgSetButtonBusy('dcfg-pkg-refresh', true, '↻ 刷新');
+            dcfgSetButtonBusy('dcfg-pkg-refresh', true, '刷新');
             const box = document.getElementById('dcfg-pkg-results');
             const hadRenderedRows = box.dataset.loaded === 'true';
             box.setAttribute('aria-busy', 'true');
@@ -415,7 +415,7 @@
                 if (dcfgPkgLoading === context.generation) {
                     dcfgPkgLoading = 0;
                     if (dcfgContextIsCurrent(context)) {
-                        dcfgSetButtonBusy('dcfg-pkg-refresh', false, '↻ 刷新');
+                        dcfgSetButtonBusy('dcfg-pkg-refresh', false, '刷新');
                         box.setAttribute('aria-busy', 'false');
                     }
                 }
@@ -542,7 +542,7 @@
             if (!dcfgContextIsCurrent(context)) return;
             if (dcfgFeatLoading === context.generation) return;
             dcfgFeatLoading = context.generation;
-            dcfgSetButtonBusy('dcfg-feat-refresh', true, '↻ 刷新');
+            dcfgSetButtonBusy('dcfg-feat-refresh', true, '刷新');
             const box = document.getElementById('dcfg-feat-results');
             const hadRenderedRows = box.dataset.loaded === 'true';
             box.setAttribute('aria-busy', 'true');
@@ -572,7 +572,7 @@
                 if (dcfgFeatLoading === context.generation) {
                     dcfgFeatLoading = 0;
                     if (dcfgContextIsCurrent(context)) {
-                        dcfgSetButtonBusy('dcfg-feat-refresh', false, '↻ 刷新');
+                        dcfgSetButtonBusy('dcfg-feat-refresh', false, '刷新');
                         box.setAttribute('aria-busy', 'false');
                     }
                 }
@@ -604,7 +604,7 @@
             if (!dcfgContextIsCurrent(context)) return;
             if (dcfgPropLoading === context.generation) return;
             dcfgPropLoading = context.generation;
-            dcfgSetButtonBusy('dcfg-prop-refresh', true, '↻ 刷新');
+            dcfgSetButtonBusy('dcfg-prop-refresh', true, '刷新');
             const box = document.getElementById('dcfg-prop-results');
             const hadRenderedRows = box.dataset.loaded === 'true';
             box.setAttribute('aria-busy', 'true');
@@ -634,7 +634,7 @@
                 if (dcfgPropLoading === context.generation) {
                     dcfgPropLoading = 0;
                     if (dcfgContextIsCurrent(context)) {
-                        dcfgSetButtonBusy('dcfg-prop-refresh', false, '↻ 刷新');
+                        dcfgSetButtonBusy('dcfg-prop-refresh', false, '刷新');
                         box.setAttribute('aria-busy', 'false');
                     }
                 }
@@ -707,9 +707,9 @@
             if (!hadRenderedResults) {
                 stat.classList.remove('active');
                 results.classList.add('dcfg-empty');
-                results.innerHTML = withEffective ? '正在查询 overlay 生效值（逐个 adb 调用，请稍候）…' : '查询中…';
+                results.innerHTML = withEffective ? '正在查询 overlay 生效值（逐个 adb 调用，请稍候）…' : '查询中';
             }
-            dcfgSetButtonBusy('dcfg-query', true, '查询', '查询中…');
+            dcfgSetButtonBusy('dcfg-query', true, '查询', '查询中');
 
             try {
                 const j = context.remote
@@ -739,7 +739,7 @@
                 }
             } finally {
                 if (dcfgContextIsCurrent(context) && queryId === dcfgQueryRequestId) {
-                    dcfgSetButtonBusy('dcfg-query', false, '查询', '查询中…');
+                    dcfgSetButtonBusy('dcfg-query', false, '查询', '查询中');
                     results.setAttribute('aria-busy', 'false');
                 }
             }

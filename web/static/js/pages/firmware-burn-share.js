@@ -244,6 +244,9 @@ function firmwareShareDate(ts) {
 }
 
 async function loadFirmwareShares() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => loadFirmwareShares());
+    }
     const tbody = document.getElementById('firmware-share-list');
     if (!tbody) return;
     const hadRenderedShares = tbody.dataset.loaded === 'true';

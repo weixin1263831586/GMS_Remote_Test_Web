@@ -13,7 +13,7 @@ android_internals.repo_root``），客户端不能提供路径；license 表达�
 - frontmatter 用安全 YAML（``yaml.safe_load``）完整解析：tags/sources/
   数组与嵌套结构保留，audit 工作流字段按 policy 白名单投影；sources[]
   投影为 ``SourceAnchor``（Wiki→codesearch 验证闭环）；
-- 伴生 FTS5 索引独立于个人知识库（``data_root/knowledge/external/``），
+- 伴生 FTS5 索引独立于知识空间（``data_root/knowledge/external/``），
   schema 迁移走 ``user_version`` + ``BEGIN IMMEDIATE``（进程安全、幂等）；
 - 增量重建按内容 hash 跳过未变页；重建在单事务内完成，读方在提交前
   继续看到旧索引；

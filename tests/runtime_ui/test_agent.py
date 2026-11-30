@@ -13,6 +13,104 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeAgentTests(RuntimeUiHarness):
+    def test_agent_execution_timeline_uses_shared_spacing(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.locator("#agent-steps").wait_for(state="visible")
+            for width, height in ((1920, 1080), (1792, 856), (850, 900)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    geometry = page.evaluate("""async () => {
+                        await document.fonts.ready;
+                        renderAgentSteps({session_id: 'timeline-geometry', status: 'idle',
+                            steps: Array.from({length: 18}, (_, i) => ({
+                                title: '搜索外部知识源', status: i === 17 ? 'done' : 'warning',
+                                detail: '查询到知识记录。外部网页规范：保留可用全文检索。',
+                                created_at: '2026-11-30T06:00:00Z', duration_seconds: 4
+                            }))});
+                        const list = document.getElementById('agent-steps');
+                        const header = document.querySelector('.agent-run-header');
+                        const steps = [...list.querySelectorAll('.agent-step')];
+                        const last = steps.at(-1);
+                        const marker = last.querySelector('.agent-step-marker');
+                        const card = last.querySelector('.agent-step-card');
+                        const pads = node => {
+                            const s = getComputedStyle(node);
+                            return ['Top', 'Right', 'Bottom', 'Left'].map(
+                                side => parseFloat(s['padding' + side]));
+                        };
+                        const rect = node => node.getBoundingClientRect();
+                        list.scrollTop = 0;
+                        const firstInset = rect(steps[0]).top - rect(list).top;
+                        list.scrollTop = list.scrollHeight;
+                        return {
+                            list: pads(list), card: pads(card), header: pads(header),
+                            gap: rect(last).top - rect(steps.at(-2)).bottom,
+                            markerGap: rect(card).left - rect(marker).right,
+                            radius: parseFloat(getComputedStyle(card).borderTopLeftRadius),
+                            firstInset,
+                            bottomInset: rect(list).bottom - rect(last).bottom,
+                            leftInset: rect(marker).left - rect(list).left,
+                            rightInset: rect(list).left + list.clientWidth - rect(card).right,
+                            overflow: list.scrollHeight > list.clientHeight,
+                            horizontalOverflow: list.scrollWidth > list.clientWidth + 1,
+                            lastConnector: getComputedStyle(last, '::before').content,
+                        };
+                    }""")
+                    self.assertEqual(geometry["list"], [8] * 4, geometry)
+                    self.assertEqual(geometry["card"], [8] * 4, geometry)
+                    self.assertEqual(geometry["header"], [4, 8, 4, 8], geometry)
+                    self.assertEqual(geometry["radius"], 6, geometry)
+                    for key in ("gap", "markerGap", "firstInset", "bottomInset", "leftInset", "rightInset"):
+                        self.assertAlmostEqual(geometry[key], 8, delta=1)
+                    self.assertTrue(geometry["overflow"], geometry)
+                    self.assertFalse(geometry["horizontalOverflow"], geometry)
+                    self.assertEqual(geometry["lastConnector"], "none")
+        finally:
+            page.close()
+
+    def test_agent_composer_uses_shared_spacing(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            for width, height in ((1920, 1080), (1792, 856), (850, 900)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    geometry = page.locator(".agent-composer").evaluate("""async node => {
+                        await document.fonts.ready;
+                        const input = node.querySelector('#agent-input');
+                        const actions = node.querySelector('.agent-send-actions');
+                        const a = node.getBoundingClientRect();
+                        const b = input.getBoundingClientRect();
+                        const c = actions.getBoundingClientRect();
+                        const style = getComputedStyle(node);
+                        const textStyle = getComputedStyle(input);
+                        const pads = s => ['Top', 'Right', 'Bottom', 'Left'].map(
+                            side => parseFloat(s['padding' + side]));
+                        return {
+                            outer: pads(style), inner: pads(textStyle),
+                            gap: c.left - b.right,
+                            actionGap: parseFloat(getComputedStyle(actions).rowGap),
+                            left: b.left - a.left, right: a.right - c.right,
+                            top: b.top - c.top, bottom: b.bottom - c.bottom,
+                            radius: parseFloat(textStyle.borderTopLeftRadius),
+                        };
+                    }""")
+                    self.assertEqual(geometry["outer"], [8] * 4, geometry)
+                    self.assertEqual(geometry["inner"], [8] * 4, geometry)
+                    self.assertAlmostEqual(geometry["gap"], 8 if width > 900 else 6, delta=1)
+                    self.assertEqual(geometry["actionGap"], 6)
+                    self.assertAlmostEqual(geometry["left"], 8, delta=1)
+                    self.assertAlmostEqual(geometry["right"], 8, delta=1)
+                    self.assertAlmostEqual(geometry["top"], 0, delta=1)
+                    self.assertAlmostEqual(geometry["bottom"], 0, delta=1)
+                    self.assertEqual(geometry["radius"], 6)
+        finally:
+            page.close()
+
     def test_short_agent_and_sdk_tables_have_no_reserved_blank_rows(self):
         page = self.new_page()
         tokens = [{"id": "agt_geometry_1", "name": "fixture-one", "scopes": ["devices.read"]},
@@ -559,11 +657,12 @@ class RuntimeAgentTests(RuntimeUiHarness):
                 """() => {
                   state.authRequired = true;
                   state.elevated = false;
-                  state.currentUser = {username: 'ui-smoke-admin'};
+                  state.currentUser = {username: 'ui-smoke-admin', role: 'user'};
                   window.__elevateCalls = [];
                   window.__originalRequestElevatedAccess = window.requestElevatedAccess;
                   window.requestElevatedAccess = async (label) => {
                     window.__elevateCalls.push(label);
+                    state.elevated = true;
                     return true;
                   };
                   securityAuditState.loaded = false;
@@ -584,8 +683,9 @@ class RuntimeAgentTests(RuntimeUiHarness):
             expect(page.locator("#security-audit-table-body")).not_to_contain_text(
                 "右上角"
             )
+            before_reload = page.evaluate("window.__auditReloads")
             gate.click()
-            page.wait_for_function("window.__auditReloads >= 1")
+            page.wait_for_function("(before) => window.__auditReloads > before", arg=before_reload)
             self.assertEqual(
                 page.evaluate("window.__elevateCalls"),
                 ["查看安全审计"],

@@ -31,7 +31,7 @@
             return context.remote ? `${context.workerId} · ${context.serial}` : context.serial;
         }
 
-        function dcfgSetButtonBusy(buttonId, busy, idleLabel, busyLabel = '刷新中…') {
+        function dcfgSetButtonBusy(buttonId, busy, idleLabel, busyLabel = '刷新中') {
             const button = document.getElementById(buttonId);
             if (!button) return;
             button.disabled = busy;
@@ -85,7 +85,7 @@
             for (const refreshId of [
                 'dcfg-pkg-refresh', 'dcfg-feat-refresh',
                 'dcfg-prop-refresh', 'dcfg-ovr-refresh'
-            ]) dcfgSetButtonBusy(refreshId, false, '↻ 刷新');
+            ]) dcfgSetButtonBusy(refreshId, false, '刷新');
             for (const [resultId, emptyText] of [
                 ['dcfg-results', '正在查询…'],
                 ['dcfg-pkg-results', '点击「刷新」加载'],

@@ -29,7 +29,7 @@
                                 <div class="config-section-title">统一模型目录</div>
                                 <div class="settings-action-row model-catalog-toolbar">
                                     <small>模型由 Controller 的 <code>configs/local/config.json</code> 中 <code>ai_models</code> 统一管理；各业务按授权路由使用，凭据不回显。</small>
-                                    <button type="button" class="btn-xxs" data-click="loadSystemModelCatalog">刷新模型状态</button>
+                                    <button type="button" class="btn-xxs" data-click="loadSystemModelCatalog" data-busy-size="long">刷新模型状态</button>
                                 </div>
                                 <div id="system-model-catalog" aria-live="polite"></div>
                             </div>
@@ -91,7 +91,7 @@
                                     <p><span class="project-guide-flow">选择来源 → 选择目标 Worker → 选择设备/BUSID → 核对当前接入</span><br>ADB Proxy 适合 ADB/测试，不支持 Fastboot/烧写；USB/IP 提供物理 USB 通道。测试占用期间禁止断开，重复操作会被服务端拒绝。</p>
                                 </article>
                                 <article class="project-guide-card">
-                                    <h5>💬 对话 Agent</h5>
+                                    <h5>💬 私人助理</h5>
                                     <p><span class="project-guide-flow">描述目标 → kkagent 查询资源 / 补齐参数 → 预检计划 → 按提示确认 → 跟踪步骤</span><br>对话引擎与报告分析模型的状态分别显示。需确认的操作会展示计划，预检未通过时先处理阻塞项再重新规划；规划失败可重试，历史会话可继续或导出。</p>
                                 </article>
                                 <article class="project-guide-card">
@@ -265,17 +265,17 @@
                                     </div>
                                 </article>
                                 <article class="project-guide-example">
-                                    <button type="button" class="project-guide-image-button" data-guide-title="对话 Agent：项目工具规划与执行确认" data-guide-caption="kkagent 按目标发现资源、补齐参数并规划项目工具调用。对话引擎和分析模型状态分开显示；需确认的计划先通过预检，再由用户确认执行。" data-click="openGuideImageLightbox" data-r0="el"
+                                    <button type="button" class="project-guide-image-button" data-guide-title="私人助理：项目工具规划与执行确认" data-guide-caption="kkagent 按目标发现资源、补齐参数并规划项目工具调用。对话引擎和分析模型状态分开显示；需确认的计划先通过预检，再由用户确认执行。" data-click="openGuideImageLightbox" data-r0="el"
                                         data-guide-steps="对话引擎由 kkagent 规划并选择项目工具，状态单独显示。
                                         分析模型负责报告与知识分析，与对话引擎分别查看。
                                         先查询资源并补齐参数，再核对 Worker、设备、套件和重试次数。
                                         步骤区显示预检、执行、等待确认与错误；失败可按提示重试。
                                         需确认的计划通过预检后才可执行；阻塞时先处理原因再重新规划。">
-                                        <img src="/static/images/guide/agent-routing.png?v=20261123-guide-audit" alt="对话 Agent 标注：历史会话、对话引擎、分析模型、预检计划与执行步骤" loading="lazy">
+                                        <img src="/static/images/guide/agent-routing.png?v=20261123-guide-audit" alt="私人助理 标注：历史会话、对话引擎、分析模型、预检计划与执行步骤" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
-                                        <h5>⑩ 对话 Agent</h5>
+                                        <h5>⑩ 私人助理</h5>
                                         <p>区分对话引擎和分析模型，展示资源预检、计划确认、步骤追踪与历史会话。</p>
                                     </div>
                                 </article>

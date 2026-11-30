@@ -288,7 +288,16 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
         )
         try:
             self.goto_shell(page)
-            page.evaluate("state.elevated = false; state.elevatedUntil = null")
+            # The signed-in administrator is already privileged by design.
+            # Exercise an ordinary session, with an explicit unelevated server status.
+            page.route("**/api/auth/status", lambda route: route.fulfill(json={
+                "authenticated": True, "elevated": False, "auth_required": True,
+                "default_admin_username": "ui-smoke-admin",
+            }))
+            page.evaluate("""() => {
+                state.currentUser = {...state.currentUser, role: 'user'};
+                state.elevated = false; state.elevatedUntil = null;
+            }""")
             page.evaluate("switchPage('desktop', null)")
             expect(page.locator("#elevate-modal")).to_have_class(re.compile(r"show"))
             page.locator("#elevate-password").fill("UiSmokeAdmin-2026!")
@@ -1242,7 +1251,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
         - 单机范围：各页右上角动作区控件（按钮/下拉/label，含 devices 页签组）
           使用 12px 字号及统一动作区高度；desktop/terminal 单机状态条
           （pane-status + 刷新按钮）同处一条 24px 中线。
-        - 集群范围：test-suites 主机下拉使用 26px/12px。
+        - 集群范围：test-suites 主机下拉使用 28px/12px。
         - users/devices/security-audit/api-docs 四页顶部统计卡共用 page-stat
           模板：卡片外壳高度一致（24px 数值 + 12px 标签）。
         """
@@ -1327,21 +1336,21 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                       // devices 动作区含两个子容器（分组工具栏 + 视图页签），
                       // 容器之间允许分组间隔，容器内部控件必须贴住。
                       collected[name] = [
-                        {group: 'toolbar', expectH: 26, expectBottom: pageEdge + 26,
+                        {group: 'toolbar', expectH: 28, expectBottom: pageEdge + 28,
                          boxes: collect('#page-devices .device-group-toolbar :is(button, select)')},
-                        {group: 'tabs', expectH: 26, expectBottom: pageEdge + 26,
+                        {group: 'tabs', expectH: 28, expectBottom: pageEdge + 28,
                          boxes: collect('#page-devices #devices-view-tabs > button')},
                       ];
                     } else if (name === 'users') {
-                      // users 页签胶囊：24px 分段按钮 + 边框 = 26px 外壳，
+                      // users 页签胶囊：26px 分段按钮 + 边框 = 28px 外壳，
                       // 内部分段按钮与胶囊外沿相差 1px。
                       collected[name] = [
-                        {group: 'tabs-capsule', expectH: 24, expectBottom: pageEdge + 25,
+                        {group: 'tabs-capsule', expectH: 26, expectBottom: pageEdge + 27,
                          boxes: collect('#page-users .users-view-tabs :is(button)')},
                       ];
                     } else {
                       collected[name] = [
-                        {group: 'actions', expectH: 26, expectBottom: pageEdge + 26,
+                        {group: 'actions', expectH: 28, expectBottom: pageEdge + 28,
                          boxes: collect(
                            `#page-${name} .page-header-actions :is(button, select, label)`
                          )},
@@ -1368,7 +1377,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                             msg=f"{name} 页右上角控件「{box['text']}」字号 {box['fs']}",
                         )
                         expected_h = (
-                            26 if box["tag"] == "label" else group["expectH"]
+                            28 if box["tag"] == "label" else group["expectH"]
                         )
                         self.assertAlmostEqual(
                             box["h"], expected_h, delta=1,
@@ -1540,7 +1549,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             )
             self.assertIsNotNone(suite_select)
             self.assertEqual(suite_select["fs"], "12px")
-            self.assertEqual(suite_select["h"], "26px")
+            self.assertEqual(suite_select["h"], "28px")
         finally:
             page.close()
             self.assert_no_page_errors(page_errors)

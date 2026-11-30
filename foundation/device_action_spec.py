@@ -40,6 +40,43 @@ class DeviceActionSpec:
     wait_steps: int | None = None
 
 
+# Wait for the display, then request normal (non-credential) keyguard dismissal.
+WAKE_SCREEN_SHELL_COMMAND = (
+    "input keyevent 224 || exit $?; "
+    "screen=unknown; "
+    "for i in 1 2 3 4 5; do "
+    "power=$(dumpsys power); "
+    "if echo \"$power\" | grep -Eq 'Display Power: state=ON|mScreenState=ON'; "
+    "then screen=on; break; fi; sleep 1; done; "
+    "echo GMS_SCREEN=$screen; "
+    "[ \"$screen\" = on ] || exit 1; "
+    "wm dismiss-keyguard || exit $?; "
+    "keyguard=unknown; "
+    "for i in 1 2 3 4 5; do "
+    "policy=$(dumpsys window policy); "
+    "if echo \"$policy\" | grep -Eq 'mKeyguardShowing=true|^[[:space:]]*showing=true'; "
+    "then keyguard=locked; "
+    "elif echo \"$policy\" | grep -Eq 'mKeyguardShowing=false|^[[:space:]]*showing=false'; "
+    "then keyguard=unlocked; break; else keyguard=unknown; fi; sleep 1; done; "
+    "echo GMS_KEYGUARD=$keyguard"
+)
+
+
+def wake_screen_result(device: str, ok: bool, output: str) -> dict:
+    """Report observed screen and keyguard state separately from command exit."""
+    lines = set(output.splitlines())
+    screen = "on" if "GMS_SCREEN=on" in lines else "unknown"
+    keyguard = ("unlocked" if "GMS_KEYGUARD=unlocked" in lines else
+                "locked" if "GMS_KEYGUARD=locked" in lines else "unknown")
+    return {
+        "device": device,
+        "success": ok and screen == "on" and keyguard == "unlocked",
+        "screen": screen,
+        "keyguard": keyguard,
+        "output": output.strip(),
+    }
+
+
 _DEVICE_ACTION_SPECS: tuple[DeviceActionSpec, ...] = (
     # ---- 状态改变 / 重启类（通知 + 独占 claim）----
     DeviceActionSpec(action="reboot", terminal_notification=True),
@@ -88,6 +125,7 @@ _DEVICE_ACTION_SPECS: tuple[DeviceActionSpec, ...] = (
                      wait_steps=500),
     # ---- UI 交互（即时返回，不通知）----
     DeviceActionSpec(action="tap"),
+    DeviceActionSpec(action="wake_screen"),
     DeviceActionSpec(action="scrcpy_start"),
     # ---- 只读 inspection（并发安全：不申请 claim）----
     DeviceActionSpec(action="screenshot", read_only=True, wait_steps=350),

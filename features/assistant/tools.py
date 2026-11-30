@@ -466,7 +466,7 @@ def knowledge_agent_tools() -> list[AgentTool]:
         AgentTool(
             name="knowledge_search",
             category="knowledge",
-            description="搜索个人知识库 Wiki 文档",
+            description="搜索知识空间 Wiki 文档",
             api_path="/api/knowledge/search",
             method="GET",
             params=[
@@ -484,7 +484,7 @@ def knowledge_agent_tools() -> list[AgentTool]:
         AgentTool(
             name="knowledge_ask",
             category="knowledge",
-            description="基于个人知识库进行问答",
+            description="基于知识空间进行问答",
             api_path="/api/knowledge/ask",
             method="POST",
             params=[
@@ -501,7 +501,7 @@ def knowledge_agent_tools() -> list[AgentTool]:
         AgentTool(
             name="knowledge_create",
             category="knowledge",
-            description="创建个人知识库 Wiki 文档",
+            description="创建知识空间 Wiki 文档",
             api_path="/api/knowledge/docs",
             method="POST",
             params=[

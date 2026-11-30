@@ -1202,7 +1202,7 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
                 footer_button = modal.locator('.daily-brief-modal-footer button').first
                 self.assertEqual(
                     footer_button.evaluate('(node) => getComputedStyle(node).height'),
-                    '24px' if width < 760 else '26px',
+                    '24px' if width < 760 else '28px',
                 )
                 action = modal.locator('[data-click="openSingleIssueAnalysisTimeline"]')
                 for control in (close, action):

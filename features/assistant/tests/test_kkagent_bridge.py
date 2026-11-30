@@ -337,6 +337,34 @@ async def test_real_subprocess_nonzero_exit_maps_to_process_error(monkeypatch, t
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stderr,expected_code,expected_message", [
+    ("", "max_turns", "内部步数上限"),
+    ("LLM stream error: code 429", "provider_overloaded", "限流或过载"),
+    ("LLM stream error: operation timed out", "llm_timeout", "流式响应超时"),
+])
+async def test_exit_three_preserves_classified_failure_without_raw_stderr(
+    monkeypatch, tmp_path, caplog, stderr, expected_code, expected_message,
+):
+    cli = f'''#!/usr/bin/env python3
+import sys
+if "config" in sys.argv[1:]:
+    sys.exit(0)
+print('{{"type":"result","subtype":"max_turns","session_id":"failed-turn"}}')
+print({stderr!r}, file=sys.stderr)
+print("private diagnostic fixture", file=sys.stderr)
+sys.exit(3)
+'''
+    _install_fake_cli(monkeypatch, tmp_path, cli)
+    result = await bridge.run_turn("查询设备", timeout_seconds=30)
+    assert not result.ok
+    assert result.error_code == expected_code
+    assert result.session_id == "failed-turn"
+    assert expected_message in result.error
+    assert expected_code in caplog.text
+    assert "private diagnostic fixture" not in result.error + caplog.text
+
+
+@pytest.mark.asyncio
 async def test_signal_killed_turn_is_reported_as_signalled_not_process_error(monkeypatch, tmp_path):
     """systemctl stop（KillSignal=SIGINT）广播到服务 cgroup 的在途回合。
 

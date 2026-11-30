@@ -383,10 +383,16 @@
     #page-apk-analysis .apk-source-layout.fill { grid-template-columns: minmax(170px, 34%) 6px minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
-    /* The two-row header and shared outer frame use one height source. */
-    #page-apk-analysis { --page-header-row-height: 54px; }
-    #page-apk-analysis .page-header-row { min-height: var(--page-header-row-height); }
-    #page-apk-analysis .page-header-actions { top: 26px; right: 0; }
+    /* Two-row layout retains the shared title/control roles and frame height. */
+    #page-apk-analysis {
+        --page-header-row-height: calc(var(--ui-type-line-page) + var(--ui-spacing-xs) + var(--ui-control-height-dense));
+    }
+    #page-apk-analysis .page-header-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--ui-spacing-xs);
+    }
+    #page-apk-analysis .page-header-actions { width: 100%; flex: none; }
     #page-apk-analysis .apk-task-history-controls { width: 100%; justify-content: flex-end; }
     #page-apk-analysis #apk-task-history { flex: 1 1 auto; width: auto; }
     #page-apk-analysis .apk-status-row .apk-status-actions { width: 100%; justify-content: flex-end; }

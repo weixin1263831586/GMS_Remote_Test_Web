@@ -171,7 +171,7 @@ class AutomationService:
             )
         if flash_plan.get('mode') != 'skip' and not (has_build or has_artifact or body.get('jenkins_job')):
             raise ValueError('Firmware artifact or build configuration is required')
-        # test_mode=skip 表示纯烧写/纯 AOA 工作流（对话 Agent 的 flash_only
+        # test_mode=skip 表示纯烧写/纯 AOA 工作流（私人助理 的 flash_only
         # 草案），测试阶段显式跳过，因此不要求 test_type；其余情况仍必填，
         # 避免把漏填静默降级成纯烧写。
         if (

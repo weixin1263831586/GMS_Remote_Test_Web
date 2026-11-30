@@ -1005,7 +1005,8 @@
       "ut_handleToolDrop",
       "ut_saveCategory",
       "ut_saveTool",
-      "validateFirmwareShare"
+      "validateFirmwareShare",
+      "wakeDevices"
     ],
     "ids": [
       "${escapeHtml(activeClusterJob.attempt_id || ",
@@ -1290,6 +1291,7 @@
       "btn-submit-extract-suite",
       "btn-test-results",
       "btn-unlock-device",
+      "btn-wake-devices",
       "category-icon",
       "category-modal",
       "category-name",

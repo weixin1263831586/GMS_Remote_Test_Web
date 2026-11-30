@@ -1,4 +1,4 @@
-"""对话 Agent 会话目录（多会话管理）运行时回归。
+"""私人助理 会话目录（多会话管理）运行时回归。
 
 覆盖 GMS Agent 参考稿引入的三栏工作台：
 - 会话列表侧栏：目录渲染、当前会话高亮、搜索过滤、切换、删除；
@@ -36,6 +36,53 @@ DIRECTORY_FIXTURE = [
 
 
 class AgentSessionDirectoryTests(RuntimeUiHarness):
+    def test_long_agent_answer_formats_markdown_and_preserves_reading_position(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            answer = (
+                "## 属性定义\n\n适用属性 **`ro.board.api_level`**，示例 `**literal**`。\n\n"
+                "2. 首次发布版本\n3. 冻结版本\n\n- 核对版本\n- 保留证据\n\n"
+                '<img src=x onerror="window.agentMarkdownInjected=true">\n\n'
+                "```text\n    " + "x" * 600 + "\n```\n\n" + ("详细证据\n\n" * 50)
+            )
+            scroll = page.evaluate("""content => {
+                const panel = document.getElementById('agent-chat-messages');
+                const session = {session_id: 'markdown-test', messages: [
+                    {role: 'user', content: '保留 `原始输入`'}, {role: 'assistant', content},
+                ]};
+                const atBottom = () => panel.scrollHeight - panel.clientHeight - panel.scrollTop <= 2;
+                renderAgentMessages(session);
+                const initial = atBottom();
+                panel.scrollTop = 40;
+                session.messages.push({role: 'assistant', content: '补充结果'});
+                renderAgentMessages(session);
+                const preserved = panel.scrollTop === 40 && !atBottom();
+                panel.scrollTop = panel.scrollHeight;
+                session.messages.push({role: 'assistant', content: '最新结果'});
+                renderAgentMessages(session);
+                return {initial, preserved, resumed: atBottom()};
+            }""", answer)
+            self.assertTrue(all(scroll.values()), scroll)
+            body = page.locator('.agent-answer').first
+            expect(body.get_by_role('heading', name='属性定义')).to_have_count(1)
+            expect(body.locator('strong code')).to_have_text('ro.board.api_level')
+            expect(body.locator('code').nth(1)).to_have_text('**literal**')
+            expect(body.locator('ol')).to_have_attribute('start', '2')
+            expect(body.locator('ol li')).to_have_count(2)
+            expect(body.locator('ul li')).to_have_count(2)
+            expect(body).to_contain_text('<img src=x')
+            expect(body.locator('img')).to_have_count(0)
+            expect(page.locator('.agent-message.user .agent-message-body')).to_have_text('保留 `原始输入`')
+            for width in (1920, 1024, 390):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    self.assertTrue(body.locator('pre').evaluate('el => el.scrollWidth > el.clientWidth'))
+                    self.assertTrue(body.evaluate('el => el.scrollWidth <= el.clientWidth'))
+        finally:
+            page.close()
+
     def test_directory_render_search_switch_delete(self):
         page = self.new_page()
         console_errors = []

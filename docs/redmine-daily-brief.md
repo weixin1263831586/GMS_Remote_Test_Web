@@ -283,7 +283,7 @@ ZIP 命中的 `char_index` 是成员内偏移，`artifact_char_index` 是整份�
 正文伪造成员引用；已保存原件的旧预算缺口在检索时重建。只有
 `index_complete=true` 且 `coverage_complete=true` 时，零命中才支持缺失判断。
 
-对话 Agent 的 kkagent 模型回合不需要 GMS Agent Token；模型 Provider 的
+私人助理 的 kkagent 模型回合不需要 GMS Agent Token；模型 Provider 的
 认证独立配置。当前 Redmine 分析复用晨报队列，其 GMS CLI/MCP 取证仍需要
 显式 profile 和有效 Agent Token。Web 登录态不自动成为后台 CLI 身份。
 若改为免手工配置 Token，应通过 Controller 进行按当前用户、任务和权限

@@ -87,7 +87,7 @@
 }
 .report-failure-card { display: grid; gap: var(--ui-spacing-sm); }
 .report-failure-action {
-    min-height: var(--ui-control-height-small);
+    min-height: var(--ui-control-height-dense);
     padding: 4px 9px;
     border: 0;
     border-radius: 5px;

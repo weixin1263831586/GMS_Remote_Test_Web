@@ -153,7 +153,7 @@ button.danger { background: rgb(239 68 68 / 18%); border-color: var(--danger); }
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.build-panel-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.build-panel-actions { display: flex; align-items: center; gap: var(--ui-spacing-sm); flex: 0 0 auto; }
 .build-panel-actions button { padding: 5px 9px; }
 .step-index {
     display: inline-grid;
@@ -442,7 +442,6 @@ textarea { min-height: 76px; resize: vertical;  }
 .build-job:hover { border-color: var(--primary); background: var(--panel-3); }
 .build-job.active { border-color: var(--primary); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
 
-.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tabs { display: flex; gap: 6px; }
 .tab.active { background: color-mix(in srgb, var(--primary-color) 16%, transparent); border-color: var(--primary); color: var(--primary-hover); }
 .monitor-events-body {
@@ -455,7 +454,7 @@ textarea { min-height: 76px; resize: vertical;  }
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     padding: 10px 12px;
     border-bottom: 1px solid var(--line);
 }
@@ -797,7 +796,6 @@ body.overlay-open { overflow: hidden; }
     .run-list { flex: none; min-height: 200px; }
     .events { max-height: none; }
 
-    .form-row { grid-template-columns: 1fr; }
     .build-panel-header { align-items: flex-start; }
     .build-panel-actions { flex-wrap: wrap; justify-content: flex-end; }
     .guided-copy,
@@ -824,14 +822,14 @@ body.overlay-open { overflow: hidden; }
     .trace-drawer { width: 100vw; }
 }
 
-.history-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 12px 0; }
-.history-filters label { display: flex; flex: 1 1 140px; flex-direction: column; gap: 5px; min-width: 0;  }
+.history-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ui-spacing-sm); margin: 12px 0; }
+.history-filters label { display: flex; flex: 1 1 140px; flex-direction: column; gap: var(--ui-spacing-xs); min-width: 0;  }
 .history-filters .history-search { flex: 2 1 260px; }
 .history-filters input, .history-filters select { width: 100%; box-sizing: border-box; }
 .history-filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-spacing-sm); }
 .history-pager { padding: var(--ui-spacing-sm) 0; }
 .history-pager > span { margin-right: auto; color: var(--muted);  }
-.history-pager label { display: flex; align-items: center; gap: 6px;  }
+.history-pager label { display: flex; align-items: center; gap: var(--ui-spacing-xs);  }
 .history-pager select { width: auto; }
 .history-help { color: var(--muted);  margin: 8px 0 12px; }
 .run-identifiers, .run-retry-source { overflow-wrap: anywhere;  margin-top: 6px; }

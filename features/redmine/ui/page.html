@@ -5,27 +5,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RedmineAgent</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-ui-audit">
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency">
   <style>
 {{REDMINE_CSS}}
   </style>
   <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261128-css-reference-cleanup">
   <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261128-component-audit">
-  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-ui-audit">
-<script src="/static/js/password-controls.js?v=20261128-table-header-theme" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261128-ui-audit">
-<script src="/static/js/workspace-tabs.js?v=20261128-table-header-theme" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261128-table-header-theme"></script>
-<script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
- <script src="/static/js/dialog-frame.js?v=20261128-table-header-theme"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-ui-audit">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261128-ui-audit">
+  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=20261130-ui-consistency">
+<script src="/static/js/password-controls.js?v=20261130-ui-consistency" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261130-ui-consistency">
+<script src="/static/js/workspace-tabs.js?v=20261130-ui-consistency" defer></script>
+<script src="/static/js/dialog-prompts.js?v=20261130-ui-consistency"></script>
+<script src="/static/js/utils.js?v=20261130-ui-consistency"></script>
+ <script src="/static/js/dialog-frame.js?v=20261130-ui-consistency"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261130-ui-consistency">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency">
 </head>
 <body>
 <header class="workspace-header">
@@ -89,7 +89,7 @@
 <div id="tab-issues" class="tab-content ui-page-edge">
   <details class="redmine-advanced-sync">
     <summary>⚙️ 高级同步</summary>
-    <div class="redmine-advanced-sync-body">
+    <div class="redmine-advanced-sync-body ui-toolbar">
       <input type="text" id="syncAssigneeInput" placeholder="同步负责人" title="姓名或登录名；留空则同步当前登录用户">
       <button id="syncBtn" data-busy-size="plain" class="secondary" data-click="triggerSync" title="全量同步指派工单并分析新工单，耗时较长">全量同步</button>
       <span class="muted">首次初始化、数据修复或切换负责人时使用</span>
@@ -103,19 +103,19 @@
   <div class="two-col">
     <section class="panel">
       <h2>📚 知识库</h2>
-      <div class="filter-bar" style="margin:6px 0 10px;display:flex;gap:8px;align-items:center">
+      <div class="filter-bar case-filter-bar">
         <div class="case-view-toggle">
           <button id="viewBtnFacts" class="active" data-click="switchCaseView" data-a0="facts"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 工单事实</button>
           <button id="viewBtnCases" data-click="switchCaseView" data-a0="cases"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#layout"></use></svg> 成熟案例</button>
         </div>
-        <input type="text" id="caseSearchInput" placeholder="搜索（模块/签名/关键词）..." data-keydown="loadCases" data-key="Enter" style="flex:1;min-width:120px">
-        <button data-click="loadCases">搜索</button>
+        <input type="text" id="caseSearchInput" placeholder="搜索（模块/签名/关键词）..." data-keydown="loadCases" data-key="Enter" class="ui-toolbar-grow">
+        <button data-busy-size="short" data-click="loadCases">搜索</button>
       </div>
       <div id="casesList" class="scroll"><div class="muted">点击顶部「📚 导入」结构化历史工单，导入后在此查看结构化结果。</div></div>
     </section>
     <section class="panel">
       <h2 id="caseDetailTitle">详情</h2>
-      <div id="caseDetail" class="scroll" style="padding:14px"><div class="muted">选择左侧条目查看结构化结论。</div></div>
+      <div id="caseDetail" class="scroll dashboard-detail-content"><div class="muted">选择左侧条目查看结构化结论。</div></div>
     </section>
   </div>
 </div>
@@ -128,7 +128,7 @@
     </section>
     <section class="panel">
       <h2 id="runDetailTitle">日报详情</h2>
-      <div id="runDetail" class="scroll" style="padding:14px;"><div class="muted">选择一次扫描记录查看结果。</div></div>
+      <div id="runDetail" class="scroll dashboard-detail-content"><div class="muted">选择一次扫描记录查看结果。</div></div>
     </section>
   </div>
 </div>
@@ -315,9 +315,9 @@
   </div>
 </div>
 
-<script src="/static/js/shell/act-bridge.js?v=20261128-table-header-theme" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20261128-table-header-theme"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20261128-table-header-theme"></script>
+<script src="/static/js/shell/act-bridge.js?v=20261130-ui-consistency" defer></script>
+<script src="/static/js/embedded-workspace.js?v=20261130-ui-consistency"></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=20261130-ui-consistency"></script>
 <script src="/redmine-agent/assets/core.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/settings.js"></script>
 <script src="/redmine-agent/assets/issues.js?v=20261128-component-audit"></script>
@@ -381,7 +381,7 @@
         <select id="referenceSource"><option value="gms_assistant">gms_assistant</option><option value="manual">manual</option><option value="imported">imported</option></select>
       </div>
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="referenceTitle">标题</label><input type="text" id="referenceTitle" placeholder="参考案例标题"></div>
-      <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="referenceMarkdown">Markdown 正文</label><textarea id="referenceMarkdown" rows="6" style="width:100%"></textarea></div>
+      <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="referenceMarkdown">Markdown 正文</label><textarea id="referenceMarkdown" rows="6"></textarea></div>
 
     </div>
 

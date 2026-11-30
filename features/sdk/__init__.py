@@ -15,7 +15,7 @@ _SDK_SOURCE_HIDDEN_KEYS = frozenset({
 
 
 def list_sdk_sources(request):
-    """已登记 SDK 源码源清单，供对话 Agent 只读查询。
+    """已登记 SDK 源码源清单，供私人助理 只读查询。
 
     与 ``GET /api/sdk/sources`` 同一份 registry 结果；展平为 ``sources``，
     便于工具层直接展示。路径与凭据不进入工具结果。

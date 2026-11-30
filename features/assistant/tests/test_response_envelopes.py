@@ -70,6 +70,20 @@ def test_external_knowledge_summary_reports_hits_and_degraded_sources(items):
 
 
 def test_personal_knowledge_empty_result_is_not_generic_success():
-    tool = SimpleNamespace(name="knowledge_search", display_name="个人知识库检索")
+    tool = SimpleNamespace(name="knowledge_search", display_name="知识空间检索")
     summary = format_payload(tool, {"success": True, "message": "Success", "data": {"items": []}})
     assert summary == "未检索到相关知识记录。"
+
+
+@pytest.mark.parametrize("scope,offset,count,expected", [
+    ("section", 3, 3, "章节条目 4–6 / 14"),
+    ("section", 12, 2, "章节条目 13–14 / 14"),
+    ("context", 0, 1, "关联条目 1–1 / 14"),
+    ("section", 14, 0, "未检索到相关知识记录。"),
+])
+def test_external_knowledge_summary_shows_pagination_range(scope, offset, count, expected):
+    tool = SimpleNamespace(name="android_internals_search", display_name="外部知识检索")
+    summary = format_payload(tool, {"success": True, "data": {
+        "scope": scope, "offset": offset, "total": 14, "results": [{}] * count,
+    }})
+    assert summary == expected

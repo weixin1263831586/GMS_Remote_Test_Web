@@ -12,6 +12,7 @@ from features.auth import (
     require_elevated_admin,
 )
 from foundation.cluster_port import get_cluster_service
+from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
 from foundation.responses import ApiResponse, error_response
@@ -215,6 +216,37 @@ async def factory_reset_devices(req: DeviceActionRequest, request: Request):
         asyncio.to_thread(device_manager.factory_reset_device, d) for d in devices
     ])
     return ApiResponse.device_results(results, "Device factory reset")
+
+
+@router.post("/api/devices/wake-screen")
+@handle_api_errors
+@device_mutation_guard("wake_screen")
+async def wake_screen_devices(req: DeviceActionRequest, request: Request):
+    """Wake selected screens and request normal keyguard dismissal."""
+    devices = sanitize_device_ids(req.devices)
+    if not devices:
+        return error_response("No valid device serials", status_code=400)
+    conflict = device_claim_conflict_response(
+        devices, device_fencing_owner_id(request), allow_owner=True
+    )
+    if conflict:
+        return conflict
+
+    async with AsyncSSHConnection() as ssh:
+        def wake_one(device_id: str) -> dict:
+            try:
+                result = runtime.ssh_manager.execute_command(
+                    ssh, f"adb -s {device_id} shell {quote_device_shell_arg(WAKE_SCREEN_SHELL_COMMAND)}", timeout=25,
+                )
+                return wake_screen_result(device_id, result.ok, (result.stdout or result.stderr or "").strip())
+            except Exception:
+                message = record_internal_error(logger, "Device screen wake failed", "ADB wake command failed")
+                return wake_screen_result(device_id, False, message)
+
+        results = []
+        for device_id in devices:
+            results.append(await asyncio.to_thread(wake_one, device_id))
+        return ApiResponse.device_results(results, "Device screen wake")
 
 
 @router.post("/api/devices/remount")

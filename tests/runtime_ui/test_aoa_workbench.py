@@ -23,6 +23,80 @@ def json_response(route, payload):
 
 
 class RuntimeAoaWorkbenchTests(RuntimeUiHarness):
+    def test_three_column_top_toolbars_share_compact_geometry(self):
+        page = self.new_page()
+        try:
+            page.route('**/api/devices/aoa/**', lambda route: json_response(
+                route, {'success': True, 'profiles': []}))
+            self.goto_shell(page)
+            page.evaluate("switchPage('devices')")
+            page.wait_for_function("typeof aoaViewToggle === 'function'")
+            page.evaluate("aoaViewToggle(true)")
+            expect(page.locator('#aoa-panel')).to_be_visible()
+            expect(page.locator('#device-group-toolbar')).to_be_hidden()
+            header = page.locator('.aoa-config-column > .aoa-column-heading')
+            expect(header.locator('#aoa-record-start')).to_be_visible()
+            expect(header.locator('#aoa-record-stop')).to_be_visible()
+            expect(header.locator('#aoa-playback-pause')).to_be_hidden()
+            expect(page.locator('.aoa-operation-block')).to_have_count(0)
+            expect(page.locator('.aoa-config-column > .aoa-column-heading + .aoa-save-block')).to_be_visible()
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (1280, 720)):
+                with self.subTest(width=width, height=height):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    geometry = page.evaluate("""async () => {
+                        await document.fonts.ready;
+                        const rect = el => el.getBoundingClientRect();
+                        const rows = [
+                            [...document.querySelectorAll('#aoa-panel .aoa-column-heading')],
+                            ['.aoa-record-selectors', '#aoa-calibration-status']
+                                .map(selector => document.querySelector(selector)),
+                        ];
+                        const root = document.getElementById('page-devices');
+                        const pageHeader = root.querySelector('.page-header-row');
+                        const frameTop = rect(root).top + parseFloat(getComputedStyle(root, '::after').top);
+                        const actions = [...pageHeader.querySelectorAll('button, select')]
+                            .filter(el => rect(el).height > 0);
+                        const ordinary = [...document.querySelectorAll('#aoa-panel .ui-control--dense')]
+                            .filter(el => rect(el).height > 0);
+                        const fields = [...document.querySelectorAll('.aoa-config-name-row > *')];
+                        return {
+                            headerContained: actions.every(el => rect(el).bottom <= frameTop
+                                && rect(el).right <= rect(pageHeader).right + 1
+                                && rect(el).top >= rect(pageHeader).top - 1),
+                            ordinaryHeights: ordinary.map(el => rect(el).height),
+                            configNameCenters: fields.map(el => rect(el).top + rect(el).height / 2),
+                            rows: rows.map(row => ({
+                            tops: row.map(el => rect(el).top),
+                            heights: row.map(el => rect(el).height),
+                            controls: row.flatMap(el => [...el.querySelectorAll('.ui-workspace-control')]
+                                .filter(control => rect(control).height > 0)
+                                .map(control => ({height: rect(control).height,
+                                    center: rect(control).top + rect(control).height / 2
+                                        - rect(el).top - rect(el).height / 2}))),
+                            overflow: row.some(el => el.scrollWidth > el.clientWidth + 1),
+                        }))};
+                    }""")
+                    self.assertTrue(geometry["headerContained"], geometry)
+                    self.assertTrue(geometry["ordinaryHeights"], geometry)
+                    for value in geometry["ordinaryHeights"]:
+                        self.assertAlmostEqual(value, 28, delta=1)
+                    centers = geometry["configNameCenters"]
+                    self.assertLessEqual(max(centers) - min(centers), 1, geometry)
+                    for row in geometry["rows"]:
+                        self.assertLessEqual(max(row["tops"]) - min(row["tops"]), 1, geometry)
+                        for value in row["heights"]:
+                            self.assertAlmostEqual(value, 36, delta=1)
+                        for control in row["controls"]:
+                            self.assertAlmostEqual(control["height"], 28, delta=1)
+                            self.assertAlmostEqual(control["center"], 0, delta=1)
+                        self.assertFalse(row["overflow"], geometry)
+            page.set_viewport_size({'width': 390, 'height': 844})
+            expect(page.locator('#aoa-record-worker')).to_be_visible()
+            expect(page.locator('#aoa-record-device')).to_be_visible()
+            expect(page.locator('#aoa-record-start')).to_be_visible()
+        finally:
+            page.close()
+
     def test_command_grid_keeps_labels_comments_and_actions_on_one_line(self):
         page = self.new_page()
         try:

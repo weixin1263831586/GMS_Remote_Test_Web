@@ -11,7 +11,7 @@
 .suite-browser-path, .apk-file-path, #client-identity,
 #script-path, #device-host, #local-server, #test-module, #test-case, #retry-result,
 input[id$="-path"] { font-family: var(--ui-type-font-mono); }
-:is(.ui-status,.audit-source-badge,.audit-status-badge,.status-badge,.badge-mini,.suite-type-badge,.suite-header-type,.device-status,.vpn-status-label,.aoa-status-pill,.host-pane-status,.radar-pill,.agent-access-status-badge,.claim-badge,.case-status,.status-pill,.dx-status-pill,.dx-exempt-badge,.ref-badge,.identity-badge,.port-state,.socket-status,.reports-type-cell,.gerrit-badge) { font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-medium); }
+:is(.ui-status,.audit-source-badge,.audit-status-badge,.status-badge,.badge-mini,.suite-type-badge,.suite-header-type,.device-status,.vpn-status-label,.aoa-status-pill,.host-pane-status,.radar-pill,.agent-access-status-badge,.claim-badge,.case-status,.status-pill,.dx-status-pill,.dx-exempt-badge,.ref-badge,.identity-badge,.port-state,.socket-status,.reports-type-cell,.gerrit-badge) { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-medium); }
 .btn-xxs, .btn-xs, .btn-small { font-weight: var(--ui-type-weight-medium); }
 .device-sort { font: inherit; }
 .device-sort + .device-sort { font-size: var(--ui-type-size-body); }
@@ -99,7 +99,7 @@ input[id$="-path"] { font-family: var(--ui-type-font-mono); }
 
 /* web/static/css/vpn-proxy-panel.css */
 .tech-dialog--vpn-proxy .vpn-proxy-panel-heading strong { font-size: var(--ui-type-size-body); }
-.tech-dialog--vpn-proxy .vpn-proxy-stat span { font-size: var(--ui-type-size-compact); }
+.tech-dialog--vpn-proxy .vpn-proxy-stat span { font-size: var(--ui-type-size-small); }
 .tech-dialog--vpn-proxy .vpn-proxy-stat strong { font-size: var(--ui-type-size-body); }
 .tech-dialog--vpn-proxy th, .tech-dialog--vpn-proxy td { font-size: var(--ui-type-size-small); }
 .tech-dialog--vpn-proxy th { font-weight: var(--ui-type-weight-semibold); }
@@ -130,7 +130,7 @@ html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-hint { font-siz
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-intro { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-edge-label { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-node header { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-bold); }
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-node header small { font-size: var(--ui-type-size-compact); }
+html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-node header small { font-size: var(--ui-type-size-compact); font-weight: var(--ui-type-weight-medium); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-node-grid span { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-aside-card h3 { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-aside-card p { font-size: var(--ui-type-size-body); }

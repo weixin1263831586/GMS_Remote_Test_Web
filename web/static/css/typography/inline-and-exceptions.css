@@ -5,23 +5,23 @@ html[data-ui-type-root="cluster"] h3 { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="cluster"] .section-head h2+p { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="cluster"] .meta { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] .cap { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="cluster"] th { font-size: var(--ui-type-size-small); }
+
 html[data-ui-type-root="cluster"] button,
 html[data-ui-type-root="cluster"] select,
 html[data-ui-type-root="cluster"] input { font-family: inherit; }
 html[data-ui-type-root="cluster"] .hint { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="cluster"] .onboarding-grid label { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="cluster"] .cluster-main .dash-stat-card .label { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="cluster"] #dashboard .resource-host-name { font-size: var(--ui-type-size-small); }
+
+
 html[data-ui-type-root="cluster"] #dashboard .resource-summary { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="cluster"] #dashboard .dash-device-legend { font-weight: var(--ui-type-weight-regular); }
-html[data-ui-type-root="cluster"] #dashboard .dist-host { font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="cluster"] #dashboard .dist-number { font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="cluster"] #dashboard .dash-test-group-title { font-size: var(--ui-type-size-small); }
+
+
+
+
 html[data-ui-type-root="cluster"] #dashboard .dash-test-row { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="cluster"] #dashboard .dash-test-row strong { font-weight: var(--ui-type-weight-semibold); }
+
 html[data-ui-type-root="cluster"] #dashboard .dash-test-row .dev { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="cluster"] #tab-management .heading-count { font-weight: var(--ui-type-weight-semibold); }
+
 html[data-ui-type-root="cluster"] #tab-management .worker-extra .host-tests { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] #tab-management .worker-actions button { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] #tab-management .cluster-pnl > .table-wrap td { font-size: var(--ui-type-size-small); }
@@ -29,7 +29,6 @@ html[data-ui-type-root="cluster"] #tab-management .cluster-pnl > .table-wrap th 
 html[data-ui-type-root="cluster"] #tab-management .section-head-copy p { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="cluster"] #tab-management .worker-host-line .worker-main-name { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="cluster"] #tab-management .worker-host-line .worker-subline { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="cluster"] #tab-management .worker-summary-state .assessment { font-size: var(--ui-type-size-compact); }
 html[data-ui-type-root="cluster"] #tab-management .worker-usage { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] #tab-management .worker-counts { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] #tab-management #close-job-detail { font-size: var(--ui-type-size-small); }
@@ -52,7 +51,7 @@ html[data-ui-type-root="devices"] .compact { font-size: var(--ui-type-size-small
 html[data-ui-type-root="devices"] .terminal,
 html[data-ui-type-root="devices"] .history-output { font: var(--ui-type-size-small)/1.45 var(--ui-type-font-mono); }
 html[data-ui-type-root="devices"] .terminal .xterm-helpers,
-html[data-ui-type-root="devices"] .terminal .xterm-rows { font-weight: var(--ui-type-weight-regular); }
+
 html[data-ui-type-root="devices"] .history-column label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="devices"] #binding-form label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="devices"] .input-row input { font-family: var(--ui-type-font-mono); }
@@ -74,7 +73,7 @@ html[data-ui-type-root="architecture"] .arch-system-events li::before { font-wei
 /* web/static/css/architecture-scenes.css */
 
 /* web/static/css/architecture-v2.css */
-html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-node header small { font-weight: var(--ui-type-weight-medium); }
+
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-node--controller header { font-size: var(--ui-type-size-page); }
 html[data-ui-type-root="architecture"] .architecture-v2 .arch-v2-info-panel th { font-weight: var(--ui-type-weight-semibold); }
 
@@ -121,7 +120,7 @@ html[data-ui-type-root="cluster"] .checkbox-row { font-size: var(--ui-type-size-
 html[data-ui-type-root="cluster"] .worker-delete { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] .worker-redeploy { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] .worker-config { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="cluster"] .assessment { font-size: var(--ui-type-size-compact); }
+html[data-ui-type-root="cluster"] .assessment { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] .host-tests { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="cluster"] .host-warning { font-size: var(--ui-type-size-small); }
 

@@ -2,7 +2,7 @@
 .form-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-spacing-sm);
     min-height: var(--ui-control-height);
     min-width: 0;
 }
@@ -164,7 +164,7 @@ select option {
 
 .input-with-btn {
     display: flex;
-    gap: 5px;
+    gap: var(--ui-spacing-xs);
     flex: 1;
     align-items: stretch;
 }
@@ -229,8 +229,8 @@ select option {
 /* ==================== Buttons ==================== */
 
 .btn-xxs {
-    min-height: var(--ui-control-height-small);
-    min-width: 80px;
+    min-height: var(--ui-control-height-dense);
+    min-width: var(--ui-action-width-short);
 }
 
 .btn-xs {
@@ -239,7 +239,7 @@ select option {
 }
 
 .btn-small {
-    min-height: var(--ui-control-height-small);
+    min-height: var(--ui-control-height-dense);
 }
 
 :is(.btn-xxs, .btn-xs, .btn-small):hover:not(:disabled) {
@@ -254,7 +254,7 @@ select option {
 .btn-tone-success, .btn-tone-success:hover:not(:disabled) { background: var(--success-color); color: var(--text-on-accent); }
 :is(.btn-tone-info, .btn-tone-warning, .btn-tone-success):hover:not(:disabled) { filter: brightness(1.12); }
 
-/* 共享固件操作列：收窄 .btn-xxs（默认 min-width:80px），作用域限定。 */
+/* 共享固件操作列：收窄 .btn-xxs（紧凑操作宽度），作用域限定。 */
 .firmware-share-actions .btn-xxs {
     min-width: 0;
     padding: 4px 8px;
@@ -701,16 +701,9 @@ select option {
     min-width: 200px;
 }
 
-#device-config-modal .dcfg-toolbar .btn-xxs {
+#device-config-modal .dcfg-toolbar .btn-xxs:not([data-busy-size]) {
     flex-shrink: 0;
     min-width: auto;
-}
-
-#device-config-modal .dcfg-toolbar .dcfg-refresh-action {
-    min-width: 72px;
-    background: var(--light-bg);
-    border: 1px solid var(--border-color);
-    color: var(--text-primary);
 }
 
 #device-config-modal .dcfg-toolbar .dcfg-label {
@@ -931,7 +924,7 @@ select option {
 .modal-form-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
     margin-bottom: 8px;
 }
@@ -1040,11 +1033,11 @@ select option {
 }
 
 .modal-buttons {
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
 }
 
-.modal-buttons button {
-    min-width: 80px;
+.modal-buttons button:not([data-busy-size]) {
+    min-width: var(--ui-action-width-plain);
 }
 
 .modal-info-text {

@@ -98,7 +98,7 @@ def automation_required_capabilities(test_plan: dict[str, Any] | None) -> list[s
         granted.append("firmware.stage")
     # Build 门控镜像 orchestrator._run_has_build：只有 build 配置真正给出
     # provider/server_id/template_id 之一才会进入 build 阶段——空 build
-    # 字典（如对话 Agent 生成的占位）不得要求/授予 build 能力。
+    # 字典（如私人助理 生成的占位）不得要求/授予 build 能力。
     build = plan.get("build")
     if isinstance(build, dict) and any(
         build.get(key) for key in ("provider", "server_id", "template_id")

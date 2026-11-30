@@ -7,7 +7,7 @@ import json
 import time
 import uuid
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from features.assistant import kkagent_bridge
 from features.assistant.session_log import _append_message, _append_step, _settle_step
@@ -18,6 +18,18 @@ MODEL_TIMEOUT_SECONDS = 120
 TURN_TIMEOUT_SECONDS = 300
 CHECKPOINT_TTL_SECONDS = 900
 MAX_CHECKPOINTS = 128
+_FRESH_SESSION_ERRORS = frozenset({
+    "invalid_response", "empty_response", "context_limit_exceeded", "max_turns", "process_error",
+})
+_AUTOMATIC_RETRY_DETAILS = {
+    "timeout": "模型响应超时，正在自动重试（1/1）",
+    "llm_timeout": "模型流式响应超时，正在自动重试（1/1）",
+    "provider_overloaded": "模型服务繁忙，正在自动重试（1/1）",
+    "context_limit_exceeded": "模型上下文超限，正在使用新会话重试（1/1）",
+    "max_turns": "kkagent 达到步数上限，正在使用新会话重试（1/1）",
+    "empty_response": "模型未返回规划，正在使用新会话重试（1/1）",
+    "invalid_response": "模型规划格式无效，正在使用新会话重试（1/1）",
+}
 
 
 @dataclass
@@ -82,28 +94,39 @@ def finish_progress(session: dict, state: PlanningState, status: str, detail: st
     session["updated_at"] = _now_iso()
 
 
-async def infer(session: dict, state: PlanningState, context: str):
+async def infer(session: dict, state: PlanningState, context: str, parse_decision):
     bridge = session.setdefault("kkagent_bridge", {})
-    retrying = False
+    retry_code = ""
     while True:
-        detail = ("模型响应超时，正在自动重试（1/1）" if retrying
-                  else f"正在规划第 {state.rounds + 1} 步，等待模型响应")
+        detail = _AUTOMATIC_RETRY_DETAILS.get(retry_code) or f"正在规划第 {state.rounds + 1} 步，等待模型响应"
         progress(session, state, "running", detail, waiting=True)
-        session["agent_backend"] = {"mode": "kkagent", "state": "retrying" if retrying else "thinking"}
+        session["agent_backend"] = {"mode": "kkagent", "state": "retrying" if retry_code else "thinking"}
+        instruction = ("\n\n上一条响应无法解析。请只输出一个符合协议的 JSON 对象，省略 Markdown 围栏和前后文字。"
+                       if retry_code == "invalid_response" else "")
         result = await kkagent_bridge.run_turn(
-            state.message, session_id=str(bridge.get("kkagent_session_id") or ""),
+            state.message + instruction, session_id=str(bridge.get("kkagent_session_id") or ""),
             context=context, timeout_seconds=MODEL_TIMEOUT_SECONDS,
         )
         if result.session_id:
             bridge["kkagent_session_id"] = result.session_id
         if session.get("status") == "cancelled":
-            return result
-        if result.ok or result.error_code != "timeout" or state.automatic_retry_used:
-            progress(session, state, "running", "模型已响应，正在处理规划结果")
-            return result
+            return result, None
+        if result.ok:
+            try:
+                decision = parse_decision(result.text)
+            except ValueError:
+                result = replace(result, ok=False, text="", error="模型返回的规划格式无效",
+                                 error_code="invalid_response")
+            else:
+                progress(session, state, "running", "模型已响应，正在处理规划结果")
+                return result, decision
+        if result.error_code in _FRESH_SESSION_ERRORS:
+            bridge.pop("kkagent_session_id", None)
+        if result.error_code not in _AUTOMATIC_RETRY_DETAILS or state.automatic_retry_used:
+            return result, None
         # Retry inference only. Controller tool dispatch remains outside this loop.
         state.automatic_retry_used = True
-        retrying = True
+        retry_code = result.error_code
 
 
 def _checkpoint(session: dict, state: PlanningState) -> str:
@@ -135,9 +158,13 @@ def pause_for_elevation(session: dict, state: PlanningState, tool_name: str, too
     )
 
 
-def fail(session: dict, state: PlanningState, detail: str, error_code: str = "failed") -> None:
+def fail(session: dict, state: PlanningState, detail: str, error_code: str = "failed", *, fallback_answer: str = "") -> None:
+    session["agent_backend"] = {"mode": "kkagent", "state": "timeout" if error_code in {"timeout", "llm_timeout"} else "failed", "detail": detail}
+    if fallback_answer:
+        finish_progress(session, state, "warning", detail)
+        _append_message(session, "assistant", fallback_answer)
+        return
     retry_id = _checkpoint(session, state)
-    session["agent_backend"] = {"mode": "kkagent", "state": "timeout" if error_code == "timeout" else "failed", "detail": detail}
     progress(session, state, "warning", detail + "；已保留本轮进度，可重试")
     _append_message(
         session, "assistant", detail + "。本轮规划尚未完成，已保留查询结果和操作回执，点击下方按钮继续。",

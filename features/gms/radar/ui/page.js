@@ -202,7 +202,7 @@ async function loadDetail(id) {
             radarTd(tr,radar.categories[item.category]||item.category);
             const kind=element('td');
             kind.append(element('span',radarKinds[item.change_type]||'变更',
-                'radar-pill '+(radarColors[item.change_type]||'')));
+                'radar-pill ui-status '+({added:'is-success', modified:'is-warning', removed:'is-danger'}[item.change_type]||'')));
             tr.append(kind);
             const summary=radarRecordSummary(item);
             radarTd(tr,summary.title,'radar-record-title');
@@ -240,7 +240,7 @@ document.querySelector('.workspace-tabs').addEventListener('keydown', event => {
 });
 action('modify', () => window.GmsUpdateRadarSettings.open());
 window.addEventListener('gms:radar-settings-saved', () => { message('计划与邮件设置已保存。'); refresh().catch(error => message(error.message, true)); });
-action('refresh', refresh);
+action('refresh', () => withActionButtonBusy($('refresh'), '刷新中', refresh));
 $('radar-history-kind').addEventListener('change', () => {
     radar.kind = $('radar-history-kind').value; radar.offset = 0; radar.run = null;
     $('detail').hidden = true; $('email-preview').hidden = true; $('email-preview-html').hidden = true;

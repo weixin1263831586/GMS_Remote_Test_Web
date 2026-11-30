@@ -19,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
 from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
@@ -643,6 +644,27 @@ def execute_device_action(
                       options.get("_validate_fencing"), probe_devices, progress_event_callback,
                       kick=_post_flash_boot_kick())
     attached = {item["serial"]: item for item in probe_devices()}
+    if action == "wake_screen":
+        results = []
+        for device_id in device_ids:
+            serial = str(device_id).split(":", 1)[-1]
+            if serial not in attached:
+                results.append(wake_screen_result(serial, False, "device is not attached to this worker"))
+                continue
+            if callable(options.get("_validate_fencing")):
+                options["_validate_fencing"]()
+            try:
+                completed = subprocess.run(
+                    ["adb", "-s", serial, "shell", WAKE_SCREEN_SHELL_COMMAND],
+                    capture_output=True, text=True, timeout=25, check=False,
+                )
+                results.append(wake_screen_result(serial, completed.returncode == 0,
+                                                  (completed.stdout or completed.stderr or "").strip()))
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                results.append(wake_screen_result(serial, False, str(exc)))
+        return {"results": results, "summary": {"total": len(results),
+                "success": sum(bool(item["success"]) for item in results),
+                "failed": sum(not item["success"] for item in results)}}
     serials = []
     for device_id in device_ids:
         serial = str(device_id).split(":", 1)[-1]

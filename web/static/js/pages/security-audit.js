@@ -83,6 +83,11 @@ async function elevateDiskArtifactAudit() {
 }
 
 async function loadSecurityAudit(reset = false) {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', async () => {
+            if (await loadSecurityAudit(reset)) showToast('审计日志已刷新', 'success');
+        });
+    }
     const tbody = $('security-audit-table-body');
     if (!tbody) return;
 
@@ -91,9 +96,15 @@ async function loadSecurityAudit(reset = false) {
     // for an ordinary Web session: besides avoiding a noisy 403 in DevTools,
     // this makes the access requirement visible before any data request.
     if (state.authRequired && !state.elevated) {
-        if (reset || !securityAuditState.loaded) {
-            tbody.innerHTML = securityAuditGateHtml();
-        }
+        // Invalidate requests started before the permission state changed.
+        ++securityAuditState.requestGeneration;
+        securityAuditState.loading = false;
+        securityAuditState.loaded = false;
+        securityAuditState.hasMore = false;
+        securityAuditState.recordsCache = [];
+        tbody.setAttribute('aria-busy', 'false');
+        tbody.innerHTML = securityAuditGateHtml();
+        updateSecurityAuditLoadMoreButton();
         return false;
     }
 
@@ -122,6 +133,7 @@ async function loadSecurityAudit(reset = false) {
         const requestedFilterKey = getSecurityAuditFilterKey();
         const result = await apiCall(`/api/security-audit/logs?${params.toString()}`);
         if (requestGeneration !== securityAuditState.requestGeneration) return false;
+        if (state.authRequired && !state.elevated) return loadSecurityAudit(true);
         const payload = result.data || {};
         const fetchedRecords = payload.records || [];
         securityAuditState.hasMore = payload.has_more || false;
@@ -815,6 +827,11 @@ async function exportAuditOutbox() {
 }
 
 async function loadAuditOutbox(reset = false, append = false) {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', async () => {
+            if (await loadAuditOutbox(reset, append)) showToast('历史邮件已刷新', 'success');
+        });
+    }
     const tbody = $('email-outbox-table-body');
     if (!tbody) return;
     if (auditOutboxState.loading && !reset) return;
@@ -850,6 +867,7 @@ async function loadAuditOutbox(reset = false, append = false) {
                 ? '<button class="btn-xs" type="button" data-click="loadAuditOutboxMore">加载更多（共 ' + total + ' 条）</button>'
                 : (items.length ? '<span class="audit-mail-list-complete">已显示全部记录 · 点击记录查看详情</span>' : '');
         }
+        return true;
     } catch (error) {
         if (generation !== auditOutboxState.requestGeneration) return;
         if (!append) {

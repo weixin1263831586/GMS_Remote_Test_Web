@@ -341,7 +341,7 @@ async def _run_failure_analysis_pipeline(
         message_lines.append(f"- APK任务: {apk_result.get('task_id')}")
         if snippet.get("path"):
             message_lines.append(f"- 源码命中: {snippet.get('path')}:{snippet.get('line')}")
-    message_lines.append("后台分析已完成，当前仍保留在对话Agent页面；需要查看详情时点击“打开报告分析”或“打开APK分析”。")
+    message_lines.append("后台分析已完成，当前仍保留在私人助理页面；需要查看详情时点击“打开报告分析”或“打开APK分析”。")
     _append_message(
         session,
         "assistant",

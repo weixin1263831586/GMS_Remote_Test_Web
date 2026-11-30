@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from features.assistant import project_agent as agent
+from features.assistant import session_log
 from features.assistant.kkagent_bridge import BridgeTurnResult
 from features.assistant.response import ToolResult
 
@@ -406,6 +407,55 @@ async def test_repeated_timeout_offers_explicit_retry_instead_of_missing_paramet
 
 
 @pytest.mark.asyncio
+async def test_manual_retry_after_process_failure_corrects_invalid_json_in_fresh_session(model):
+    turn, execute = model
+    turn.side_effect = [
+        BridgeTurnResult(ok=False, session_id="failed-native", error="kkagent 退出码 3", error_code="process_error"),
+        BridgeTurnResult(ok=True, session_id="malformed-native", text="我先说明计划。"),
+        BridgeTurnResult(ok=True, session_id="corrected-native", text='```JSON\n{"type":"answer","text":"已恢复"}\n```'),
+    ]
+    current = session()
+    await agent.handle_project_turn(current, object(), request("说明报告管理功能"))
+    retry_id = current["agent_retry"]["id"]
+    await agent.handle_project_turn(current, object(), request(action="agent_retry", params={"retry_id": retry_id}))
+    assert [call.kwargs["session_id"] for call in turn.await_args_list] == ["", "", ""]
+    assert "只输出一个" in turn.await_args_list[-1].args[0]
+    assert current["messages"][-1]["content"] == "已恢复"
+    execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("indexed", [True, False])
+async def test_vendor_property_model_failure_falls_back_to_exact_public_index(model, indexed):
+    turn, execute = model
+    turn.return_value = BridgeTurnResult(ok=False, error="kkagent 达到内部步数上限", error_code="max_turns")
+    url = "https://source.android.com/docs/core/architecture/api-flags"
+    row = {"snippet": "ro.board.api_level documents the chipset vendor API level.",
+           "chapter": "Android 14 QPR3 and later", "extra": {"status": "indexed"},
+           "source_anchors": [{"url": url + "#android-14"}], "source_revision": "rev1"}
+    execute.return_value = ToolResult(success=True, tool_name="android_internals_search", data={
+        "results": ([row] if indexed else []) + [
+            {**row, "snippet": "ro.board.api_frozen is a different property."},
+            {**row, "snippet": "ro.board.api_level restricted fixture",
+             "source_anchors": [{"url": "https://example.test/docs/api-flags"}]},
+        ],
+    })
+    current = session()
+    await agent.handle_project_turn(current, object(), request("Android版本ro.board.api_level属性要求"))
+    assert turn.await_count == 2
+    execute.assert_awaited_once()
+    assert execute.await_args.args[2:] == ("android_internals_search", {
+        "query": "ro.board.api_level", "sources": ["web_documents"], "limit": 8,
+    })
+    answer = current["messages"][-1]["content"]
+    assert url in answer
+    assert ("索引修订 `rev1`" if indexed else "本地公开索引也未命中") in answer
+    assert "restricted fixture" not in answer and "different property" not in answer
+    assert current["agent_backend"]["state"] == "failed"
+    assert "agent_retry" not in current
+
+
+@pytest.mark.asyncio
 async def test_manual_retry_keeps_observations_without_repeating_a_completed_write(model, monkeypatch):
     turn, execute = model
     tool = replace(agent.registry.get("devices_list"), name="routine_update", is_readonly=False,
@@ -541,18 +591,23 @@ async def test_partner_policy_chat_routes_without_disclosing_scan_to_model(model
 
 
 @pytest.mark.asyncio
-async def test_evidence_followup_does_not_repeat_successful_query(model):
+async def test_external_knowledge_reuses_successful_queries_and_allows_next_page(model, monkeypatch):
     turn, execute = model
+    monkeypatch.setattr(agent, "_now_iso", lambda: "2026-11-30T02:00:00+00:00")
+    monkeypatch.setattr(session_log, "_now_iso", lambda: "2026-11-30T02:00:02+00:00")
     execute.return_value = ToolResult(success=True, tool_name="android_internals_search", data={
         "results": [{"reference": "ref1", "source_revision": "rev1"}],
         "coverage_complete": False,
     })
-    call = decision("call", tool="android_internals_search", params={"query": "memory"})
-    turn.side_effect = [call, decision("answer", text="初步结论"), call,
+    query = "section:POL-0123456789abcdef01234567"
+    call = decision("call", tool="android_internals_search", params={"query": query + "|0"})
+    next_page = decision("call", tool="android_internals_search", params={"query": query + "|3"})
+    turn.side_effect = [call, call, decision("answer", text="初步结论"), call, next_page,
                         decision("answer", text="证据范围不完整")]
     current = session()
     assert await agent.handle_project_turn(current, object(), request("分析内存"))
-    assert execute.await_count == 1
+    assert [entry.args[3]["query"] for entry in execute.await_args_list] == [query + "|0", query + "|3"]
+    assert [step["duration_seconds"] for step in current["steps"] if step["title"] == "搜索外部知识源"] == [2, 2]
     assert current["messages"][-1]["content"] == "证据范围不完整"
     assert current["messages"][-1]["data"]["evidence_plan"]["has_unresolved_scope"]
 

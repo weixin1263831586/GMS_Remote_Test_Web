@@ -1,4 +1,4 @@
-"""对话 Agent 会话持久化：恢复锚点 + 脱敏对话记录。
+"""私人助理 会话持久化：恢复锚点 + 脱敏对话记录。
 
 两层持久化职责不同：
 - 锚点（``agent_sessions.json``）：会话元数据 + 活跃运行关联，供
@@ -76,7 +76,7 @@ def _normalize_active_run(active_run: Any) -> dict[str, Any] | None:
         key: active_run.get(key)
         for key in (
             "cluster_job_id",
-            # 对话 Agent 工作流 run 的恢复锚点（generic run 用 cluster_job_id）。
+            # 私人助理 工作流 run 的恢复锚点（generic run 用 cluster_job_id）。
             "automation_run_id",
             "redmine_run_id",
             "redmine_issue_id",

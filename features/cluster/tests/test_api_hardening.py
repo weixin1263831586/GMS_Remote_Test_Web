@@ -14,6 +14,31 @@ from .api_hardening_fixture import ClusterApiHardeningFixture
 
 class ClusterApiHardeningTests(ClusterApiHardeningFixture, unittest.TestCase):
 
+    def test_ensure_vnc_requires_updated_worker_and_keeps_force_restart_separate(self):
+        from features.cluster import worker_settings_api
+
+        worker = {"id": "worker-246", "status": "online", "capabilities": {}}
+        with patch.object(worker_settings_api.service().repository, "get_worker", return_value=worker), \
+             patch.object(worker_settings_api, "_run_worker_command", new_callable=AsyncMock) as run:
+            response = self.client.post("/api/cluster/workers/worker-246/ensure-vnc")
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["code"], "STATE_CONFLICT")
+            run.assert_not_called()
+            worker["capabilities"]["vnc_ensure_v2"] = True
+            run.return_value = {"rfb_ok": True, "websockify_listening": True}
+            response = self.client.post("/api/cluster/workers/worker-246/ensure-vnc")
+            self.assertTrue(response.json()["success"])
+            run.assert_awaited_once_with("worker-246", "ensure_vnc", {}, timeout=65)
+            run.reset_mock()
+            run.return_value = {"rfb_ok": True, "websockify_listening": False}
+            response = self.client.post("/api/cluster/workers/worker-246/ensure-vnc")
+            self.assertEqual(response.status_code, 502)
+            self.assertEqual(response.json()["code"], "UPSTREAM_FAILURE")
+            run.reset_mock()
+            response = self.client.post("/api/cluster/workers/worker-246/restart-vnc")
+            self.assertFalse(response.json()["success"])
+            run.assert_awaited_once_with("worker-246", "restart_vnc", {}, timeout=65)
+
     def test_unconfigured_worker_cannot_register_without_token(self):
         response = self.client.post(
             "/api/cluster/workers/register",

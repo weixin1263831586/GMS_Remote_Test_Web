@@ -1870,6 +1870,7 @@
           "aoa_record",
           "aoa_record_input",
           "tap",
+          "wake_screen",
           "scrcpy_start",
           "screenshot",
           "layout",
@@ -11328,6 +11329,46 @@
         ]
       }
     },
+    "/api/cluster/workers/{worker_id}/ensure-vnc": {
+      "post": {
+        "description": "Ensure Worker VNC is healthy without restarting healthy services.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ensure Worker Vnc",
+        "tags": [
+          "cluster"
+        ]
+      }
+    },
     "/api/cluster/workers/{worker_id}/firmware/{stage_id}": {
       "get": {
         "parameters": [
@@ -15459,6 +15500,42 @@
           }
         },
         "summary": "List User Locks"
+      }
+    },
+    "/api/devices/wake-screen": {
+      "post": {
+        "description": "Wake selected screens and request normal keyguard dismissal.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wake Screen Devices"
       }
     },
     "/api/devices/wifi": {

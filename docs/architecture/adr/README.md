@@ -24,7 +24,7 @@
 | 0016 | [Account-scoped Cluster job submission receipts](0016-cluster-job-submission-receipts.md) | Accepted | — | — |
 | 0017 | [One approval for APK transmission and installation](0017-reviewed-apk-deployment.md) | Accepted | — | — |
 | 0018 | [Finite app-scoped Agent debugging sessions](0018-scoped-debug-sessions.md) | Accepted | — | — |
-| 0019 | [对话 Agent 会话持久化与崩溃恢复](0019-agent-session-persistence-recovery.md) | Accepted | — | — |
+| 0019 | [私人助理 会话持久化与崩溃恢复](0019-agent-session-persistence-recovery.md) | Accepted | — | — |
 | 0020 | [人类预授权的测试计划与有界失败用例重试](0020-scheduled-test-plans-and-bounded-retries.md) | Accepted（补充 0012 的预授权派生规则） | — | — |
 | 0021 | [ATS 执行选项、观测与证据保留](0021-ats-execution-options-and-evidence-retention.md) | Accepted | — | — |
 | 0022 | [Web AOA 交互录制与无 ADB USB 恢复](0022-web-aoa-recording-and-usb-recovery.md) | Accepted | — | — |
@@ -36,7 +36,7 @@
 | 0028 | [AOA 固件绑定恢复与严格环境验证](0028-aoa-firmware-bound-recovery-and-strict-environment.md) | Accepted（补充 0027，标准路径由 0029 补充） | — | 0029（部分） |
 | 0029 | [AOA 设备类别认证与语义回放](0029-aoa-class-certification-and-semantic-playback.md) | Accepted | 0028（部分） | — |
 | 0030 | [无人值守运维底座（kill-switch、告警与磁盘卫生）](0030-unattended-ops-foundation.md) | Accepted | — | — |
-| 0031 | [模型主导的对话 Agent 与项目工具注册表](0031-conversation-project-agent.md) | Accepted | — | — |
+| 0031 | [模型主导的私人助理 与项目工具注册表](0031-conversation-project-agent.md) | Accepted | — | — |
 | 0032 | [ATS 运行记录团队可读与操作权限](0032-ats-team-read-access.md) | Accepted | — | — |
 | 0033 | [ATS 完成后的资源释放与遗留清理](0033-completed-run-resource-cleanup.md) | Accepted | — | — |
 | 0034 | [统一模型网关（features/kkagent：目录 + 直连通道 + headless 引擎）](0034-unified-model-gateway.md) | Accepted | — | — |

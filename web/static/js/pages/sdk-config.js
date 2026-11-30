@@ -188,7 +188,7 @@ function sdkConfigRenderSources(tbody, sources) {
                 badge = `<span class="agent-access-status-badge ui-status ${ok ? 'ok is-success' : 'bad is-danger'}"${title}${verifiedAt ? ` data-verified="${verifiedAt}"` : ''}>${badgeText}</span>`;
             }
             live = badge;
-            action = `<div class="sdk-source-actions"><button class="btn-xxs" type="button" data-click="sdkConfigOpenEditSource" data-a0="${agentAccessEscape(source.source_id)}">编辑</button><button class="btn-xxs" type="button" data-click="sdkConfigDeleteSource" data-a0="${agentAccessEscape(source.source_id)}">删除</button></div>`;
+            action = `<div class="ui-table-actions"><button class="btn-xxs" data-busy-size="short" type="button" data-click="sdkConfigOpenEditSource" data-a0="${agentAccessEscape(source.source_id)}">编辑</button><button class="btn-xxs" data-busy-size="short" type="button" data-click="sdkConfigDeleteSource" data-a0="${agentAccessEscape(source.source_id)}">删除</button></div>`;
         }
         return `<tr>
             <td title="${agentAccessEscape(source.source_id)}">${agentAccessEscape(source.source_id)}</td>

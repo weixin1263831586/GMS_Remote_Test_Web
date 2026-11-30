@@ -39,7 +39,7 @@ function renderReviewOfMeList(pendingMyReview) {
 function renderCards(cards) {
   // 跳转锚点走 act-bridge 委托：data-click 只放 handler 名 + data-a0
   // 放 section id。
-  return '<div class="stats-grid">' + cards.map(card => '<div class="stat-card ' + esc(card.className || '') + '"' + (card.clickSection ? ' data-click="scrollToSection" data-a0="' + esc(card.clickSection) + '"' : '') + '><div class="value">' + esc(card.value) + '</div><div class="label">' + esc(card.label) + '</div></div>').join('') + '</div>';
+  return '<div class="stats-grid ui-kpi-grid">' + cards.map(card => '<div class="stat-card ' + esc(card.className || '') + '"' + (card.clickSection ? ' data-click="scrollToSection" data-a0="' + esc(card.clickSection) + '"' : '') + '><div class="value">' + esc(card.value) + '</div><div class="label">' + esc(card.label) + '</div></div>').join('') + '</div>';
 }
 function renderTrend(title, rows, key, chartKey) {
   chartKey = chartKey || title;
@@ -169,7 +169,7 @@ function renderDepartmentUsers(users) {
       + '<td>' + esc(s.pending_review_count || 0) + '</td>'
       + '<td>' + esc(extra.pending_review_of_me_count ?? '—') + '</td>'
       + '<td>' + esc(user.error || '') + '</td>'
-      + '<td data-click="_actStopPropagation2"><button class="secondary dept-action-btn" data-click="removeDepartmentOwner" data-a0="' + esc(owner) + '" data-r1="el">移出</button></td>'
+      + '<td data-click="_actStopPropagation2"><button class="secondary dept-action-btn" data-busy-size="short" data-click="removeDepartmentOwner" data-a0="' + esc(owner) + '" data-r1="el">移出</button></td>'
       + '</tr>';
   }).join('');
   return '<section class="list-section"><div class="dept-section-head"><h2>成员汇总</h2><span class="muted dept-hint">点击任意成员行可在个人看板查看其详细提交。</span></div><div class="dept-table-wrap"><table class="dept-table"><thead><tr><th>姓名</th><th>邮箱</th><th>历史提交</th><th>已合并</th><th>未合并</th><th>待评审</th><th>待成员评审</th><th>错误</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';

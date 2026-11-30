@@ -6,6 +6,40 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
+    def test_knowledge_answer_footer_resolves_failure_and_preserves_new_document(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                const originalFetch = kbFetch;
+                GmsDialogs.form = async () => ({value: '检索说明'});
+                window.showConfirmDialog = async () => false;
+                window.answerJobs = [];
+                kbFetch = (url, options) => url === '/api/knowledge/ask'
+                    ? new Promise((resolve, reject) => answerJobs.push({resolve, reject}))
+                    : originalFetch(url, options);
+                switchPage('notes', null);
+                window.answerTask = kbAsk();
+            }""")
+            footer = page.locator("[data-kb-doc-footer]")
+            expect(footer).to_have_text("知识问答处理中")
+            page.wait_for_function("answerJobs.length === 1")
+            page.evaluate("answerJobs[0].reject(new Error('检索服务超时')); answerTask")
+            expect(footer).to_have_text("智能问答失败")
+            expect(page.locator("#kb-side-info")).to_have_text("检索服务超时")
+
+            page.evaluate("window.answerTask = kbAsk(); void 0")
+            page.wait_for_function("answerJobs.length === 2")
+            page.evaluate("""() => {
+                kbRenderInfo({source: 'new-document'});
+                answerJobs[1].resolve({answer: '迟到的问答结果'});
+                return answerTask;
+            }""")
+            expect(footer).to_have_text("文档信息")
+            expect(page.locator("#kb-side-info")).to_contain_text("new-document")
+        finally:
+            page.close()
+
     def test_gms_requirements_status_and_sync_reuse_update_center(self):
         page = self.new_page()
         requests = []

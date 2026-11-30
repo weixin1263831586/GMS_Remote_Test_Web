@@ -749,6 +749,7 @@ window.refreshDevices = refreshDevices;
 window.refreshTestSuites = refreshTestSuites;
 window.selectAllDevices = selectAllDevices;
 window.rebootDevices = rebootDevices;
+window.wakeDevices = wakeDevices;
 window.remountDevices = remountDevices;
 window.connectWifi = connectWifi;
 window.setupUsbipForward = setupUsbipForward;

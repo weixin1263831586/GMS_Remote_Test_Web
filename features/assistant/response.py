@@ -152,6 +152,12 @@ def format_payload(tool: AgentTool, payload: dict[str, Any]) -> str:
             if isinstance(items, list):
                 summary = f"查询到 {len(items)} 条知识记录。" if items else "未检索到相关知识记录。"
                 warnings = external_knowledge_warnings(data) if tool.name == "android_internals_search" else []
+                scope, offset, total = data.get("scope"), data.get("offset"), data.get("total")
+                if (tool.name == "android_internals_search" and scope in ("context", "section")
+                        and items and type(offset) is int and type(total) is int
+                        and 0 <= offset < offset + len(items) <= total):
+                    label = "章节条目" if scope == "section" else "关联条目"
+                    summary = f"{label} {offset + 1}–{offset + len(items)} / {total}"
                 return summary + ("\n" + "；".join(warnings) if warnings else "")
     if payload.get("message"):
         return str(payload["message"])
@@ -290,8 +296,8 @@ WEBAPP_PAGES: dict[str, tuple[str, str]] = {
     "cluster": ("主机集群", "查看 Worker、设备和持久化集群任务"),
     "redmine-agent": ("Redmine看板", "个人/部门 Redmine 统计、未回复问题和 RedmineAgent 扫描"),
     "gerrit-dashboard": ("Gerrit看板", "查询 Gerrit 变更和配置 Gerrit dashboard profiles"),
-    "notes": ("个人知识库", "管理 Wiki 文档、附件和知识问答"),
-    "agent": ("对话Agent", "自然语言操作 Web_app"),
+    "notes": ("知识空间", "管理 Wiki 文档、附件和知识问答"),
+    "agent": ("私人助理", "自然语言操作 Web_app"),
 }
 
 PAGE_DISPLAY_NAMES: dict[str, str] = {
@@ -361,12 +367,12 @@ def generate_clarification(suggestions: list[dict[str, str]]) -> AgentResponse:
 def generate_capability_overview() -> str:
     """生成 Agent 能力概览文本。"""
     return (
-        "我是 GMS 远程测试平台的对话 Agent，负责把自然语言转换成 Web_app 查询、导航和执行计划。\n\n"
+        "我是 GMS 远程测试平台的私人助理，负责把自然语言转换成 Web_app 查询、导航和执行计划。\n\n"
         "我能做这些事：\n"
         "- 查询状态：设备/型号、空闲占用、测试状态、测试套件、报告、ATS 流水线、Cluster Worker/任务、构建任务、知识库、在线用户、系统健康、VPN、USB/IP、配置摘要。\n"
         "- 执行操作：启动/停止测试、失败 retry、取消/重试 ATS 或集群任务、连接 WiFi、重启/remount/投屏设备、VPN/USB-IP 操作、知识文档创建、报告下载/删除等；有风险或会改状态的操作会先让你确认。\n"
         "- 分析问题：报告分析、失败用例诊断、APK/JAR 反编译、套件 APK 源码分析、OpenGrok 代码搜索。\n"
-        "- 页面导航：打开测试界面、设备管理、设备串口、报告管理、报告分析、APK分析、测试套件、GMS ATS、主机集群、Redmine看板、Gerrit看板、个人知识库、终端、桌面、常用网址、常用工具、安全审计。\n\n"
+        "- 页面导航：打开测试界面、设备管理、设备串口、报告管理、报告分析、APK分析、测试套件、GMS ATS、主机集群、Redmine看板、Gerrit看板、知识空间、终端、桌面、常用网址、常用工具、安全审计。\n\n"
         "你可以直接这样说：\n"
         "- 「rk3572设备」或「空闲设备」\n"
         "- 「最近报告」或「分析最新失败报告」\n"
@@ -399,8 +405,8 @@ def generate_page_overview() -> str:
         "- 主机集群：查看 Controller/Worker、设备、套件、运行任务和部署状态，管理持久化 Cluster Job。\n"
         "- Redmine看板：查看个人/部门/项目 Redmine 统计、待回复、超阈值未回复、解决趋势和问题明细。\n"
         "- Gerrit看板：查看个人/部门 Gerrit 提交统计、查询变更、趋势明细和成员配置。\n"
-        "- 个人知识库：按知识空间和目录维护 Wiki，上传附件、全文检索、关联报告/Redmine/Gerrit 并进行知识问答。\n"
-        "- 对话Agent：用自然语言查询设备/报告/套件，生成测试计划，打开项目页面，执行确认类操作并跟踪分析流程。"
+        "- 知识空间：按空间和目录维护 Wiki，上传附件、全文检索、关联报告/Redmine/Gerrit 并进行知识问答。\n"
+        "- 私人助理：用自然语言查询设备/报告/套件，生成测试计划，打开项目页面，执行确认类操作并跟踪分析流程。"
     )
 
 

@@ -182,6 +182,25 @@ class VNCManagerTests(unittest.TestCase):
         with patch("features.system.host.vnc.socket.create_connection", return_value=connection):
             self.assertTrue(VNCManager._is_local_rfb_healthy())
 
+    def test_local_start_preserves_healthy_x11vnc_when_websockify_is_missing(self):
+        manager = VNCManager()
+        with patch.object(manager, "_find_local_novnc_web_dir", return_value="/opt/noVNC"), \
+             patch("features.system.host.vnc.shutil.which", return_value="/usr/bin/x11vnc"), \
+             patch.object(manager, "_has_local_websockify", return_value=True), \
+             patch.object(manager, "_is_local_process_running", side_effect=[True, False, False, False, True, True]), \
+             patch.object(manager, "_is_local_port_listening", return_value=True), \
+             patch.object(manager, "_is_local_rfb_healthy", return_value=True), \
+             patch.object(manager, "_kill_local_processes") as kill, \
+             patch("features.system.host.vnc.subprocess.run") as run, \
+             patch("features.system.host.vnc.start_detached_process") as start, \
+             patch("features.system.host.vnc.time.sleep"), \
+             patch("features.system.host.vnc.novnc_http_ready", return_value=True):
+            result = manager.ensure_local_vnc()
+        self.assertTrue(result["success"])
+        kill.assert_not_called()
+        run.assert_not_called()
+        start.assert_called_once()
+
     def test_local_start_restarts_stuck_x11vnc_before_relaunching(self):
         manager = VNCManager()
         with patch.object(manager, "_find_local_novnc_web_dir", return_value="/opt/noVNC"), \
@@ -193,7 +212,8 @@ class VNCManagerTests(unittest.TestCase):
              patch.object(manager, "_kill_local_processes") as kill_processes, \
              patch("features.system.host.vnc.subprocess.run"), \
              patch("features.system.host.vnc.start_detached_process"), \
-             patch("features.system.host.vnc.time.sleep"):
+             patch("features.system.host.vnc.time.sleep"), \
+             patch("features.system.host.vnc.novnc_http_ready", return_value=True):
             result = manager._start_local_vnc()
 
         self.assertTrue(result["success"])
@@ -205,12 +225,13 @@ class VNCManagerTests(unittest.TestCase):
              patch("features.system.host.vnc.shutil.which", return_value="/usr/bin/x11vnc"), \
              patch.object(manager, "_has_local_websockify", return_value=True), \
              patch.object(manager, "_is_local_process_running", return_value=True), \
-             patch.object(manager, "_is_local_port_listening", side_effect=[False, True, True, True]), \
+             patch.object(manager, "_is_local_port_listening", side_effect=[False, True]), \
              patch.object(manager, "_is_local_rfb_healthy", side_effect=[True]), \
              patch.object(manager, "_kill_local_processes") as kill_processes, \
              patch("features.system.host.vnc.subprocess.run"), \
              patch("features.system.host.vnc.start_detached_process"), \
-             patch("features.system.host.vnc.time.sleep"):
+             patch("features.system.host.vnc.time.sleep"), \
+             patch("features.system.host.vnc.novnc_http_ready", return_value=True):
             result = manager._start_local_vnc()
 
         self.assertTrue(result["success"])

@@ -363,6 +363,47 @@ class DeviceOperationsTests(unittest.TestCase):
         self.assertIn("'Lab Wifi'", ssh_manager.commands[0])
         self.assertIn("'lab password'", ssh_manager.commands[0])
 
+    def test_wake_screen_uses_targeted_adb_wakeup_event(self):
+        serial = "WAKE-SCREEN-TEST"
+        device_lock_manager.force_unlock_device(serial)
+        with (
+            patch.object(operations_api, "AsyncSSHConnection") as connection,
+            patch.object(operations_api.runtime.get_runtime(), "ssh_manager") as ssh_manager,
+        ):
+            ssh = object()
+            connection.return_value.__aenter__.return_value = ssh
+            ssh_manager.execute_command.return_value = CommandResult(stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr="", code=0)
+            response = asyncio.run(operations_api.wake_screen_devices(
+                DeviceActionRequest(devices=[serial]), self.request_for(),
+            ))
+        from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
+        from foundation.security import quote_device_shell_arg
+
+        ssh_manager.execute_command.assert_called_once_with(
+            ssh, f"adb -s {serial} shell {quote_device_shell_arg(WAKE_SCREEN_SHELL_COMMAND)}", timeout=25,
+        )
+        self.assertTrue(json.loads(response.body)["data"]["results"][0]["success"])
+        self.assertIsNone(device_lock_manager.get_lock_status(serial))
+
+    def test_wake_screen_batch_isolates_command_exception(self):
+        serials = ["WAKE-FAIL-TEST", "WAKE-OK-TEST"]
+        for serial in serials:
+            device_lock_manager.force_unlock_device(serial)
+        with (
+            patch.object(operations_api, "AsyncSSHConnection") as connection,
+            patch.object(operations_api.runtime.get_runtime(), "ssh_manager") as ssh_manager,
+        ):
+            connection.return_value.__aenter__.return_value = object()
+            ssh_manager.execute_command.side_effect = [
+                TimeoutError("ADB timed out"),
+                CommandResult(stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr="", code=0),
+            ]
+            response = asyncio.run(operations_api.wake_screen_devices(
+                DeviceActionRequest(devices=serials), self.request_for(),
+            ))
+        results = json.loads(response.body)["data"]["results"]
+        self.assertEqual([item["success"] for item in results], [False, True])
+
     def test_local_mutation_holds_fenced_claim_until_side_effect_finishes(self):
         serial = "MUTATION-CLAIM-DEVICE"
         device_lock_manager.force_unlock_device(serial)

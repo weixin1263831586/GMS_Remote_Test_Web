@@ -65,12 +65,18 @@ function updateUsbipAssignmentOperationButtons() {
 }
 
 async function refreshUsbipAssignments() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => refreshUsbipAssignments());
+    }
     await loadUsbipAssignments();
 }
 
 // 新建接入区：强制重新枚举当前选中来源主机的USB设备（绕过5秒缓存）
 // 并同步来源系统标识。
 async function refreshUsbipSourceDevices() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', () => refreshUsbipSourceDevices());
+    }
     const source = document.getElementById('usbip-source-host')?.value || '';
     if (!source) {
         showToast('请先选择设备来源', 'warning');

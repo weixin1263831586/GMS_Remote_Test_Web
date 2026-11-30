@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
-@import url("/static/css/theme.css?v=20261128-ui-audit");
-@import url("/static/css/apk-analysis.css?v=20261128-ui-audit");
-@import url("/static/css/form-controls.css?v=20261128-ui-audit");
+@import url("/static/css/theme.css?v=20261130-ui-consistency");
+@import url("/static/css/apk-analysis.css?v=20261130-ui-consistency");
+@import url("/static/css/form-controls.css?v=20261130-ui-consistency");
 
 * {
     margin: 0;
@@ -643,7 +643,7 @@ body {
     --page-body-frame-inset: var(--ui-page-edge);
     --page-body-frame-top: calc(
         var(--page-body-frame-inset) +
-        var(--page-header-row-height, var(--ui-type-line-page)) + 1px
+        var(--page-header-row-height, var(--ui-control-height-dense)) + 1px
     );
     position: relative;
 }
@@ -763,67 +763,54 @@ body {
 }
 
 /* ==================== Page Header Row（组件化标题行） ==================== */
-/* 结构单点：components/page-header{,-actions,-end}.html。
-   页面标题统一由 typography.css 提供 14px 字号、500 字重 / 24px 行盒；
-   动作区绝对定位，页面正文框架按单一公共组件计算布局。 */
+/* Shared page header: typography provides the 24px text line;
+   layout reserves the full compact control height for the title and actions. */
 .page-header-row {
-    align-items: flex-start;
+    align-items: center;
     display: flex;
-    gap: 10px;
+    flex: none;
+    gap: var(--ui-spacing-sm);
     justify-content: space-between;
-    /* Match the top of the single public body border on every Shell page.
-       A 6px default added a 5px offset to ordinary pages. */
     margin-bottom: 1px;
-    min-height: var(--ui-type-line-page);
+    min-height: var(--page-header-row-height, var(--ui-control-height-dense));
     position: relative;
 }
 .page-header-row > .section-title {
-    /* Single spacing source for page-heading icons and text. */
     gap: 6px;
-    align-items: flex-start;
-    align-self: stretch;
+    align-items: center;
+    flex: none;
     color: var(--text-primary);
     line-height: var(--ui-type-line-page);
     margin: 0;
+    white-space: nowrap;
 }
 /* APK's narrower image icon has a separate 8px icon-to-label gap. */
 #page-apk-analysis .page-header-row > .section-title {
     gap: 8px;
 }
 .page-header-actions {
-    /* 动作区不参与标题自然高度。顶部按钮保留紧凑 26px 控件框、
-   与页面标题同顶对齐；不得由单个页面另加标题行几何。 */
-    position: absolute;
-    top: 0;
-    right: 0;
-    align-items: flex-end;
-    align-content: flex-end;
+    align-items: center;
     display: flex;
-    flex-wrap: wrap;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
     gap: 0;
-    height: var(--ui-control-height-small);
-    justify-content: flex-end;
+    height: var(--ui-control-height-dense);
+    min-width: 0;
+    max-width: 100%;
+    justify-content: safe flex-end;
+    margin-inline-start: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
 }
-/* 24px 单机状态条/占位条：保持与标题字形顶对齐（顶 15 底 39）的
-   历史几何契约（runtime_ui 用例断言其 y == 标题 y）。 */
-/* Same outer height and top edge for the two segmented-action templates:
-   Desktop/Terminal (layout buttons) and Users/Audit (view tabs).
-   Other title actions keep their existing controls and responsive behavior. */
-.page-header-actions > :is(.host-workspace-layouts, .users-view-tabs) {
-    box-sizing: border-box;
-    flex: 0 0 auto;
-    align-self: flex-start;
-    height: var(--ui-control-height-small);
-    min-height: var(--ui-control-height-small);
-    max-height: var(--ui-control-height-small);
-}
-.page-header-actions > .host-workspace-title-state { margin-bottom: 2px; }
+.page-header-actions > * { flex-shrink: 0; }
 /* devices 页签组保持单行 flex（旧内联样式迁移；id/role 保留供
    快照与脚本引用）。控件之间不留空隙，与动作区统一。 */
 #page-devices #devices-view-tabs {
     align-items: center;
     display: flex;
-    flex-wrap: wrap;
+    flex: none;
+    flex-wrap: nowrap;
     gap: 0;
     justify-content: flex-end;
 }
@@ -844,28 +831,22 @@ body {
 #page-terminal .page-title-icon { transform: translateY(-2.5px); }
 #page-users .page-title-icon,
 #page-tools .page-title-icon { transform: translateY(-3.5px); }
-/* 动作区控件统一规范：26px 高、11px 字号、单行不换行（历史上各页
-   22~28px 混杂；btn-xs 基类 min-height:28 在此被覆盖为统一 26）。
-   devices 页签组是独立容器（#devices-view-tabs），与动作区共用同一
-   几何契约。标签文字不许在收缩时竖排（中文无空格，min-content 即
-   单字宽，必须显式 nowrap）。 */
+/* 页头动作区与紧凑控件共用28px高度，标签保持单行。 */
 .page-header-actions :is(button, select),
 #page-devices #devices-view-tabs :is(button, select) {
     box-sizing: border-box;
 
-    min-height: var(--ui-control-height-small);
-    max-height: var(--ui-control-height-small);
+    min-height: var(--ui-control-height-dense);
+    max-height: var(--ui-control-height-dense);
     white-space: nowrap;
 }
 .page-header-actions label {
-    /* 裸文字 label 包成 26px 行盒并垂直居中：底边与按钮齐（41），
-       文字中线与 26px 按钮文字中线一致；否则 flex-end 会把裸行盒压到
-       底部，视觉上“文字高低不齐”。checkbox 等内嵌控件随行盒居中。 */
+    /* Labels and their embedded fields align with the compact header controls. */
     box-sizing: border-box;
     display: flex;
     align-items: center;
     gap: 6px;
-    height: var(--ui-control-height-small);
+    height: var(--ui-control-height-dense);
 
     white-space: nowrap;
     cursor: pointer;
@@ -874,7 +855,7 @@ body {
 /* 页面顶部统计卡公共规范（用户/设备/审计/API 页共享；原为各页复制的
    内联样式）。line-height 必须显式声明：button 卡（users 筛选卡）的
    UA 默认 line-height:normal 会覆盖继承值，导致同一模板出现两种卡高。 */
-.page-stat-row { display: flex; gap: var(--ui-spacing-sm); margin-bottom: 10px; }
+.page-stat-row { display: flex; gap: var(--ui-spacing-sm); margin-bottom: var(--ui-spacing-sm); }
 .page-stat-card > .page-stat-value { display: block;   }
 .page-stat-card > .page-stat-label { display: block; color: var(--text-secondary);  margin-top: 5px; }
 .page-stat-value.tone-primary { color: var(--primary-color); }
@@ -940,7 +921,7 @@ body {
 }
 .page-header-actions label input[type="checkbox"] { cursor: pointer; }
 
-/* 知识库、对话 Agent 等分栏页共用的面板。列宽由 .kb-layout / .agent-layout 决定。 */
+/* 知识库、私人助理 等分栏页共用的面板。列宽由 .kb-layout / .agent-layout 决定。 */
 
 .kb-layout { grid-template-columns: var(--ui-workspace-navigation-width) 300px minmax(0, 1fr); }
 
@@ -953,16 +934,7 @@ body {
 
 
 }
-.pane-foot {
-    display: flex;
-    gap: 6px;
-    padding: 8px 10px;
-    border-top: 1px solid var(--border-color);
-}
-.pane-foot > .btn-xs { flex: 1; }
-.pane-foot.single > .btn-xs { flex: none; width: 100%; }
 .pane-grow { flex: 1; min-width: 0; }
-.pane-icon-btn { padding: 1px 6px;  }
 
 /* 页面标题行公共规范：24px 动作按钮点击目标（只看关注/外部知识库共用）。 */
 .page-title-row { display:flex; align-items:center !important; justify-content:space-between; }
@@ -1111,13 +1083,16 @@ body {
     display: flex;
     align-items: center;
     gap: 0;
-    flex-wrap: wrap;
+    flex: none;
+    flex-wrap: nowrap;
+    margin-inline-end: var(--ui-spacing-sm);
 }
+.device-group-toolbar[hidden] { display: none; }
 
-/* 工具栏内 select 与 btn-xxs 高度齐平（26px）*/
+/* 工具栏内 select 与 btn-xxs 高度齐平（28px）*/
 .device-group-toolbar select.btn-xxs {
-    min-height: var(--ui-control-height-small);
-    height: var(--ui-control-height-small);
+    min-height: var(--ui-control-height-dense);
+    height: var(--ui-control-height-dense);
     padding: 0 6px;
 
 }
@@ -1288,25 +1263,7 @@ body {
     white-space: nowrap;
 }
 
-.device-status {
-    padding: 3px 8px;
-    border-radius: 10px;
 
-
-    background: color-mix(in srgb, var(--success-color) 20%, transparent);
-    color: var(--success-color);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
-    flex-shrink: 0;
-    white-space: nowrap;
-}
-
-.device-status.locked {
-    background: color-mix(in srgb, var(--danger-color) 20%, transparent);
-    color: var(--danger-color);
-}
 
 .device-item.locked {
     opacity: 0.6;

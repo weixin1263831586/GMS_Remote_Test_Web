@@ -308,7 +308,7 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
             page.evaluate("window.__resolveManualSuiteRefresh([])")
             expect(button).to_be_enabled()
             expect(button).to_contain_text("刷新套件")
-            self.assertEqual(button.locator('.test-action-icon').inner_text(), '🔄')
+            self.assertEqual(button.locator('svg, .test-action-icon').count(), 0)
             self.assertIsNone(button.get_attribute("aria-busy"))
         finally:
             page.evaluate(

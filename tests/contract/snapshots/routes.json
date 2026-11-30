@@ -997,6 +997,12 @@
   },
   {
     "methods": [
+      "POST"
+    ],
+    "path": "/api/cluster/workers/{worker_id}/ensure-vnc"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/cluster/workers/{worker_id}/firmware/{stage_id}"
@@ -1654,6 +1660,12 @@
       "GET"
     ],
     "path": "/api/devices/user-locked"
+  },
+  {
+    "methods": [
+      "POST"
+    ],
+    "path": "/api/devices/wake-screen"
   },
   {
     "methods": [

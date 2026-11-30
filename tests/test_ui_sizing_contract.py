@@ -223,12 +223,13 @@ class UiSizingContractTests(unittest.TestCase):
         ), 1)
         sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
-        for role, width in (("short", 64), ("plain", 76), ("icon", 82), ("long", 92)):
+        for role, width in (("short", 56), ("plain", 72), ("icon", 82), ("long", 92)):
             self.assertIn(f"--ui-action-width-{role}: {width}px;", sizing)
             self.assertIn(f"--ui-action-reserved-width: var(--ui-action-width-{role});", foundation)
-        for role in ("command-button", "command-editor", "config-control", "config-control-height-short"):
-            self.assertIn(f"--ui-aoa-{role}" if role.endswith("short")
-                          else f"--ui-aoa-{role}-height", sizing)
+        for role in ("command-button", "command-editor"):
+            self.assertIn(f"--ui-aoa-{role}-height", sizing)
+        self.assertNotIn("--ui-aoa-config-control-height", sizing)
+        self.assertIn(".ui-control.ui-control--dense", sizing)
 
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
@@ -393,8 +394,7 @@ class UiSizingContractTests(unittest.TestCase):
             "workspace-navigation-width": 250,
             "workspace-aside-min": 305,
             "workspace-aside-max": 350,
-            "control-height-small": 26,
-            "segmented-inner-height": 24,
+            "segmented-inner-height": 26,
             "table-header-height": 36,
             "table-row-height": 36,
             "table-cell-padding-block": 2,
@@ -406,6 +406,7 @@ class UiSizingContractTests(unittest.TestCase):
         }.items():
             with self.subTest(key=key):
                 self.assertRegex(data, rf"--ui-{key}:\s*{px}px\s*;")
+        self.assertNotIn("--ui-control-height-small", data)
         self.assertNotRegex(data, r"(?<![\w-])font(?:-size|-family|-weight)?\s*:")
 
     def test_perimeter_has_one_shared_template_and_no_business_selectors(self):
@@ -503,6 +504,20 @@ class UiSizingContractTests(unittest.TestCase):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn("ui-kpi-card--icon", source)
             self.assertIn("ui-kpi-icon", source)
+
+    def test_dynamic_dashboard_roles_have_one_geometry_owner(self):
+        for feature, renderer in (("redmine", "statistics.js"), ("gerrit", "render.js")):
+            source = (ROOT / "features" / feature / "ui" / renderer).read_text(encoding="utf-8")
+            self.assertIn('stats-grid ui-kpi-grid', source)
+            self.assertNotIn('class="stats-grid"', source)
+        cluster = (ROOT / "features/cluster/ui/management.js").read_text(encoding="utf-8")
+        self.assertIn("worker-actions ui-table-actions ui-table-actions--end", cluster)
+        self.assertIn('assessment ${l.cls} ui-status', cluster)
+        page = (ROOT / "features/cluster/ui/page.html").read_text(encoding="utf-8")
+        css = (ROOT / "features/cluster/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(page, r"\.assessment\s*\{")
+        self.assertNotIn("#tab-management .worker-actions{gap:", css)
+        self.assertNotIn(".cards{grid-template-columns:repeat(4", page)
 
     def test_common_form_kpi_and_log_component_geometry(self):
         controls = (CSS / "common-components.css").read_text(encoding="utf-8")
@@ -683,6 +698,52 @@ class UiSizingContractTests(unittest.TestCase):
         for obsolete in ("addButtonBackground", "sectionStyle", "actionsStyle"):
             self.assertNotIn(obsolete, renderer)
 
+    def test_icon_button_reference_inventory(self):
+        """Inventory static and JS-rendered icon actions; do not count text actions."""
+        records = []
+        for path in _tracked_ui_sources():
+            if path.suffix == ".css" or path.parts[0] not in ("web", "features"):
+                continue
+            source = (ROOT / path).read_text(encoding="utf-8")
+            for match in re.finditer(r"<button\b([^>]*)>([\s\S]*?)</button>", source, re.I):
+                attrs, body = match.groups()
+                label = re.sub(r"<svg\b[\s\S]*?</svg>", "", body, flags=re.I)
+                label = re.sub(r"<[^>]+>", "", label).strip()
+                if not ((not label and "<svg" in body.lower())
+                        or label in ("×", "&times;", "＋", "−", "✏️", "🔄", "⚙️", "✕", "✖")):
+                    continue
+                cls = re.search(r'class=["\']([^"\']*)', attrs)
+                classes = cls.group(1).split() if cls else []
+                if "ui-icon-button" in classes:
+                    role = "common"
+                elif any(c in classes for c in (
+                    "modal-close", "password-visibility-toggle", "select-add-btn",
+                    "test-results-minimize",
+                )):
+                    role = "specialized"
+                else:
+                    role = "review"
+                records.append({
+                    "file": path.as_posix(),
+                    "line": source.count("\n", 0, match.start()) + 1,
+                    "role": role, "classes": classes,
+                    "attributes": attrs.strip()[:240],
+                })
+        output = os.getenv("GMS_UI_PREVIEW_DIR")
+        if output:
+            directory = Path(output)
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "icon-button-reference-inventory.json").write_text(
+                json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        for name, marker in (
+            ("features/gms/radar/ui/page.html", 'id="modify" class="ui-icon-button'),
+            ("web/shell/pages/notes.html", "ui-icon-button--dense ui-workspace-control"),
+            ("web/shell/pages/report-analysis.html", 'class="btn-xs ui-icon-button"'),
+        ):
+            self.assertIn(marker, (ROOT / name).read_text(encoding="utf-8"), name)
+        self.assertTrue(any(record["role"] == "common" for record in records))
+
     def test_css_reference_scanner_distinguishes_responsive_and_animation_contexts(self):
         css = (".panel { display: flex; } "
                "@media(max-width:800px){.panel{display:grid;}} "
@@ -700,7 +761,7 @@ class UiSizingContractTests(unittest.TestCase):
             "common.css": ("desktop-container", "vnc-placeholder", "device-scrollable-frame"),
             "common-layout.css": ("log-progress-container", "report-failure-card-head", "dx-meta-grid", "btn-secondary", "terminal-opened"),
             "architecture-layers.css": ("arch-layer", "arch-system-stage", "arch-legend"),
-            "ui-sizing.css": ("ui-control--dense", "ui-stat-card", "ui-card-heading", "ui-nowrap"),
+            "ui-sizing.css": ("ui-stat-card", "ui-card-heading", "ui-nowrap"),
             "data-table-page.css": ("tabs-row",),
         }
         for name, roles in cases.items():
@@ -735,7 +796,7 @@ class UiSizingContractTests(unittest.TestCase):
 
     def test_shared_templates_consume_tokens(self):
         mapping = {
-            "common.css": ("--ui-control-height-small",),
+            "common.css": ("--ui-control-height-dense",),
             "common-components.css": ("--ui-control-height-dense", "--ui-control-height-large"),
             "ui-foundations.css": ("--ui-stat-height", "--ui-control-height-dense"),
             "form-controls.css": ("--ui-control-height", "--ui-control-height-dense"),
@@ -761,7 +822,6 @@ class UiSizingContractTests(unittest.TestCase):
                 "--ui-control-height-dense",
             ),
             "web/static/css/common-layout.css": ("--ui-control-height-icon",),
-            "web/static/css/agent-access.css": ("--ui-control-height-dialog",),
             "web/static/css/modal-tech-dialogs.css": (
                 "--ui-modal-header-height-dense", "--ui-modal-close-size",
             ),
@@ -770,7 +830,7 @@ class UiSizingContractTests(unittest.TestCase):
             ),
             "web/static/css/vpn-proxy-panel.css": ("--ui-control-height-dense",),
             "web/static/css/api-docs-workbench.css": (
-                "--ui-control-height-small", "--ui-control-height-dense",
+                "--ui-control-height-dense",
             ),
             "features/redmine/ui/page.css": (
                 "--ui-control-height-dense", "--ui-touch-target-height",
@@ -796,8 +856,6 @@ class UiSizingContractTests(unittest.TestCase):
         roles = {
             "aoa-command-button-height": 20,
             "aoa-command-editor-height": 22,
-            "aoa-config-control-height": 27,
-            "aoa-config-control-height-short": 30,
         }
         for name, px in roles.items():
             with self.subTest(role=name):
@@ -919,6 +977,14 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn("overflow:auto!important", (CSS / "api-docs-workbench.css").read_text(encoding="utf-8"))
         self.assertIn("white-space: nowrap", (CSS / "ui-sizing.css").read_text(encoding="utf-8"))
 
+
+    def test_retired_small_control_token_is_not_reintroduced(self):
+        offenders = []
+        for path in _tracked_ui_sources():
+            source = (ROOT / path).read_text(encoding="utf-8")
+            if "--ui-control-height-small" in source:
+                offenders.append(path.as_posix())
+        self.assertEqual(offenders, [])
 
     def test_tracked_sources_have_no_local_data_table_geometry(self):
         paths = list(_tracked_ui_sources())

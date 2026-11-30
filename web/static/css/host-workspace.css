@@ -7,7 +7,7 @@ body.workspace-scope-single .host-workspace-surface .host-workspace-pane {
 }
 .host-workspace-surface .host-workspace-pane-header {
     display: flex; flex: 0 0 34px; box-sizing: border-box; align-items: center;
-    height: 34px; padding: 2px var(--ui-spacing-sm); gap: 7px;
+    height: var(--ui-control-height-dialog); padding: 2px var(--ui-spacing-sm); gap: var(--ui-spacing-sm);
     border-bottom: 1px solid var(--border-color); background: var(--card-bg);
 }
 .host-workspace-surface .host-workspace-pane-body {
@@ -71,7 +71,7 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
-    height: var(--ui-control-height-small);
+    height: var(--ui-control-height-dense);
     padding: 2px 8px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--text-secondary) 10%, var(--card-bg));
@@ -116,26 +116,10 @@ body.workspace-scope-single .host-workspace-surface .host-pane-single-name {
 }
 
 .host-workspace-surface .host-workspace-pane-header .host-pane-icon-button {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    flex: 0 0 var(--ui-control-height-dense);
-    box-sizing: border-box;
-    width: var(--ui-control-height-dense);
-    min-width: var(--ui-control-height-dense);
-    height: var(--ui-control-height-dense);
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--light-bg);
+    flex: 0 0 auto;
     color: var(--text-secondary);
-    cursor: pointer;
 }
 
-.host-workspace-surface .host-pane-icon-button .ui-icon {
-    width: 15px;
-    height: 15px;
-}
 
 .host-workspace-surface .host-pane-placeholder-content {
     display: flex;

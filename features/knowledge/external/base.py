@@ -167,7 +167,7 @@ class ExternalKnowledgeError(Exception):
 # ---------------------------------------------------------------------------
 # 子包自有 tokenizer：与 features/knowledge/storage.py 的 FTS5 分词逻辑保持
 # 等价行为（英文词 + CJK 2-gram），但刻意不 import storage 私有函数——
-# external 子包与个人知识库存储层零耦合。
+# external 子包与知识空间存储层零耦合。
 # ---------------------------------------------------------------------------
 
 _TERM_RE = re.compile(r"[a-z0-9][a-z0-9_.:+-]*")

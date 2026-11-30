@@ -7,15 +7,6 @@
     background: var(--page-background);
 }
 
-/* Align the empty-state upload border with the common page body-frame top.
-   The shared 24px header ends 39px from the page top at desktop density;
-   its normal 6px bottom gap places both upload borders 5px too low.
-   Keep this rule scoped to the two analysis workbenches (including mobile
-   APK's two-row title), without changing shell header/other page spacing. */
-:is(#page-apk-analysis, #page-report-analysis) > .page-header-row {
-    margin-bottom: 1px;
-}
-
 /* Shared intake lane: one panel when empty, two equal-height panels with an active file. */
 .analysis-intake {
     display: grid;
@@ -38,8 +29,8 @@
     min-width: 0;
     min-height: var(--analysis-compact-upload-height);
     height: 100%;
-    padding: 10px 12px;
-    gap: 6px;
+    padding: var(--ui-spacing-md);
+    gap: var(--ui-spacing-sm);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
     background: var(--analysis-workbench-surface);
@@ -165,7 +156,7 @@
     flex: 0 0 36px;
     width: 36px;
     height: 36px;
-    border-radius: 7px;
+    border-radius: var(--ui-radius-card);
     background: rgba(138, 126, 182, .11);
     color: #a49acb;
 }

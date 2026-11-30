@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from features.auth import (
     CurrentUser,
     require_authenticated_user_when_auth_required,
+    require_elevated_admin_when_auth_required,
     require_role_when_auth_required,
 )
-from foundation.error_model import record_internal_error
+from foundation.error_model import ApiError, record_internal_error
 
 from .api import _run_worker_command, service
 
@@ -63,27 +64,52 @@ async def update_worker_config(
     return {"success": True, **result}
 
 
-@router.post("/workers/{worker_id}/restart-vnc")
-async def restart_worker_vnc(
-    worker_id: str,
-    _admin: CurrentUser | None = Depends(require_role_when_auth_required("admin")),
-):
-    """Restart x11vnc/websockify on a worker to recover from zombie VNC processes."""
+async def _manage_worker_vnc(worker_id: str, request: Request, *, force_restart: bool) -> dict:
     worker = service().repository.get_worker(worker_id)
     if worker is None:
-        raise HTTPException(404, "worker not found")
+        raise ApiError.not_found("worker not found")
     if worker.get("status") not in {"online", "busy"}:
-        raise HTTPException(409, "worker is not online")
-    if worker_id == service().config.local_worker_id and not service().has_command_agent(worker_id):
-        raise HTTPException(503, "local Worker Agent is offline")
+        raise ApiError.conflict("worker is not online")
+    is_local = worker_id == service().config.local_worker_id
+    if is_local:
+        require_elevated_admin_when_auth_required(request)
+    if not is_local and not force_restart and not (worker.get("capabilities") or {}).get("vnc_ensure_v2"):
+        raise ApiError.conflict("请先更新 Worker Agent，以支持 VNC 自动恢复")
+    command = "restart_vnc" if force_restart else "ensure_vnc"
     try:
-        result = await _run_worker_command(worker_id, "restart_vnc", {}, timeout=20)
+        result = await _run_worker_command(worker_id, command, {}, timeout=65)
     except HTTPException:
         raise
     except Exception as exc:
-        message = record_internal_error(logger, "重启 VNC", "restart_vnc worker command failed")
-        raise HTTPException(502, message) from exc
-    return {"success": result.get("rfb_ok", False), "result": result}
+        message = record_internal_error(logger, "启动或恢复 VNC", "Worker VNC command failed")
+        raise ApiError.upstream_failure(message, service="worker_vnc") from exc
+    ready = bool(result.get("rfb_ok") and result.get("websockify_listening"))
+    if not ready and not force_restart:
+        message = str(result.get("error") or "Worker VNC 服务未就绪")
+        if message == "VNC operation already in progress":
+            raise ApiError.conflict(message)
+        raise ApiError.upstream_failure(message, service="worker_vnc")
+    return {"success": ready, "result": result}
+
+
+@router.post("/workers/{worker_id}/ensure-vnc")
+async def ensure_worker_vnc(
+    worker_id: str,
+    request: Request,
+    _admin: CurrentUser | None = Depends(require_role_when_auth_required("admin")),
+):
+    """Ensure Worker VNC is healthy without restarting healthy services."""
+    return await _manage_worker_vnc(worker_id, request, force_restart=False)
+
+
+@router.post("/workers/{worker_id}/restart-vnc")
+async def restart_worker_vnc(
+    worker_id: str,
+    request: Request,
+    _admin: CurrentUser | None = Depends(require_role_when_auth_required("admin")),
+):
+    """Restart x11vnc/websockify on a worker to recover from zombie VNC processes."""
+    return await _manage_worker_vnc(worker_id, request, force_restart=True)
 
 
 @router.get("/workers/{worker_id}/vpn-status")

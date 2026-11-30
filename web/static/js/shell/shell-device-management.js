@@ -45,6 +45,15 @@
         }
 
         async function loadDevicesManagement(options = {}) {
+            if (this?.matches?.('button[data-busy-size]')) {
+                return withActionButtonBusy(this, '刷新中', async () => {
+                    try {
+                        if (await loadDevicesManagement(options)) showToast('设备列表已刷新', 'success');
+                    } catch (error) {
+                        showToast(`设备列表刷新失败：${error.message}`, 'error');
+                    }
+                });
+            }
             // Initial server context can replace the default scope without a
             // workspace-change event. Resolve it before choosing the inventory.
             try {
@@ -252,6 +261,7 @@
                         }
                     }, 10000);
                 }
+                return true;
             } catch (e) {
                 console.error('[Devices] Error loading devices:', e);
                 if (requestedDevicesManagementScope() === requestedScope && currentPage === 'devices') {

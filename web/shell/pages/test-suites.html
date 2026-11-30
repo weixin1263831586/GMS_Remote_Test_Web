@@ -39,7 +39,7 @@
                     <div class="suite-browser-sidebar ui-workspace-panel">
                         <div class="suite-browser-toolbar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
                             <div class="suite-sidebar-heading">套件列表 <span id="suite-browser-count" class="suite-browser-count">0</span></div>
-                            <button class="btn-xs ui-workspace-control" data-click="refreshTestSuiteBrowser">刷新</button>
+                            <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="refreshTestSuiteBrowser">刷新</button>
                         </div>
                         <div class="suite-sidebar-filter ui-workspace-toolbar ui-workspace-divider">
                             <input type="text" id="suite-browser-filter" class="suite-browser-filter ui-workspace-control" placeholder="按名称、类型或路径筛选..."
@@ -48,7 +48,7 @@
                         <div id="suite-browser-list" class="suite-browser-list">
                             <div class="suite-empty">正在加载...</div>
                         </div>
-                        <div class="suite-sidebar-footer"><span class="suite-online-dot"></span> 列表来自当前选择的 Worker</div>
+                        <div class="suite-sidebar-footer ui-workspace-toolbar ui-workspace-footer"><span class="suite-online-dot"></span><span class="ui-workspace-footer-text">列表来自当前选择的 Worker</span></div>
                     </div>
 
                     <div class="suite-browser-main ui-workspace-panel">

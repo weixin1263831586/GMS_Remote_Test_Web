@@ -190,9 +190,15 @@ async function withActionButtonBusy(button, label, task) {
     setActionButtonBusy(button, true, label);
     const state = actionButtonStates.get(button);
     if (state) state.pending = (state.pending || 0) + 1;
+    const started = performance.now();
     try {
         return await task();
     } finally {
+        // Fast cached reads still need a visible acknowledgement of the click.
+        if (state && label === '刷新中') {
+            const remaining = 350 - (performance.now() - started);
+            if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+        }
         if (state && actionButtonStates.get(button) === state && --state.pending === 0) {
             setActionButtonBusy(button, false);
         }

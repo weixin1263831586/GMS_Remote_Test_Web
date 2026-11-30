@@ -1,6 +1,11 @@
 // Automation page devices chunk; loaded by page.html in dependency order.
 
 async function loadDevices(forceRefresh = false) {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', async () => {
+            if (await loadDevices(forceRefresh)) toast('设备列表已刷新');
+        });
+    }
     try {
         const workerId = selectedWorkerId();
         const endpoint = isLocalAutomationWorker(workerId)
@@ -41,6 +46,7 @@ async function loadDevices(forceRefresh = false) {
         await applyAutomationWorkspaceContext(atsWorkspaceContext);
         handleFlashModeChange({invalidate: false});
         updateStepIndicators();
+        return true;
     } catch (err) { toast(err.message); }
 }
 

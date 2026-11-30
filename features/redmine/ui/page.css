@@ -21,7 +21,7 @@
     .modal-body { display:flex; flex-direction:column; gap:10px; }
     .modal-body label {   color:var(--muted); margin-bottom:2px; display:block; }
     .modal-body input, .modal-body select, .modal-body textarea { width:100%; min-width:0; max-width:100%; }
-    .redmine-reply-modal textarea { width:100%; min-height:280px; resize:vertical; padding:10px; background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:5px;  line-height:1.5;  }
+    .redmine-reply-modal textarea { width:100%; min-height:280px; resize:vertical; padding:10px; background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:var(--ui-radius-control);  line-height:1.5;  }
     .redmine-reply-drop { width:100%; padding:18px 12px; text-align:center; cursor:pointer; border:2px dashed var(--border); border-radius:6px; background:var(--panel2); color:var(--muted);  transition:border-color .15s, background .15s; }
     .redmine-reply-drop.drag-over { border-color:#60a5fa; background:color-mix(in srgb, var(--primary-color) 12%, var(--card-bg)); color:var(--primary-light); }
     .redmine-reply-file-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
@@ -76,8 +76,10 @@
     .redmine-advanced-sync { margin:0 0 12px; border:1px solid var(--border); border-radius:var(--ui-radius-card); background:var(--panel); }
     .redmine-advanced-sync summary { padding:8px 10px; color:var(--muted); cursor:pointer;   }
     .redmine-advanced-sync summary:hover { color:var(--text); }
-    .redmine-advanced-sync-body { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:0 10px 10px; }
-    .redmine-advanced-sync-body input { height:var(--ui-control-height-dense); width:180px; min-width:150px; background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:5px; padding:0 8px;  }
+    .redmine-advanced-sync-body { flex-wrap:wrap; padding:0 var(--ui-spacing-sm) var(--ui-spacing-sm); }
+    .case-filter-bar { margin:var(--ui-spacing-xs) 0 var(--ui-spacing-sm); }
+    .dashboard-detail-content { padding:var(--ui-spacing-md); }
+    .redmine-advanced-sync-body input { height:var(--ui-control-height-dense); width:180px; min-width:150px; }
     .redmine-advanced-sync-body button { height:var(--ui-control-height-dense);  }
 
     /* Issue cards */
@@ -157,7 +159,7 @@
     .pagination { margin:16px 0; }
 
     /* Stats */
-    .stats-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:var(--ui-spacing-sm); }
+    .stats-grid { grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); }
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
     .stats-section { margin-bottom:var(--ui-spacing-lg); }
@@ -181,7 +183,7 @@
     .issue-mini-meta { color:var(--muted);  text-align:right; line-height:1.5; }
     .dept-table a { color:var(--primary-light); text-decoration:none;  }
     .dept-table a:hover { text-decoration:underline; }
-    .dept-action-btn { padding:0 10px; text-align:center; white-space:nowrap; }
+    .dept-action-btn { white-space:nowrap; }
     /* 限制人员列宽，保留数值列空间。 */
     .dept-table .col-person { width:1%; white-space:nowrap; }
         #trendDetailBody { max-height:calc(85vh - 62px); }
@@ -310,7 +312,7 @@
     .daily-brief-analysis-overlay .daily-brief-modal .modal-header { padding:8px 14px; }
     .daily-brief-analysis-overlay .daily-brief-modal-body { padding:12px 16px 14px; }
     .daily-brief-analysis-overlay .daily-brief-modal-footer { padding:4px 14px; }
-    .daily-brief-analysis-overlay .daily-brief-modal .daily-brief-modal-footer button:not(.modal-close) { height:var(--ui-control-height-small); min-height:var(--ui-control-height-small); padding:0 8px;  }
+    .daily-brief-analysis-overlay .daily-brief-modal .daily-brief-modal-footer button:not(.modal-close) { height:var(--ui-control-height-dense); min-height:var(--ui-control-height-dense); padding:0 8px;  }
     .daily-brief-modal.daily-brief-statistics-modal { height:auto; max-height:min(800px,calc(100dvh - 32px)); }
     .daily-brief-modal .modal-header { flex:0 0 auto; padding:14px 20px; }
     .daily-brief-modal-title { display:flex; min-width:0; align-items:center; gap:6px; line-height:1.35; white-space:nowrap; }

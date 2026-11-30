@@ -1,4 +1,15 @@
 async function loadRuns() {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', async () => {
+            const pane = activeWorkflowPane;
+            try {
+                if (await loadRuns() && activeWorkflowPane === pane) {
+                    toast(pane === 'reports' ? '测试报告已刷新' : '运行记录已刷新');
+                }
+            }
+            catch (error) { toast(error.message); }
+        });
+    }
     const view = activeWorkflowPane === 'reports' ? 'reports' : 'runs';
     const state = atsHistoryViews[view];
     const query = new URLSearchParams({limit: state.limit, cursor: state.cursors[state.index] || ''});
@@ -20,7 +31,7 @@ async function loadRuns() {
     if (!atsRuns.length) {
         list.innerHTML = '<div class="empty-state">没有匹配的运行记录，可调整筛选条件。</div>';
         if (reportList) reportList.innerHTML = '<div class="empty-state">没有匹配的测试报告，可调整筛选条件。</div>';
-        return;
+        return true;
     }
     const html = atsRuns.map(run => `
         <article class="run-card${run.id === selectedRunId ? ' active' : ''}" data-click="loadEvents" data-a0="${esc(run.id)}">
@@ -29,7 +40,7 @@ async function loadRuns() {
                     <span class="badge ui-status ${automationStatusTone(run.status)} ${esc(run.status)}" title="${esc(run.status)}">${esc(statusLabel(run.status))}</span>
                     <strong>${esc(run.profile_id || 'manual')}</strong>
                     <span class="muted">${esc(run.source_type || 'manual')}</span>
-                    ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-stop title="回到发起这条运行的对话 Agent 会话">来自对话 Agent ↗</button>` : ''}
+                    ${run.source_type === 'assistant_chat' ? `<button type="button" class="btn-xs" data-click="jumpToAgentConversation" data-a0="${esc(run.id)}" data-stop title="回到发起这条运行的私人助理 会话">来自私人助理 ↗</button>` : ''}
                     ${renderTestOutcome(run)}
                 </div>
                 ${runMeta(run) ? `<div class="muted">${esc(runMeta(run))}</div>` : ''}
@@ -111,6 +122,7 @@ async function loadRuns() {
             `).join('')
             : '<div class="empty-state">暂无已生成的测试报告。</div>';
     }
+    return true;
 }
 
 function renderArtifactDownload(download) {
@@ -192,7 +204,7 @@ async function changeRunHistoryPage(view, direction) {
     renderRunHistoryPager(view);
 }
 
-// 反向链：从 ATS 运行卡片跳回发起该运行的对话 Agent 会话页。卡片点击
+// 反向链：从 ATS 运行卡片跳回发起该运行的私人助理 会话页。卡片点击
 // 不经过 loadEvents，先写入目标 run 的上下文再导航，避免 Agent 页续接
 // 上一次查看的 run（act-bridge 只把 data-a0 的 run id 传进来）。
 function jumpToAgentConversation(runId) {

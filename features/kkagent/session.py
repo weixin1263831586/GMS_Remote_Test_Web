@@ -15,6 +15,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from features.kkagent.errors import classify_failure
 from features.kkagent.process import read_bounded, terminate_process_tree
 from features.kkagent.sandbox import restricted_runtime
 
@@ -133,7 +134,7 @@ async def run_headless_turn(
         if on_line is not None:
             on_line(line)
 
-    async def invoke() -> bytes:
+    async def invoke() -> tuple[bytes, bytes]:
         nonlocal process
         async with restricted_runtime(KKAGENT_BINARY, env) as (config, directory):
             command = [KKAGENT_BINARY, "--config", str(config), "--plan", "-p", prompt,
@@ -150,8 +151,8 @@ async def run_headless_turn(
                 asyncio.create_task(process.wait()),
             ]
             try:
-                stdout, _stderr, _ = await asyncio.gather(*readers)
-                return stdout
+                stdout, stderr, _ = await asyncio.gather(*readers)
+                return stdout, stderr
             finally:
                 # Keep the private config alive until the process tree is gone.
                 if process.returncode is None:
@@ -161,7 +162,7 @@ async def run_headless_turn(
                 await asyncio.gather(*readers, return_exceptions=True)
 
     try:
-        stdout = await asyncio.wait_for(invoke(), timeout=timeout_seconds)
+        stdout, stderr = await asyncio.wait_for(invoke(), timeout=timeout_seconds)
     except FileNotFoundError:
         return HeadlessTurnResult(ok=False, session_id=resolved_session,
                                   error_code=_ERROR_UNAVAILABLE)
@@ -173,15 +174,32 @@ async def run_headless_turn(
         return HeadlessTurnResult(ok=False, session_id=resolved_session,
                                   error_code=_ERROR_INTERNAL)
     returncode = process.returncode
+    raw = stdout.decode("utf-8", errors="replace")
+    raw_lines = raw.splitlines()
     if returncode != 0:
-        # 负退出码 = 被信号终止（如 systemd stop 向 cgroup 广播 SIGINT），
-        # 不是模型失败；区分错误码供调用方给出可行动文案。
+        error_code = _ERROR_SIGNALLED if returncode is not None and returncode < 0 else _ERROR_PROCESS
+        if error_code == _ERROR_PROCESS:
+            subtype = ""
+            envelope = ""
+            for line in reversed(raw_lines):
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("type") == "result":
+                    subtype = event.get("subtype") or ""
+                    envelope = line
+                    break
+            category, _ = classify_failure(returncode, envelope, stderr.decode("utf-8", errors="replace"),
+                                           envelope_subtype=subtype)
+            if category != "kkagent_error":
+                error_code = category
+        logger.warning("kkagent headless turn failed (category=%s, exit=%s)", error_code, returncode)
         return HeadlessTurnResult(
             ok=False, session_id=resolved_session, returncode=returncode,
-            error_code=_ERROR_SIGNALLED if returncode is not None and returncode < 0 else _ERROR_PROCESS,
+            error_code=error_code,
         )
 
-    raw_lines = stdout.decode("utf-8", errors="replace").splitlines()
     text, extracted_session, tools = extract_turn_events(raw_lines)
     if not text:
         return HeadlessTurnResult(ok=False, session_id=extracted_session or resolved_session,

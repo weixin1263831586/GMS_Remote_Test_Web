@@ -27,8 +27,8 @@
     inset-inline-end: var(--ui-spacing-xs);
     top: 50%;
     transform: translateY(-50%);
-    width: var(--ui-control-height-small);
-    height: min(var(--ui-control-height-small), calc(100% - 4px));
+    width: var(--ui-control-height-dense);
+    height: min(var(--ui-control-height-dense), calc(100% - 4px));
     min-width: 0;
     min-height: 0;
     box-sizing: border-box;
@@ -154,7 +154,7 @@
 .ui-data-table-controls {
     --ui-dashboard-button-padding: 11px;
     --ui-dashboard-field-bg: var(--card-bg);
-    --ui-dashboard-field-padding: 10px;
+    --ui-dashboard-field-padding: var(--ui-spacing-sm);
 }
 :where(.ui-dashboard) .filter-bar :is(input, select) { height: var(--ui-control-height-dense); }
 :where(.ui-dashboard) .header-toolbar :is(input, select, .btn-group > button) {
@@ -249,7 +249,7 @@
     min-width: 0;
 }
 .settings-field-row > * { min-width: 0; }
-.settings-field-row > label { display: flex; align-items: center; gap: 6px; }
+.settings-field-row > label { display: flex; align-items: center; gap: var(--ui-spacing-xs); }
 .settings-field-row > .settings-field-help { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .settings-field-row > .settings-action-row { margin: 0; }
 .settings-field-row > .password-input-wrap { width: 100%; }
@@ -263,3 +263,8 @@
     .settings-field-row { grid-template-columns: minmax(0, 1fr); gap: var(--ui-spacing-xs); }
     .settings-field-row > .settings-field-help { grid-column: 1; }
 }
+
+/* Ordinary two-column fields; the wider collapse point keeps ATS editors usable. */
+.ui-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ui-spacing-sm); }
+@media (max-width: 560px) { .ui-form-grid { grid-template-columns:minmax(0,1fr); } }
+@media (max-width: 980px) { .ui-form-grid--wide { grid-template-columns:minmax(0,1fr); } }

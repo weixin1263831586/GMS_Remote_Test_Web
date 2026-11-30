@@ -27,8 +27,8 @@
             'cluster': '主机集群 - GMS 远程测试',
             'redmine-agent': 'Redmine - GMS 远程测试',
             'gerrit-dashboard': 'Gerrit看板 - GMS 远程测试',
-            'notes': '个人知识库 - GMS 远程测试',
-            'agent': '对话Agent - GMS 远程测试'
+            'notes': '知识空间 - GMS 远程测试',
+            'agent': '私人助理 - GMS 远程测试'
         };
 
         const SIDEBAR_VISIBLE_STORAGE_KEY = 'gms_sidebar_visible_pages';

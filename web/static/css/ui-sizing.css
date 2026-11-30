@@ -10,11 +10,11 @@
     --ui-workspace-navigation-width: 250px;
     --ui-workspace-aside-min: 305px;
     --ui-workspace-aside-max: 350px;
-    --ui-control-height-small: 26px;
-    --ui-segmented-inner-height: 24px; /* 26px capsule + borders */
+
+    --ui-segmented-inner-height: 26px; /* 28px capsule + borders */
     --ui-control-height-large: 40px;
-    --ui-action-width-short: 64px;
-    --ui-action-width-plain: 76px;
+    --ui-action-width-short: 56px;
+    --ui-action-width-plain: 72px;
     --ui-action-width-icon: 82px;
     --ui-action-width-long: 92px;
     /* Component roles preserve intentional density without page-local magic numbers. */
@@ -24,8 +24,6 @@
     /* AOA replay rows fit a 720p viewport: preserve their audited density. */
     --ui-aoa-command-button-height: 20px;
     --ui-aoa-command-editor-height: 22px;
-    --ui-aoa-config-control-height: 27px;
-    --ui-aoa-config-control-height-short: 30px;
     --ui-tab-height: 42px; /* full workbench tab strip */
     --ui-tab-height-narrow: 38px; /* narrow viewport tab strip */
     --ui-touch-target-height: 40px;
@@ -61,7 +59,16 @@
     min-height: var(--ui-workspace-toolbar-height);
     padding: 3px var(--ui-spacing-sm);
 }
-.ui-workspace-toolbar .ui-workspace-control {
+/* Single-row workspace footers share the compact toolbar geometry. */
+.ui-workspace-footer {
+    height: var(--ui-workspace-toolbar-height);
+    border-top: 1px solid var(--border-color);
+    color: var(--text-secondary);
+}
+.ui-workspace-footer--fill > .ui-workspace-control { flex: 1 1 0; min-width: 0; }
+.ui-workspace-footer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-workspace-toolbar .ui-workspace-control,
+.ui-control.ui-control--dense {
     box-sizing: border-box;
     height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);

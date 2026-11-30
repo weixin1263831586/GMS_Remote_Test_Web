@@ -506,6 +506,11 @@ function filterApiDocs() {
  * @param {boolean} forceRefresh - 强制刷新，绕过缓存
  */
 async function loadApiDocs(forceRefresh = false, signal = window.GmsDocumentAbort?.signal) {
+    if (this?.matches?.('button[data-busy-size]')) {
+        return withActionButtonBusy(this, '刷新中', async () => {
+            if (await loadApiDocs(forceRefresh, signal)) showToast('系统接口已刷新', 'success');
+        });
+    }
     debugLog('[API Docs] ===== loadApiDocs called =====');
     const tbody = $('api-docs-table-body');
     const hadRenderedDocs = Boolean(apiDocsCache && tbody?.children.length);
@@ -547,6 +552,7 @@ async function loadApiDocs(forceRefresh = false, signal = window.GmsDocumentAbor
 
             updateApiStats(sortedApis);
             applyFilters();
+            return true;
         } else {
             throw new Error('Invalid response format: missing or invalid apis field');
         }
@@ -879,7 +885,7 @@ function displayApiDocs(apis) {
             '<td><div class="api-skill-copy" title="点击复制 Skill" data-click="copySkillCommand" data-r0="el">'+(api.skill?escapeHtml(api.skill):'-')+'</div></td>',
             '<td><div class="api-command-line">',
             '<pre class="api-curl-pre" data-click="copyCurlCommandFromData" data-r0="el" data-cmd="'+commandAttr+'" title="点击复制完整 curl 命令">'+escapeHtml(curl.display)+'</pre>',
-            '<button class="api-expand-btn" type="button" id="expand-btn-'+id+'" data-click="toggleApiDetails" data-a0="'+id+'" aria-label="展开接口详情" aria-controls="api-details-'+id+'" aria-expanded="false"><span id="expand-icon-'+id+'">▶</span></button>',
+            '<button class="api-expand-btn ui-icon-button ui-icon-button--dense" type="button" id="expand-btn-'+id+'" data-click="toggleApiDetails" data-a0="'+id+'" aria-label="展开接口详情" aria-controls="api-details-'+id+'" aria-expanded="false"><span id="expand-icon-'+id+'">▶</span></button>',
             '</div><div class="api-detail" id="api-details-'+id+'" hidden>',
             '<div class="api-detail-title">完整 curl 命令（点击复制）</div><pre data-click="copyPreWithFlash" data-r0="el">'+escapeHtml(curl.full)+'</pre>',
             '<div class="api-detail-title">'+title+'</div><div>'+escapeHtml(method)+' '+path+'</div>',

@@ -56,7 +56,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                                    a.left >= g.left-1 && b.right <= g.right+1};
                 }""")
                 self.assertEqual(bounds["display"], "flex", bounds)
-                self.assertAlmostEqual(bounds["height"], 26, delta=1)
+                self.assertAlmostEqual(bounds["height"], 28, delta=1)
                 self.assertTrue(bounds["aligned"] and bounds["ordered"] and bounds["contained"], bounds)
             assert_tabs_geometry()
             external.click()

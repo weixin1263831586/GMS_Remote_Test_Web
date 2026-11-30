@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from worker.app import WorkerAgent, restart_local_vnc
+from worker.app import WorkerAgent, manage_local_vnc, restart_local_vnc
 from worker.client import ControllerClient
 from worker.config import WorkerConfig
 from worker.runtime import WorkerRuntime
@@ -148,11 +148,16 @@ def test_restart_vnc_command_kills_and_restarts(tmp_path):
     agent = WorkerAgent(worker_config(tmp_path))
     agent.client = MagicMock()
 
-    with patch("worker.app.restart_local_vnc", return_value={"rfb_ok": True}) as mock_fn:
-        agent.handle({"id": "cmd-vnc", "command_type": "restart_vnc", "payload": {}})
-
+    command = {"id": "cmd-vnc", "command_type": "restart_vnc", "payload": {}}
+    with patch("worker.app.threading.Thread") as thread, patch(
+        "worker.app.restart_local_vnc", return_value={"rfb_ok": True}
+    ) as mock_fn:
+        agent.handle(command)
+        mock_fn.assert_not_called()
+        assert agent.client.ack.call_args.args[1] == "running"
+        thread.return_value.start.assert_called_once()
+        agent.run_slow_command(command)
     mock_fn.assert_called_once()
-    agent.client.ack.assert_called_once()
     assert agent.client.ack.call_args.args[1] == "completed"
 
 
@@ -471,7 +476,7 @@ def test_restart_vnc_uses_managed_headless_units_when_installed(tmp_path):
         "worker.app.subprocess.run", return_value=completed
     ) as runner, patch("worker.app.time.sleep"), patch(
         "worker.app._rfb_handshake_ok", return_value=True
-    ), patch("worker.app._port_listening", return_value=True):
+    ), patch("worker.app._managed_novnc_healthy", return_value=True):
         result = restart_local_vnc()
 
     assert result["rfb_ok"] is True
@@ -481,6 +486,63 @@ def test_restart_vnc_uses_managed_headless_units_when_installed(tmp_path):
         "gms-worker-x11vnc.service",
         "gms-worker-novnc.service",
     ]
+
+
+@pytest.mark.parametrize("rfb,web,expected", [
+    ([True], [True], []),
+    ([False, True, True], [False, True, True], ["start"]),
+    ([True] * 6, [False] * 5 + [True], ["start", "restart"]),
+    ([False] * 5 + [True], [True] * 6, ["start", "restart"]),
+])
+def test_ensure_vnc_preserves_healthy_components(tmp_path, rfb, web, expected):
+    unit_root = tmp_path / ".config/systemd/user"
+    unit_root.mkdir(parents=True)
+    units = ("gms-worker-xvfb.service", "gms-worker-x11vnc.service", "gms-worker-novnc.service")
+    for unit in units:
+        (unit_root / unit).touch()
+    completed = MagicMock(returncode=0, stderr="")
+    with patch("worker.app.Path.home", return_value=tmp_path), patch(
+        "worker.app.subprocess.run", return_value=completed
+    ) as run, patch("worker.app.time.sleep"), patch(
+        "worker.app._rfb_handshake_ok", side_effect=rfb
+    ), patch("worker.app._managed_novnc_healthy", side_effect=web):
+        result = manage_local_vnc()
+    assert result["rfb_ok"] and result["websockify_listening"]
+    assert [call.args[0][2] for call in run.call_args_list] == expected
+    if len(expected) == 2:
+        assert run.call_args.args[0][3:] == [units[1] if not rfb[1] else units[2]]
+
+
+def test_ensure_vnc_command_uses_non_disruptive_path(tmp_path):
+    agent = WorkerAgent(worker_config(tmp_path))
+    agent.client = MagicMock()
+    command = {"id": "ensure-vnc", "command_type": "ensure_vnc", "payload": {}}
+    with patch("worker.app.threading.Thread") as thread, patch(
+        "worker.app.manage_local_vnc", return_value={"rfb_ok": True}
+    ) as ensure:
+        agent.handle(command)
+        ensure.assert_not_called()
+        thread.return_value.start.assert_called_once()
+        agent.run_slow_command(command)
+    ensure.assert_called_once_with()
+    assert agent.client.ack.call_args.args[1] == "completed"
+
+
+def test_worker_novnc_health_probes_private_listener_from_allowed_loopback(tmp_path):
+    import socket
+
+    from worker.app import _managed_novnc_healthy
+
+    unit_file = tmp_path / "gms-worker-novnc.service"
+    unit_file.write_text("ExecStart=/usr/bin/websockify --web=/srv/novnc worker.test:6080\n")
+    addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.8", 6080)),
+                 (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fd00::8", 6080, 0, 0))]
+    with patch("worker.app.socket.getaddrinfo", return_value=addresses), patch(
+        "worker.app.novnc_http_ready", side_effect=[False, True],
+    ) as probe:
+        assert _managed_novnc_healthy(unit_file)
+    assert [entry.args for entry in probe.call_args_list] == [("10.0.0.8", 6080), ("fd00::8", 6080)]
+    assert [entry.kwargs["source_address"] for entry in probe.call_args_list] == [("127.0.0.1", 0), ("::1", 0)]
 
 
 def test_redelivered_running_command_is_acknowledged_without_reexecution(tmp_path):

@@ -713,7 +713,7 @@ class ActionExecutor:
             tool_names = [t.display_name for t in tools[:4]]
             lines.append(f"- {_CATEGORY_LABELS.get(cat, cat)}: {', '.join(tool_names)}")
         text = (
-            "我是 GMS 远程测试平台的对话 Agent，可以帮你查询状态、生成测试计划、执行受控操作、分析失败和打开页面。\n\n"
+            "我是 GMS 远程测试平台的私人助理，可以帮你查询状态、生成测试计划、执行受控操作、分析失败和打开页面。\n\n"
             "常用能力：\n"
             "- 设备：查设备/型号/空闲占用，查看详情，WiFi、重启、remount、投屏。\n"
             "- 测试：查套件和状态，按模块/用例启动测试，失败 retry，后台监控结果。\n"

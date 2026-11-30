@@ -92,10 +92,10 @@ function render(){
        </div>
       </div>
      </div>
-     <div class="worker-actions" role="group" aria-label="${esc(worker.name||worker.id)} 主机操作">${configButton}${operationButtons.join("")}</div>
+     <div class="worker-actions ui-table-actions ui-table-actions--end" role="group" aria-label="${esc(worker.name||worker.id)} 主机操作">${configButton}${operationButtons.join("")}</div>
     </div>
     <div class="worker-card-state">
-     <div class="worker-summary-state">${workerBadge(worker)}${assessment.labels.map(l=>`<span class="assessment ${l.cls}">${esc(l.text)}</span>`).join("")}</div>
+     <div class="worker-summary-state">${workerBadge(worker)}${assessment.labels.map(l=>`<span class="assessment ${l.cls} ui-status ${l.cls==='ok'?'is-success':l.cls==='warn'?'is-warning':l.cls==='bad'?'is-danger':''}">${esc(l.text)}</span>`).join("")}</div>
      <div class="worker-service-list">${capability("终端",Boolean(worker.capabilities?.ssh_user))}${capability("VPN",vpn)}</div>
     </div>
     <div class="worker-card-metrics">

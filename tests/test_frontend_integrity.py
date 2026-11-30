@@ -838,7 +838,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         main_text = read_shell_bundle()
         navigation_text = read_all_frontend_js()
 
-        self.assertIn('id="refresh-suites-btn" class="btn-xxs ui-refresh-action"', main_text)
+        self.assertRegex(main_text, r'<button(?=[^>]*\bid="refresh-suites-btn")(?=[^>]*\bclass="btn-xxs ui-refresh-action")(?=[^>]*\bdata-busy-size="plain")[^>]*>')
         self.assertIn('data-click="refreshTestSuites"', main_text)
         self.assertIn("await loadTestSuites(true)", navigation_text)
         self.assertIn("setActionButtonBusy(button, true, '刷新中')", navigation_text)

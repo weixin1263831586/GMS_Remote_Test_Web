@@ -279,47 +279,22 @@ function toggleDevice(deviceId) {
 async function refreshDevices() {
     const button = document.getElementById('refresh-devices-btn');
     if (button?.disabled) return;
-    if (button) {
-        setActionButtonBusy(button, true, '刷新中');
-    }
-    try {
-        // 集群模式下触发真正的 Worker 端 refresh_devices（重新 adb devices
-        // 并回写 Controller）。该命令最长可达 Worker 命令超时（15s+），不能
-        // 阻塞手动刷新的关键路径：以后台任务方式执行，完成后再静默合并
-        // 最新快照；失败只记日志（随后 loadDevices 读取的仍是回写前缓存）。
-        // silentToast：后台请求失败绝不允许弹出错误 toast 覆盖用户
-        // 正在阅读的操作反馈（如启动测试的 409 容量提示）。
-        if (state.clusterStatus?.enabled && workspaceWorkerId()) {
-            const refreshedWorker = workspaceWorkerId();
-            apiCall(
-                `/api/cluster/workers/${encodeURIComponent(refreshedWorker)}/refresh`,
-                'POST',
-                null,
-                {silentToast: true})
-                .then(() => {
-                    if (workspaceWorkerId() !== refreshedWorker) return;
-                    // refresh 回包是集群快照形状（id/state/properties），
-                    // 与 /api/devices/list 的 device_id/status 形状不同；
-                    // 直接赋值渲染会和随后的 loadDevices 各重建一次 DOM，
-                    // 造成手动刷新闪屏。这里只触发一次静默重拉（refresh
-                    // 刚回写了 Worker 端扫描结果，重拉必然拿到新数据），
-                    // 由统一的渲染签名守卫去重。
-                    loadDevices(true, {silent: true}).catch(() => {});
-                })
-                .catch(workerError => {
-                    debugLog(`[refreshDevices] worker refresh fallback: ${workerError.message}`);
-                });
+    return withActionButtonBusy(button, '刷新中', async () => {
+        const workerId = workspaceWorkerId();
+        try {
+            if (state.clusterStatus?.enabled && workerId && !isLocalWorkspaceWorker(workerId)) {
+                const result = await apiCall(
+                    `/api/cluster/workers/${encodeURIComponent(workerId)}/refresh?inventory=devices`,
+                    'POST', null, {silentToast: true});
+                if (result?.success === false) throw new Error(result.error || 'Worker 设备扫描失败');
+            }
+            if (workspaceWorkerId() !== workerId) return;
+            await loadDevices(true, {source: 'manual'});
+            if (workspaceWorkerId() === workerId) showToast('设备列表已刷新', 'success');
+        } catch (error) {
+            if (workspaceWorkerId() === workerId) showToast(`刷新设备失败: ${error.message}`, 'error');
         }
-        // 手动刷新时强制绕过缓存，并标记来源为手动。
-        await loadDevices(true, {source: 'manual'});
-        showToast('设备列表已刷新', 'success');
-    } catch (error) {
-        showToast(`刷新设备失败: ${error.message}`, 'error');
-    } finally {
-        if (button) {
-            setActionButtonBusy(button, false);
-        }
-    }
+    });
 }
 
 function selectAllDevices() {
@@ -443,6 +418,59 @@ async function factoryResetDevices() {
         }
     } catch (error) {
         addLogEntry('恢复出厂失败: ' + error.message, 'error');
+    }
+}
+
+async function wakeDevices() {
+    const button = document.getElementById('btn-wake-devices');
+    if (button?.disabled) return;
+    const devices = selectedTestDeviceIds();
+    if (!devices.length) {
+        showToast('请选择要亮屏的 ADB 已连接设备', 'warning');
+        return;
+    }
+    const workerId = selectedClusterWorker();
+    if (button) setActionButtonBusy(button, true, '亮屏中');
+    try {
+        addWorkerLog(workerId, `正在唤醒 ${devices.length} 台设备屏幕并请求退出滑动锁屏...`, 'info');
+        // Independent claims and bounded parallelism keep a stale device from blocking the others.
+        const results = [];
+        let next = 0;
+        async function wakeNext() {
+            while (next < devices.length) {
+                const device = devices[next++];
+                try {
+                    const response = workerId
+                        ? await executeClusterCommandAndWait({worker_id: workerId, devices: [device], action: 'wake_screen'})
+                        : await apiCall('/api/devices/wake-screen', 'POST', {devices: [device]}, {silentToast: true});
+                    const item = (response?.data || response)?.results?.[0];
+                    results.push(item || {device, output: '未收到设备唤醒结果'});
+                } catch (error) {
+                    results.push({device, output: error.message});
+                }
+            }
+        }
+        await Promise.all(Array.from({length: Math.min(3, devices.length)}, wakeNext));
+        let succeeded = 0;
+        let locked = 0;
+        for (const item of results) {
+            if (item.success && item.screen === 'on' && item.keyguard === 'unlocked') {
+                succeeded++;
+                addWorkerLog(workerId, `[${item.device}] 已亮屏并退出锁屏`, 'success');
+            } else if (item.screen === 'on' && item.keyguard === 'locked') {
+                locked++;
+                addWorkerLog(workerId, `[${item.device}] 已亮屏，仍处于锁屏状态`, 'warning');
+            } else {
+                addWorkerLog(workerId, `[${item.device}] 未确认亮屏及解锁: ${item.output || '状态未知'}`, 'error');
+            }
+        }
+        const failed = devices.length - succeeded - locked;
+        showToast(`已亮屏解锁 ${succeeded} 台，仍锁屏 ${locked} 台，未确认或失败 ${failed} 台`, failed || locked ? 'warning' : 'success');
+    } catch (error) {
+        addWorkerLog(workerId, '设备亮屏失败: ' + error.message, 'error');
+        showToast('设备亮屏失败: ' + error.message, 'error');
+    } finally {
+        if (button) setActionButtonBusy(button, false);
     }
 }
 

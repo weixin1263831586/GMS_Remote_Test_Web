@@ -1148,6 +1148,6 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                 "错误: jadx failed"
             )
             expect(page.locator("#apk-btn-analyze")).to_be_enabled()
-            expect(page.locator("#apk-btn-analyze")).to_have_text("🔬 重新分析")
+            expect(page.locator("#apk-btn-analyze")).to_have_text("重新分析")
         finally:
             page.close()

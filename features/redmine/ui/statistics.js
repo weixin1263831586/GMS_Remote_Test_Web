@@ -219,7 +219,7 @@ function renderMiniIssueList(title, items, emptyText, sectionId) {
 
 function renderGroupCards(title, data) {
   const cards = Object.entries(data || {}).map(([k,v]) => `<div class="stat-card"><div class="value">${v}</div><div class="label">${esc(k)}</div></div>`).join('');
-  return `<section class="stats-section"><h2>${esc(title)}</h2><div class="stats-grid">${cards || '<div class="muted">无数据</div>'}</div></section>`;
+  return `<section class="stats-section"><h2>${esc(title)}</h2><div class="stats-grid ui-kpi-grid">${cards || '<div class="muted">无数据</div>'}</div></section>`;
 }
 function renderSummaryHeader(title, controlsHtml, metaHtml) {
   return `<div class="dashboard-summary-header">
@@ -229,7 +229,7 @@ function renderSummaryHeader(title, controlsHtml, metaHtml) {
   </div>`;
 }
 function renderStatsCards(cards) {
-  return '<div class="stats-grid">' + (cards || []).map(function(card) {
+  return '<div class="stats-grid ui-kpi-grid">' + (cards || []).map(function(card) {
     var cls = card.className ? ' ' + card.className : '';
     // 跳转锚点走 act-bridge 委托：data-click 只放 handler 名 + data-a0
     // 放 section id。
@@ -441,7 +441,7 @@ function renderDepartmentOverdue(data) {
       <td>${user.max_unreplied_days || 0}</td>
       <td data-click="_actStopPropagation" data-r0="event">
         <button class="secondary dept-action-btn"${copyDisabled} data-click="copyDepartmentIssues" data-a0="${esc(user.id || '')}" data-r1="el">复制3天未回复工单</button>
-        <button class="secondary dept-action-btn"${copyDisabled} data-click="sendDepartmentReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
+        <button class="secondary dept-action-btn" data-busy-size="short"${copyDisabled} data-click="sendDepartmentReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
       </td>
     </tr>`;
   }).join('');
@@ -631,8 +631,8 @@ function renderProjectDashboard(data) {
       <td>${user.open_count || 0}</td>
       <td>${user.closed_count || 0}</td>
       <td data-click="_actStopPropagation" data-r0="event">
-        <button class="secondary dept-action-btn"${actionDisabled} data-click="copyProjectIssues" data-a0="${esc(user.id || '')}" data-r1="el">复制</button>
-        <button class="secondary dept-action-btn"${actionDisabled} data-click="sendProjectReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
+        <button class="secondary dept-action-btn" data-busy-size="short"${actionDisabled} data-click="copyProjectIssues" data-a0="${esc(user.id || '')}" data-r1="el">复制</button>
+        <button class="secondary dept-action-btn" data-busy-size="short"${actionDisabled} data-click="sendProjectReminder" data-a0="${esc(user.id || '')}" data-r1="el">邮箱</button>
       </td>
       <td class="project-filter-cell"></td>
     </tr>`;

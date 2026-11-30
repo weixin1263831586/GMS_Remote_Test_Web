@@ -1,4 +1,4 @@
-"""对话 Agent 会话注册表：内存生命周期 + 崩溃恢复锚点。
+"""私人助理 会话注册表：内存生命周期 + 崩溃恢复锚点。
 
 会话生命周期独立于 HTTP 入口模块管理：Controller 重启后 session_id 与
 cluster_job_id / automation_run_id / attempt_id / 执行阶段的关联不丢失，

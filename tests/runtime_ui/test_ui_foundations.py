@@ -321,7 +321,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 });
             }""")
             self.assertGreaterEqual(len(data), 20)
-            plain_labels = {'刷新设备', '复制部署命令'}
+            plain_labels = {'复制部署命令'}
             self.assertTrue(all((item['decorative'] and item['width'] > 5)
                                 or item['originalPower'] for item in data
                                 if item['label'] not in plain_labels), data)
@@ -331,11 +331,11 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertIsNone(item['emoji'], item)
             icons = {item['label']: item for item in data}
             for label, glyph in {
-                '全选设备': '✅', '恢复出厂': '🧹',
+                '刷新设备': '🔄', '全选设备': '✅', '恢复出厂': '🧹',
                 'Remount': '⚡',
                 '连接WiFi': '🛜', '锁定设备': '🔒', '解锁设备': '🔓',
                 '烧写固件': '🔥', '烧写 GSI': '🔥', '启动 VNC': '🚀',
-                '设备投屏': '📺', 'ADB 接入': '🔌', 'USB/IP': '📱',
+                '设备亮屏': '📲', '设备投屏': '📺', 'ADB 接入': '🔌', 'USB/IP': '📱',
             }.items():
                 self.assertEqual(icons[label]['emoji'], glyph, (label, data))
             self.assertIsNone(icons['Remount']['symbol'])
@@ -353,31 +353,59 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            for width, height in ((1792, 856), (1440, 900), (1200, 800), (390, 844)):
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (1200, 800), (390, 844)):
                 with self.subTest(width=width):
                     page.set_viewport_size({'width': width, 'height': height})
                     metrics = page.evaluate("""async () => {
                         await document.fonts.ready;
-                        const bar = document.querySelector('#page-test .adb-button-frame');
-                        const buttons = [...bar.querySelectorAll('button')];
-                        const rects = buttons.map(button => button.getBoundingClientRect());
-                        return {
-                            actionCount: buttons.length,
-                            toolbarWidth: bar.clientWidth,
-                            contentWidth: bar.scrollWidth,
-                            wrapping: rects.some(rect => Math.abs(rect.top - rects[0].top) > 1),
-                            truncated: buttons.some(button => button.scrollWidth > button.clientWidth + 1),
-                        };
+                        const root = document.querySelector('#page-test');
+                        const canvas = root.querySelector('.device-canvas').getBoundingClientRect();
+                        const bars = [...root.querySelectorAll('.adb-button-frame, .vnc-button-frame')];
+                        return bars.map(bar => {
+                            const buttons = [...bar.querySelectorAll('button')];
+                            const rects = buttons.map(button => button.getBoundingClientRect());
+                            const gap = parseFloat(getComputedStyle(bar).columnGap);
+                            return {
+                                actionCount: buttons.length,
+                                toolbarWidth: bar.clientWidth,
+                                contentWidth: bar.scrollWidth,
+                                gap,
+                                widths: rects.map(rect => rect.width),
+                                heights: rects.map(rect => rect.height),
+                                iconGaps: buttons.filter(button => button.querySelector('.test-action-icon, .reboot-icon, svg.ui-icon')).map(button => ({
+                                    gap: parseFloat(getComputedStyle(button).columnGap),
+                                    margin: parseFloat(getComputedStyle(button.querySelector('.test-action-icon, .reboot-icon, svg.ui-icon')).marginRight),
+                                })),
+                                leftInset: rects[0].left - canvas.left,
+                                rightInset: canvas.right - rects.at(-1).right,
+                                wrapping: rects.some(rect => Math.abs(rect.top - rects[0].top) > 1),
+                                truncated: buttons.some(button => button.scrollWidth > button.clientWidth + 1),
+                            };
+                        });
                     }""")
-                    self.assertEqual(metrics['actionCount'], 10, metrics)
-                    self.assertFalse(metrics['wrapping'], (width, metrics))
-                    self.assertFalse(metrics['truncated'], (width, metrics))
-                    if width == 1792:
-                        self.assertLessEqual(metrics['contentWidth'],
-                                             metrics['toolbarWidth'] + 2,
-                                             (width, metrics))
-                    if width == 1792:
-                        self.capture(page, 'test-adb-toolbar-single-row')
+                    adb, vnc = metrics
+                    self.assertEqual(adb['actionCount'], 11, metrics)
+                    self.assertEqual(vnc['actionCount'], 6, metrics)
+                    self.assertEqual(len(adb['iconGaps']), 11, metrics)
+                    self.assertEqual(len(vnc['iconGaps']), 6, metrics)
+                    self.assertAlmostEqual(adb['gap'], vnc['gap'], delta=.1)
+                    expected = max(76, (adb['toolbarWidth'] - 10 * adb['gap']) / 11)
+                    for bar in metrics:
+                        self.assertFalse(bar['wrapping'], (width, metrics))
+                        self.assertFalse(bar['truncated'], (width, metrics))
+                        for icon in bar['iconGaps']:
+                            self.assertAlmostEqual(icon['gap'], 2, delta=.1)
+                            self.assertAlmostEqual(icon['margin'], 0, delta=.1)
+                        self.assertAlmostEqual(bar['leftInset'], 0, delta=1)
+                        for actual in bar['widths']:
+                            self.assertAlmostEqual(actual, expected, delta=.2)
+                    if adb['toolbarWidth'] >= 11 * 76 + 10 * adb['gap']:
+                        self.assertAlmostEqual(adb['rightInset'], 0, delta=1)
+                        self.assertLessEqual(adb['contentWidth'], adb['toolbarWidth'] + 1)
+                    else:
+                        self.assertGreater(adb['contentWidth'], adb['toolbarWidth'])
+                    if width in (1920, 1792):
+                        self.capture(page, f'test-adb-toolbar-single-row-{width}')
         finally:
             page.close()
 
@@ -417,7 +445,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertTrue(all(0 < x <= 34 for x in metrics['headers']), metrics)
                     self.assertGreaterEqual(metrics['canvasHeight'], 99, metrics)
                     self.assertLessEqual(metrics['canvasHeight'], 101, metrics)
-                    self.assertEqual(metrics['deviceButtons'], 10, metrics)
+                    self.assertEqual(metrics['deviceButtons'], 11, metrics)
                     self.assertEqual(metrics['progressDisplay'], 'none', metrics)
                     self.assertLess(metrics['logTop'] - metrics['middleTop'], 275, metrics)
                     self.assertGreater(metrics['logHeight'], 150, metrics)
@@ -727,7 +755,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 aoaPanelState.commands = ['tap 180 420', 'sleep 500', 'key HOME'];
                 aoaRenderCommands();
             }""")
-            expect(page.locator('.aoa-operation-heading')).to_contain_text('录制')
+            expect(page.locator('.aoa-config-column > .aoa-column-heading')).to_contain_text('录制')
             expect(page.locator('.aoa-save-block')).to_contain_text('保存配置')
             expect(page.locator('.aoa-target-section')).to_contain_text('回放')
             expect(page.locator('#aoa-record-start')).to_have_count(1)

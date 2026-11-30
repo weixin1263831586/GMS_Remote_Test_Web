@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gerrit 看板</title>
-  <script src="/static/js/utils.js?v=20261128-table-header-theme"></script>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261128-ui-audit">
+  <script src="/static/js/utils.js?v=20261130-ui-consistency"></script>
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency">
   <style>
     :root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
     * { box-sizing:border-box; }
@@ -23,31 +23,30 @@
     #owner { width:clamp(180px, 18vw, 260px); min-width:180px; }
     .tab-content { display:none; }
     .tab-content.active { display:block; }
-    .stats-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:var(--ui-spacing-sm); }
+    .stats-grid { grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
     :root { --ui-select-add-min-width: 180px; }
-    .list-section h2 { margin:0 0 10px; }
-    .dept-section-head { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+    .list-section h2 { margin:0 0 var(--ui-spacing-sm); }
+    .dept-section-head { display:flex; align-items:baseline; gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); flex-wrap:wrap; }
     .dept-section-head h2 { margin:0; }
     .list-section { margin-bottom:var(--ui-spacing-lg); }
     .list-section[id], .owner-detail[id] { scroll-margin-top:86px; }
     .owner-detail { margin-bottom:16px; }
-    .owner-title { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0 0 8px; }
+    .owner-title { display:flex; justify-content:space-between; align-items:center; gap:var(--ui-spacing-sm); margin:0 0 var(--ui-spacing-sm); }
     .owner-title h2 { margin:0;  }
     table { width:100%; border-collapse:collapse; min-width:820px; }
     th,td { border-bottom:1px solid var(--border); text-align:left; }
     a { color:var(--primary-light); text-decoration:none;  }
     a.member-link:hover { text-decoration:underline; }
     .muted { color:var(--muted);  line-height:1.6; }
-    .wrap { overflow:auto; border:1px solid var(--border); border-radius:var(--ui-radius-card); }
-    .dept-action-btn { width:48px; min-width:48px; max-width:48px; padding:0; text-align:center; overflow:hidden; white-space:nowrap; }
+    .wrap { overflow:auto; }
     .change-title { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .change-title a { margin-right:8px; }
     .gerrit-wiki-btn { margin-left:8px; padding:1px 6px;  line-height:1.4; cursor:pointer; border:1px solid var(--border,#ddd); background:var(--surface,#f6f8fa); border-radius:4px; color:inherit; flex:none; }
     .gerrit-wiki-btn:hover { background:var(--accent,#eef3ff); }
     .error { color:#fca5a5; }
-    .status-line { margin-bottom:10px; }
+    .status-line { margin-bottom:var(--ui-spacing-sm); }
     .status-line:empty { display:none; }
     .conn-banner { display:none; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 16px 0; padding:10px 14px; border-radius: var(--ui-radius-card); border:1px solid var(--bad); background:rgba(239,68,68,.12); color:#fecaca;  }
     .conn-banner.show { display:flex; }
@@ -55,44 +54,30 @@
     .conn-banner .conn-msg { flex:1; min-width:200px; line-height:1.5; }
     .conn-banner .conn-detail { color:var(--muted);  margin-top:2px; white-space:pre-line; }
     .conn-banner button { flex-shrink:0; }
-    .modal-body { display:grid; gap:12px; }
+    .modal-body { display:grid; gap:var(--ui-spacing-md); }
     #trendDetailBody { max-height:calc(85vh - 62px); }
-    .form-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
-    .field label { display:block; color:var(--muted);  margin-bottom:5px; }
-    .field input, .field select, .field textarea { width:100%; min-width:0; max-width:100%; }
     .field.full { grid-column:1 / -1; }
     #routeCheckModal .modal-body { display:block; }
     #routeCheckModal .modal-header h3 { margin:0;   }
     @media (max-width:800px) {  input { min-width:180px; width:100%; } .header-toolbar { flex-wrap:wrap; } .ui-dashboard .header-toolbar .filter-bar, .ui-dashboard .header-toolbar .btn-group { flex-wrap:wrap; } }
-    @media (max-width:560px) { .form-grid { grid-template-columns:1fr; } .field.full { grid-column:auto; } .modal-actions { flex-direction:column; } .modal-actions button { width:100%; }  .modal-close { width:40px; height:40px; min-width:40px; min-height:40px; } }
+    @media (max-width:560px) { .field.full { grid-column:auto; } .modal-actions { flex-direction:column; } .modal-actions button { width:100%; }  .modal-close { width:40px; height:40px; min-width:40px; min-height:40px; } }
     @media (max-height:560px) { .modal { align-items:stretch; } .modal-content { max-height:calc(100dvh - 16px); } }
 
 /* Agent/Device Inventory design alignment for isolated iframe documents.
    Scope: only color, surfaces, controls and tables; do not change tab geometry,
    JS data hooks, canvas/terminal, modal visibility or scroll ownership. */
 :root {
-    --bg: #15151b;
-    --panel: #1b1b23;
-    --panel2: #202027;
-    --panel-2: #202027;
-    --panel-3: #2a2a34;
-    --border: #353540;
-    --line: #353540;
-    --line-strong: #4a4a58;
-    --text: #ededf2;
-    --muted: #b2b2c1;
-    --primary: #8b74e8;
-    --blue: #8b74e8;
-    --primary-hover: #c4b5fd;
-    --green: #39c994;
-    --ok: #39c994;
-    --yellow: #e7b854;
-    --warn: #e7b854;
-    --red: #f06b78;
-    --bad: #f06b78;
-    --danger: #f06b78;
+    --panel-2: var(--light-bg);
+    --panel-3: var(--lighter-bg);
+    --line: var(--border-color);
+    --line-strong: var(--border-light);
+    --blue: var(--primary-color);
+    --primary-hover: var(--primary-light);
+    --green: var(--success-color);
+    --yellow: var(--warning-color);
+    --red: var(--danger-color);
+    --danger: var(--danger-color);
 }
-:where(button, select, input, textarea) {  border-radius: 6px; }
 :where(button):not(:disabled) { transition: color .15s, background-color .15s, border-color .15s; }
 :where(button, select, input, textarea):focus-visible {
     outline: 2px solid var(--primary); outline-offset: 2px;
@@ -111,20 +96,20 @@
 :where(table) tbody tr:hover { background: color-mix(in srgb, var(--primary) 5%, var(--panel)); }
 
 </style>
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261128-ui-audit">
-<script src="/static/js/password-controls.js?v=20261128-table-header-theme" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261128-ui-audit">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261128-ui-audit">
-<script src="/static/js/workspace-tabs.js?v=20261128-table-header-theme" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261128-table-header-theme"></script>
-<script src="/static/js/dialog-frame.js?v=20261128-table-header-theme"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261128-ui-audit">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261128-ui-audit">
+<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=20261130-ui-consistency">
+<script src="/static/js/password-controls.js?v=20261130-ui-consistency" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261130-ui-consistency">
+<script src="/static/js/workspace-tabs.js?v=20261130-ui-consistency" defer></script>
+<script src="/static/js/dialog-prompts.js?v=20261130-ui-consistency"></script>
+<script src="/static/js/dialog-frame.js?v=20261130-ui-consistency"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261130-ui-consistency">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency">
 </head>
 <body>
 <header class="workspace-header">
@@ -166,7 +151,7 @@
     <div id="departmentContent"></div>
   </section>
   <section id="tab-query" class="tab-content ui-page-edge">
-    <div class="wrap"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>Owner</th><th>更新时间</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div class="wrap ui-panel-frame"><table class="ui-table"><thead><tr><th>变更</th><th>项目</th><th>分支</th><th>状态</th><th>Owner</th><th>更新时间</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
 </main>
 <div id="settingsModal" class="modal">
@@ -176,7 +161,7 @@
       <button type="button" class="modal-close" aria-label="关闭" data-click="hideSettings">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body">
-      <div class="form-grid">
+      <div class="form-grid tech-form-grid">
         <div class="field full tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#server"></use></svg></span><label for="settingBaseUrl">REST 地址</label><input id="settingBaseUrl" placeholder="从 config.json 读取"></div>
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><label for="settingRestUser">REST 用户名</label><input id="settingRestUser" placeholder="Gerrit 用户名"></div>
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#lock"></use></svg></span><label for="settingRestPass">REST HTTP Password</label><span class="password-input-wrap"><input id="settingRestPass" type="password" placeholder="留空则保留原密码"><button type="button" class="password-visibility-toggle" data-click="togglePasswordVisibility" data-r0="el" aria-controls="settingRestPass" aria-label="显示密码" title="显示密码"></button></span></div>
@@ -200,7 +185,7 @@
   <div class="modal-content modal-l tech-dialog tech-dialog--gerrit-personal"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">添加成员</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddPersonalModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body">
-      <div class="form-grid">
+      <div class="form-grid tech-form-grid">
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="addPersonalName">显示名</label><input id="addPersonalName" placeholder="例如：张三"></div>
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><label for="addPersonalOwner">Owner 邮箱/账号</label><input id="addPersonalOwner" placeholder="name@rock-chips.com"></div>
         <div class="field full tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="addPersonalDepartment">所属部门</label><div class="select-with-add" style="width:100%"><select id="addPersonalDepartment" style="width:100%;min-width:0"></select><button class="select-add-btn" type="button" data-click="showAddDepartmentModal" data-a0="addPersonalDepartment" title="添加部门">＋</button></div></div>
@@ -213,7 +198,7 @@
   <div class="modal-content modal-l tech-dialog tech-dialog--gerrit-department"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#users"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">添加部门看板</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddDepartmentModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body">
-      <div class="form-grid">
+      <div class="form-grid tech-form-grid">
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><label for="addDepartmentName">部门名称</label><input id="addDepartmentName" placeholder="例如：系统一部"></div>
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="addDepartmentId">部门 ID</label><input id="addDepartmentId" placeholder="可选，例如 system-1"></div>
         <div class="field full tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><label for="addDepartmentOwners">成员 Owner</label><input id="addDepartmentOwners" placeholder="多个成员用逗号分隔"></div>
@@ -233,7 +218,7 @@
   <div class="modal-content modal-l tech-dialog tech-dialog--gerrit-trend-range"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 id="trendStartModalTitle" class="modal-title">设置统计日期范围</h2></div><button type="button" class="modal-close" aria-label="关闭" data-click="hideTrendStartModal">&times;</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body">
-      <div class="form-grid">
+      <div class="form-grid tech-form-grid">
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><label for="trendStartDateInput">开始日期</label><input type="date" id="trendStartDateInput"></div>
         <div class="field tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><label for="trendEndDateInput">结束日期</label><input type="date" id="trendEndDateInput"></div>
       </div>
@@ -253,9 +238,9 @@
     <div class="modal-body" id="routeCheckBody"><div class="muted">正在探测 Gerrit 服务器可达性…</div></div>
   </div>
 </div>
-<script src="/static/js/shell/act-bridge.js?v=20261128-table-header-theme" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20261128-table-header-theme"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20261128-table-header-theme"></script>
+<script src="/static/js/shell/act-bridge.js?v=20261130-ui-consistency" defer></script>
+<script src="/static/js/embedded-workspace.js?v=20261130-ui-consistency"></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=20261130-ui-consistency"></script>
 <script src="/gerrit-dashboard/render.js?v=20261128-shared-status"></script>
 <script src="/gerrit-dashboard/page.js?v=20261126-query-auth-status"></script>
 </body>

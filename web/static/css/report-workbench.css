@@ -11,7 +11,6 @@
     --report-edge: var(--border-color);
     --report-muted: var(--text-secondary);
 }
-#page-report-analysis .report-overview-actions > button,
 #page-report-analysis .report-failure-action {
     box-sizing: border-box;
     flex: 0 0 auto;
@@ -179,11 +178,8 @@
     margin: 0;
     padding: 0 3px;
     border: 1px solid var(--report-edge);
-    border-radius: 5px;
+    border-radius: var(--ui-radius-control);
     background: var(--report-stage);
-}
-#page-report-analysis #report-summary .report-summary-stats > div {
-    min-height: 26px;
 }
 /* Eight semantic summary cells have a stable fixed width. The report name
    alone absorbs remaining space; narrow viewports scroll inside #report-summary.
@@ -242,20 +238,8 @@
     border-left: 1px solid var(--report-edge);
     padding-left: 8px;
 }
-#page-report-analysis #report-analysis-result .report-overview-actions > button {
-    display: inline-grid;
-    place-items: center;
-    flex: 0 0 var(--ui-control-height);
-    width: var(--ui-control-height);
-    min-width: var(--ui-control-height);
-    height: var(--ui-control-height);
-    min-height: var(--ui-control-height);
-    margin: 0;
-    padding: 0;
-}
-#page-report-analysis .report-overview-actions .ui-icon {
-    width: 13px;
-    height: 13px;
+#page-report-analysis .report-overview-actions > button {
+    flex: 0 0 auto;
     color: var(--report-accent);
 }
 #page-report-analysis .report-section-head {
@@ -469,7 +453,7 @@
     align-items: center;
     justify-content: flex-end;
     flex: 0 0 auto;
-    gap: 6px;
+    gap: var(--ui-spacing-xs);
     min-width: 0;
     margin-left: auto;
 }
