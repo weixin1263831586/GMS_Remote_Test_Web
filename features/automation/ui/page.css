@@ -415,7 +415,6 @@ textarea { min-height: 76px; resize: vertical;  }
     flex-direction: column;
 }
 .stage-header { flex-wrap: wrap; row-gap: 8px; }
-.stage-nav { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .stage-nav-label { color: var(--muted);   letter-spacing: .04em; }
 .stage-title-block { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .build-monitor-body {
@@ -527,11 +526,6 @@ textarea { min-height: 76px; resize: vertical;  }
     flex-wrap: wrap;
     gap: 8px;
     min-width: 0;
-}
-.run-detail-grid {
-    display: grid;
-    grid-template-columns: minmax(220px, 1.5fr) minmax(120px, .8fr) minmax(150px, .8fr) minmax(90px, .5fr);
-    gap: 10px;
 }
 .field-label {
     margin-bottom: 3px;
@@ -765,7 +759,6 @@ body.overlay-open { overflow: hidden; }
     .guided-copy,
     .stage-title-block { flex-wrap: wrap; white-space: normal; }
     .run-card { grid-template-columns: 1fr; }
-    .run-detail-grid { grid-template-columns: 1fr; }
     .run-actions { justify-content: flex-start; }
     .events-toolbar { align-items: flex-start; flex-direction: column; }
     .log-toolbar-actions { width: 100%; justify-content: flex-start; }

@@ -12,7 +12,6 @@
     body { margin:0;  background:var(--page-background); color:var(--text); }
     html { scroll-padding-top:86px; }
 
-    .header-title {   white-space:nowrap; margin:0; }
     input { min-width:260px; }
     /* Redmine 同构：筛选与操作按钮整体右对齐聚在 Tab 行右侧，按钮组
        以左边框分隔。查询工具行是静态搬移（#profile 选项由 init 填充），
@@ -31,14 +30,10 @@
     .dept-section-head { display:flex; align-items:baseline; gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); flex-wrap:wrap; }
     .dept-section-head h2 { margin:0; }
     .list-section { margin-bottom:var(--ui-spacing-lg); }
-    .list-section[id], .owner-detail[id] { scroll-margin-top:86px; }
-    .owner-detail { margin-bottom:16px; }
-    .owner-title { display:flex; justify-content:space-between; align-items:center; gap:var(--ui-spacing-sm); margin:0 0 var(--ui-spacing-sm); }
-    .owner-title h2 { margin:0;  }
+    .list-section[id] { scroll-margin-top:86px; }
     table { width:100%; border-collapse:collapse; min-width:820px; }
     th,td { border-bottom:1px solid var(--border); text-align:left; }
     a { color:var(--primary-light); text-decoration:none;  }
-    a.member-link:hover { text-decoration:underline; }
     .muted { color:var(--muted);  line-height:1.6; }
     .wrap { overflow:auto; }
     .change-title { max-width:420px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -54,11 +49,8 @@
     .conn-banner .conn-msg { flex:1; min-width:200px; line-height:1.5; }
     .conn-banner .conn-detail { color:var(--muted);  margin-top:2px; white-space:pre-line; }
     .conn-banner button { flex-shrink:0; }
-    #trendDetailBody { max-height:calc(85vh - 62px); }
-    .field.full { grid-column:1 / -1; }
     #routeCheckModal .modal-body { display:block; }
     @media (max-width:800px) {  input { min-width:180px; width:100%; } .header-toolbar { flex-wrap:wrap; } .ui-dashboard .header-toolbar .filter-bar, .ui-dashboard .header-toolbar .btn-group { flex-wrap:wrap; } }
-    @media (max-width:560px) { .field.full { grid-column:auto; } }
 
 /* Agent/Device Inventory design alignment for isolated iframe documents.
    Scope: only color, surfaces, controls and tables; do not change tab geometry,
@@ -100,14 +92,14 @@
 <link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
 <script src="/static/js/password-controls.js?v=20261202-modal-residue-final" defer></script>
 <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-modal-residue-static">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-ui-audit">
 <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
 <script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
 <script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final"></script>
   <script src="/static/js/dialog-prompts.js?v=20261202-modal-residue-final"></script>
 <script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final"></script>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-modal-residue-final">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-ui-audit">
 </head>
 <body>
 <header class="workspace-header">

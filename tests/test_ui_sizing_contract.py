@@ -215,7 +215,7 @@ class UiSizingContractTests(unittest.TestCase):
         cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
         selector = "#route-check-dialog .route-check-actions .btn-xxs {"
         self.assertNotIn(selector, layout)
-        self.assertEqual(cases.count(selector), 1)
+        self.assertNotIn(selector, cases)
         dialogs = (CSS / "modal-tech-dialogs.css").read_text(encoding="utf-8")
         self.assertEqual(dialogs.count(
             ".tech-dialog :is(input:not([type=checkbox]):not([type=radio]):"
@@ -849,7 +849,7 @@ class UiSizingContractTests(unittest.TestCase):
                 "--ui-control-height-dense",
             ),
             "features/redmine/ui/page.css": (
-                "--ui-control-height-dense", "--ui-touch-target-height",
+                "--ui-control-height-dense",
                 "--ui-control-height-icon",
             ),
             "features/cluster/ui/page.html": (

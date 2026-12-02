@@ -260,11 +260,11 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                             if not parsed.bulletin_month_status or any(v!='ready' for v in parsed.bulletin_month_status.values()):
                                 raise ValueError('Critical Fix monthly coverage incomplete')
                         elif source.key=='gms_requirements':
-                            def on_progress(done, total):
+                            def on_progress(done, total, *, source_key=source.key):
                                 with conn:
                                     conn.execute('''UPDATE gms_update_source_results
                                         SET progress_done=?,progress_total=? WHERE run_id=? AND source_key=?''',
-                                        (done,total,run_id,source.key))
+                                        (done,total,run_id,source_key))
                             parsed=parser(fetched,session=fetcher,on_progress=on_progress)
                         else:
                             parsed=parser(fetched,session=fetcher)

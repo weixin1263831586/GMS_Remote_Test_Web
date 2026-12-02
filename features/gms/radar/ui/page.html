@@ -14,19 +14,19 @@
     .panel{padding:var(--ui-spacing-md);margin-top:var(--ui-spacing-sm)}.scope,.actions{flex-wrap:wrap}.scope span{border:1px solid var(--border-color);background:var(--light-bg);border-radius:var(--ui-radius-control);padding:4px 10px}
     .status{white-space:pre-wrap;color:var(--primary-light)}#message{min-height:24px;white-space:pre-wrap}#message[data-error=true],.error{color:var(--danger-color)}
     .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:left;border-bottom:1px solid var(--border-color)}.pagination{margin-top:var(--ui-spacing-md)}
-    form{max-width:850px;display:grid;gap:var(--ui-spacing-lg)}label{display:grid;gap:var(--ui-spacing-xs)}label.check{display:flex;align-items:center;gap:8px}input:not([type=checkbox]),select,textarea{width:100%}textarea{min-height:85px;resize:vertical}.form-row{display:grid;grid-template-columns:1fr 1fr;gap:var(--ui-spacing-lg)}small{color:var(--text-secondary)}
+    main label{display:grid;gap:var(--ui-spacing-xs)}main select{width:100%}small{color:var(--text-secondary)}
     .radar-section{margin:var(--ui-spacing-md) 0;overflow:auto}.radar-subtitle{margin:18px 0 9px}.radar-section table{font-variant-numeric:tabular-nums}.radar-num{text-align:right}.radar-added{color:#4fd5a0!important;}.radar-modified{color:#ffc46e!important;}.radar-removed{color:#ff8796!important;}.radar-warning{color:#ffc46e!important;}.radar-description{white-space:normal;overflow-wrap:anywhere;min-width:220px;max-width:610px;line-height:1.6}.radar-evidence summary{color:var(--primary-light);cursor:pointer}.radar-evidence .diff{margin-top:6px}.radar-record-title{white-space:normal;overflow-wrap:anywhere}.radar-note{margin:10px 0;color:var(--text-secondary)}#email-preview-html{display:block;width:100%;height:620px;border:1px solid var(--border-color);border-radius:var(--ui-radius-control);background:white;margin:12px 0}
     #counts thead th:not(:first-child, :last-child) { text-align: right; }
     details{border:1px solid var(--border-color);border-radius:var(--ui-radius-control);margin-top:8px;padding:10px}summary{cursor:pointer;overflow-wrap:anywhere}.diff{display:grid;grid-template-columns:1fr 1fr;gap:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--dark-bg);border-radius:var(--ui-radius-control);padding:12px;max-height:440px;overflow:auto}a{color:var(--primary-light)}[hidden]{display:none!important}
-    @media(max-width:700px){.form-row,.diff{grid-template-columns:1fr}.panel{padding:var(--ui-spacing-md)}.workspace-actions{overflow-x:auto}.workspace-actions button{flex:none}button,input,select{min-height:var(--ui-touch-target-height)}}
+    @media(max-width:700px){.diff{grid-template-columns:1fr}.workspace-actions{overflow-x:auto}.workspace-actions button{flex:none}button,input,select{min-height:var(--ui-touch-target-height)}}
   </style>
   <!-- .modal/.modal-content/.modal-header 基础档位在 modal.css（shell 同源）；
        缺它时关闭弹框移除 .show 后元素仍按默认 display 可见。 -->
   <link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
-  <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=20261201-compact-table-cells">
+  <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=20261202-ui-audit">
   <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
 <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-modal-residue-static">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-ui-audit">
   <script src="/static/js/utils.js?v=20261202-modal-residue-final" defer></script>
   <script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final" defer></script>
   <script src="/static/js/embedded-ui/modal-controller.js?v=20261202-modal-residue-final" defer></script>
@@ -35,7 +35,7 @@
   <script src="/gms-update-radar/page.js?v=20261130-ui-consistency" defer></script>
 <script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final" defer></script>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-modal-residue-final">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-ui-audit">
 </head>
 <body class="ui-standalone-controls">
 <header class="workspace-header">

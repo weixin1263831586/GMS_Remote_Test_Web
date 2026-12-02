@@ -174,9 +174,6 @@
   color:#c2bbd0;line-height:1.65;
 }
 .architecture-v2 .arch-scene-boundaries li::marker{color:#af8bf3}
-.architecture-v2 .arch-scene-panel .arch-v2-intro{
-  line-height:1.5;color:#bcb5d0;padding:9px 15px;
-}
 .architecture-v2 .arch-scene-bottom-card{
   border-top:2px solid var(--card-accent);
   background:linear-gradient(150deg,#1e1c2c,#171724 85%);

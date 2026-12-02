@@ -2,7 +2,6 @@
     * { box-sizing: border-box; }
     html { overflow-x: hidden; scroll-padding-top:56px; }
     body { min-height:100vh; margin:0; display:flex; flex-direction:column;  background:var(--page-background); color:var(--text); }
-    .header-title {   white-space:nowrap; margin:0; }
     /* 弹框打开时 html.modal-open 的 overflow:hidden 会让 sticky 页头失锁
        （跟着内容滚出视口），而晨报阅读器弹框按页头高度下移定位，顶部便
        露出被裁切的正文。弹框期间把页头固定回视口顶部：条带里显示的就是
@@ -81,8 +80,6 @@
     .field { margin-bottom:12px; }
     .field-label {   color:var(--muted); margin-bottom:4px; text-transform:uppercase; letter-spacing:.5px; }
     .field-content {  line-height:1.6; white-space:pre-wrap; word-break:break-word; }
-    .field-content.error-section { background:#1a0a0a; border:1px solid #3b1111; border-radius:5px; padding:8px 10px;   white-space:pre-wrap; word-break:break-word; color:#fca5a5; }
-    .field-content.code-section { background:var(--darker-bg); border:1px solid #112040; border-radius:5px; padding:8px 10px;   white-space:pre-wrap; word-break:break-word; color:var(--primary-light); }
     .field-content.solution-section, .solution-section { background:var(--light-bg); border:1px solid var(--border-color); border-radius:5px; padding:8px 10px;  }
     .rich-field {  line-height:1.6; word-break:break-word; }
     .field > .rich-field { border:1px solid var(--border); border-radius:6px; background:var(--light-bg); padding:8px 10px; }
@@ -170,7 +167,6 @@
     .dept-action-btn { white-space:nowrap; }
     /* 限制人员列宽，保留数值列空间。 */
     .dept-table .col-person { width:1%; white-space:nowrap; }
-        #trendDetailBody { max-height:calc(85vh - 62px); }
     .toggle-btn.active { background:var(--primary); color:#fff; }
     .project-filter-th { width:132px; min-width:132px; text-align:right !important; }
     .project-filter-cell { width:132px; min-width:132px; }

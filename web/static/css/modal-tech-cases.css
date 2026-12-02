@@ -75,7 +75,7 @@
 .tech-dialog--report-copy .tech-field-card { margin-bottom: 8px; padding: 8px; }
 .tech-dialog--report-copy .tech-field-glyph { display: none; }
 .tech-dialog--report-copy .tech-field-stack { grid-template-columns: minmax(0,1fr); }
-.tech-dialog--report-copy .report-transfer-direction { display: grid; place-items: center; color: var(--primary-color); font-size: var(--ui-type-size-display-medium); }
+.tech-dialog--report-copy .report-transfer-direction { display: grid; place-items: center; color: var(--primary-color); }
 .tech-dialog--report-copy .tech-field-card:last-child { margin-bottom: 0; }
 .tech-dialog--report-copy .tech-field-card > label { padding-left: 10px; }
 .tech-dialog--report-copy .tech-section-title { margin-bottom: 10px; }
@@ -106,7 +106,6 @@
 .device-routing-modal-content .device-routing-section-head { flex-wrap: wrap; }
 .device-routing-modal-content .adb-proxy-host-grid { padding: 0; border: 0; background: transparent; margin-bottom: var(--ui-spacing-sm); }
 @media (max-width: 560px) {
-  .device-routing-modal-content.tech-dialog .device-routing-fields { grid-template-columns: minmax(0,1fr); }
   .device-routing-modal-content .adb-proxy-assignment { flex-wrap: wrap; }
 }
 .device-routing-modal-content.tech-dialog .device-routing-inventory {
@@ -139,10 +138,7 @@
 .tech-dialog--report-diagnosis .report-diagnosis-summary { display: block; overflow-y: auto; margin: 0; padding: 16px; border: 1px solid var(--tech-edge-soft); border-radius: 11px; background: var(--tech-panel); }
 .tech-dialog--report-diagnosis .report-diagnosis-result { overflow-y: auto; align-content: start; border: 1px solid var(--tech-edge-soft); border-radius: 11px; padding: 16px; }
 .tech-dialog--report-diagnosis .dx-hero { background: var(--tech-panel); padding: 14px; border-color: var(--tech-edge-soft); }
-.tech-dialog--report-diagnosis .dx-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.tech-dialog--report-diagnosis .dx-card { background: var(--tech-panel); border-color: var(--tech-edge-soft); border-radius: 10px; }
 .tech-dialog--report-diagnosis .dx-section-head { padding-bottom: 10px; border-bottom: 1px solid var(--tech-edge-soft); }
-.tech-dialog--report-diagnosis .dx-hero-head { display: block; }
 .tech-dialog--device-config .dcfg-tabs { margin: var(--ui-spacing-sm) var(--ui-spacing-md) 0; padding: 0; border-bottom: 1px solid var(--tech-edge-soft); background: var(--tech-panel); }
 .tech-dialog--device-config .dcfg-body { background: var(--tech-input); }
 .tech-dialog--device-config :is(.dcfg-tree,.dcfg-section,.dcfg-panel) { border-color: var(--tech-edge-soft); }
@@ -179,7 +175,7 @@
 .tech-dialog--ui-control .modal-body { background: var(--tech-input); }
 .tech-dialog--usage-examples .modal-body { line-height: 1.6; }
 .tech-dialog--usage-examples .usage-command-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: var(--ui-spacing-sm); padding: var(--ui-spacing-sm); border: 1px solid var(--tech-edge-soft); border-radius: var(--ui-radius-control); background: var(--tech-input); }
-.tech-dialog--usage-examples .usage-command-row > code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tech-dialog--usage-examples .usage-command-row > code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #4ec9b0; }
 .tech-dialog--usage-examples .usage-copy-button { min-width: var(--ui-action-width-plain); }
 .tech-dialog--guide-image .modal-body { background: var(--tech-input); }
 
@@ -546,7 +542,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 #firmware-modal .firmware-target-list {  line-height: 1.4; }
 #firmware-modal .tech-section-title { margin-bottom: 7px; padding-bottom: 6px; }
 #firmware-modal .firmware-target-chip { white-space: normal; overflow-wrap: anywhere; }
-#firmware-modal #firmware-aoa-hint { min-height: 0; margin: 6px 0;  }
+#firmware-modal #firmware-aoa-hint { margin: 6px 0; }
 #firmware-modal .tech-notice { margin-top: 10px; }
 
 /* Stable workspace shell during capture and refresh. */
@@ -570,6 +566,13 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
   .tech-dialog--ui-control .ui-control-screen-stage { flex: none; height: min(45dvh,420px); }
   .tech-dialog--ui-control #ui-control-elements { flex: none; min-height: 120px; max-height: 45dvh; }
   .tech-dialog--ui-control .ui-control-serial { max-width: 22%; }
+}
+.tech-dialog--ui-control .ui-control-workspace:not(:has(img[src], .ui-ctrl-el)) {
+  flex: none;
+}
+.tech-dialog--ui-control .ui-control-workspace:not(:has(img[src], .ui-ctrl-el)) .ui-control-screen-stage {
+  flex: none;
+  height: 120px;
 }
 @media (max-width: 480px) {
   .tech-dialog--ui-control .ui-control-serial { display: none; }
@@ -745,13 +748,11 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 
 /* Test result table layout and state are CSS-owned; data chooses only column weights and tone. */
 #test-results-list .test-results-table thead { position: sticky; top: 0; z-index: 1; }
-#test-results-list .test-results-table th { height: var(--ui-table-header-height); background: var(--ui-table-header-bg); color: var(--ui-table-header-text); text-align: left; }
-#test-results-list .test-results-table td { height: var(--ui-table-row-height); }
+#test-results-list .test-results-table th { text-align: left; }
 #test-results-list .test-results-table :is(th,td).test-results-number { text-align: right; font-variant-numeric: tabular-nums; }
 #test-results-list .test-results-row { border-bottom: 1px solid var(--border-color); cursor: pointer; }
 #test-results-list .test-results-row:hover { background: var(--hover-bg, rgba(0,0,0,0.04)); }
-.test-results-failed { font-weight: var(--ui-type-weight-semibold); }
-.test-results-project { display: inline-block; padding: 2px 4px; border-radius: var(--ui-radius-control); font-weight: var(--ui-type-weight-semibold); font-size: var(--ui-type-size-compact); color: var(--result-project-tone); background: color-mix(in srgb, var(--result-project-tone) 13%, transparent); overflow-wrap: anywhere; }
+.test-results-project { display: inline-block; padding: 2px 4px; border-radius: var(--ui-radius-control); color: var(--result-project-tone); background: color-mix(in srgb, var(--result-project-tone) 13%, transparent); overflow-wrap: anywhere; }
 .test-results-project[data-tone="0"] { --result-project-tone: #1e88e5; }
 .test-results-project[data-tone="1"] { --result-project-tone: #43a047; }
 .test-results-project[data-tone="2"] { --result-project-tone: #e53935; }

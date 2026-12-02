@@ -27,7 +27,6 @@ html[data-ui-type-root] :is(.list-table, .ui-table, .users-table, .audit-table, 
   letter-spacing: 0;
 }
 .page-content .page-header-row > .section-title::before { height: var(--ui-type-size-page-heading); }
-.page-content .page-header-row > .section-title .section-title-icon { margin-top: 0; }
 
 /* Test home has a three-panel header instead of the shared page-header-row. */
 html[data-ui-type-root="shell"] #page-test .section-title {
@@ -121,7 +120,6 @@ html[data-ui-type-root="automation"] #run-log-links button,
 html[data-ui-type-root="automation"] .log-artifact-link { font: inherit; }
 html[data-ui-type-root="automation"] .stat-card .stat-value { font-size: var(--ui-type-size-stat); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="automation"] .stat-card .stat-label { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="automation"] .breakdown-row .breakdown-count { font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="automation"] .trace-section-title { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] .profile-dryrun summary { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] #dryrun-result { font-size: var(--ui-type-size-small); }
@@ -208,7 +206,6 @@ html[data-ui-type-root="devices"] :where(th) { font-weight: var(--ui-type-weight
 
 /* features/redmine/ui/page.css */
 html[data-ui-type-root="redmine"] body { font-family: var(--ui-type-font-sans); }
-html[data-ui-type-root="redmine"] .header-title { font-size: var(--ui-type-size-page); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="redmine"] .muted { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="redmine"] button { font-weight: var(--ui-type-weight-semibold); font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] header .filter-bar input,
@@ -231,8 +228,6 @@ html[data-ui-type-root="redmine"] .issue-card h3 { font-size: var(--ui-type-size
 html[data-ui-type-root="redmine"] .chip { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .field-label { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="redmine"] .field-content { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="redmine"] .field-content.error-section { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="redmine"] .field-content.code-section { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .field-content.solution-section,
 html[data-ui-type-root="redmine"] .solution-section { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="redmine"] .rich-field { font-size: var(--ui-type-size-body); }
@@ -342,7 +337,6 @@ html[data-ui-type-root="redmine"] .evidence-line,
 html[data-ui-type-root="redmine"] .reply-line,
 html[data-ui-type-root="redmine"] .attachment-evidence { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .detected-errors { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="redmine"] .workbench-actions button { font-size: var(--ui-type-size-small); }
 
 /* features/redmine/ui/daily-brief-session.css */
 html[data-ui-type-root="redmine"] .issue-session-note { font-size: var(--ui-type-size-small); }
@@ -374,8 +368,6 @@ html[data-ui-type-root="assistant-unconfigured"] body { font-family: var(--ui-ty
 /* === Semantic text roles: authoritative across independent workspaces ===
    Specific ID-backed selectors are intentional, so a component's role remains
    consistent regardless of a page-specific layout rule. */
-html[data-ui-type-root="gerrit"] .header-title,
-html[data-ui-type-root="redmine"] .header-title,
 html[data-ui-type-root="cluster"] header h1,
 html[data-ui-type-root="devices"] header h1,
 html[data-ui-type-root="data-table"] header h1,

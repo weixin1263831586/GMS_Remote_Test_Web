@@ -218,6 +218,11 @@
             <div id="ui-control-minimized-title" class="modal-minimized-title"></div>
             <button type="button" class="btn-xxs" data-click="closeUiControl">关闭</button>
         </div>
+        <div id="report-diagnosis-minimized" class="modal-minimized-chip" style="display:none;">
+            <button type="button" class="btn-xs btn-primary" data-click="restoreReportDiagnosisWorkbench"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#bot"></use></svg> 报错诊断</button>
+            <div id="report-diagnosis-minimized-title" class="modal-minimized-title" data-ui-type-size="small"></div>
+            <button type="button" class="btn-xxs" data-click="closeReportDiagnosisWorkbench">关闭</button>
+        </div>
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -258,19 +263,8 @@
     {% include 'dialogs/update-radar-settings.html' %}
 
 
-<style>
-/* 使用实例弹框重复内联样式收敛（.copy-chip 的 hover/transition 在 common-page.css） */
-.usage-cmd { color: #4ec9b0;   padding-right: 70px; display: block; }
-.usage-chip { position: absolute; right: 4px; top: 4px; color: var(--text-muted);  cursor: pointer; padding: 4px 8px; border-radius: 3px; background: var(--border-color); }
-</style>
-
     {% include 'dialogs/usage-examples.html' %}
 
     {% include 'dialogs/report-diagnosis.html' %}
-    <div id="report-diagnosis-minimized" style="display: none; position: fixed; right: 18px; bottom: 18px; z-index: 10001; align-items: center; gap: 10px; max-width: min(520px, calc(100vw - 36px)); padding: 10px 12px; background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.32);">
-        <button type="button" class="btn-xs btn-primary" data-click="restoreReportDiagnosisWorkbench"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#bot"></use></svg> 报错诊断</button>
-        <div id="report-diagnosis-minimized-title" style="color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" data-ui-type-size="small"></div>
-        <button type="button" class="btn-xxs" data-click="closeReportDiagnosisWorkbench">关闭</button>
-    </div>
 </body>
 </html>

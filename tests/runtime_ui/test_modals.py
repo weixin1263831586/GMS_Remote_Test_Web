@@ -226,13 +226,9 @@ class RuntimeModalsTests(RuntimeUiHarness):
             target_box = page.locator("#adb-proxy-target-host").bounding_box()
             self.assertAlmostEqual(target_box["y"], source_box["y"], delta=1)
             self.assertGreaterEqual(target_box["x"], source_box["x"] + source_box["width"])
-            modal_height = page.locator(
-                "#adb-proxy-modal .adb-proxy-modal-content"
-            ).bounding_box()["height"]
-            self.assertLess(modal_height, 550)
-            expect(
-                page.locator("#adb-proxy-modal .modal-content")
-            ).to_have_class(re.compile(r"\bdevice-routing-modal-content\b"))
+            modal = page.locator("#adb-proxy-modal .device-routing-modal-content")
+            expect(modal).to_be_visible()
+            self.assertAlmostEqual(modal.bounding_box()["height"], page.viewport_size["height"] * 0.8, delta=1)
         finally:
             page.close()
 
@@ -444,15 +440,15 @@ class RuntimeModalsTests(RuntimeUiHarness):
 
             initial_box = modal.bounding_box()
             self.assertIsNotNone(initial_box)
-            self.assertAlmostEqual(initial_box["width"], 760, delta=0.5)
-            self.assertLess(initial_box["height"], 640)
+            self.assertAlmostEqual(initial_box["width"], 1100, delta=0.5)
+            self.assertAlmostEqual(initial_box["height"], 600, delta=0.5)
             page.evaluate(
-                "setReportCopyStatus('状态内容出现后，弹框适应内容并保持操作区可见。', 'info')"
+                "setReportCopyStatus('正在准备报告拷贝。', 'info')"
             )
             status_box = modal.bounding_box()
             self.assertIsNotNone(status_box)
             self.assertAlmostEqual(status_box["width"], initial_box["width"], delta=0.5)
-            self.assertLess(status_box["height"], 720)
+            self.assertAlmostEqual(status_box["height"], initial_box["height"], delta=0.5)
 
             select_metrics = page.locator("#report-copy-target-suite").evaluate(
                 """select => {
@@ -644,8 +640,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                     };
                 }"""
             )
-            # The current compact Tailscale panel intentionally uses 700px.
-            self.assertAlmostEqual(report["width"], 700, delta=2)
+            self.assertAlmostEqual(report["width"], 760, delta=2)
             self.assertLess(report["height"], 800)
             self.assertEqual(report["border"], "0px")
             self.assertTrue(report["clip"].startswith("polygon("), report)
@@ -678,7 +673,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                             clip: getComputedStyle(el).clipPath};
                 }"""
             )
-            self.assertAlmostEqual(metrics["width"], 820, delta=2)
+            self.assertAlmostEqual(metrics["width"], 1100, delta=2)
             self.assertLess(metrics["height"], 920)
             self.assertEqual(metrics["border"], "0px")
             self.assertTrue(metrics["clip"].startswith("polygon("), metrics)

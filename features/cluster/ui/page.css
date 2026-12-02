@@ -1,7 +1,6 @@
 :root{color-scheme:dark;--bg:var(--dark-bg);--panel:var(--card-bg);--panel2:var(--light-bg);--border:var(--border-color);--text:var(--text-primary);--muted:var(--text-secondary);--blue:var(--primary-color);--green:var(--success-color);--red:var(--danger-color);--yellow:var(--warning-color)}*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--page-background);color:var(--text);}header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--border);background:var(--panel)}h1{margin:0 0 3px}h2{margin:0}p{margin:0;color:var(--muted)}main{display:flex;flex-direction:column;gap:var(--ui-spacing-sm);height:100%;overflow:hidden}section{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:var(--ui-spacing-md)}.actions,.section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.section-head{margin-bottom:12px}.section-head h2+p{margin-top:3px;}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ui-spacing-sm)}.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--ui-radius-card);padding:12px}.meta{display:block;margin-top:var(--ui-spacing-sm);color:var(--muted)}.capabilities{margin-top:9px;display:flex;gap:5px;flex-wrap:wrap}.cap{padding:2px 6px;border-radius:3px;background:var(--lighter-bg);color:var(--muted);}.cap.ok{color:var(--green)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--ui-radius-card)}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}button:hover{border-color:var(--blue)}button.primary{background:var(--primary-strong);border-color:var(--blue);color:var(--text-on-accent)}.form-row{display:flex;gap:7px;flex-wrap:wrap}.hint{margin-top:8px;}.onboarding-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-spacing-sm)}.onboarding-grid label,.onboarding-grid .password-field{display:grid;gap:4px;color:var(--muted);}.command-box{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px}.command-box code{flex:1;overflow:auto;white-space:nowrap;color:#b8c7e8}pre{max-height:330px;overflow:auto;background:var(--darker-bg);border:1px solid var(--border);border-radius:5px;padding:10px;white-space:pre-wrap}.deploy-progress{color:var(--yellow)}#toast{position:fixed;right:18px;bottom:18px;background:var(--lighter-bg);padding:9px 13px;border-radius:5px;display:none;z-index:10}@media(max-width:900px){.grid{grid-template-columns:1fr}.onboarding-grid{grid-template-columns:1fr 1fr}}
 :where(button,a[href],input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--blue);outline-offset:2px}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 .dash-cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--ui-spacing-sm)}
-.dash-stat-card .num-label{display:flex;align-items:baseline;gap:6px}
 .dash-stat-card .num{white-space:nowrap}
 .dash-stat-card .label{color:var(--muted);white-space:nowrap;flex:none}
 .dash-stat-card .sub{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -25,7 +24,6 @@
 
 .dash-tab-pane{animation:dash-fade .15s ease;flex:1;min-height:0;display:flex;flex-direction:column}
 .dash-tab-pane[hidden]{display:none}
-#tab-management{overflow:auto}
 @keyframes dash-fade{from{opacity:.6}to{opacity:1}}
 .dash-trend-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
 .dash-trend-btn{padding:2px 8px;border:1px solid var(--border);border-radius:3px;background:var(--panel2);color:var(--muted);cursor:pointer}
@@ -169,17 +167,11 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 @media(max-width:700px){
   #tab-management .cluster-pnl .section-head{height:calc(var(--ui-touch-target-height) + 4px);min-height:calc(var(--ui-touch-target-height) + 4px);padding:0 9px;gap:var(--ui-spacing-sm)}
 }
-#tab-management .cluster-workers-panel{flex:0 1 auto;min-height:0;max-height:min(31%,240px);overflow:hidden}
-#tab-management .cluster-workers-list{flex:1 1 auto;min-height:0;padding:0 11px 7px;overflow:auto;overscroll-behavior:contain}
 #tab-management .worker-main-name{color:#ededf3;display:block;white-space:nowrap}
 #tab-management .worker-subline{display:block;color:#9995ae;margin-top:3px;white-space:nowrap}
-#tab-management .worker-meta-details{color:#9894a8;margin-top:3px}
-#tab-management .worker-meta-details summary{cursor:pointer;display:list-item;list-style-position:inside;padding:2px 0}
+#tab-management .worker-meta-details{color:#9894a8}
 #tab-management .worker-extra{width:310px;white-space:normal;background:#23222d;padding:8px;border:1px solid #393643;border-radius:5px;line-height:1.5}
 #tab-management .worker-extra .host-tests{margin-top:6px;padding-top:5px;border-top:1px solid #403d4b;}
-#tab-management .worker-summary-state{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
-#tab-management .worker-usage{min-width:120px;color:#c8c3d4;white-space:nowrap}
-#tab-management .worker-service-list{display:flex;flex-wrap:wrap;gap:4px;min-width:155px}
 #tab-management .worker-service-list .cap{padding:3px 5px;border-radius:4px}
 #tab-management .cluster-management-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:stretch;gap:var(--ui-spacing-sm);flex:1 1 0;min-height:0;overflow:hidden}
 #tab-management .cluster-management-operations{min-height:0}
@@ -204,9 +196,6 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 
 
 /* Follow-up: retain shared workspace-tabs.css; compact Worker inventory to one row per host. */
-#tab-management .worker-host-line{display:flex;align-items:center;gap:9px;white-space:nowrap;min-width:0}
-#tab-management .worker-host-line .worker-main-name{display:inline;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}
-#tab-management .worker-host-line .worker-subline{display:inline;flex:none;margin:0;color:#aaa5b8;}
 #tab-management .worker-meta-details{display:inline-block;flex:none;position:relative;margin:0;}
 #tab-management .worker-meta-details summary{display:inline-block;list-style:none;cursor:pointer;border:1px solid transparent;border-radius:4px;padding:3px 4px;color:#b4accc;white-space:nowrap}
 #tab-management .worker-meta-details summary::-webkit-details-marker{display:none}
@@ -214,7 +203,6 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 #tab-management .worker-meta-details[open] .worker-extra{position:fixed;z-index:70;top:var(--worker-popover-top,48px);left:var(--worker-popover-left,12px);width:360px;max-width:min(360px,calc(100vw - 24px));max-height:min(55dvh,340px);overflow-y:auto;box-shadow:0 14px 30px #0009;border-color:#514761}
 #tab-management .worker-summary-state{display:flex;flex-wrap:nowrap;align-items:center;gap:5px;white-space:nowrap;overflow:hidden}
 #tab-management .worker-summary-state .assessment{flex:none;}
-#tab-management .worker-usage{min-width:0;white-space:nowrap;}
 #tab-management .worker-counts{white-space:nowrap;color:#d2cddc;font-variant-numeric:tabular-nums;}
 #tab-management .worker-service-list{display:flex;flex-wrap:nowrap;gap:4px;min-width:0;white-space:nowrap}
 #tab-management .worker-actions{white-space:nowrap}
@@ -223,10 +211,8 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 #tab-management .worker-memory{font-variant-numeric:tabular-nums}
 #tab-management .worker-memory-percent{display:block;color:#ded9ee}
 #tab-management .worker-memory-detail{display:block;margin-top:3px;color:#a9a4ba;white-space:nowrap}
-#tab-management .worker-service-list{min-width:0;flex-wrap:nowrap}
 #tab-management .worker-actions .worker-delete{color:#f18c9c;border-color:rgba(239,104,123,.45)}
 #tab-management .worker-actions .worker-delete:disabled{opacity:.45;cursor:not-allowed}
-@media(max-width:1570px){#tab-management .cluster-workers-list{overflow-x:auto}}
 @media(max-width:560px){#tab-management .worker-actions button{min-height:40px}}
 
 /* Viewport-fitted management: the four inventory tables own their scrolling.
@@ -236,7 +222,7 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 #tab-management #detail:not([hidden]){position:absolute;inset:var(--ui-spacing-md);z-index:35;max-height:none;min-height:0;flex:none;padding:0 var(--ui-spacing-md) var(--ui-spacing-md);overflow:auto;overscroll-behavior:contain;box-shadow:0 14px 34px #000b}
 #tab-management #detail .section-head{position:sticky;top:0;z-index:2;background:#24232e}
 #tab-management #close-job-detail{margin-left:8px;flex:none;padding:3px 8px;}
-@media(max-width:700px){#tab-management .cluster-management-grid{gap:var(--ui-spacing-sm)}#tab-management .cluster-workers-panel{max-height:30%}#tab-management #detail:not([hidden]){inset:var(--ui-spacing-sm)}}
+@media(max-width:700px){#tab-management .cluster-management-grid{gap:var(--ui-spacing-sm)}#tab-management #detail:not([hidden]){inset:var(--ui-spacing-sm)}}
 
 
 /* Cluster first paint: local, lightweight placeholders instead of a viewport-wide
@@ -317,7 +303,7 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hi
 
 /* Worker host cards: organized layers, quiet accents and readable telemetry. */
 #tab-management .cluster-workers-panel{flex:0 0 auto;max-height:none;min-height:0;padding:0;border:0;border-radius:0;background:transparent;overflow:visible}
-#tab-management .cluster-workers-list{padding:0;min-height:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scrollbar-width:thin}
+#tab-management .cluster-workers-list{flex:1 1 auto;padding:0;min-height:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;scrollbar-width:thin}
 #tab-management .worker-card-grid{--worker-card-min-width:572px;--worker-grid-gap:var(--ui-spacing-sm);display:grid;grid-auto-flow:column;grid-template-rows:minmax(0,1fr);grid-auto-columns:max(var(--worker-card-min-width),calc((100% - (2 * var(--worker-grid-gap)))/3));gap:var(--worker-grid-gap);align-items:stretch;width:100%}
 #tab-management .worker-card-grid[data-columns="2"]{grid-auto-columns:max(var(--worker-card-min-width),calc((100% - var(--worker-grid-gap))/2))}
 #tab-management .worker-card-grid[data-columns="1"]{grid-auto-columns:max(var(--worker-card-min-width),100%)}

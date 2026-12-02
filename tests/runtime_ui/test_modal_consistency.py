@@ -14,7 +14,6 @@ class ModalGlobalConsistencyTests(RuntimeUiHarness):
             for viewport in [{"width": 1440, "height": 960}, {"width": 390, "height": 844}]:
                 with self.subTest(viewport=viewport):
                     page.set_viewport_size(viewport)
-                    workspace = modal.locator(".ui-control-workspace").bounding_box()
                     screen = modal.locator(".ui-control-screen-panel").bounding_box()
                     items = modal.locator(".ui-control-elements-panel").bounding_box()
                     content = modal.locator(".modal-content").bounding_box()

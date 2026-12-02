@@ -227,10 +227,19 @@ class ModalRedesignTests(RuntimeUiHarness):
             page.evaluate("ModalManager.open('test-results-modal')")
             page.evaluate("minimizeTestResultsModal()")
             expect(page.locator("#test-results-modal")).to_be_hidden()
-            expect(page.locator("#test-results-minimized")).to_be_visible()
+            results_chip = page.locator("#test-results-minimized")
+            expect(results_chip).to_be_visible()
+            page.evaluate("""() => {
+                ModalManager.open('report-diagnosis-modal');
+                minimizeReportDiagnosisWorkbench();
+            }""")
+            diagnosis_chip = page.locator("#report-diagnosis-minimized")
+            expect(diagnosis_chip).to_be_visible()
+            results_box, diagnosis_box = results_chip.bounding_box(), diagnosis_chip.bounding_box()
+            self.assertLessEqual(results_box["y"] + results_box["height"], diagnosis_box["y"])
             page.evaluate("restoreTestResultsModal()")
             expect(page.locator("#test-results-modal")).to_be_visible()
-            expect(page.locator("#test-results-minimized")).to_be_hidden()
+            expect(results_chip).to_be_hidden()
         finally:
             page.close()
 
@@ -291,6 +300,11 @@ class ModalRedesignTests(RuntimeUiHarness):
                     expect(panel.locator("tbody tr").first).to_contain_text(
                         "2026.11.26_15.38.54.930_5361"
                     )
+                    header = panel.locator("thead th").first
+                    expect(header).to_have_css("padding", "2px 10px")
+                    self.assertGreaterEqual(header.bounding_box()["height"], 36)
+                    expect(panel.locator(".test-results-project").first).to_have_css("font-size", "11px")
+                    expect(panel.locator("td.modal-state-error").first).to_have_css("font-weight", "600")
                     bounds = panel.evaluate("""panel => {
                         const table = panel.querySelector('table');
                         const row = table.tBodies[0].rows[0];

@@ -4,18 +4,18 @@
     <title>{{ initial_title | default('测试界面 - GMS远程测试') }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="preload" as="script" href="/static/js/shell/shell-early-boot.js" fetchpriority="high">
-    <link rel="stylesheet" href="/static/css/common.css?v=20261201-compact-table-cells" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/common.css?v=20261202-ui-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/common-components.css?v=20261202-modal-residue-final" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/common-components.css?v=20261202-ui-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/common-layout.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/common-page.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/agent-access.css?v=20261201-compact-table-cells" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/common-layout.css?v=20261202-ui-audit" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/common-page.css?v=20261202-ui-audit" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/agent-access.css?v=20261202-ui-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/device-inventory.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/workspace-panels.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/other-workspaces.css?v=20261201-compact-table-cells" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/other-workspaces.css?v=20261202-ui-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-workspace.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-desktop-workspace.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/host-terminal-workspace.css?v=20261201-compact-table-cells" data-shell-styles>
@@ -27,10 +27,10 @@
     <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue" data-shell-styles>
     <link rel="stylesheet" href="/static/css/auth-dialog.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-modal-residue-static" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-ui-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/css/vpn-proxy-panel.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-modal-residue-final" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-ui-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/vendor/xterm/xterm.css?v=20260324-3">
     <link rel="stylesheet" href="/static/css/shell-extra.css?v=20261201-compact-table-cells">
     <link rel="stylesheet" href="/static/css/aoa-workbench.css?v=20261201-compact-table-cells">
@@ -95,7 +95,7 @@
   <script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final" defer></script>
     <script src="/static/js/dialog-prompts.js?v=20261202-modal-residue-final" defer></script>
     <script src="/static/js/modal.js?v=20261202-modal-final" defer></script>
-    <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=20261201-compact-table-cells">
+    <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=20261202-ui-audit">
     <script src="/static/js/update-radar-settings.js?v=20261202-modal-residue-final" defer></script>
     <!-- 加载API调用工具 - 通知中心与页面脚本依赖，须先于其执行 -->
     <script src="/static/js/api.js?v=20261202-auth-owner" defer></script>
@@ -160,7 +160,6 @@
         .cluster-mode-toggle .mode-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; background: white; border-radius: 50%; transition: transform 0.2s; }
         .cluster-mode-toggle.active .mode-switch { background: var(--primary-gradient); }
         .cluster-mode-toggle.active .mode-switch::after { transform: translateX(18px); }
-        .cluster-mode-toggle .mode-text {   }
         #sidebar-visibility-modal .modal-body { overflow: hidden; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
         .sidebar-settings-tabs { display: flex; gap: 6px; padding: 4px; border-radius: 8px; background: var(--darker-bg); flex-shrink: 0; }
         .sidebar-settings-tab { flex: 1; padding: 9px 14px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary);  cursor: pointer; }
@@ -296,7 +295,6 @@
             #guide-image-modal .modal-header { padding: 10px 12px; }
         }
         #terminal { width: 100%; height: 100%; }
-        .host-input-group { display: flex; gap: 8px; align-items: center; }
         .host-input { flex: 1; padding: 10px; border: 1px solid var(--border-color); border-radius: 3px; background: var(--darker-bg); color: var(--text-primary);   }
         .host-input:focus { outline: none; border-color: var(--primary-color); }
         .host-input::placeholder { color: var(--text-secondary); }

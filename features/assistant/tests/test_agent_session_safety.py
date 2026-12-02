@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from features.auth import CurrentUser
+from foundation.timestamps import utc_now
 
 
 def _agent_request(resource_owner_id: str = "user-42"):
@@ -93,7 +94,7 @@ def test_cleanup_sweeps_over_lifetime_monitoring_sessions():
         AGENT_SESSION_TTL_SECONDS,
     )
 
-    now = datetime.now()
+    now = utc_now()
     fresh_running = {
         "session_id": "fresh",
         "client_id": "c1",

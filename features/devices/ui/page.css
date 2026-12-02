@@ -1,6 +1,6 @@
 :root{color-scheme:dark;--bg:var(--dark-bg);--panel:var(--card-bg);--panel-2:var(--light-bg);--border:var(--border-color);--text:var(--text-primary);--muted:var(--text-secondary);--blue:var(--primary-color);--green:var(--success-color);--yellow:var(--warning-color);--red:var(--danger-color);--shadow:0 12px 36px rgba(0,0,0,.25)}
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:var(--page-background);color:var(--text);}
+html,body{margin:0;background:var(--page-background);color:var(--text)}
 button:hover{border-color:#59677c;background:var(--lighter-bg)}
 button:disabled,input:disabled{cursor:not-allowed;opacity:.5}
 button.primary{background:var(--primary-gradient);border-color:var(--primary-color);color:white}
@@ -40,12 +40,11 @@ h1,h2,h3,p{margin:0}
    解析出不同字体，DOM 渲染器的 letter-spacing 补偿把日志撑成散字。
    这里把两条链的 family/size/weight 显式钉成同一组值兜底。 */
 .terminal .xterm{height:100%}.terminal .xterm-viewport{overscroll-behavior:contain}
-.input-row{margin-top:8px}.input-row input{flex:1;min-width:80px}
+.input-row{margin-top:0}.input-row input{flex:1;min-width:80px}
 input,textarea,select{width:100%}
 input:focus,textarea:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb, var(--primary-color) 15%, transparent)}
-.history-column{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--card-bg)}
 .history-column label{display:grid;grid-template-columns:60px 1fr;align-items:center;gap:var(--ui-spacing-sm);color:var(--muted);}
-.history-output{height:300px;padding:9px;color:var(--text-secondary)}.history-actions{justify-content:flex-end;margin-top:auto}
+.history-output{color:var(--text-secondary)}.history-actions{justify-content:flex-end}
 [hidden]{display:none!important}
 .modal-hint{color:var(--muted);margin:0}
 #binding-form label{display:flex;flex-direction:column;gap:var(--ui-spacing-xs);color:var(--muted);}#binding-form label input,#binding-form label textarea,#binding-form label select{color:var(--text)}
@@ -60,11 +59,9 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .console-panel{display:flex;min-height:0;flex-direction:column;overflow:hidden}
 .terminal-column{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0}
 .terminal{height:100%}
-.input-dock{position:relative;z-index:5;padding:6px 0 0;background:var(--page-background)}
-.input-row{margin-top:0}
-.history-column{min-height:0;gap:var(--ui-spacing-sm);padding:8px;border:0;border-left:1px solid var(--border);border-radius:0;background:var(--card-bg)}
-.history-output{height:auto;min-height:120px;flex:1;padding:8px}.history-actions{margin-top:0}
-@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-column{border-left:0;border-top:1px solid var(--border)}.history-output{height:220px;flex:none}.terminal{height:55vh}.input-dock{position:sticky;bottom:0;padding-bottom:4px}}
+.history-column{display:flex;flex-direction:column;min-height:0;gap:var(--ui-spacing-sm);padding:8px;border:0;border-left:1px solid var(--border);border-radius:0;background:var(--card-bg)}
+.history-output{height:auto;min-height:120px;flex:1;padding:8px}
+@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-column{border-left:0;border-top:1px solid var(--border)}.history-output{height:220px;flex:none}.terminal{height:55vh}}
 
 /* Console sessions use the shared fixed-width workspace tab template. */
 
@@ -84,7 +81,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 
 .terminal-column{border:1px solid var(--border);border-radius:8px;background:var(--darker-bg);overflow:hidden}
 .terminal{border:0;border-radius:0;padding:10px;min-height:260px}
-.input-dock{background:var(--panel);border-top:1px solid var(--border);padding:10px}
+.input-dock{position:relative;z-index:5;background:var(--panel);border-top:1px solid var(--border);padding:10px}
 .input-row input{min-height:var(--ui-control-height);}.input-row button{min-height:var(--ui-control-height)}
 .console-sidebar{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-right:2px}
 .console-sidebar>section{flex-shrink:0;padding:var(--ui-spacing-md);border:1px solid var(--border);border-radius:var(--ui-radius-card);background:var(--panel)}

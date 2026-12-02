@@ -868,14 +868,16 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         self.assertIn('id="btn-copy-test-report"', main_text)
         self.assertIn('id="report-copy-modal"', main_text)
-        self.assertIn('class="modal-content modal-l report-copy-modal-content tech-dialog tech-dialog--report-copy"', main_text)
+        self.assertRegex(
+            main_text,
+            r'<div class="modal-content modal-xl [^"]*tech-dialog--report-copy modal-pin modal-pin-standard"',
+        )
         self.assertIn('id="report-copy-source-worker"', main_text)
         self.assertIn('id="report-copy-source-report"', main_text)
         self.assertIn('id="report-copy-target-worker"', main_text)
         self.assertIn('id="report-copy-target-suite"', main_text)
-        self.assertIn("#report-copy-modal .report-copy-modal-content", common_text)
-        self.assertIn("height: 500px", common_text)
-        self.assertIn("#report-copy-modal select.combo-box", common_text)
+        self.assertNotIn("#report-copy-modal .report-copy-modal-content", common_text)
+        self.assertIn("#report-copy-modal select.combo-box", read_text("web/static/css/modal-tech-cases.css"))
         self.assertIn("function reportCopySuiteLabel(suite)", navigation_text)
         self.assertIn(
             ".sort((left, right) => left.name.localeCompare(right.name))",

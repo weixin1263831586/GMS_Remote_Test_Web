@@ -75,15 +75,20 @@ class RuntimeClusterTests(RuntimeUiHarness):
                     page.locator('[data-dash-tab="management"]').click()
                     dimensions = page.evaluate("""() => {
                         // Sample the dense fixture before polling can replace it.
+                        state.jobs = [{
+                            id: 'job-e62c4ac12345',
+                            client_display_id: 'fixture-user',
+                            assigned_worker_id: 'ats-worker-controller',
+                            status: 'stopping',
+                            leases: [{serial: '66df75a34ebd'}],
+                            created_at: '2026-12-01T12:34:56Z',
+                        }];
+                        render();
                         const row = '<tr><td>worker</td><td>test</td><td>online</td>'
                             + '<td>available</td><td>model</td><td>source</td></tr>';
                         document.querySelector('#devices').innerHTML = row.repeat(60);
                         const pane = document.querySelector('#tab-management');
                         const jobs = pane.querySelector('#jobs');
-                        jobs.innerHTML = '<tr><td>job-e62c4ac12345</td><td>hcq@172.16.14.233</td>'
-                            + '<td>ats-worker-controller</td><td><span class="ui-status is-success">完成</span></td>'
-                            + '<td>66df75a34ebd</td><td>2026-12-01 12:34:56</td>'
-                            + '<td><button>查看</button> <button disabled>停止中…</button></td></tr>';
                         const jobTable = jobs.closest('table');
                         const jobWrap = jobTable.closest('.table-wrap');
                         const jobHead = [...jobTable.tHead.rows[0].cells];
@@ -117,6 +122,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
                             jobActionsFit: [...actionCell.querySelectorAll('button')].every(button =>
                                 box(button).left >= box(actionCell).left &&
                                 box(button).right <= box(actionCell).right),
+                            jobActionCount: actionCell.querySelectorAll('button').length,
                             jobTimeFits: timeCell.scrollWidth <= timeCell.clientWidth + 1 &&
                                 timeRange.getBoundingClientRect().right <=
                                     box(timeCell).right - parseFloat(timeStyle.paddingRight) + 1,
@@ -141,6 +147,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
                     self.assertGreater(dimensions["jobWidths"][1], dimensions["jobWidths"][3], dimensions)
                     self.assertGreater(dimensions["jobWidths"][2], dimensions["jobWidths"][3], dimensions)
                     self.assertTrue(dimensions["jobAligned"], dimensions)
+                    self.assertEqual(dimensions["jobActionCount"], 2, dimensions)
                     self.assertTrue(dimensions["jobActionsFit"], dimensions)
                     self.assertAlmostEqual(dimensions["jobWidths"][1], 134, delta=1, msg=str(dimensions))
                     self.assertAlmostEqual(dimensions["jobWidths"][4], 104, delta=1, msg=str(dimensions))

@@ -500,7 +500,11 @@ const RESULT_COLUMN_RENDERERS = {
     'pass': r => ({ text: escapeHtml(String(r.pass ?? '-')), className: 'test-results-number modal-state-success' }),
     'fail': r => {
         const failNum = Number(r.fail) || 0;
-        return { text: escapeHtml(String(r.fail ?? '-')), className: failNum > 0 ? 'test-results-number test-results-failed modal-state-error' : 'test-results-number' };
+        return {
+            text: escapeHtml(String(r.fail ?? '-')),
+            className: failNum > 0 ? 'test-results-number modal-state-error' : 'test-results-number',
+            emphasized: failNum > 0
+        };
     },
     'warning': r => ({ text: escapeHtml(String(r.warning ?? '-')), className: 'test-results-number' }),
     'modules complete': r => ({
@@ -524,7 +528,7 @@ const RESULT_COLUMN_RENDERERS = {
         );
         const tone = hash % 6;
         return {
-            text: `<span class="test-results-project" data-tone="${tone}">${escapeHtml(project)}</span>`,
+            text: `<span class="test-results-project" data-tone="${tone}" data-ui-type-size="compact" data-ui-type-weight="semibold">${escapeHtml(project)}</span>`,
         };
     },
 };
@@ -592,7 +596,8 @@ function renderTestResults(results, columns) {
             const renderer = RESULT_COLUMN_RENDERERS[name.toLowerCase()];
             const cell = renderer ? renderer(r) : { text: '' };
             const titleAttr = cell.title ? ` title="${escapeHtml(cell.title)}"` : '';
-            return `<td class="${cell.className || ''}"${titleAttr}>${cell.text}</td>`;
+            const weightAttr = cell.emphasized ? ' data-ui-type-weight="semibold"' : '';
+            return `<td class="${cell.className || ''}"${titleAttr}${weightAttr}>${cell.text}</td>`;
         }).join('');
         tr.innerHTML = cells;
 

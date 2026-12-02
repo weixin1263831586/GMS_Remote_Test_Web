@@ -1,4 +1,4 @@
-"""Guard shared modal asset versions across all seven browser entrypoints."""
+"""Guard shared modal asset versions across Shell and workspace entrypoints."""
 from __future__ import annotations
 
 import re
@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENTRYPOINTS = (
     "web/shell/components/head.html",
     "features/redmine/ui/page.html",
+    "features/redmine/ui/settings.html",
     "features/gerrit/ui/page.html",
     "features/cluster/ui/page.html",
     "features/devices/ui/page.html",

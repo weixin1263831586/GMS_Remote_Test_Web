@@ -368,7 +368,6 @@
 }
 #page-security-audit .audit-mail-state.sent { color:#73d9a3; background:rgba(70,177,113,.12); border-color:rgba(70,177,113,.24); }
 #page-security-audit .audit-mail-state.failed { color:#ff91a5; background:rgba(240,104,129,.14); border-color:rgba(240,104,129,.29); }
-#page-security-audit .audit-mail-ref { margin-left:5px; color:var(--text-muted); }
 #page-security-audit .audit-mail-recent-value.page-stat-value {  white-space:nowrap; }
 #page-security-audit .audit-mail-donut { --audit-web:#9a75f3; --audit-cli:#eb829d; }
 #page-security-audit .audit-mail-facts { display:flex; flex-direction:column; gap:10px; padding:13px 14px; }

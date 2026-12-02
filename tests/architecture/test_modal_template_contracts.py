@@ -277,9 +277,11 @@ def test_migrated_dialogs_have_no_static_inline_ui():
             for declaration in style.split(";"):
                 if declaration.strip():
                     prop, value = (part.strip() for part in declaration.split(":", 1))
-                    assert (prop == "display" and value == "none"
-                            or prop == "z-index" and value.isdecimal()
-                            or name == "install-guide.html" and prop == "width" and value == "0%"), (name, declaration)
+                    assert (
+                        (prop == "display" and value == "none")
+                        or (prop == "z-index" and value.isdecimal())
+                        or (name == "install-guide.html" and prop == "width" and value == "0%")
+                    ), (name, declaration)
     controller = (ROOT / "web/static/js/modal.js").read_text(encoding="utf-8")
     assert "modal-analysis-error" in controller
     assert "style.cssText" not in controller
@@ -313,6 +315,6 @@ def test_modal_form_and_minimized_dock_have_shared_css_owner():
                      ".modal-hint-text", ".modal-fieldset"):
         assert selector + " {" in base, selector
         assert selector + " {" not in common, selector
-    assert shell.count('class="modal-minimized-chip"') == 3
-    assert shell.count('class="modal-minimized-title"') == 3
+    assert shell.count('class="modal-minimized-chip"') == 4
+    assert shell.count('class="modal-minimized-title"') == 4
     assert 'class="dcfg-minimized"' not in shell

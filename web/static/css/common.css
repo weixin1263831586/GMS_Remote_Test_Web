@@ -853,9 +853,6 @@ body {
 .page-stat-value.tone-success { color: var(--success-color); }
 .page-stat-value.tone-warning { color: var(--warning-color); }
 .page-stat-value.tone-danger { color: var(--danger-color); }
-.page-stat-value.tone-info { color: var(--info-color); }
-.page-stat-value.tone-cluster { color: var(--cluster-accent); }
-.page-stat-value.tone-skill { color: var(--skill-accent); }
 
 /* 设备 / 报告 / 审计 / 接口列表共用的表格壳。列宽仍由页面声明。 */
 .list-table {

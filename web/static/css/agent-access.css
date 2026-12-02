@@ -98,8 +98,7 @@
 .agent-access-table th { white-space: nowrap; }
 .agent-access-table :is(th,td):last-child { text-align: center; }
 .agent-access-table tbody tr:hover { background: color-mix(in srgb, var(--primary-color) 4%, transparent); }
-.agent-token-id,
-.agent-token-secondary { display: inline; margin-left: 8px; color: var(--text-secondary);  line-height: 1.5; white-space: nowrap; }
+.agent-token-id { display: inline; margin-left: 8px; color: var(--text-secondary);  line-height: 1.5; white-space: nowrap; }
 .agent-token-scope-link { border: 0; padding: 0; background: none; color: var(--primary-light);  cursor: pointer; }
 .agent-token-scope-link:hover { text-decoration: underline; }
 .agent-access-token-scope-list { padding-left: 18px;  }
