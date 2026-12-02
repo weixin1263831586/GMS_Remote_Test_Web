@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   generate:
-    if: startsWith(github.ref, 'refs/heads/audit/')
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/audit/')
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 25
     steps:

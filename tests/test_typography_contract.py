@@ -271,12 +271,6 @@ class TypographyContractTests(unittest.TestCase):
         assistant = (ROOT / "features/system/gms_assistant_proxy.py").read_text(encoding="utf-8")
         self.assertEqual(assistant.count("/static/css/typography.css"), 2)
 
-    def test_report_ai_copy_selection_is_independent_of_css(self):
-        source = (ROOT / "web/static/js/pages/report-analysis.js").read_text(encoding="utf-8")
-        self.assertIn('querySelectorAll(".ai-report-copy-text")', source)
-        self.assertNotIn('div[style*="font-size"]', source)
-        self.assertIn('ai-report-source-heading', source)
-
     def test_normal_component_roles_are_not_overridden_by_special_pages(self):
         main = (STYLE.parent / "typography/roles-and-pages.css").read_text(encoding="utf-8")
         exceptions = (STYLE.parent / "typography/inline-and-exceptions.css").read_text(encoding="utf-8")

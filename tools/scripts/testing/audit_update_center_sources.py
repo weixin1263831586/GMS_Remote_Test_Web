@@ -1,4 +1,4 @@
-"""One-shot source reconciliation; only aggregate results leave the dedicated host."""
+"""Reconcile deployed update records with source documents and emit aggregates."""
 import argparse
 import json
 import re
@@ -15,7 +15,7 @@ from features.gms.parsers import PARSERS
 from features.gms.parsers import mainline as ml
 from features.gms.parsers.critical import _cf_month_link
 from features.gms.sources import SOURCES
-from tools.scripts.testing.audit_critical_fix_live import BASE, auth
+from tools.scripts.testing.audit_critical_fix_live import auth
 
 
 M = '/api/gms-update-center'
@@ -51,20 +51,20 @@ def emit(stage, **kw):
 def key(row, fields):
     return tuple(str(row.get(f,'')) for f in fields)
 
-def get_api(session, path, **params):
-    response = session.get(BASE+path, params=params, timeout=45, allow_redirects=False)
+def get_api(session, base_url, path, **params):
+    response = session.get(base_url + path, params=params, timeout=45, allow_redirects=False)
     response.raise_for_status()
     body = response.json()
     if not body.get('success'):
         raise ValueError('unsuccessful API')
     return body
 
-def snapshot(session, name):
+def snapshot(session, base_url, name):
     path, fields = TABLES[name]
     rows = []
     total = None
     while total is None or len(rows) < total:
-        body = get_api(session, path, limit=500, offset=len(rows))
+        body = get_api(session, base_url, path, limit=500, offset=len(rows))
         batch = body.get('data', {}).get('items', body.get('items', []))
         count = body.get('meta', {}).get('total', body.get('total'))
         if not isinstance(count, int) or count > 50000 or (total is not None and count != total):
@@ -77,35 +77,35 @@ def snapshot(session, name):
         raise ValueError('duplicate or missing API records')
     return rows
 
-def all_snapshots(session, phase):
+def all_snapshots(session, base_url, phase):
     data = {}
     for name in TABLES:
         try:
-            data[name] = snapshot(session,name)
+            data[name] = snapshot(session,base_url,name)
             emit('api', phase=phase, table=name, total=len(data[name]))
         except Exception as exc:
             emit('api_error', phase=phase, table=name, error=type(exc).__name__)
     return data
 
-def start(session, name, path):
-    status = get_api(session,path+'/scan/status')
+def start(session, base_url, name, path):
+    status = get_api(session,base_url,path+'/scan/status')
     s = status.get('data',{}).get('status', status.get('status',{}))
     if s.get('running'):
         emit('scan_start', scanner=name, accepted=False, already_running=True)
         return False
-    response = session.post(BASE+path+'/scan', params={'mode':'full'},
-                            headers={'Origin':BASE,'Referer':BASE+'/gms-update-center'},
+    response = session.post(base_url+path+'/scan', params={'mode':'full'},
+                            headers={'Origin':base_url,'Referer':base_url+'/gms-update-center'},
                             timeout=30, allow_redirects=False)
     emit('scan_start', scanner=name, http=response.status_code, accepted=response.status_code==200)
     return response.status_code == 200 and response.json().get('success') is True
 
-def wait_scans(session, jobs):
+def wait_scans(session, base_url, jobs):
     pending = dict(jobs)
     deadline = time.monotonic()+600
     while pending and time.monotonic()<deadline:
         for name,path in list(pending.items()):
             try:
-                body = get_api(session,path+'/scan/status')
+                body = get_api(session,base_url,path+'/scan/status')
                 state = body.get('data',{}).get('status',body.get('status',{}))
                 if not state.get('running') and state.get('finished_at'):
                     scan_diagnostics(name,state)
@@ -158,8 +158,8 @@ def scan_diagnostics(name, state):
     emit('scan_diagnostics',scanner=name,running=bool(state.get('running')),
          returncode=state.get('returncode'),categories=dict(categories))
 
-def event_diagnostics(session, rows):
-    runs = get_api(session,M+'/scan/runs',limit=10,offset=0).get('data',{}).get('items',[])
+def event_diagnostics(session, base_url, rows):
+    runs = get_api(session,base_url,M+'/scan/runs',limit=10,offset=0).get('data',{}).get('items',[])
     grouped = {}
     for row in rows:
         grouped.setdefault(row.get('run_id'),[]).append(row)
@@ -407,34 +407,35 @@ def main():
     parser.add_argument('--full-scan',action='store_true',help='Explicitly request a production full scan')
     args=parser.parse_args()
     FAILURES.clear()
-    session=auth(Path.home()/'GMS_Remote_Test_Web')
-    if session is None:
+    controller=auth(Path.home()/'GMS_Remote_Test_Web')
+    if controller is None:
         emit('auth_error')
         return 1
+    session, base_url = controller
     with session:
         scanners=[('unified','/api/gms-update-center')]
         for name,path in scanners:
             try:
-                status=get_api(session,path+'/scan/status')
+                status=get_api(session,base_url,path+'/scan/status')
                 scan_diagnostics(name,status.get('data',{}).get('status',status.get('status',{})))
             except Exception as exc:
                 emit('status_error',scanner=name,error=type(exc).__name__)
-        before=all_snapshots(session,'before')
+        before=all_snapshots(session,base_url,'before')
         after=before
         if args.full_scan:
             jobs={}
             for name,path in scanners:
                 try:
-                    if start(session,name,path):
+                    if start(session,base_url,name,path):
                         jobs[name]=path
                 except Exception as exc:
                     emit('scan_start_error',scanner=name,error=type(exc).__name__)
-            wait_scans(session,jobs)
-            after=all_snapshots(session,'after')
+            wait_scans(session,base_url,jobs)
+            after=all_snapshots(session,base_url,'after')
             for name in before.keys() & after.keys():
                 emit('delta',table=name,before=len(before[name]),after=len(after[name]))
         try:
-            event_diagnostics(session,after.get('changes',[]))
+            event_diagnostics(session,base_url,after.get('changes',[]))
         except Exception as exc:
             emit('event_error',error=type(exc).__name__)
         monitor_sources(after)

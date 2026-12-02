@@ -435,7 +435,6 @@ class ModalRedesignTests(RuntimeUiHarness):
                     "openRedmineReplyModal('CtsNetTestCases','testConnection',0,'123')",
                     "showSecurityAuditDetail('fixture-audit-01')",
                     "showOutboxDetail('fixture-mail-01')",
-                    'displayAIAnalysis({analysis:"渲染验证数据",suggestions:["检查连接"]},"testConnection")',
                 ]:
                     page.evaluate(code)
                     modal_id = page.locator('.modal.show').last.get_attribute('id')

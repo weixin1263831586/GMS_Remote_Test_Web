@@ -15,13 +15,13 @@
             <div class="tech-tailscale-rows">
                 <div class="modal-form-row tech-tailscale-row">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#link"></use></svg></span>
-                    <label for="tailscale-url-display">公网访问地址</label>
+                    <label for="tailscale-url-display">组网访问地址</label>
                     <input type="text" id="tailscale-url-display" readonly placeholder="正在检查..." />
                     <button type="button" class="btn-small tech-row-action" data-click="copyTailscaleAccessUrl"><span>复制</span></button>
                 </div>
                 <div class="modal-form-row tech-tailscale-row">
                     <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#terminal"></use></svg></span>
-                    <label for="tailscale-install-cmd">Ubuntu 安装</label>
+                    <label for="tailscale-install-cmd">Ubuntu 组网</label>
                     <input type="text" id="tailscale-install-cmd" readonly value="sudo bash scripts/deployment/setup_tailscale.sh" />
                     <button type="button" class="btn-small tech-row-action" data-click="copyTailscaleInstallCmd"><span>复制</span></button>
                 </div>
@@ -46,7 +46,7 @@
             </div>
             <div class="modal-info-text tech-tailscale-help">
                 <span class="tech-hint-icon" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg></span>
-                <span>点击打开弹框时自动检测并启动 Tailscale。Ubuntu / Windows / macOS / Android 需安装 Tailscale 并登录同一账号。</span>
+                <span>弹框查询 Controller 的组网状态。初次连接由主机管理员在 Controller 终端完成。访问端需加入同一 Tailnet，并具有访问权限。</span>
             </div>
         </div>
         <div class="modal-buttons tech-dialog-footer"><span class="tech-footer-decoration" aria-hidden="true"></span>

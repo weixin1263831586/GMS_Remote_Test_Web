@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from tools.scripts.testing.audit_critical_fix_live import BASE, auth
+from tools.scripts.testing.audit_critical_fix_live import auth
 
 
 TABS = {
@@ -64,10 +64,11 @@ def emit(**data):
 
 def main():
     host = Path.home() / "GMS_Remote_Test_Web"
-    session = auth(host)
-    if session is None:
+    controller = auth(host)
+    if controller is None:
         emit(stage="auth", ok=False)
         return 1
+    session, base_url = controller
     # Chromium does not necessarily use the requests CA bundle. Trust only
     # the configured local certificate public keys, never every HTTPS site.
     pins = []
@@ -83,7 +84,7 @@ def main():
         try:
             for width, height in ((1792, 856), (1440, 900)):
                 ctx = browser.new_context(viewport={"width": width, "height": height})
-                ctx.add_cookies([{"name": c.name, "value": c.value, "url": BASE}
+                ctx.add_cookies([{"name": c.name, "value": c.value, "url": base_url}
                                  for c in session.cookies])
                 page = ctx.new_page()
                 page_errors = []
@@ -93,7 +94,7 @@ def main():
                     phase = "navigation"
                     try:
                         # GET navigation only; do not click scan, download or recheck.
-                        response = page.goto(BASE + "/gms-update-center?tab=" + tab,
+                        response = page.goto(base_url + "/gms-update-center?tab=" + tab,
                                              wait_until="domcontentloaded", timeout=25000)
                         phase = "wait_for_table"
                         page.wait_for_function(
@@ -110,7 +111,7 @@ def main():
                         metrics = page.evaluate(MEASURE)
                         # Independent GET, compare live API totals to rendered pagination.
                         phase = "api_compare"
-                        result = session.get(BASE + endpoint, params={"limit": 100, "offset": 0},
+                        result = session.get(base_url + endpoint, params={"limit": 100, "offset": 0},
                                              timeout=25, allow_redirects=False)
                         result.raise_for_status()
                         payload = result.json()

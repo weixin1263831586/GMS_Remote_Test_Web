@@ -1,8 +1,13 @@
+import json
+import subprocess
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser
 from features.users import config_api
+from foundation.error_model import register_api_error_handler
 
 
 def test_shell_defaults_are_available_without_exposing_admin_configuration(monkeypatch):
@@ -54,3 +59,48 @@ def test_opengrok_config_served_in_dev_mode(monkeypatch):
         response = client.get('/api/config/opengrok')
     assert response.status_code == 200
     assert response.json()['data']['base_url'] == 'http://opengrok.local/source'
+
+
+@pytest.mark.parametrize(('state', 'ips', 'status', 'expected'), [
+    ('Running', ['fd7a:115c:a1e0::1', '100.64.0.42'], 200, 'https://100.64.0.42:5001'),
+    ('NeedsLogin', ['100.64.0.42'], 503, 'sudo tailscale up'),
+    ('NeedsMachineAuth', [], 503, '批准 Controller 设备接入'),
+    ('Stopped', [], 503, 'Tailscale 已停止'),
+])
+def test_tailscale_status_uses_daemon_state_without_exposing_login_data(monkeypatch, state, ips, status, expected):
+    monkeypatch.setenv('GMS_AUTH_REQUIRED', 'true')
+    monkeypatch.setenv('GMS_PORT', '5001')
+    monkeypatch.setenv('GMS_TAILSCALE_SCHEME', 'https')
+    probes = []
+
+    def read_status(command, **kwargs):
+        probes.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps({
+            'BackendState': state, 'TailscaleIPs': ips,
+            'AuthURL': 'https://login.tailscale.com/a/fixture-link',
+        }))
+
+    monkeypatch.setattr(config_api.subprocess, 'run', read_status)
+    app = FastAPI()
+    register_api_error_handler(app)
+
+    @app.middleware('http')
+    async def authenticate(request, call_next):
+        request.state.current_user = CurrentUser(id='user', username='tester', role='user')
+        request.state.auth_method = 'session'
+        return await call_next(request)
+
+    app.include_router(config_api.router)
+    with TestClient(app) as client:
+        assert client.post('/api/tailscale/ensure').status_code == 403
+        response = client.get('/api/tailscale/status')
+    assert probes == [['tailscale', 'status', '--json', '--peers=false']]
+    assert response.status_code == status
+    assert 'fixture-link' not in response.text
+    if status == 200:
+        assert response.json() == {'success': True, 'public_url': expected, 'connected': True}
+    else:
+        payload = response.json()
+        assert payload['code'] == 'DEPENDENCY_UNAVAILABLE'
+        assert expected in payload['error']
+        assert payload['next_actions'][0]['action']

@@ -1,6 +1,6 @@
 """私人助理 会话目录（多会话管理）运行时回归。
 
-覆盖 GMS Agent 参考稿引入的三栏工作台：
+覆盖三栏工作台：
 - 会话列表侧栏：目录渲染、当前会话高亮、搜索过滤、切换、删除；
 - 运行中会话禁止删除；导出空会话给出可见提示；
 - 任务对话头部承载引擎/模型状态，与执行步骤头部保持 48px 等高；
@@ -10,6 +10,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 from urllib.request import urlopen
 
@@ -318,12 +319,10 @@ class AgentSessionRestartTests(RuntimeUiHarness):
     """
 
     def _restart_server(self):
-        import subprocess as _subprocess
-
         self.server.terminate()
         try:
             self.server.wait(timeout=10)
-        except _subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired:
             self.server.kill()
             self.server.wait(timeout=5)
         env = os.environ.copy()
@@ -339,8 +338,8 @@ class AgentSessionRestartTests(RuntimeUiHarness):
             "UBUNTU_HOST": "127.0.0.1",
             "UBUNTU_USER": "ui-smoke",
         })
-        self.server = _subprocess.Popen(
-            ["python", "-m", "uvicorn", "app:app", "--host", "127.0.0.1",
+        self.server = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1",
              "--port", str(self.port)],
             cwd=REPO_ROOT, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

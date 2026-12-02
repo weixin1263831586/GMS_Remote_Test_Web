@@ -31,42 +31,25 @@ function copyDeployCommand() {
         document.body.removeChild(textArea);
     });
 }
-/**
- * 显示 Tailscale 信息弹框，自动检测并启动 Tailscale
- * 缓存结果 5 分钟，避免每次打开弹框都调用 API
- */
-let _tailscaleCache = { url: null, ts: 0 };
-const TAILSCALE_CACHE_TTL = 5 * 60 * 1000;
+let tailscaleAccessUrl = '';
 
 async function showTailscaleInfoModal() {
+    const modal = document.getElementById('tailscale-info-modal');
     const display = document.getElementById('tailscale-url-display');
-    ModalManager.open('tailscale-info-modal');
-
-    if (_tailscaleCache.url && Date.now() - _tailscaleCache.ts < TAILSCALE_CACHE_TTL) {
-        display.value = _tailscaleCache.url;
-        return;
-    }
-
+    ModalManager.open(modal.id);
+    const token = ModalLifecycle.beginRequest(modal);
+    tailscaleAccessUrl = '';
     display.value = '正在检查 Tailscale...';
     try {
-        const granted = await requestElevatedAccess('启动或检查 Tailscale');
-        if (!granted) {
-            display.value = '已取消管理员提权';
-            return;
-        }
-        const data = await apiCall('/api/tailscale/ensure', 'POST');
-
-        if (!data.success || !data.public_url) {
-            throw new Error(data.error || 'Tailscale 不可用');
-        }
-
-        window.tailscaleUrl = data.public_url;
-        _tailscaleCache = { url: data.public_url, ts: Date.now() };
-        display.value = data.public_url;
+        const data = await apiCall('/api/tailscale/status', 'GET', null, {silentToast: true});
+        if (!ModalLifecycle.isCurrentRequest(modal, token)) return;
+        if (!data.connected || !data.public_url) throw new Error('Controller 暂无 Tailscale 访问地址');
+        tailscaleAccessUrl = data.public_url;
+        display.value = tailscaleAccessUrl;
     } catch (error) {
-        _tailscaleCache = { url: null, ts: 0 };
-        display.value = '未连接';
-        showToast('Tailscale 未连接，请在终端执行 sudo tailscale up 授权登录', 'warning');
+        if (!ModalLifecycle.isCurrentRequest(modal, token)) return;
+        display.value = '暂无访问地址';
+        if (!error.suppressToast) showToast(error.message || '无法查询 Tailscale 状态', 'warning');
     }
 }
 
@@ -75,8 +58,8 @@ function closeTailscaleInfoModal() {
 }
 
 function copyTailscaleAccessUrl() {
-    if (window.tailscaleUrl) {
-        copyText(window.tailscaleUrl, { successMsg: '✓ Tailscale 地址已复制' });
+    if (tailscaleAccessUrl) {
+        copyText(tailscaleAccessUrl, { successMsg: '✓ Tailscale 地址已复制' });
     } else {
         showToast('暂无可用地址', 'error');
     }

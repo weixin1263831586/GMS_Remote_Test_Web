@@ -57,7 +57,7 @@ def load_runtime_env() -> dict[str, str]:
         if not path.exists() and not secret_path.exists():
             continue
         payload = read_json_object(path)
-        # ${PROJECT_ROOT} 展开为包含该 runtime.json 的部署树根目录
+        # ${PROJECT_ROOT} 展开为包含环境配置文件的部署树根目录
         # （configs/ 的上一级），兼容仓库树与 GMS_DATA_ROOT 发布树。
         if secret_path.exists():
             # Secret environment entries override file defaults; explicit process

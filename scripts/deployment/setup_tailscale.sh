@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # GMS Remote Test - Tailscale network setup helper
 # Common usage:
-#   Install & connect:  sudo bash scripts/deployment/setup_tailscale.sh
+#   Connect:            sudo bash scripts/deployment/setup_tailscale.sh
 #   Show status:        bash scripts/deployment/setup_tailscale.sh --status
 #   Get IP only:        bash scripts/deployment/setup_tailscale.sh --ip
 
@@ -21,9 +21,6 @@ else
     BLUE=''
     NC=''
 fi
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 GMS_PORT="${GMS_PORT:-5001}"
 ACTION="setup"
@@ -59,7 +56,7 @@ parse_args() {
             --help|-h)
                 cat <<EOF
 用法:
-  sudo bash scripts/deployment/setup_tailscale.sh          安装 Tailscale 并连接
+  sudo bash scripts/deployment/setup_tailscale.sh          启动已安装的 Tailscale 并授权连接
   bash scripts/deployment/setup_tailscale.sh --status       查看连接状态
   bash scripts/deployment/setup_tailscale.sh --ip           仅输出 Tailscale IP
 
@@ -109,7 +106,7 @@ do_status() {
     fi
 
     local ip
-    ip="$(get_tailscale_ip)" || true
+    ip="$(get_tailscale_ip)"
     if [[ -z "${ip}" ]]; then
         warn "Tailscale 已安装但未连接（需要先登录）"
         echo ""
@@ -127,7 +124,7 @@ do_status() {
 
 do_ip() {
     local ip
-    ip="$(get_tailscale_ip)" || true
+    ip="$(get_tailscale_ip)"
     if [[ -n "${ip}" ]]; then
         echo "${ip}"
     else
@@ -160,13 +157,13 @@ do_setup() {
 
     echo "[3/3] 连接 Tailscale 网络"
     local ip
-    ip="$(get_tailscale_ip)" || true
+    ip="$(get_tailscale_ip)"
     if [[ -n "${ip}" ]]; then
         ok "  已连接，Tailscale IP: ${ip}"
     else
         info "  需要登录 Tailscale 账号，请在浏览器中完成授权..."
         sudo tailscale up
-        ip="$(get_tailscale_ip)" || true
+        ip="$(get_tailscale_ip)"
         if [[ -n "${ip}" ]]; then
             ok "  连接成功，Tailscale IP: ${ip}"
         else

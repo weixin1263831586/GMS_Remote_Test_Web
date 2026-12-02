@@ -5,7 +5,8 @@
 let agentAccessLoaded = false;
 let agentAccessScopesCache = null;
 let agentAccessTokensCache = [];
-let agentAccessLoadSequence = 0;
+let agentAccessReloadInFlight = false;
+let agentAccessReloadQueued = false;
 let agentAccessCreateSequence = 0;
 
 const AGENT_ACCESS_DEFAULT_SCOPES = [
@@ -125,11 +126,17 @@ function agentAccessEnsureVisibleForRole() {
     if (tabs) tabs.style.display = 'flex';
 }
 
-async function agentAccessReload(button) {
+async function agentAccessReload(button, {afterCurrent = false} = {}) {
     const container = document.getElementById('agent-access-tokens');
     const refreshButton = button || document.getElementById('agent-access-refresh');
-    if (!container || refreshButton?.disabled) return;
-    const sequence = ++agentAccessLoadSequence;
+    if (!container) return;
+    // A close-triggered refresh must not be lost behind an older list request.
+    if (agentAccessReloadInFlight) {
+        if (afterCurrent) agentAccessReloadQueued = true;
+        return;
+    }
+    if (refreshButton?.disabled) return;
+    agentAccessReloadInFlight = true;
     if (refreshButton) {
         setActionButtonBusy(refreshButton, true, '刷新中');
     }
@@ -143,7 +150,6 @@ async function agentAccessReload(button) {
                 ? Promise.resolve({scopes: agentAccessScopesCache})
                 : apiCall('/api/auth/agent-scopes', 'GET', null, {silentToast: true}),
         ]);
-        if (sequence !== agentAccessLoadSequence) return;
         agentAccessScopesCache = agentAccessNormalizeScopes(scopesResp?.scopes);
         agentAccessTokensCache = Array.isArray(tokensResp?.tokens) ? tokensResp.tokens : [];
         agentAccessRenderScopeCheckboxes();
@@ -158,8 +164,13 @@ async function agentAccessReload(button) {
             showToast(`Agent Token 刷新失败：${error.message}`, 'error');
         }
     } finally {
-        if (sequence === agentAccessLoadSequence && refreshButton) {
+        if (refreshButton) {
             setActionButtonBusy(refreshButton, false);
+        }
+        agentAccessReloadInFlight = false;
+        if (agentAccessReloadQueued) {
+            agentAccessReloadQueued = false;
+            void agentAccessReload();
         }
     }
 }
@@ -266,7 +277,10 @@ function agentAccessToggleCreate(force) {
         ModalManager.onClose(modalId, () => {
             agentAccessCreateSequence += 1;
             toggle?.setAttribute('aria-expanded', 'false');
+            const generated = Boolean(document.getElementById('agent-access-code-result')?.textContent?.trim());
             agentAccessClearCode();
+            // Tokens are issued when the target Agent redeems the code, not when it is generated.
+            if (generated) void agentAccessReload(undefined, {afterCurrent: true});
         });
         toggle?.setAttribute('aria-expanded', 'true');
         ModalManager.open(modalId);
@@ -337,7 +351,6 @@ async function agentAccessCreateEnrollment() {
         if (codeCard) codeCard.hidden = false;
         if (nameInput) nameInput.value = '';
         showToast('配对码已生成，请立即复制到目标服务器', 'success');
-        agentAccessReload();
         document.querySelector('#agent-access-create-modal .modal-body').scrollTop = 0;
         document.getElementById('agent-access-copy-code')?.focus({preventScroll: true});
     } catch (error) {
@@ -546,7 +559,7 @@ async function agentAccessRevoke(tokenId, button) {
     try {
         await apiCall(`/api/auth/agent-tokens/${encodeURIComponent(tokenId)}`, 'DELETE', null, {silentToast: true});
         showToast('Agent Token 已吊销', 'success');
-        await agentAccessReload();
+        await agentAccessReload(undefined, {afterCurrent: true});
     } catch (error) {
         debugLog('[AgentAccess] revoke failed:', error);
         showToast(`吊销失败：${error.message}`, 'error');

@@ -422,8 +422,12 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             expect(page.locator("#elevate-username")).to_have_value("ui-admin")
             page.locator("#elevate-password").fill("UiSmokeAdmin-2026!")
             page.locator("#elevate-modal .btn-primary").click()
+            # The wait spans an authorization round trip and a terminal
+            # reconnect; under a parallel suite run that exceeds the
+            # per-action default.
             page.wait_for_function(
-                "state.elevated && window.__terminalElevationReconnect && window.__parallelElevationResult === true"
+                "state.elevated && window.__terminalElevationReconnect && window.__parallelElevationResult === true",
+                timeout=15000,
             )
             expect(page.locator("#elevate-modal")).not_to_have_class(re.compile(r"show"))
             self.assertEqual(len(elevation_requests), 1)
@@ -766,6 +770,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
         )
         try:
             self.goto_shell(page)
+            page.wait_for_function("window.xtermLoaded === true")
             elevated = page.request.post(
                 f"{self.base_url}/api/auth/elevate",
                 data={
@@ -964,6 +969,79 @@ class RuntimeTerminalTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_superseded_terminal_mount_stays_closed_after_elevation(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""async () => {
+                const grid = document.getElementById('terminal-workspace-grid');
+                const body = document.createElement('div');
+                body.id = 'terminal-workspace-body-0';
+                grid.replaceChildren(body);
+                currentPage = 'terminal';
+                terminalWorkspace.paneGenerations.set(0, 1);
+                const pane = {hostId: 'fixture-host'};
+                desktopHosts = [{id: pane.hostId, connection: 'tester@192.0.2.41'}];
+                loadXTermScripts = async () => {};
+                let prompts = 0;
+                let grant;
+                ensureTerminalElevation = () => {
+                    prompts++;
+                    if (prompts > 1) return Promise.resolve(false);
+                    return new Promise(resolve => { grant = resolve; });
+                };
+                const generation = terminalWorkspace.generation;
+                const pending = mountTerminalWorkspacePane(0, pane, generation, 1);
+                await Promise.resolve();
+                await mountTerminalWorkspacePane(0, pane, generation, 1);
+                terminalWorkspace.paneGenerations.set(0, 2);
+                grant(true);
+                await pending;
+                return {prompts, terminal: Boolean(body.querySelector('.host-workspace-terminal')),
+                        pending: terminalWorkspace.mountingPanes.has(0)};
+            }""")
+            self.assertEqual(result, {"prompts": 1, "terminal": False, "pending": False})
+        finally:
+            page.close()
+
+    def test_terminal_refresh_keeps_one_upload_handler(self):
+        page = self.new_page()
+        uploads = []
+
+        def upload_fixture(route):
+            uploads.append(route.request.post_data)
+            route.fulfill(json={"success": True, "remote_path": "/tmp/terminal-fixture.txt"})
+
+        page.route("**/api/terminal/push", upload_fixture)
+        try:
+            self.goto_shell(page)
+            elevated = page.request.post(
+                f"{self.base_url}/api/auth/elevate",
+                data={"username": "ui-admin", "password": "UiSmokeAdmin-2026!"},
+            )
+            self.assertTrue(elevated.ok)
+            page.evaluate("state.elevated = true; state.elevatedUntil = Date.now() + 60000")
+            page.evaluate("switchPage('terminal', null)")
+            ready = "terminalWorkspace.instances.get(0)?.socket?.readyState === WebSocket.OPEN"
+            page.wait_for_function(ready)
+            page.evaluate("refreshTerminalWorkspacePane(0)")
+            page.wait_for_function(ready)
+            page.evaluate("refreshTerminalWorkspacePane(0)")
+            page.wait_for_function(ready)
+
+            terminal = page.locator("#terminal-workspace-body-0 .host-workspace-terminal")
+            with page.expect_response("**/api/terminal/push"):
+                terminal.evaluate("""element => {
+                    const data = new DataTransfer();
+                    data.items.add(new File(['fixture'], 'terminal-fixture.txt'));
+                    element.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: data}));
+                }""")
+            page.wait_for_timeout(100)
+            self.assertEqual(len(uploads), 1)
+            self.assertIn("terminal-fixture.txt", uploads[0])
+        finally:
+            page.close()
+
     def test_terminal_resize_before_socket_open_is_sent_after_connect(self):
         page = self.new_page()
         try:
@@ -997,14 +1075,14 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                     lastResizeRows: 0,
                   };
 
-                  resizeHostWorkspaceTerminal(instance);
+                  resizeTerminalWorkspace(instance);
                   const beforeOpen = {
                     sent: [...sent],
                     cols: instance.lastResizeCols,
                     rows: instance.lastResizeRows,
                   };
                   socket.readyState = WebSocket.OPEN;
-                  resizeHostWorkspaceTerminal(instance);
+                  resizeTerminalWorkspace(instance);
                   const afterOpen = {
                     sent: [...sent],
                     cols: instance.lastResizeCols,

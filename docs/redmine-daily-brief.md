@@ -325,6 +325,6 @@ Controller 校验报告 SHA-256、段落全覆盖、真实成功的证据 ID、�
   U+FFFD 显式标示并记录替换次数。
 - `ui-redmine-diagnosis-regression.yml` 运行相关 pytest
   回归；`audit-daily-brief-kkagent-20261120.yml` 允许手动指定日期在指定
-  Runner 上只读检查持久化元数据，不导出客户正文、附件或凭据。
+  Runner 上从配置的数据根目录只读检查持久化元数据，输出汇总与脱敏指标。
 
 **实机验证**：在隔离或预发布环境使用匹配的 SDK 源、GMS 套件、设备和原始日志复核具体根因。CI 通过不代表具体根因已验证。

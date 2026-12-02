@@ -750,6 +750,19 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
             expect(page.locator("#report-diagnostic-result")).to_contain_text(
                 "本次已由 Backup AI 完成"
             )
+            page.evaluate(
+                """() => {
+                    navigator.clipboard.writeText = async text => {
+                        window.__copiedReportDiagnosis = text;
+                    };
+                    ModalManager.open('report-diagnosis-modal');
+                }"""
+            )
+            page.locator("#report-diagnosis-modal").get_by_role("button", name="复制结果").click()
+            page.wait_for_function("Boolean(window.__copiedReportDiagnosis)")
+            copied = page.evaluate("window.__copiedReportDiagnosis")
+            self.assertIn("Example#testFailure", copied)
+            self.assertIn("备用模型分析", copied)
         finally:
             page.close()
 
@@ -783,19 +796,16 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                             reason: marker,
                         }],
                     });
-                    displayAIAnalysis({
-                        ai_model: marker,
-                        source_code_fetched: true,
-                        source_url: 'javascript:window.__reportXss=99',
-                        source_file_path: marker,
-                        root_cause: marker,
-                        analysis: marker,
-                        suggestions: [marker],
-                        related_docs: [{
-                            title: marker,
-                            url: 'javascript:window.__reportXss=100',
+                    ModalManager.open('report-diagnosis-modal');
+                    renderReportDiagnosis({
+                        test_name: marker,
+                        source_path: marker,
+                        ai_result: {ai_model: marker, root_cause: marker, analysis: marker, suggestions: [marker]},
+                        mainline_exemptions: [{
+                            issue_text: marker,
+                            source_url: 'javascript:window.__reportXss=99',
                         }],
-                    }, 'test', 'failure');
+                    });
                     showRedmineAuthDialog(
                         "https://example.test/report');window.__reportXss=101;//",
                         null, null, null, null
@@ -807,7 +817,8 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
 
             self.assertEqual(page.evaluate("window.__reportXss"), 0)
             expect(page.locator("#report-analysis-result img")).to_have_count(0)
-            expect(page.locator("[id^='ai-analysis-modal-'] img")).to_have_count(0)
+            expect(page.locator("#report-diagnostic-result img")).to_have_count(0)
+            expect(page.locator("#report-diagnostic-result")).to_contain_text(marker)
             expect(page.locator("a[href^='javascript:']")).to_have_count(0)
             expect(page.locator("#report-summary")).to_contain_text(marker)
             page.locator("#redmine-auth-modal button.btn-primary").evaluate(

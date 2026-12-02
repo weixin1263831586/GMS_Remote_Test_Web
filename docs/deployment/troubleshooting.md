@@ -93,21 +93,16 @@ Token 文件权限不是 0600 时 Worker 会拒绝启动。
 
 ## 7. Agent 安装后无法访问 Controller
 
-优先检查：
-
-```text
-GMS_REMOTE_TEST_SERVER
-GMS_AUTH_TOKEN_FILE
-Service Token 文件权限
-Controller CA / GMS_CURL_CA_CERT
-DNS / VPN / Tailscale 路由
-```
-
-执行：
+先核对 Agent profile 对应的 Controller、CA 和 Service Token。使用多个
+profile 时显式选择目标 profile，再在该配置下执行验收。
 
 ```bash
+gms-agent doctor --json
 gms-rt-system-selfcheck --json
 ```
+
+检查报告中的认证、证书和连通性结果。DNS、VPN 或 Tailscale 路由异常时，
+先恢复 Agent 主机到 Controller 的 HTTPS 连通性。
 
 不要通过长期设置 insecure TLS 来掩盖 CA、证书 SAN 或网络配置问题。
 
@@ -168,6 +163,14 @@ sudo usermod -aG dialout SERVICE_USER
 ```
 
 加入组后需要重新登录或重启 Web 服务。若页面提示串口被占用，请先退出 `picocom`、`minicom` 等独占该端口的程序。
+
+## 12. Tailscale 组网弹框没有访问地址
+
+弹框读取 Controller 的 `/api/tailscale/status`。收到 503 时，查看页面提示的
+具体状态。若提示未安装或服务不可用，由主机管理员检查 Controller 上的
+软件包及 `tailscaled`。需要登录时，在 Controller 终端运行
+`sudo tailscale up` 并用浏览器完成账号授权。提示待批准时，由 Tailnet
+管理员批准设备。执行 `tailscale ip -4` 确认 IPv4 已分配，然后重新打开弹框。
 
 ## 相关文档
 

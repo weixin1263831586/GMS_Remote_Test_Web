@@ -803,7 +803,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("mountingPanes:new Map()", main_text)
         self.assertIn("!terminalWorkspace.mountingPanes.has(index)", main_text)
         self.assertIn("terminalWorkspace.mountingPanes.set(index,mountToken)", main_text)
-        self.assertIn("terminalWorkspace.mountingPanes.get(index)===mountToken", main_text)
+        self.assertIn("terminalWorkspace.mountingPanes.get(index) === mountToken", main_text)
         self.assertIn("terminalWorkspace.mountingPanes.clear()", main_text)
 
     def test_notification_toggle_waits_for_notification_script(self):
@@ -839,15 +839,14 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("await mergeClusterDesktopHosts()", main_text)
         self.assertIn("const hostsReady = initDesktopHosts()", main_text)
         self.assertIn("canUseLocalBootstrap", main_text)
-        self.assertIn("message.elevation_required", main_text)
         self.assertIn("m.elevation_required", main_text)
-        self.assertIn("message.credential_required", main_text)
         self.assertIn("m.credential_required", main_text)
-        self.assertIn("showDevicePasswordModal(message.device_host, 'terminal'", main_text)
+        self.assertIn("showDevicePasswordModal(m.device_host,'terminal',", main_text)
         self.assertIn("recoverTerminalElevation(instance", main_text)
         self.assertIn("refreshHostWorkspacePane(index)", main_text)
         self.assertIn("refreshTerminalWorkspacePane(index)", main_text)
         self.assertIn("ensureTerminalElevation(false, '打开主机桌面', '主机桌面')", main_text)
+        self.assertIn("ensureTerminalElevation(true, '打开主机桌面', '主机桌面')", main_text)
         self.assertIn("frame.allow = 'clipboard-read; clipboard-write'", main_text)
 
     def test_suite_host_selector_and_assistant_url_start_in_stable_layout(self):

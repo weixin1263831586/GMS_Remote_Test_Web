@@ -735,10 +735,6 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 .audit-detail-value { color: var(--text-primary); word-break: break-all; }
 
 /* AI report presentation is a reading surface, not an ordinary data table. */
-.tech-dialog--report-ai .ai-report-section { background: var(--light-bg); border: 0; padding: var(--ui-spacing-lg); margin-bottom: var(--ui-spacing-lg); }
-.tech-dialog--report-ai .ai-report-section-heading { margin-bottom: var(--ui-spacing-md); }
-.tech-dialog--report-ai .ai-report-root-heading { margin-bottom: var(--ui-spacing-sm); color: var(--danger-color); }
-.tech-dialog--report-ai .ai-report-index { background: var(--primary-gradient); color: var(--text-on-accent); width: var(--ui-control-height-icon); height: var(--ui-control-height-icon); border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 
 /* Only content-specific geometry, not private control skins. */
 .tech-dialog--device-config #dcfg-ovr-value-arr { min-height: 60px; }

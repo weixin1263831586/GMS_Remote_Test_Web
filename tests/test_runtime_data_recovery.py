@@ -1,8 +1,8 @@
 import json
 import os
-import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -25,15 +25,8 @@ class RuntimeDataRecoveryTests(unittest.TestCase):
             browse_root = Path(runtime_parent) / "GMS-Suite"
             browse_root.mkdir()
             (browse_root / "system.img").write_bytes(b"image")
-            # Isolate the static host config (keep tests independent of
-            # deployment state). Without this, /api/files/list reads the
-            # deployment partition's ubuntu_host (configs/local/deployment.json
-            # — a runtime-local, gitignored file); on a CI runner that
-            # address is NOT this machine, so the endpoint SSHes to a remote
-            # host and returns 502. The "devices" overlay
-            # (data_root/devices/runtime.json) is applied after the deployment
-            # partition (later partitions never carry ubuntu_host), so pinning
-            # ubuntu_host=127.0.0.1 here forces the local-filesystem branch.
+            # The devices overlay takes precedence over the deployment host.
+            # Use loopback so the file API exercises only the test filesystem.
             override = {"ubuntu_host": "127.0.0.1"}
 
             def _write_host_override() -> None:
@@ -54,7 +47,7 @@ class RuntimeDataRecoveryTests(unittest.TestCase):
                 "ATS_WORKER_ENABLED": "0",
             })
             process = subprocess.Popen(
-                ["python", "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+                [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
                 cwd=Path(__file__).resolve().parents[1],
                 env=env,
                 stdout=subprocess.PIPE,
@@ -116,16 +109,14 @@ class RuntimeDataRecoveryTests(unittest.TestCase):
                     ("POST", "/api/files/list", {"path": str(browse_root)}),
                 ]
 
-                # Initialize every long-lived store once, then reproduce the
-                # operator action that originally broke the running process.
+                # Initialize the stores before testing live recovery.
                 for method, path, body in requests:
                     status, content = _request(path, method=method, body=body)
                     self.assertLess(status, 500, f"before deletion: {path}: {status} {content}")
 
-                shutil.rmtree(data_root)
-                # The recovery scenario deleted the whole data root — the
-                # host override lived there too, so re-write it before the
-                # post-deletion request sweep.
+                # Atomically detach the runtime tree from the running server.
+                data_root.rename(data_root.with_name("retired-data"))
+                # Keep the file API local after the runtime overlay is removed.
                 _write_host_override()
 
                 for method, path, body in requests:

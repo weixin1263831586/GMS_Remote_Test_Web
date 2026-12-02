@@ -243,12 +243,13 @@ def write_guide_image(page, screenshot: bytes, destination: Path) -> None:
         preview.set_viewport_size({'width': width, 'height': height})
         preview.set_content(f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8">
           <style>
-          body,figure{{margin:0;background:#15141e;color:#eef2ff;font:14px/1.6 "Noto Sans CJK SC",sans-serif}}
+          body,figure{{margin:0;background:#15141e;color:#eef2ff;font:14px/1.4 "Noto Sans CJK SC",sans-serif}}
           img{{display:block}}
           figcaption{{box-sizing:border-box;min-height:{CAPTION_HEIGHT}px;border-top:2px solid #ffb000;
-            padding:16px 24px 20px}}
-          h3{{margin:0 0 12px;font-size:19px}}small{{float:right;color:#aaa;font-size:12px;font-weight:400}}
-          ol{{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 24px}}
+            padding:10px 24px}}
+          h3{{margin:0 0 8px;font-size:19px;line-height:1.25}}
+          small{{float:right;color:#aaa;font-size:12px;font-weight:400}}
+          ol{{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 24px}}
           li{{display:flex;align-items:baseline;gap:9px}}li b{{flex:0 0 22px;text-align:center;
             border-radius:50%;background:#ffb000;color:#111;font:700 13px/22px sans-serif}}
           </style><figure><img src="data:image/png;base64,{picture}">

@@ -7,6 +7,197 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeModalsTests(RuntimeUiHarness):
+    def test_sidebar_left_drag_handle_is_compact_and_reorders(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            nav = page.locator("#sidebar-nav")
+            source = nav.locator('.sidebar-item[data-page="test"]')
+            target = nav.locator('.sidebar-item[data-page="desktop"]')
+            handle = source.locator(".drag-handle")
+            expect(handle).to_have_attribute("draggable", "true")
+            metrics = source.evaluate("""item => {
+                const handle = item.querySelector('.drag-handle');
+                const icon = item.querySelector('.sidebar-icon');
+                const text = item.querySelector('.sidebar-text');
+                const h = handle.getBoundingClientRect();
+                const i = icon.getBoundingClientRect();
+                const t = text.getBoundingClientRect();
+                const row = item.getBoundingClientRect();
+                return {
+                    width: h.width, height: h.height, left: h.left - row.left,
+                    navInset: row.left - item.parentElement.getBoundingClientRect().left,
+                    iconOffset: i.left - item.parentElement.getBoundingClientRect().left,
+                    gap: i.left - h.right, labelGap: t.left - i.right,
+                    rowHeight: row.height, iconHeight: i.height,
+                    glyphWidth: getComputedStyle(handle, '::before').width,
+                    glyphHeight: getComputedStyle(handle, '::before').height
+                };
+            }""")
+            self.assertAlmostEqual(metrics["width"], 10, delta=0.5)
+            self.assertAlmostEqual(metrics["navInset"], 2, delta=0.5)
+            self.assertAlmostEqual(metrics["iconOffset"], 16, delta=0.5)
+            self.assertAlmostEqual(metrics["height"], 24, delta=0.5)
+            self.assertAlmostEqual(metrics["left"], 3, delta=0.5)
+            self.assertAlmostEqual(metrics["gap"], 1, delta=0.5)
+            self.assertAlmostEqual(metrics["labelGap"], 3, delta=0.5)
+            self.assertGreaterEqual(metrics["rowHeight"], metrics["iconHeight"])
+            self.assertEqual(metrics["glyphWidth"], "6px")
+            self.assertEqual(metrics["glyphHeight"], "9px")
+            sidebar = page.locator(".sidebar")
+            expect(sidebar).to_have_css("width", "120px")
+            # Verify actual text bounds, including the longest visible menu label.
+            clipped = sidebar.evaluate("""sidebar => {
+                const labels = [...sidebar.querySelectorAll('.sidebar-item .sidebar-text'),
+                    sidebar.querySelector('.sidebar-brand')];
+                return labels.filter(label => {
+                    if (!label.getClientRects().length) return false;
+                    const range = document.createRange();
+                    range.selectNodeContents(label);
+                    const text = range.getBoundingClientRect();
+                    const container = label.closest('.sidebar-item, .sidebar-header');
+                    const bounds = container.getBoundingClientRect();
+                    return text.right > bounds.right + 0.5;
+                }).map(label => label.textContent);
+            }""")
+            self.assertEqual(clipped, [])
+            page.mouse.move(500, 100)
+            expect(handle).to_have_css("opacity", "0")
+            handle.hover()
+            expect(handle).to_have_css("opacity", "1")
+            expect(source).to_have_css("transform", "none")
+
+            # Use actual HTML drag/drop events and the existing persistence path.
+            before = nav.locator(".sidebar-item").evaluate_all(
+                "items => items.map(item => item.dataset.page)"
+            )
+            handle.drag_to(target)
+            page.wait_for_function(
+                """before => {
+                    const order = [...document.querySelectorAll('#sidebar-nav .sidebar-item')]
+                        .map(item => item.dataset.page);
+                    return JSON.stringify(order) !== JSON.stringify(before)
+                        && JSON.stringify(order) === localStorage.getItem('gms_sidebar_order');
+                }""", arg=before,
+            )
+            after = nav.locator(".sidebar-item").evaluate_all(
+                "items => items.map(item => item.dataset.page)"
+            )
+            self.assertEqual(set(before), set(after))
+            self.assertEqual(abs(after.index("test") - after.index("desktop")), 1)
+            page.set_viewport_size({"width": 540, "height": 960})
+            expect(sidebar).to_have_css("width", "54px")
+            expect(handle).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_agent_enrollment_close_refreshes_redeemed_tokens(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                const original = window.apiCall;
+                const fixture = window.__pairingRefresh = {
+                    tokens: [], gets: 0, hold: false, release: null, revoked: false
+                };
+                window.requestElevatedAccess = async () => true;
+                window.showConfirmDialog = async () => true;
+                window.apiCall = async (path, ...args) => {
+                    if (path === '/api/auth/agent-tokens') {
+                        fixture.gets++;
+                        const tokens = fixture.tokens.slice();
+                        if (fixture.hold) {
+                            fixture.hold = false;
+                            await new Promise(resolve => { fixture.release = resolve; });
+                        }
+                        return {tokens};
+                    }
+                    if (path === '/api/auth/agent-scopes') return {scopes: ['devices.read']};
+                    if (path === '/api/auth/agent-enrollment-codes') {
+                        return {enrollment: {code: 'FIXTURE-CODE'}};
+                    }
+                    if (path === '/api/auth/agent-tokens/agt_fixture-first' && args[0] === 'DELETE') {
+                        fixture.tokens = fixture.tokens.map(token => token.id === 'agt_fixture-first'
+                            ? {...token, revoked_at: '2026-12-02T00:00:00Z'} : token);
+                        fixture.revoked = true;
+                        return {success: true};
+                    }
+                    return original(path, ...args);
+                };
+            }""")
+            page.evaluate("switchPage('users', null)")
+            page.locator("#agent-access-tab").click()
+            total = page.locator("#agent-token-total-count")
+            refresh = page.locator("#agent-access-refresh")
+            modal = page.locator("#agent-access-create-modal")
+            expect(total).to_have_text("0")
+            expect(refresh).to_be_enabled()
+            initial = page.evaluate("window.__pairingRefresh.gets")
+
+            def generate(name):
+                page.locator("#agent-access-create-toggle").click()
+                page.locator("#agent-access-name").fill(name)
+                page.locator("#agent-access-create-submit").click()
+                expect(page.locator("#agent-access-code-result")).to_have_text("FIXTURE-CODE")
+
+            def redeem(name):
+                page.evaluate("""name => window.__pairingRefresh.tokens.push({
+                    id: 'agt_' + name, name, scopes: ['devices.read'],
+                    allowed_workers: '*', allowed_devices: '*',
+                    owner_user_id: 'ui-admin', expires_at: '2099-01-01T00:00:00Z'
+                })""", name)
+
+            generate("fixture-first")
+            self.assertEqual(page.evaluate("window.__pairingRefresh.gets"), initial)
+            redeem("fixture-first")
+            modal.locator('[data-click="agentAccessDismissCode"]').click()
+            expect(modal).to_be_hidden()
+            expect(total).to_have_text("1")
+            expect(page.locator("#agent-token-active-count")).to_have_text("1")
+            expect(page.locator("#agent-token-inactive-count")).to_have_text("0")
+            expect(page.locator("#agent-access-tokens")).to_contain_text("fixture-first")
+            expect(refresh).to_be_enabled()
+            self.assertEqual(page.evaluate("window.__pairingRefresh.gets"), initial + 1)
+
+            # Cancellation before generating a code does not request another list.
+            page.locator("#agent-access-create-toggle").click()
+            page.keyboard.press("Escape")
+            expect(modal).to_be_hidden()
+            self.assertEqual(page.evaluate("window.__pairingRefresh.gets"), initial + 1)
+
+            # A stale request started before redemption must not swallow the close refresh.
+            generate("fixture-second")
+            page.evaluate("""() => {
+                window.__pairingRefresh.hold = true;
+                void agentAccessReload();
+            }""")
+            page.wait_for_function("window.__pairingRefresh.release !== null")
+            redeem("fixture-second")
+            modal.locator(".modal-close").click()
+            expect(modal).to_be_hidden()
+            page.evaluate("window.__pairingRefresh.release()")
+            expect(total).to_have_text("2")
+            expect(page.locator("#agent-token-active-count")).to_have_text("2")
+            expect(page.locator("#agent-access-tokens")).to_contain_text("fixture-second")
+            expect(refresh).to_be_enabled()
+            self.assertEqual(page.evaluate("window.__pairingRefresh.gets"), initial + 3)
+
+            page.evaluate("""() => {
+                window.__pairingRefresh.release = null;
+                window.__pairingRefresh.hold = true;
+                void agentAccessReload();
+            }""")
+            page.wait_for_function("window.__pairingRefresh.release !== null")
+            page.locator('[data-agent-token-id="agt_fixture-first"]').click()
+            page.wait_for_function("window.__pairingRefresh.revoked")
+            page.evaluate("window.__pairingRefresh.release()")
+            expect(page.locator("#agent-token-active-count")).to_have_text("1")
+            expect(page.locator("#agent-token-inactive-count")).to_have_text("1")
+            expect(refresh).to_be_enabled()
+            self.assertEqual(page.evaluate("window.__pairingRefresh.gets"), initial + 5)
+        finally:
+            page.close()
+
     def test_usbip_install_guide_renders_server_instructions_as_text(self):
         page = self.new_page()
         try:
@@ -607,6 +798,40 @@ class RuntimeModalsTests(RuntimeUiHarness):
             page.wait_for_function(
                 "() => document.getElementById('worker-config-modal').hidden")
             self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+    def test_tailscale_dialog_reads_status_without_elevation_and_refreshes_on_reopen(self):
+        page = self.new_page()
+        requests = []
+
+        def respond(route):
+            requests.append(route.request.method)
+            if len(requests) == 1:
+                route.fulfill(status=503, json={
+                    "success": False, "code": "DEPENDENCY_UNAVAILABLE",
+                    "error": "请由 Tailnet 管理员批准 Controller 设备接入",
+                })
+            else:
+                route.fulfill(json={
+                    "success": True, "connected": True, "public_url": "https://100.64.0.42:5001",
+                })
+
+        page.route("**/api/tailscale/**", respond)
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            trigger = page.locator('[data-click="showTailscaleInfoModal"]')
+            panel = page.locator("#tailscale-info-modal")
+            address = page.locator("#tailscale-url-display")
+            trigger.click()
+            expect(address).to_have_value("暂无访问地址")
+            expect(page.locator("#toast")).to_contain_text("批准 Controller 设备接入")
+            expect(page.locator("#elevate-modal")).to_be_hidden()
+            panel.locator(".modal-close").click()
+            trigger.click()
+            expect(address).to_have_value("https://100.64.0.42:5001")
+            self.assertEqual(requests, ["GET", "GET"])
         finally:
             page.close()
 

@@ -1,13 +1,6 @@
 name: Read-only GMS host runtime-artifact inventory
 
 on:
-  push:
-    branches: ['audit/main-full-review-e9357d8-20261118']
-    paths:
-      - '.github/workflows/audit-disk-live-readonly.yml'
-      - 'tools/scripts/testing/scan_live_artifacts.py'
-      - 'tools/scripts/testing/verify_live_disk_inventory.py'
-      - 'features/ops/disk_artifacts.py'
   workflow_dispatch:
 
 permissions:

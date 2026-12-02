@@ -39,11 +39,6 @@
             return String(text == null ? '' : text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
-        function kbSnippet(text, size = 120) {
-            const value = String(text || '').replace(/\s+/g, ' ').trim();
-            return value.length > size ? value.slice(0, size) + '...' : value;
-        }
-
         async function initNotesPage() {
             if (kbState.initialized) return;
             kbState.initialized = true;
@@ -883,4 +878,3 @@
             return result.data !== undefined ? result.data : result;
         }
         Object.assign(window, {saveToWiki});
-

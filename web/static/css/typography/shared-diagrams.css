@@ -169,19 +169,6 @@ html[data-ui-type-root="data-table"] .pager button { font-size: var(--ui-type-si
 html[data-ui-type-root="data-table"] .pager .muted { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="data-table"] code { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
 
-/* Dynamic AI report dialog text: copy targets semantic classes, not inline font styles. */
-.tech-dialog--report-ai .ai-report-chip,
-.tech-dialog--report-ai .ai-report-index { font-size: var(--ui-type-size-compact); }
-.tech-dialog--report-ai .ai-report-index { font-weight: var(--ui-type-weight-semibold); }
-.tech-dialog--report-ai .ai-report-card { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
-.tech-dialog--report-ai :is(.ai-report-body,.ai-report-small,.ai-report-doc-title) { font-size: var(--ui-type-size-body); }
-.tech-dialog--report-ai .ai-report-compact { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
-.tech-dialog--report-ai .ai-report-source-link,
-.tech-dialog--report-ai .ai-report-link-hint { font-size: var(--ui-type-size-small); }
-.tech-dialog--report-ai .ai-report-icon { font-size: var(--ui-type-size-dialog); }
-
-.tech-dialog--report-ai .ai-report-source-heading { font-weight: var(--ui-type-weight-semibold); }
-
 /* Generated Redmine authentication notice is a normal readable modal note. */
 .tech-dialog .report-redmine-credential-note { font-size: var(--ui-type-size-body); }
 

@@ -1,8 +1,6 @@
 name: Update center live browser layout audit (read-only)
 on:
-  push:
-    branches: ['audit/mainline-gerrit-match-20261124']
-    paths: ['.github/workflows/audit-update-center-live.yml', 'tools/scripts/testing/audit_update_center_live.py']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

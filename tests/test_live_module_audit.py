@@ -28,12 +28,44 @@ def test_gms_source_audit_entrypoints_import_current_module_owners():
     from tools.scripts.testing import (
         audit_critical_fix_live,
         audit_unified_gms_scan,
+        audit_update_center_live,
         audit_update_center_sources,
     )
 
     assert callable(audit_critical_fix_live.main)
     assert callable(audit_unified_gms_scan.main)
+    assert callable(audit_update_center_live.main)
     assert callable(audit_update_center_sources.main)
+
+
+def test_gms_source_audit_honors_configured_https_controller(monkeypatch, tmp_path):
+    from unittest.mock import MagicMock
+
+    from tools.scripts.testing import audit_critical_fix_live
+
+    monkeypatch.setenv("GMS_SOAK_BASE_URL", "https://lab.example.invalid:8443/")
+    monkeypatch.setenv("GMS_SOAK_SESSION_TOKEN", "fixture-cookie")
+    session = MagicMock()
+    session.get.return_value.status_code = 200
+    session.get.return_value.json.return_value = {"authenticated": True}
+    session_factory = MagicMock(return_value=session)
+    monkeypatch.setattr(audit_critical_fix_live.requests, "Session", session_factory)
+
+    assert audit_critical_fix_live.auth(tmp_path) == (session, "https://lab.example.invalid:8443")
+    session.get.assert_called_once_with(
+        "https://lab.example.invalid:8443/api/auth/status", timeout=20, allow_redirects=False
+    )
+    session.cookies.set.assert_called_once_with(
+        "gms_session", "fixture-cookie", domain="lab.example.invalid", path="/", secure=True
+    )
+
+    session.get.return_value.json.return_value = {"authenticated": False}
+    assert audit_critical_fix_live.auth(tmp_path) is None
+    session.close.assert_called_once()
+
+    monkeypatch.setenv("GMS_SOAK_BASE_URL", "http://lab.example.invalid")
+    assert audit_critical_fix_live.auth(tmp_path) is None
+    assert session_factory.call_count == 2
 
 
 def test_live_audit_verifies_admin_session_before_probes(monkeypatch, tmp_path):

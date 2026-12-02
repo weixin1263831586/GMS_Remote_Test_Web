@@ -1,8 +1,6 @@
 name: Critical Fix live source and Gerrit accuracy audit (read-only)
 on:
-  push:
-    branches: ['audit/mainline-gerrit-match-20261124']
-    paths: ['.github/workflows/audit-critical-fix-live-accuracy.yml', 'tools/scripts/testing/audit_critical_fix_live.py']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

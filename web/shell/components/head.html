@@ -4,7 +4,7 @@
     <title>{{ initial_title | default('测试界面 - GMS远程测试') }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="preload" as="script" href="/static/js/shell/shell-early-boot.js" fetchpriority="high">
-    <link rel="stylesheet" href="/static/css/common.css?v=20261202-ui-audit" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/common.css?v=20261202-sidebar-120" data-shell-styles>
     <link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final" data-shell-styles>
     <link rel="stylesheet" href="/static/css/common-components.css?v=20261202-ui-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells" data-shell-styles>
@@ -27,10 +27,10 @@
     <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue" data-shell-styles>
     <link rel="stylesheet" href="/static/css/auth-dialog.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-ui-audit" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-runtime-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/css/vpn-proxy-panel.css?v=20261201-compact-table-cells" data-shell-styles>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells" data-shell-styles>
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-ui-audit" data-shell-styles>
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-runtime-audit" data-shell-styles>
     <link rel="stylesheet" href="/static/vendor/xterm/xterm.css?v=20260324-3">
     <link rel="stylesheet" href="/static/css/shell-extra.css?v=20261201-compact-table-cells">
     <link rel="stylesheet" href="/static/css/aoa-workbench.css?v=20261201-compact-table-cells">
@@ -53,8 +53,8 @@
     <script src="/static/js/shell/device-inventory.js?v=20261128-optional-pagination" defer></script>
     <script src="/static/js/shell/shell-client-identity.js?v=20260930-shell-split" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-host-management.js?v=20260930-shell-split" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-workspace.js?v=20261127-host-label" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-terminal-workspace.js?v=20261127-host-label" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-workspace.js?v=20261202-runtime-audit" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-terminal-workspace.js?v=20261202-runtime-audit" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-user-management.js?v=20261202-local-time" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-management.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-groups.js?v=20261128-toolbar-cleanup" defer data-shell-runtime></script>
@@ -62,7 +62,7 @@
     <script src="/static/js/shell/shell-device-config-viewer.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-override.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-page-switching.js?v=20261202-auth-exclusive" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-personal-knowledge.js?v=20261202-sync-progress-v2" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-personal-knowledge.js?v=20261202-runtime-audit" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-main.js?v=20261125-init-consolidation" defer data-shell-runtime></script>
     <!-- AOA 工作台独立于不可变 shell bundle，便于设备页增量部署；它依赖
          上面的设备 UI 控制/Worker 轮询函数，但不参与 14 段运行时打包。
@@ -131,17 +131,17 @@
     <script src="/static/js/pages/auth-elevation.js?v=20261126-admin-role" defer></script>
     <script src="/static/js/pages/vpn-control.js?v=20261202-modal-residue-shell" defer></script>
     <script src="/static/js/pages/file-browser.js?v=20261202-local-time" defer></script>
-    <script src="/static/js/pages/test-control.js?v=20261126-central-settings" defer></script>
+    <script src="/static/js/pages/test-control.js?v=20261202-runtime-audit" defer></script>
     <script src="/static/js/shell/system-settings.js?v=20261128-button-convergence" defer></script>
     <script src="/static/js/pages/test-reports.js?v=20261201-compact-table-cells" defer></script>
-    <script src="/static/js/pages/report-analysis.js?v=20261202-modal-residue-shell" defer></script>
+    <script src="/static/js/pages/report-analysis.js?v=20261202-runtime-audit" defer></script>
     <script src="/static/js/pages/report-analysis-activity.js?v=20261119-shared-status-v2" defer></script>
     <script src="/static/js/pages/report-failure-workbench.js?v=20261119-hostlog-source" defer></script>
     <script src="/static/js/pages/agent-policy-evidence.js?v=20261202-answer-evidence" defer></script>
     <script src="/static/js/pages/conversational-agent.js?v=20261202-modal-final" defer></script>
-    <script src="/static/js/pages/agent-access.js?v=20261202-explicit-time" defer></script>
+    <script src="/static/js/pages/agent-access.js?v=20261202-agent-token-refresh" defer></script>
     <script src="/static/js/pages/sdk-config.js?v=20261130-functional-review" defer></script>
-    <script src="/static/js/pages/api-docs.js?v=20261130-click-feedback" defer></script>
+    <script src="/static/js/pages/api-docs.js?v=20261202-tailscale-status" defer></script>
     <script src="/static/js/pages/apk-analysis.js?v=20261128-table-header-theme" defer></script>
     <script src="/static/js/pages/security-audit.js?v=20261202-modal-residue-shell" defer></script>
     <script src="/static/js/pages/audit-disk.js?v=20261119-disk-interactions" defer></script>

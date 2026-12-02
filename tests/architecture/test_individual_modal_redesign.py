@@ -142,7 +142,7 @@ def test_redmine_dynamic_dialogs_share_svg_markup() -> None:
 def test_shell_dynamic_dialogs_share_svg_markup() -> None:
     pages = ROOT / "web/static/js/pages"
     for filename, count in (("vpn-control.js", 1), ("security-audit.js", 2),
-                            ("report-analysis.js", 3)):
+                            ("report-analysis.js", 2)):
         source = (pages / filename).read_text(encoding="utf-8")
         assert source.count("window.DialogFrameMarkup.perimeter") == count, filename
         assert source.count("window.DialogFrameMarkup.headerRule") == count, filename

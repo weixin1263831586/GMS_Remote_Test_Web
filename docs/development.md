@@ -152,6 +152,15 @@ python tools/scripts/agent/sync_package.py .
 `tools/scripts/agent/release.py --check`，再执行 `scripts/security/check_source_secrets.py .`。
 两个测试入口不得合并为单进程。
 
+仓库级审核可以运行 `python tools/scripts/maintenance/audit_repository_inventory.py --output <目录> --strict`，
+检查跟踪文件中的文档链接、本地 Python 导入和共享图标。运行
+`python tools/scripts/maintenance/audit_comment_hygiene.py` 筛查注释和说明中的历史残留。
+清单和静态扫描的候选需要结合实际调用方核对，页面行为使用 `tests/runtime_ui/` 验证。
+
+需要实验环境数据时，在 GitHub Actions 中手动运行对应的主机盘点、GTS 报告、
+Critical Fix 或 GMS 更新中心审计。依赖 Controller API 的 GMS 审计通过
+`GMS_SOAK_BASE_URL` 和实验环境凭据选择目标。
+
 ## 项目操作指导与架构图
 
 “导航设置 → 项目操作指导”的说明与图注维护在
@@ -163,7 +172,10 @@ python tools/scripts/agent/sync_package.py .
 页面，不连接真实测试主机或模型、不执行测试或烧写。网页截图区域为
 1912 × 914，编号放在控件外侧。底部附加 144 像素高的编号说明，成品 PNG
 统一为 1912 × 1058。步骤文案取自图库按钮的 `data-guide-steps`。
-全部生成且与指南引用清单一致后才替换目标文件。`audit/**` 分支的应用入口、运行时配置、Feature、Foundation、Worker、Web、依赖及截图生成工具变更触发 `Operation guide screenshot refresh` 工作流，也可手动运行。仅指导图 PNG 变更不触发重新生成。专用 Runner 使用隔离实例生成完整图库；发布前验证图片清单、尺寸和分支输入一致性，只向原审计分支正常推送指导图。若生成期间运行时代码发生变化，拒绝发布过期图片；不修改 main 或生产服务。
+全部生成且与指南引用清单一致后才替换目标文件。`audit/**` 分支的运行时代码、
+配置、依赖和生成脚本变更会触发 `Operation guide screenshot refresh` 工作流。
+也可以在 `main` 或审计分支手动生成图片工件。发布任务只在审计分支执行，
+发布前检查图片清单、尺寸和当前分支的运行时输入。仅指导图 PNG 变更不触发重新生成。
 编号标记对应当前截图可见的控件，编号必须为唯一正整数且对应图注步骤。未显示编号的步骤必须说明滚动后的操作位置，或明确位于同一节。
 截图通过演示接口及隔离页面验证展示效果，不代表实际 Worker、设备、模型或外部服务的端到端业务验收通过。
 不要把真实配对码、Token、密码或业务日志放进截图。

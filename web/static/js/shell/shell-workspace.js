@@ -88,21 +88,10 @@
             const instance = hostWorkspace.instances.get(index);
             if (!instance) return;
             instance.disposed = true;
-            if (instance.resizeObserver) instance.resizeObserver.disconnect();
-            if (instance.socket) {
-                instance.socket.onclose = null;
-                instance.socket.close();
-            }
             if (instance.frame) {
                 instance.frame.onload = null;
                 instance.frame.src = 'about:blank';
                 instance.frame.remove();
-            }
-            // xterm schedules a viewport refresh after fit/open. Disposing in
-            // the same task can race that refresh during rapid page switches.
-            if (instance.terminal) {
-                const oldTerminal = instance.terminal;
-                setTimeout(() => { try { oldTerminal.dispose(); } catch (_) {} }, 50);
             }
             hostWorkspace.instances.delete(index);
         }
@@ -192,7 +181,7 @@
                 // The grid may have been rendered while this page was hidden.
                 // In that case the delayed mount is intentionally skipped and
                 // the pane is left at "准备中". Resume only those never-started
-                // panes; keep live VNC/terminal instances untouched.
+                // panes; preserve existing VNC frames.
                 if (currentPage === 'desktop') {
                     const pendingPanes = hostWorkspace.panes
                         .map((pane, index) => ({pane, index}))
@@ -386,111 +375,6 @@
                 body.innerHTML = hostWorkspaceEmptyView(index, 'error', error.message);
                 setHostWorkspaceStatus(index, '连接失败');
             }
-        }
-
-        async function mountHostWorkspaceTerminal(index, host, body) {
-            setHostWorkspaceStatus(index, '正在加载终端…');
-            try {
-                await loadXtermScripts();
-            } catch (error) {
-                body.innerHTML = '<div class="host-workspace-empty">xterm.js 加载失败</div>';
-                setHostWorkspaceStatus(index, '加载失败');
-                return;
-            }
-            if (!body.isConnected || currentPage !== 'desktop') return;
-            const terminalElement = document.createElement('div');
-            terminalElement.className = 'host-workspace-terminal';
-            body.replaceChildren(terminalElement);
-            const term = new Terminal({cursorBlink: true, fontSize: 13, fontFamily: '"DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace',
-                theme: createTerminalTheme(), scrollback: 2000, termName: 'xterm-256color'});
-            const fit = new FitAddon.FitAddon();
-            term.loadAddon(fit);
-            term.open(terminalElement);
-            fit.fit();
-            const instance = {
-                type: 'terminal', hostId: host.id, terminal: term, fit,
-                socket: null, resizeObserver: null, disposed: false,
-                lastResizeCols: 0, lastResizeRows: 0
-            };
-            hostWorkspace.instances.set(index, instance);
-            const [user = '', address = ''] = String(host.connection || '').split('@');
-            const workerId = host.worker_id || (host.id === 'default' ? workspaceLocalWorkerId() : '');
-            const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-            const clientId = `workspace_${index}_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-            const socket = new WebSocket(`${protocol}//${location.host}/api/system/websocket/${clientId}`);
-            instance.socket = socket;
-            term.writeln(`\x1b[33m⏳ 正在连接 ${user}@${address}...\x1b[0m`);
-            term.onData(input => {
-                if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: 'terminal_input', input}));
-            });
-            socket.onopen = () => {
-                if (!instance.disposed) {
-                    socket.send(JSON.stringify({type: 'terminal_connect', mode: 'ssh', worker_id: workerId}));
-                }
-            };
-            socket.onmessage = event => {
-                if (instance.disposed) return;
-                try {
-                    const message = JSON.parse(event.data);
-                    if (message.type === 'terminal_data') term.write(message.data || '');
-                    else if (message.type === 'terminal_connected') {
-                        setHostWorkspaceStatus(index, `${user}@${address}`, true);
-                        setTimeout(() => resizeHostWorkspaceTerminal(instance), 0);
-                    } else if (message.type === 'terminal_error' || message.type === 'error') {
-                        term.writeln(`\r\n\x1b[31m${message.error || message.message || '终端连接失败'}\x1b[0m`);
-                        if (message.elevation_required) {
-                            setHostWorkspaceStatus(index, '等待管理员认证');
-                            recoverTerminalElevation(instance, '重新连接主机终端', () => refreshHostWorkspacePane(index));
-                        } else if (message.credential_required && message.device_host && typeof showDevicePasswordModal === 'function') {
-                            setHostWorkspaceStatus(index, '等待 SSH 凭据');
-                            showDevicePasswordModal(message.device_host, 'terminal', () => refreshHostWorkspacePane(index));
-                        } else {
-                            setHostWorkspaceStatus(index, '连接失败');
-                        }
-                    }
-                } catch (error) { console.error('[Workspace terminal] Invalid message:', error); }
-            };
-            socket.onclose = () => {
-                if (!instance.disposed) {
-                    term.writeln('\r\n\x1b[31m⚠️ 连接已断开\x1b[0m');
-                    setHostWorkspaceStatus(index, '已断开');
-                }
-            };
-            socket.onerror = () => {
-                if (!instance.disposed) setHostWorkspaceStatus(index, '连接错误');
-            };
-            instance.resizeObserver = new ResizeObserver(() => resizeHostWorkspaceTerminal(instance));
-            instance.resizeObserver.observe(body);
-        }
-
-        function resizeHostWorkspaceTerminal(instance) {
-            if (!instance || instance.disposed || !instance.terminal?.element?.isConnected) return;
-            const page = instance.terminal.element.closest('.page-content');
-            const body = instance.terminal.element.closest('.host-workspace-pane-body');
-            // A hidden page reports a zero/tiny geometry. Fitting and sending
-            // that transient size generates SIGWINCH in the shell; readline
-            // then redraws the prompt, which looked like an extra prompt every
-            // time the user switched back to the terminal page.
-            if (page && !page.classList.contains('active')) return;
-            if (!body || body.clientWidth < 20 || body.clientHeight < 20) return;
-            try {
-                instance.fit.fit();
-                const cols = instance.terminal.cols;
-                const rows = instance.terminal.rows;
-                if (cols < 2 || rows < 1) return;
-                // Cache the last size that actually reached the backend PTY,
-                // not merely the last browser measurement. ResizeObserver can
-                // run before WebSocket.open; caching that early measurement
-                // caused the post-connect resize to be skipped, leaving the
-                // PTY at 80 columns while xterm rendered a much wider surface.
-                // Readline history/cursor redraw then wrapped at different
-                // columns on each side and left prompts/commands overlapping.
-                if (instance.socket?.readyState !== WebSocket.OPEN) return;
-                if (cols === instance.lastResizeCols && rows === instance.lastResizeRows) return;
-                instance.socket.send(JSON.stringify({type: 'terminal_resize', cols, rows}));
-                instance.lastResizeCols = cols;
-                instance.lastResizeRows = rows;
-            } catch (_) {}
         }
 
         function setHostWorkspaceLayout(layout) {

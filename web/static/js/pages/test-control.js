@@ -307,24 +307,3 @@ async function downloadTestLog() {
         showToast('保存日志失败: ' + error.message, 'error');
     }
 }
-
-function closeModal(modalId) {
-    const id = modalId || 'sidebar-visibility-modal';
-    const modal = document.getElementById(id);
-    if (modal) {
-        // 对于动态创建的模态框（直接移除）
-        if (id.startsWith('ai-analysis-modal-')) {
-            // ModalManager.close 同时负责隐藏（display/show/aria）与清理
-            // Esc 监听器；这里只补一个延迟 DOM 移除以等动画完成。
-            ModalManager.close(id);
-            setTimeout(() => {
-                if (modal && modal.parentNode) {
-                    modal.parentNode.removeChild(modal);
-                }
-            }, 300);
-        } else {
-            // 对于静态模态框（使用class控制）
-            ModalManager.close(id);
-        }
-    }
-}

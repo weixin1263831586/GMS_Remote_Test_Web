@@ -1,8 +1,8 @@
 """Configuration and Tailscale routes - config CRUD, sidebar order, Tailscale status."""
 
 import asyncio
+import ipaddress
 import json
-import logging
 import os
 import re
 import subprocess
@@ -19,7 +19,7 @@ from features.auth import (
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
 )
-from foundation.error_model import record_internal_error
+from foundation.error_model import ApiError
 from foundation.gms_assistant_url import normalize_assistant_url
 from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
@@ -55,8 +55,6 @@ def get_effective_local_server(client_id: str, requested_local_server: str = "",
     return client_id
 
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter()
 
 
@@ -88,25 +86,58 @@ SIDEBAR_PAGES = {
 
 # ==================== Tailscale helpers ====================
 
-def _get_tailscale_status() -> dict:
-    """Get Tailscale IP and connection status via `tailscale ip -4`."""
+def _get_tailscale_ip() -> str:
+    """Read the daemon state and return one assigned IPv4 address."""
     try:
         result = subprocess.run(
-            ['tailscale', 'ip', '-4'],
+            ['tailscale', 'status', '--json', '--peers=false'],
             capture_output=True, text=True, timeout=3
         )
-    except FileNotFoundError:
-        return {'ip': None, 'connected': False, 'error': 'tailscale 命令未找到，请先安装 Tailscale'}
-    except subprocess.TimeoutExpired:
-        return {'ip': None, 'connected': False, 'error': 'tailscale status 超时'}
+    except FileNotFoundError as exc:
+        raise ApiError.dependency_unavailable('请先在 Controller 上安装 Tailscale') from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ApiError.dependency_timeout('查询 Tailscale 状态超时，请稍后重试') from exc
+    except OSError as exc:
+        raise ApiError.dependency_unavailable('无法执行 Tailscale 状态查询，请检查 Controller 上的安装') from exc
 
-    if result.returncode == 0:
-        ip = result.stdout.strip()
-        if ip:
-            return {'ip': ip, 'connected': True}
+    if result.returncode != 0:
+        raise ApiError.dependency_unavailable(
+            '无法读取 Tailscale 状态，请检查 Controller 上的 tailscaled 服务',
+            next_actions=[{'action': '在 Controller 上查看 tailscaled 服务', 'command': 'systemctl status tailscaled'}],
+        )
+    try:
+        status = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise ApiError.dependency_unavailable('Tailscale 返回了无效的状态，请检查 Controller 上的服务') from None
+    if not isinstance(status, dict):
+        raise ApiError.dependency_unavailable('Tailscale 返回了无效的状态，请检查 Controller 上的服务')
 
-    error = (result.stderr or '').strip() or 'tailscale 未连接'
-    return {'ip': None, 'connected': False, 'error': error}
+    state = status.get('BackendState')
+    if state == 'Running':
+        addresses = status.get('TailscaleIPs')
+        for address in addresses if isinstance(addresses, list) else ():
+            if isinstance(address, str):
+                try:
+                    return str(ipaddress.IPv4Address(address))
+                except ipaddress.AddressValueError:
+                    continue
+        raise ApiError.dependency_unavailable('Tailscale 已连接，暂未分配 IPv4 地址')
+    if state == 'NeedsLogin':
+        raise ApiError.dependency_unavailable(
+            '请在 Controller 终端执行 sudo tailscale up 并完成账号授权',
+            next_actions=[{'action': '在 Controller 上登录 Tailscale', 'command': 'sudo tailscale up'}],
+        )
+    if state == 'NeedsMachineAuth':
+        raise ApiError.dependency_unavailable(
+            '请由 Tailnet 管理员批准 Controller 设备接入',
+            next_actions=[{'action': '在 Tailnet 管理界面批准 Controller 设备'}],
+        )
+    if state == 'Stopped':
+        raise ApiError.dependency_unavailable(
+            'Tailscale 已停止，请在 Controller 终端执行 sudo tailscale up',
+            next_actions=[{'action': '在 Controller 上连接 Tailscale', 'command': 'sudo tailscale up'}],
+        )
+    raise ApiError.dependency_unavailable('Tailscale 尚未连接，请检查 Controller 上的 tailscaled 服务')
 
 
 def _build_tailscale_url(ip: str, request: Request | None = None) -> str:
@@ -164,9 +195,6 @@ def normalize_sidebar_visible_pages(raw_pages: Any) -> list[str]:
             pages.append(page)
             seen.add(page)
     return pages
-
-
-_tailscale_start_lock = asyncio.Lock()
 
 
 # ==================== Routes ====================
@@ -295,17 +323,8 @@ async def get_tailscale_status(
         require_authenticated_user_when_auth_required
     ),
 ):
-    """获取 Tailscale 内网访问地址"""
-    try:
-        status = await asyncio.to_thread(_get_tailscale_status)
-    except Exception:
-        return error_response(record_internal_error(logger, "获取 Tailscale 状态", "status probe failed"), 503)
-
-    if status.get('ip'):
-        url = _build_tailscale_url(status['ip'], request)
-        return JSONResponse(content={'success': True, 'public_url': url, 'connected': status.get('connected', False)})
-
-    return error_response('Tailscale 未连接或未安装', status_code=503)
+    """Read the Controller's Tailscale access address."""
+    return await _tailscale_status_response(request)
 
 
 @router.post("/api/tailscale/ensure")
@@ -313,57 +332,13 @@ async def ensure_tailscale_url(
     request: Request,
     _admin: CurrentUser = Depends(require_elevated_admin),
 ):
-    """检查 Tailscale 连接状态，未连接时尝试启动，返回内网访问地址。"""
-    status = await asyncio.to_thread(_get_tailscale_status)
+    """Compatibility endpoint with the same read-only probe and admin requirement."""
+    return await _tailscale_status_response(request)
 
-    if status.get('ip'):
-        url = _build_tailscale_url(status['ip'], request)
-        return JSONResponse(content={
-            'success': True, 'public_url': url,
-            'connected': status.get('connected', False),
-        })
 
-    # Tailscale 未连接，尝试自动启动（需要 sudoers 免密配置）
-    async with _tailscale_start_lock:
-        # 双重检查：可能上一个请求已经启动成功
-        status = await asyncio.to_thread(_get_tailscale_status)
-        if status.get('ip'):
-            return JSONResponse(content={
-                'success': True,
-                'public_url': _build_tailscale_url(status['ip'], request),
-                'connected': status.get('connected', False)
-            })
-        try:
-            # Privilege escalation is never performed by the web process;
-            # installation enables tailscaled only, enrollment stays host-admin.
-            svc_check = await asyncio.to_thread(
-                subprocess.run,
-                ["systemctl", "is-active", "--quiet", "tailscaled"],
-                capture_output=True, text=True, timeout=5
-            )
-            if svc_check.returncode != 0:
-                return error_response(
-                    'tailscaled 服务未运行；请由主机管理员执行 systemctl enable --now tailscaled',
-                    status_code=503,
-                )
-
-            # 尝试获取 IP（可能已经 authenticated）
-            status = await asyncio.to_thread(_get_tailscale_status)
-            if status.get('ip'):
-                return JSONResponse(content={
-                    'success': True,
-                    'public_url': _build_tailscale_url(status['ip'], request),
-                    'connected': status.get('connected', False),
-                })
-
-            # 未 authenticated，需要用户手动登录
-            return error_response(
-                'Tailscale 已安装但未连接。请在终端执行 sudo tailscale up 完成账号授权，'
-                '再刷新此页面。',
-                status_code=503
-            )
-        except Exception:
-            return error_response(record_internal_error(logger, "启动 Tailscale", "tailscale up failed"), 503)
+async def _tailscale_status_response(request: Request) -> JSONResponse:
+    ip = await asyncio.to_thread(_get_tailscale_ip)
+    return success_response(message=None, public_url=_build_tailscale_url(ip, request), connected=True)
 
 
 @router.post("/api/config/update")

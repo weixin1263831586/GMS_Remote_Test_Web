@@ -1,14 +1,11 @@
 name: Audit GTS binding report evidence (read-only)
 on:
-  push:
-    branches: ['audit/main-ci-fix-20261123']
-    paths: ['.github/workflows/audit-gts-binding-report-readonly.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   report-evidence:
-    if: github.repository == 'weixin1263831586/GMS_Remote_Test_Web' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'weixin1263831586/GMS_Remote_Test_Web'
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 12
     steps:

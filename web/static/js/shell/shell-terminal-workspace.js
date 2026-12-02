@@ -282,6 +282,27 @@
             const singleStatus=document.getElementById('terminal-workspace-status-single');
             if(singleStatus&&i===0){singleStatus.textContent=text;singleStatus.style.color=color;}
         }
+        function resizeTerminalWorkspace(instance) {
+            if (!instance || instance.disposed || !instance.terminal?.element?.isConnected) return;
+            const page = instance.terminal.element.closest('.page-content');
+            const body = instance.terminal.element.closest('.host-workspace-pane-body');
+            // Skip hidden panes so the PTY only receives usable dimensions.
+            if (page && !page.classList.contains('active')) return;
+            if (!body || body.clientWidth < 20 || body.clientHeight < 20) return;
+            try {
+                instance.fit.fit();
+                const cols = instance.terminal.cols;
+                const rows = instance.terminal.rows;
+                if (cols < 2 || rows < 1) return;
+                // Cache the dimensions sent to the PTY after the socket opens.
+                if (instance.socket?.readyState !== WebSocket.OPEN) return;
+                if (cols === instance.lastResizeCols && rows === instance.lastResizeRows) return;
+                instance.socket.send(JSON.stringify({type: 'terminal_resize', cols, rows}));
+                instance.lastResizeCols = cols;
+                instance.lastResizeRows = rows;
+            } catch (_) {}
+        }
+
         async function mountTerminalWorkspacePane(index,pane,generation,paneGeneration=terminalWorkspace.paneGenerations.get(index)||0) {
             const body=document.getElementById(`terminal-workspace-body-${index}`),host=desktopHosts.find(h=>h.id===pane.hostId); if(!body)return;
             if(!host){body.innerHTML=hostTerminalEmptyView(index,'no_host');terminalWorkspaceStatus(index,'空闲');return;}
@@ -293,19 +314,33 @@
             if(pendingMount&&pendingMount.generation===generation&&pendingMount.paneGeneration===paneGeneration)return;
             terminalWorkspace.mountingPanes.set(index,mountToken);
             terminalWorkspaceStatus(index,terminalMode==='adb'?'正在打开 ADB Shell…':'正在加载终端…');
-            try{await loadXTermScripts();}catch(error){if(terminalWorkspace.mountingPanes.get(index)===mountToken)terminalWorkspace.mountingPanes.delete(index);console.error('[Terminal workspace] xterm.js load failed:',error);if(generation!==terminalWorkspace.generation||paneGeneration!==(terminalWorkspace.paneGenerations.get(index)||0)||currentPage!=='terminal'||!body.isConnected)return;body.innerHTML=hostTerminalEmptyView(index,'error');terminalWorkspaceStatus(index,'加载失败');return;}
-            if(terminalWorkspace.mountingPanes.get(index)===mountToken)terminalWorkspace.mountingPanes.delete(index);
-            if(generation!==terminalWorkspace.generation||paneGeneration!==(terminalWorkspace.paneGenerations.get(index)||0)||currentPage!=='terminal'||!body.isConnected)return;
-            // terminal_ 前缀 WS 在认证部署下要求已提权 session（服务端握手
-            // 直接 403）。switchPage 的门卫覆盖不了恢复/复用路径（提权过期
-            // 后切回终端页），这里在建立 WS 前兜底确认，拒绝时给出可见
-            // 状态而不是哑失败。
-            if(!await ensureTerminalElevation(false,'打开主机终端','主机终端')){
-                if(generation===terminalWorkspace.generation&&paneGeneration===(terminalWorkspace.paneGenerations.get(index)||0)&&currentPage==='terminal'&&body.isConnected){
-                    body.innerHTML=hostTerminalEmptyView(index,'authorization');
-                    terminalWorkspaceStatus(index,'等待管理员认证');
+            const mountIsCurrent = () => generation === terminalWorkspace.generation
+                && paneGeneration === (terminalWorkspace.paneGenerations.get(index) || 0)
+                && terminalWorkspace.mountingPanes.get(index) === mountToken
+                && currentPage === 'terminal'
+                && body.isConnected;
+            try {
+                await loadXTermScripts();
+                if (!mountIsCurrent()) return;
+                // A pane can be replaced while an administrator answers the prompt.
+                const granted = await ensureTerminalElevation(false, '打开主机终端', '主机终端');
+                if (!mountIsCurrent()) return;
+                if (!granted) {
+                    body.innerHTML = hostTerminalEmptyView(index, 'authorization');
+                    terminalWorkspaceStatus(index, '等待管理员认证');
+                    return;
+                }
+            } catch (error) {
+                if (mountIsCurrent()) {
+                    console.error('[Terminal workspace] Initialization failed:', error);
+                    body.innerHTML = hostTerminalEmptyView(index, 'error');
+                    terminalWorkspaceStatus(index, '加载失败');
                 }
                 return;
+            } finally {
+                if (terminalWorkspace.mountingPanes.get(index) === mountToken) {
+                    terminalWorkspace.mountingPanes.delete(index);
+                }
             }
             const el=document.createElement('div');el.className='host-workspace-terminal';body.replaceChildren(el);
             const term=new Terminal({cursorBlink:true,fontSize:13,fontFamily:'"DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace',theme:createTerminalTheme(),scrollback:2000,termName:'xterm-256color'});
@@ -313,9 +348,34 @@
             const workerId=pane.workerId||host.worker_id||(host.id==='default'?workspaceLocalWorkerId():'');
             const instance={type:'terminal',mode:terminalMode,paneIndex:index,hostId:host.id,workerId,serialNo,terminal:term,fit,socket:null,resizeObserver:null,disposed:false,initialData:'',shellReady:false,startupFailed:false,startupFailureStatus:'',startupTimer:null,lastResizeCols:0,lastResizeRows:0};terminalWorkspace.instances.set(index,instance);
             const parts=String(host.connection||'').split('@'),user=parts.shift()||'',address=parts.join('@');
-            body.addEventListener('dragover',event=>{event.preventDefault();body.style.outline='2px dashed var(--primary-color)';});
-            body.addEventListener('dragleave',()=>{body.style.outline='';});
-            body.addEventListener('drop',async event=>{event.preventDefault();body.style.outline='';const file=event.dataTransfer?.files?.[0];if(!file)return;if(!await ensureTerminalElevation(false,'上传文件到主机','主机文件上传'))return;term.writeln(`\r\n\x1b[33m📤 正在上传 ${file.name}...\x1b[0m`);const form=new FormData();form.append('file',file);form.append('worker_id',workerId);try{const result=await apiCall('/api/terminal/push','POST',form);term.writeln(`\r\n\x1b[32m✅ 已上传到 ${result.remote_path}\x1b[0m`);}catch(error){term.writeln(`\r\n\x1b[31m❌ 上传失败: ${error.message}\x1b[0m`);}finally{if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'terminal_input',input:'\r'}));term.focus();}});
+            el.addEventListener('dragover', event => {
+                event.preventDefault();
+                el.style.outline = '2px dashed var(--primary-color)';
+            });
+            el.addEventListener('dragleave', () => { el.style.outline = ''; });
+            el.addEventListener('drop', async event => {
+                event.preventDefault();
+                el.style.outline = '';
+                const file = event.dataTransfer?.files?.[0];
+                if (!file || instance.disposed) return;
+                const granted = await ensureTerminalElevation(false, '上传文件到主机', '主机文件上传');
+                if (!granted || instance.disposed || !el.isConnected) return;
+                term.writeln(`\r\n\x1b[33m📤 正在上传 ${file.name}...\x1b[0m`);
+                const form = new FormData();
+                form.append('file', file);
+                form.append('worker_id', workerId);
+                try {
+                    const result = await apiCall('/api/terminal/push', 'POST', form);
+                    if (!instance.disposed) term.writeln(`\r\n\x1b[32m✅ 已上传到 ${result.remote_path}\x1b[0m`);
+                } catch (error) {
+                    if (!instance.disposed) term.writeln(`\r\n\x1b[31m❌ 上传失败: ${error.message}\x1b[0m`);
+                } finally {
+                    if (!instance.disposed) {
+                        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: 'terminal_input', input: '\r'}));
+                        term.focus();
+                    }
+                }
+            });
             const protocol=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(`${protocol}//${location.host}/api/system/websocket/terminal_workspace_${index}_${Date.now()}_${Math.random().toString(36).slice(2)}`);instance.socket=socket;
             // ADB 启动时宿主 Shell 会依次回显 clear 和 adb shell 命令。
             // 状态栏已经提供连接反馈，终端画布等设备提示符就绪后再一次性显示，
@@ -331,9 +391,9 @@
             el.addEventListener('paste',event=>{if(Date.now()<suppressPasteUntil){event.preventDefault();event.stopPropagation();return;}const text=event.clipboardData?.getData('text/plain');if(text){event.preventDefault();event.stopPropagation();pasteText(text);term.focus();}},true);
             el.addEventListener('contextmenu',event=>{if(navigator.clipboard?.readText){event.preventDefault();event.stopPropagation();pasteClipboard();}});
             socket.onopen=()=>{if(!instance.disposed)socket.send(JSON.stringify({type:'terminal_connect',mode:terminalMode,worker_id:workerId,...(terminalMode==='adb'?{serial_no:serialNo}:{})}));};
-            socket.onmessage=e=>{if(instance.disposed)return;try{const m=JSON.parse(e.data);if(m.type==='terminal_data')writeTerminalWorkspaceData(instance,m.data||'');else if(m.type==='terminal_connected'){if(terminalMode==='adb'){terminalWorkspaceStatus(index,'正在进入 ADB Shell…');clearTerminalWorkspaceStartupTimer(instance);if(!instance.shellReady)instance.startupTimer=setTimeout(()=>failTerminalWorkspaceStartup(instance,'ADB Shell 启动超时'),15000);}else{terminalWorkspaceStatus(index,`${user}@${address}`,true);}setTimeout(()=>resizeHostWorkspaceTerminal(instance),0);}else if(m.type==='terminal_error'||m.type==='error'){clearTerminalWorkspaceStartupTimer(instance);const error=m.error||m.message||'连接失败';if(terminalMode==='adb'&&!m.elevation_required&&!m.credential_required){failTerminalWorkspaceStartup(instance,'ADB Shell 连接失败',error);return;}term.writeln(`\r\n\x1b[31m${error}\x1b[0m`);if(m.elevation_required){terminalWorkspaceStatus(index,'等待管理员认证');recoverTerminalElevation(instance,'重新连接主机终端',()=>refreshTerminalWorkspacePane(index));}else if(m.credential_required&&m.device_host&&typeof showDevicePasswordModal==='function'){terminalWorkspaceStatus(index,'等待 SSH 凭据');showDevicePasswordModal(m.device_host,'terminal',()=>refreshTerminalWorkspacePane(index));}else{terminalWorkspaceStatus(index,'连接失败');}}}catch(_){}};
+            socket.onmessage=e=>{if(instance.disposed)return;try{const m=JSON.parse(e.data);if(m.type==='terminal_data')writeTerminalWorkspaceData(instance,m.data||'');else if(m.type==='terminal_connected'){if(terminalMode==='adb'){terminalWorkspaceStatus(index,'正在进入 ADB Shell…');clearTerminalWorkspaceStartupTimer(instance);if(!instance.shellReady)instance.startupTimer=setTimeout(()=>failTerminalWorkspaceStartup(instance,'ADB Shell 启动超时'),15000);}else{terminalWorkspaceStatus(index,`${user}@${address}`,true);}setTimeout(()=>resizeTerminalWorkspace(instance),0);}else if(m.type==='terminal_error'||m.type==='error'){clearTerminalWorkspaceStartupTimer(instance);const error=m.error||m.message||'连接失败';if(terminalMode==='adb'&&!m.elevation_required&&!m.credential_required){failTerminalWorkspaceStartup(instance,'ADB Shell 连接失败',error);return;}term.writeln(`\r\n\x1b[31m${error}\x1b[0m`);if(m.elevation_required){terminalWorkspaceStatus(index,'等待管理员认证');recoverTerminalElevation(instance,'重新连接主机终端',()=>refreshTerminalWorkspacePane(index));}else if(m.credential_required&&m.device_host&&typeof showDevicePasswordModal==='function'){terminalWorkspaceStatus(index,'等待 SSH 凭据');showDevicePasswordModal(m.device_host,'terminal',()=>refreshTerminalWorkspacePane(index));}else{terminalWorkspaceStatus(index,'连接失败');}}}catch(_){}};
             socket.onclose=()=>{if(!instance.disposed){clearTerminalWorkspaceStartupTimer(instance);if(instance.startupFailed){terminalWorkspaceStatus(index,instance.startupFailureStatus||'ADB Shell 启动失败');return;}term.writeln('\r\n\x1b[31m⚠️ 连接已断开\x1b[0m');terminalWorkspaceStatus(index,'已断开');}};
-            socket.onerror=()=>{if(!instance.disposed)terminalWorkspaceStatus(index,instance.startupFailed?(instance.startupFailureStatus||'ADB Shell 启动失败'):'连接错误');};instance.resizeObserver=new ResizeObserver(()=>resizeHostWorkspaceTerminal(instance));instance.resizeObserver.observe(body);
+            socket.onerror=()=>{if(!instance.disposed)terminalWorkspaceStatus(index,instance.startupFailed?(instance.startupFailureStatus||'ADB Shell 启动失败'):'连接错误');};instance.resizeObserver=new ResizeObserver(()=>resizeTerminalWorkspace(instance));instance.resizeObserver.observe(body);
         }
         function clearTerminalWorkspaceStartupTimer(instance){
             if(instance?.startupTimer){clearTimeout(instance.startupTimer);instance.startupTimer=null;}
@@ -426,9 +486,7 @@
             const pane=terminalWorkspace.panes[i],body=document.getElementById(`terminal-workspace-body-${i}`);if(!pane||!body)return;
             disposeTerminalWorkspaceInstance(i);
             const paneGeneration=(terminalWorkspace.paneGenerations.get(i)||0)+1;terminalWorkspace.paneGenerations.set(i,paneGeneration);
-            // clone-replace 清除上一次 mount 残留的 dragover/drop 等事件监听器，
-            // 避免刷新 N 次后拖放文件触发 N 次上传。
-            body.replaceWith(body.cloneNode(false));
+            body.replaceChildren();
             terminalWorkspaceStatus(i,'正在刷新…');
             mountTerminalWorkspacePane(i,pane,terminalWorkspace.generation,paneGeneration);
         }

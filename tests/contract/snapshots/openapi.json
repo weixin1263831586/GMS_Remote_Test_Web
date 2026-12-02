@@ -25567,7 +25567,7 @@
     },
     "/api/tailscale/ensure": {
       "post": {
-        "description": "检查 Tailscale 连接状态，未连接时尝试启动，返回内网访问地址。",
+        "description": "Compatibility endpoint with the same read-only probe and admin requirement.",
         "responses": {
           "200": {
             "content": {
@@ -25583,7 +25583,7 @@
     },
     "/api/tailscale/status": {
       "get": {
-        "description": "获取 Tailscale 内网访问地址",
+        "description": "Read the Controller's Tailscale access address.",
         "responses": {
           "200": {
             "content": {

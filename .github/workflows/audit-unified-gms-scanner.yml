@@ -1,8 +1,5 @@
 name: Unified GMS scanner real-source acceptance (isolated database)
 on:
-  push:
-    branches: ['audit/mainline-gerrit-match-20261124']
-    paths: ['features/gms/**', 'tools/scripts/testing/audit_unified_gms_scan.py', '.github/workflows/audit-unified-gms-scanner.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -163,7 +163,7 @@ body {
 
 /* ==================== Sidebar ==================== */
 .sidebar {
-    width: 130px;
+    width: 120px;
     background: var(--card-bg);
     border-right: 1px solid var(--border-color);
     display: flex;
@@ -172,7 +172,7 @@ body {
 }
 
 .sidebar-header {
-    padding: 12px 8px;
+    padding: 12px 6px;
     border-bottom: 1px solid var(--border-color);
     background: var(--primary-gradient);
     position: relative;
@@ -228,7 +228,7 @@ body {
     display: grid;
     gap: 2px;
     flex-shrink: 0;
-    padding: var(--ui-spacing-sm);
+    padding: var(--ui-spacing-sm) 5px;
     margin-top: auto;
     border-top: 1px solid var(--border-color);
     background: transparent;
@@ -330,7 +330,7 @@ body {
 
 .sidebar-nav {
     flex: 1;
-    padding: 7px 4px;
+    padding: 7px 3px 7px 2px;
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
@@ -366,9 +366,9 @@ body {
 /* 拖拽手柄 */
 .drag-handle {
     cursor: grab;
-    /* Keep fallback glyph widths from taking space away from the label. */
-    width: 16px;
-    padding: 2px 0;
+    /* A fixed hit area keeps the left gutter compact and independent of fonts. */
+    width: 10px;
+    height: 24px;
 
     line-height: 1;
     color: var(--text-muted);
@@ -380,6 +380,14 @@ body {
     justify-content: center;
     flex-shrink: 0;
     margin-right: -2px;
+}
+
+.drag-handle::before {
+    content: '';
+    width: 6px;
+    height: 9px;
+    background: radial-gradient(circle, currentColor 0.8px, transparent 1.1px) 0 0 / 3px 3px;
+    pointer-events: none;
 }
 
 .sidebar-item:hover .drag-handle {
@@ -409,7 +417,7 @@ body {
     display: flex;
     align-items: center;
     gap: 3px;
-    padding: 5px 6px;
+    padding: 5px 4px 5px 3px;
     color: var(--text-secondary);
     text-decoration: none;
 
@@ -438,7 +446,6 @@ body {
 .sidebar-item:hover {
     background: var(--lighter-bg);
     color: var(--text-primary);
-    transform: translateX(2px);
 }
 
 .sidebar-item.active {

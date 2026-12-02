@@ -20,12 +20,10 @@ from features.gms.update_records import bulletin_detail_coverage
 from tools.scripts.testing.resolve_soak_host_config import resolve
 
 
-BASE = 'https://172.16.14.233:5001'
 API = '/api/gms-update-center/critical-patches'
 FIELDS = ('year','bulletin_month','patch_id','patch_kind','android_versions','description',
           'deadline','bulletin_url','detail_text','patch_rows_json')
 STATES = ('merged','partial','open','missing','unknown')
-CASE_IDS = {'A-528269366','A-568181732','A-543052093','R-543243062','A-445016017','A-376407624'}
 
 
 def emit(stage, **data):
@@ -50,7 +48,6 @@ def index(db):
          months_discovered=cov['months_discovered'],incomplete_records=cov['incomplete_records'],
          kinds={k:kinds[k] for k in ('mandatory','recommended','strongly_recommended','functional_unspecified','')},
          non_numbered=sum(not r['patch_id'] for r in rows),no_version=sum(not r['android_versions'] for r in rows),
-         november=sum(r['year']=='2026' and r['bulletin_month']=='November' for r in rows),
          duplicate_month_id=sum(n-1 for n in Counter((r['year'],r['bulletin_month'],r['patch_id'])
                   for r in rows if r['patch_id']).values() if n>1))
     return rows
@@ -90,55 +87,76 @@ def source(rows):
         parsed=parse_gms_bulletins(fetch_source(observed,src,20),session=observed,timeout=20)
     fresh=[asdict(r) for r in parsed.bulletin_patches]
     ids={(r['year'],r['bulletin_month'],r['patch_id']) for r in rows}
-    nov={r['patch_id'] for r in fresh if r['year']=='2026' and r['bulletin_month']=='November'}
     compare(rows,fresh,'source',visited_months=len(visited),ready_months=sum(s=='ready' for s in parsed.bulletin_month_status.values()),
             discovered_months=len(parsed.bulletin_month_status),independent_heading_ids=len(independent),
-            independent_heading_ids_missing=len(independent-ids),november=len(nov),
-            november_expected=nov==CASE_IDS-{'A-528269366'})
+            independent_heading_ids_missing=len(independent-ids))
+    return True
 
 
-def auth(host):
-    cfg,_=resolve(host/'configs/local',dict(os.environ))
-    session=requests.Session()
-    session.trust_env=False
-    ca=host/'configs/secrets/certs/gms-local-ca.crt'
-    if not ca.is_file():
-        ca=host/'configs/secrets/certs/gms-local.crt'
-    if ca.is_file():
-        session.verify=str(ca)
-    token=cfg.get('GMS_SOAK_SESSION_TOKEN')
-    if token:
-        session.cookies.set('gms_session',token,domain=urlsplit(BASE).hostname,path='/',secure=True)
-    elif cfg.get('GMS_SOAK_USERNAME') and cfg.get('GMS_SOAK_PASSWORD'):
-        for path in ('/api/auth/login','/api/auth/elevate'):
-            result=session.post(BASE+path,json={'username':cfg['GMS_SOAK_USERNAME'],'password':cfg['GMS_SOAK_PASSWORD']},
-                                timeout=20,allow_redirects=False)
-            if result.status_code!=200:
-                emit('auth',completed=False,http=result.status_code)
-                return None
-    else:
-        emit('auth',completed=False,credentials_configured=False)
+def auth(host: Path) -> tuple[requests.Session, str] | None:
+    cfg, _ = resolve(host / 'configs/local', dict(os.environ))
+    base_url = cfg.get('GMS_SOAK_BASE_URL', '').rstrip('/')
+    try:
+        origin = urlsplit(base_url)
+        if (
+            origin.scheme != 'https' or not origin.hostname or '@' in origin.netloc
+            or origin.path or origin.query or origin.fragment
+        ):
+            raise ValueError('Expected an HTTPS Controller origin')
+    except ValueError:
+        emit('auth', completed=False, controller_configured=False)
         return None
-    result=session.get(BASE+'/api/auth/status',timeout=20,allow_redirects=False)
-    emit('auth',completed=result.status_code==200,http=result.status_code)
-    return session if result.status_code==200 else None
+
+    session = requests.Session()
+    session.trust_env = False
+    ca = host / 'configs/secrets/certs/gms-local-ca.crt'
+    if not ca.is_file():
+        ca = host / 'configs/secrets/certs/gms-local.crt'
+    if ca.is_file():
+        session.verify = str(ca)
+    authenticated = False
+    try:
+        token = cfg.get('GMS_SOAK_SESSION_TOKEN')
+        if token:
+            session.cookies.set('gms_session', token, domain=origin.hostname, path='/', secure=True)
+        elif cfg.get('GMS_SOAK_USERNAME') and cfg.get('GMS_SOAK_PASSWORD'):
+            identity = {'username': cfg['GMS_SOAK_USERNAME'], 'password': cfg['GMS_SOAK_PASSWORD']}
+            for path in ('/api/auth/login', '/api/auth/elevate'):
+                result = session.post(base_url + path, json=identity, timeout=20, allow_redirects=False)
+                if result.status_code != 200:
+                    emit('auth', completed=False, http=result.status_code)
+                    return None
+        else:
+            emit('auth', completed=False, credentials_configured=False)
+            return None
+        result = session.get(base_url + '/api/auth/status', timeout=20, allow_redirects=False)
+        status = result.json() if result.status_code == 200 else None
+        authenticated = isinstance(status, dict) and status.get('authenticated') is True
+        emit('auth', completed=authenticated, http=result.status_code)
+        return (session, base_url) if authenticated else None
+    except (requests.RequestException, ValueError) as exc:
+        emit('auth', completed=False, error_type=type(exc).__name__)
+        return None
+    finally:
+        if not authenticated:
+            session.close()
 
 
-def get(session,path,params=None,timeout=100):
-    r=session.get(BASE+path,params=params,timeout=timeout,allow_redirects=False)
+def get(session,base_url,path,params=None,timeout=100):
+    r=session.get(base_url+path,params=params,timeout=timeout,allow_redirects=False)
     r.raise_for_status()
     return r.json()
 
 
-def platform(session,rows):
-    page=session.get(BASE+'/gms-update-center?tab=critical',timeout=20,allow_redirects=False)
+def platform(session,base_url,rows):
+    page=session.get(base_url+'/gms-update-center?tab=critical',timeout=20,allow_redirects=False)
     page.raise_for_status()
     doc=html.fromstring(page.content)
     items=[]
     sizes=[]
     total=None
     while total is None or len(items)<total:
-        result=get(session,API,{'limit':100,'offset':len(items)})
+        result=get(session,base_url,API,{'limit':100,'offset':len(items)})
         total=result['total']
         sizes.append(len(result['items']))
         if not result['items']:
@@ -152,13 +170,13 @@ def platform(session,rows):
     return items
 
 
-def gerrit(session,items):
-    cfg=get(session,'/api/gerrit-dashboard/config').get('data') or {}
-    target=(urlsplit(str(cfg.get('base_url') or '')).hostname=='10.10.10.29' or cfg.get('ssh_host')=='10.10.10.29')
+def gerrit(session,base_url,items):
+    cfg=get(session,base_url,'/api/gerrit-dashboard/config').get('data') or {}
+    target=bool(urlsplit(str(cfg.get('base_url') or '')).hostname or cfg.get('ssh_host'))
     emit('gerrit_target',completed=target)
     if not target:
         return None
-    data=get(session,API+'/gerrit',{'refresh':1})
+    data=get(session,base_url,API+'/gerrit',{'refresh':1})
     entries=data.get('items') or {}
     if not isinstance(entries,dict):
         raise ValueError('unexpected result')
@@ -167,8 +185,7 @@ def gerrit(session,items):
     versions=Counter()
     changes={}
     inconsistent=0
-    cases={}
-    for key,row in entries.items():
+    for row in entries.values():
         for v in row.get('versions',[]):
             versions[v.get('status')]+=1
             if v.get('status')=='merged' and (not v.get('upstream_total') or
@@ -178,26 +195,17 @@ def gerrit(session,items):
             n=str(c.get('number') or '')
             if n.isdigit():
                 changes.setdefault(n,[]).append(c)
-        record=keys.get(key,{})
-        if record.get('year')=='2026' and record.get('patch_id') in CASE_IDS:
-            cases.setdefault(record['patch_id'],[]).append({
-                'status':row.get('status') if row.get('status') in STATES else 'unknown',
-                'total':int(row.get('upstream_total') or 0),'merged':int(row.get('upstream_merged') or 0),
-                'versions':[{'version':v['version'],'status':v['status'],'total':v['upstream_total'],
-                             'merged':v['upstream_merged']} for v in row.get('versions',[])
-                            if re.fullmatch(r'\d{1,2}(?: QPR\d+)?',str(v.get('version',''))) and v.get('status') in STATES],
-                'truncated':bool(row.get('truncated'))})
     emit('gerrit_rollup',completed=True,configured=bool(data.get('configured')),query_error=bool(data.get('error')),
          rows=len(entries),missing_rows=len(keys.keys()-entries.keys()),statuses={k:counts[k] for k in STATES},
          versions={k:versions[k] for k in STATES},truncated=sum(bool(r.get('truncated')) for r in entries.values()),
-         inconsistent_merged_versions=inconsistent,reported_changes=len(changes),cases=cases)
+         inconsistent_merged_versions=inconsistent,reported_changes=len(changes))
     actual={}
     errors=0
     numbers=sorted(changes,key=int)
     for i in range(0,len(numbers),15):
         batch=numbers[i:i+15]
         try:
-            result=get(session,'/api/gerrit-dashboard/changes',
+            result=get(session,base_url,'/api/gerrit-dashboard/changes',
                        {'query':'('+' OR '.join('change:'+n for n in batch)+') limit:100'}).get('data') or {}
             errors+=bool(result.get('error') or (result.get('stats') or {}).get('moreChanges'))
             for r in result.get('items') or []:
@@ -223,15 +231,15 @@ def gerrit(session,items):
     return entries
 
 
-def browser(session,items,entries):
+def browser(session,base_url,items,entries):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         chromium=pw.chromium.launch(headless=True)
         try:
             ctx=chromium.new_context(viewport={'width':1600,'height':900})
-            ctx.add_cookies([{'name':c.name,'value':c.value,'url':BASE} for c in session.cookies])
+            ctx.add_cookies([{'name':c.name,'value':c.value,'url':base_url} for c in session.cookies])
             page=ctx.new_page()
-            page.goto(BASE+'/gms-update-center?tab=critical',wait_until='domcontentloaded',timeout=25000)
+            page.goto(base_url+'/gms-update-center?tab=critical',wait_until='domcontentloaded',timeout=25000)
             page.wait_for_selector('#tables-area .gerrit-cell',timeout=25000)
             if entries:
                 try:
@@ -249,6 +257,7 @@ def browser(session,items,entries):
                  gerrit_badges=len(matched),gerrit_mismatches=sum(r['status']!=entries[r['key']]['status'] for r in matched))
         finally:
             chromium.close()
+    return True
 
 
 def main():
@@ -259,15 +268,18 @@ def main():
     rows=guarded('index',lambda:index(args.db))
     if rows is None:
         return 1
-    session=guarded('auth',lambda:auth(args.host_root))
-    if session is not None:
+    controller=guarded('auth',lambda:auth(args.host_root))
+    platform_complete = False
+    if controller is not None:
+        session, base_url = controller
         with session:
-            items=guarded('platform',lambda:platform(session,rows))
+            items=guarded('platform',lambda:platform(session,base_url,rows))
             if items is not None:
-                entries=guarded('gerrit',lambda:gerrit(session,items))
-                guarded('browser',lambda:browser(session,items,entries))
-    guarded('source',lambda:source(rows))
-    return 0
+                entries=guarded('gerrit',lambda:gerrit(session,base_url,items))
+                browser_complete = guarded('browser', lambda: browser(session, base_url, items, entries))
+                platform_complete = entries is not None and browser_complete is True
+    source_complete = guarded('source',lambda:source(rows))
+    return int(not (platform_complete and source_complete))
 
 
 if __name__=='__main__':
