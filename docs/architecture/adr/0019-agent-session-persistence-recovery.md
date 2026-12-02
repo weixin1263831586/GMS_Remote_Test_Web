@@ -16,14 +16,19 @@
 
 ## 决策
 
-### 1. 只持久化最小恢复锚点
+### 1. 分离恢复锚点与脱敏对话记录
 
 `features/assistant/session_store.py` 把每个会话的恢复锚点写入
-`data/assistant/agent_sessions.json`（原子替换的单 JSON 文件，量级 =
+`<data_root>/assistant/agent_sessions.json`（原子替换的单 JSON 文件，量级 =
 会话数，每会话 < 2KB）。锚点按字段白名单提取（`session_id`、`client_id`、
 `owner_id`、`status`、时间戳、`active_run` 关联 ID、`workspace_context`
 标量字段）；`active_run.plan` 明确剥离——计划里可能带 `pre_actions` 密码，
-凭据永不落盘。
+凭据永不落盘。`<data_root>` 为运行时配置的数据目录。
+
+脱敏消息与执行步骤另存于 `assistant/agent_transcripts/<session_id>.json`，
+用于恢复会话展示；每个会话最多保存 200 条消息与 300 条步骤，
+不保存待确认计划、协程或凭据。监控恢复只改变原业务步骤的临时展示状态，
+首次成功查询即清除恢复提示，不新建业务步骤或重置耗时。
 
 ### 2. 文件权限与写入原子性
 
@@ -55,11 +60,9 @@
 
 `_agent_sessions` 与监控任务表仍是单进程可丢弃 UI 状态；本决策不引入
 跨进程会话共享。恢复的边界是：**监控连续性依赖同一个 Controller 进程
-（重启后由锚点重建），而测试任务本身的权威状态始终在 Cluster Job 的
-持久状态机与测试报告里**。Controller 主机整体故障时，Worker 侧任务
+（重启后由锚点重建），而测试任务本身的权威状态始终在对应的 Cluster Job、ATS 或 Redmine 持久状态机与报告里**。Controller 主机整体故障时，Worker 侧任务
 执行与报告采集不受影响，用户从测试页/集群页（而非私人助理）仍能
-看到任务结果；私人助理 只承诺「重启后续接监控到终态」，不承诺
-重建对话历史或 retry 计划。
+看到任务结果；私人助理 只承诺「重启后续接监控到终态」，并恢复可用的脱敏对话记录；不恢复 retry 计划。
 
 ## 后果
 

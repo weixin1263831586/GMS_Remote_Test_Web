@@ -5,8 +5,14 @@ from __future__ import annotations
 from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
 
+from foundation.security import bearer_token
+
 from .request_security import authentication_required
 from .service import AUTH_COOKIE_NAME, CurrentUser, auth_service
+
+
+def _has_bearer_scheme(authorization: str | None) -> bool:
+    return (authorization or "").lower().split(maxsplit=1)[:1] == ["bearer"]
 
 
 def get_authenticated_user(request: HTTPConnection) -> CurrentUser | None:
@@ -19,9 +25,13 @@ def get_authenticated_user(request: HTTPConnection) -> CurrentUser | None:
     # An invalid/unknown Bearer token fails closed — it must not silently
     # fall back to cookie auth or dev-mode anonymity
     # (request.state.credentials_rejected marks the difference).
-    auth_header = str(request.headers.get("Authorization") or "")
-    if auth_header.startswith("Bearer "):
-        credential = auth_header[len("Bearer "):].strip()
+    auth_header = request.headers.get("Authorization")
+    if _has_bearer_scheme(auth_header):
+        credential = bearer_token(auth_header)
+        if not credential:
+            request.state.auth_method = "invalid_agent_token"
+            request.state.credentials_rejected = True
+            return None
         if credential.startswith("gmscap_v1_"):
             from .authority import verify_capability_token
 
@@ -282,7 +292,7 @@ def is_elevated(request: HTTPConnection, *, revalidate_session: bool = False) ->
     if getattr(request.state, "auth_method", None) not in {None, "session"}:
         return False
     if revalidate_session:
-        if str(request.headers.get("Authorization") or "").lower().startswith("bearer "):
+        if _has_bearer_scheme(request.headers.get("Authorization")):
             return False
         user = auth_service.get_user_for_token(request.cookies.get(AUTH_COOKIE_NAME), refresh=False)
     else:

@@ -65,8 +65,9 @@ PY
 VERSION="$(python3 - "$PKG/manifest.json" <<'PY'
 import json,re,sys
 m=json.load(open(sys.argv[1],encoding="utf-8"))
-v=str(m.get("version",""))
-if m.get("format")!="gms-compiled-v1" or not re.fullmatch(r"[a-zA-Z0-9._-]+",v):
+v=m.get("version")
+if (m.get("format")!="gms-compiled-v1" or not isinstance(v, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}",v)):
     raise SystemExit("invalid signed release metadata")
 print(v)
 PY
@@ -83,7 +84,8 @@ fi
 [[ "$HOST" =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid hostname"
 [[ "$PORT" =~ ^[0-9]{1,5}$ ]] && [ "$PORT" -gt 0 ] && [ "$PORT" -le 65535 ] || fail "invalid port"
 [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "invalid user"
-exec 8>/tmp/gms-compiled-installer.lock
+# Keep the root-owned lock outside user-writable temporary directories.
+exec 8>>/run/gms-compiled-installer.lock
 flock -n 8 || fail "installer already running"
 if ! $YES; then
  read -r -p "Install compiled GMS $VERSION? [y/N] " v
@@ -139,6 +141,7 @@ fi
 ARGS=(init --host "$HOST" --port "$PORT")
 $SKIP_ADMIN && ARGS+=(--no-admin-prompt)
 runuser -u "$RUN_USER" -- env "GMS_PROJECT_ROOT=$TARGET/runtime" "GMS_DATA_ROOT=$STATE" "$TARGET/runtime/gms-runtime" "${ARGS[@]}"
+bash "$PKG/install_vpn_proxy_control.sh" "$RUN_USER" "$SERVICE"
 
 OLD="$(readlink "$PREFIX/current" 2>/dev/null || true)"
 NEXT="$PREFIX/.current-next.$$"
@@ -156,6 +159,7 @@ User=$RUN_USER
 Group=$RUN_GROUP
 WorkingDirectory=$PREFIX/current
 Environment=GMS_ENV=production
+Environment=GMS_SERVICE_NAME=$SERVICE
 Environment=GMS_PROJECT_ROOT=$PREFIX/current
 Environment=GMS_DATA_ROOT=$STATE
 ExecStart=$PREFIX/current/gms-runtime controller

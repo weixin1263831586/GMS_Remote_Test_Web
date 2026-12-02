@@ -15,8 +15,10 @@ from features.retrieval import (
     RetrievalResult,
     fuse_rankings,
     passage_token,
+    split_document,
 )
 from foundation.config import config_manager
+from foundation.policy_evidence import PolicyEvidence
 from foundation.redaction import redact_sensitive_text
 
 from .external.web_sources import WebKnowledgeProvider
@@ -35,7 +37,7 @@ def understanding_model_key(flag):
     preferred = config.get("llm_provider", "")
     if not catalog or not isinstance(preferred, str):
         return ""
-    return hashlib.sha256(json.dumps(["passage-understanding-v1", catalog, preferred]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(["passage-understanding-v3", catalog, preferred]).encode()).hexdigest()
 
 
 def personal_insight_index(store, owner, *, approved_only=False):
@@ -117,13 +119,19 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
                 if not doc or context.get("source_revision") != revision(doc):
                     continue
                 body = _redacted_body(doc)
-                snippet = redact_sensitive_text(str(context.get("snippet") or ""))
-                start = body.find(snippet)
-                if start < 0 or not snippet:
+                snippet = str(context.get("snippet") or "")
+                start = context.get("start_char")
+                end = context.get("end_char")
+                if (not snippet or not isinstance(start, int) or not isinstance(end, int)
+                        or not 0 <= start < end <= len(body) or body[start:end] != snippet):
                     continue
-                hit = passage(doc, max(0, start - 350))
+                hit = passage(doc, start)
                 if hit:
-                    rows.append(hit)
+                    # Preserve the actual retrieved passage; explicit reads can expand it.
+                    rows.append(RetrievalHit(
+                        hit.source, hit.reference, hit.revision, snippet, hit.evidence_level,
+                        {**hit.metadata, "end": end, "heading_path": context.get("heading_path", "")},
+                    ))
         index = personal_insight_index(store, owner, approved_only=approved_only)
         hints = index.search(re.findall(r"[\w.-]{2,}", query), resolve, limit=limit)
         pool = {item.identity: item for item in [*hints, *rows]}
@@ -134,8 +142,8 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
         doc = get(hit.metadata["doc_id"])
         if not doc or revision(doc) != hit.revision:
             return RetrievalResult([], "stale")
-        # Page zero is the beginning; later pages continue from the original hit.
-        start = 0 if page == 0 else max(0, hit.metadata["start"] + page * PAGE_SIZE)
+        # Read around the matched passage, not the unrelated document opening.
+        start = max(0, hit.metadata["start"] + page * PAGE_SIZE)
         result = passage(doc, start)
         return RetrievalResult([result] if result else [], "matched" if result else "no_match")
 
@@ -170,18 +178,20 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
                 continue
             body = _redacted_body(doc)
             complete &= len(body) <= 64000
-            for start in range(0, min(len(body), 64000), 2400):
+            # Index actual section starts/passages instead of arbitrary offsets.
+            # The existing resolver and revision check still own source authority.
+            for span in split_document(body[:64000], size=2400, overlap=200):
                 if len(rows) >= 512:
                     return rows, False
-                # Ingestion uses 2400-character windows; query reads use the same
-                # resolver and may include up to PAGE_SIZE characters.
-                hit = passage(doc, start)
+                hit = passage(doc, span.start)
                 if hit:
                     rows[passage_token(hit)] = hit
         return rows, complete
 
     return IntelligentSource(source_id, "当前账号已授权导入规范" if approved_only else "当前账号普通知识文档",
-                             search, current, read, inventory, manifest, resolve)
+                             search, current, read, inventory, manifest, resolve,
+                             lambda hit: personal_insight_index(store, owner, approved_only=approved_only).entities(hit)
+                             if current(hit) else [])
 
 
 def web_source(*, android_api_level=None, cdd_only=False, public_only=False):
@@ -200,10 +210,27 @@ def web_source(*, android_api_level=None, cdd_only=False, public_only=False):
             (url.netloc == "source.android.com" and url.path.startswith("/docs/"))
             or (not public_only and row["license"].startswith("Administrator-approved content use")))
 
-    def from_row(row):
+    def from_row(row, start=0, end=None):
         if not permitted(row):
             return None
-        text = redact_sensitive_text(row["original"])[:3500]
+        original = row["original"]
+        if end is None:
+            end = min(len(original), 2800)
+        if not isinstance(start, int) or not isinstance(end, int) or not 0 <= start < end <= len(original):
+            return None
+        # Redact the complete parent before slicing; if redaction changes its
+        # length, do not use raw coordinates to cut a redacted string.
+        redacted = redact_sensitive_text(original)
+        if redacted != original:
+            if start != 0:
+                return None
+            text = redacted[:2800]
+        else:
+            text = redacted[start:end][:3500]
+        evidence = PolicyEvidence("web_documents", row["token"], row["revision"], row["section"],
+                                  row["requirement_id"], row["url"],
+                                  "public" if urlsplit(row["url"]).netloc == "source.android.com"
+                                  else "approved_document")
         return RetrievalHit("web_documents", row["token"], row["revision"], text, "background",
                             {"title": redact_sensitive_text(row["name"])[:160],
                              "section": redact_sensitive_text(row["section"])[:300],
@@ -211,11 +238,12 @@ def web_source(*, android_api_level=None, cdd_only=False, public_only=False):
                              "source_kind": row["kind"],
                              "requirement_id": row["requirement_id"], "requirement_level": row["level"],
                              "condition": redact_sensitive_text(row["condition"])[:1500],
+                             **evidence.coordinates(start, end, original),
                              "applicability_verified": False})
 
     def current(hit):
         row = provider.read_requirement(hit.reference)
-        fresh = from_row(row)
+        fresh = from_row(row, hit.metadata.get("start_char", 0), hit.metadata.get("end_char"))
         return bool(fresh and fresh.revision == hit.revision and fresh.text == hit.text
                     and fresh.metadata == hit.metadata)
 
@@ -225,7 +253,7 @@ def web_source(*, android_api_level=None, cdd_only=False, public_only=False):
         rows = []
         for hit in hits:
             row = provider.read_requirement(hit.source_path)
-            fresh = from_row(row)
+            fresh = from_row(row, hit.extra.get("start_char", 0), hit.extra.get("end_char"))
             if fresh and fresh.revision == hit.source_revision:
                 rows.append(fresh)
         return RetrievalResult(rows, "matched" if rows else "no_match")
@@ -247,7 +275,13 @@ def web_source(*, android_api_level=None, cdd_only=False, public_only=False):
     label = "公开 Android CDD" if cdd_only else "公开 AOSP 文档与 Android CDD"
     if not cdd_only and not public_only:
         label += "及经管理员批准的网页"
-    return IntelligentSource("web_documents", label, search, current, read)
+    def entities(hit):
+        if not current(hit):
+            return []
+        from .external import cdd_intelligence
+        return cdd_intelligence.entities(provider, hit.reference, hit.revision, hit.text)
+
+    return IntelligentSource("web_documents", label, search, current, read, entities=entities)
 
 
 def wiki_source(*, android_api_level=None):
@@ -378,7 +412,8 @@ def wiki_source(*, android_api_level=None):
         return rows, complete
 
     return IntelligentSource("android_internals", "已批准版本且获本地模型处理授权的 Android 机制 Wiki（背景证据）",
-                             search, current, read, None, manifest, resolve)
+                             search, current, read, None, manifest, resolve,
+                             lambda hit: wiki_insight_index().entities(hit) if current(hit) else [])
 
 
 def wiki_insight_index():
@@ -427,16 +462,21 @@ def local_document_rag(question, sources, analyzer_factory, *, limit=8, catalog_
 def render_rag_answer(result):
     """Render only reviewed claims; exact quote and reference remain inspectable."""
     claims = result["claims"]
-    if not claims:
-        return {"model_unavailable": "本地 RAG 模型不可用或未返回有效复核结果，以下仅为检索候选。",
-                "authorization_changed": "模型路由或文档授权已变化，本次分析已停止。"
-                }.get(result["status"], "证据不足，无法给出有原文支持的结论。")
     lines = []
+    if not claims:
+        lines.append({"model_unavailable": "本地 RAG 模型不可用或未返回有效复核结果，以下仅为检索候选。",
+                      "authorization_changed": "模型路由或文档授权已变化，本次分析已停止。"
+                      }.get(result["status"], "证据不足，无法给出有原文支持的结论。"))
     for claim in claims:
         refs = " ".join(f'[{cite["id"]}]' for cite in claim["citations"])
         lines.append(f'{claim["statement"]} {refs}')
+    for item in result.get("conflicts") or []:
+        refs = " ".join(f'[{cite["id"]}]' for cite in item["citations"])
+        label = "待核对冲突" if item["kind"] == "possible_conflict" else "适用范围差异"
+        lines.append(f'{label}：{item["description"]} {refs}')
     unresolved = result.get("unresolved") or []
     if unresolved:
         lines.append("尚未确认：" + "；".join(str(item) for item in unresolved))
-    lines.append("以上为本地模型基于已读取证据的复核结果，并非完整语料覆盖或独立人工验证。")
+    if claims or result.get("conflicts"):
+        lines.append("以上为本地模型基于已读取证据的复核结果，并非完整语料覆盖或独立人工验证。")
     return "\n\n".join(lines)

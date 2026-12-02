@@ -7,17 +7,10 @@ import os
 import secrets
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from features.auth import CurrentUser, auth_service
-
-
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _iso(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat()
+from foundation.timestamps import utc_iso, utc_now
 
 
 def _hash(value: str) -> str:
@@ -77,7 +70,7 @@ class NoVNCAccessService:
             raise ValueError("缺少 Worker 标识")
 
         token = secrets.token_urlsafe(32)
-        now = _utcnow()
+        now = utc_now()
         expires_at = now + timedelta(seconds=self._ttl_seconds())
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -85,7 +78,7 @@ class NoVNCAccessService:
                 DELETE FROM novnc_access_grants
                 WHERE revoked_at IS NOT NULL OR expires_at <= ?
                 """,
-                (_iso(now),),
+                (utc_iso(now, timespec='auto', zulu=False),),
             )
             conn.execute(
                 """
@@ -101,12 +94,12 @@ class NoVNCAccessService:
                     user.actor_id,
                     normalized_worker,
                     _hash(session_token),
-                    _iso(now),
-                    _iso(expires_at),
+                    utc_iso(now, timespec='auto', zulu=False),
+                    utc_iso(expires_at, timespec='auto', zulu=False),
                 ),
             )
             conn.commit()
-        return token, _iso(expires_at)
+        return token, utc_iso(expires_at, timespec='auto', zulu=False)
 
     def validate(
         self,
@@ -117,7 +110,7 @@ class NoVNCAccessService:
     ) -> bool:
         if not token or not session_token:
             return False
-        now = _iso(_utcnow())
+        now = utc_iso(timespec='auto', zulu=False)
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 """

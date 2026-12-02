@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
-@import url("/static/css/theme.css?v=20261130-ui-consistency");
-@import url("/static/css/apk-analysis.css?v=20261130-ui-consistency");
-@import url("/static/css/form-controls.css?v=20261130-ui-consistency");
+@import url("/static/css/theme.css?v=20261201-compact-table-cells");
+@import url("/static/css/apk-analysis.css?v=20261201-compact-table-cells");
+@import url("/static/css/form-controls.css?v=20261201-compact-table-cells");
 
 * {
     margin: 0;
@@ -190,10 +190,10 @@ body {
 
 .notification-toggle {
     position: relative;
-    width: 24px;
-    height: 24px;
+    width: var(--ui-control-height-icon);
+    height: var(--ui-control-height-icon);
     border: 1px solid var(--border-color);
-    border-radius: 6px;
+    border-radius: var(--ui-radius-control);
     background: var(--darker-bg);
     color: var(--text-primary);
     cursor: pointer;
@@ -225,7 +225,10 @@ body {
 }
 
 .client-info-panel {
-    padding: 10px 9px;
+    display: grid;
+    gap: 2px;
+    flex-shrink: 0;
+    padding: var(--ui-spacing-sm);
     margin-top: auto;
     border-top: 1px solid var(--border-color);
     background: transparent;
@@ -233,17 +236,18 @@ body {
 }
 
 .client-info-header {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    margin-bottom: 4px;
+    gap: var(--ui-spacing-xs);
+    min-width: 0;
     color: var(--text-secondary);
 
 
 }
 
 .client-account-switch-trigger {
+    min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
@@ -312,7 +316,8 @@ body {
 
 .client-identity-line {
     color: var(--text-primary);
-
+    line-height: 1.3;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -804,24 +809,6 @@ body {
     scrollbar-width: none;
 }
 .page-header-actions > * { flex-shrink: 0; }
-/* devices 页签组保持单行 flex（旧内联样式迁移；id/role 保留供
-   快照与脚本引用）。控件之间不留空隙，与动作区统一。 */
-#page-devices #devices-view-tabs {
-    align-items: center;
-    display: flex;
-    flex: none;
-    flex-wrap: nowrap;
-    gap: 0;
-    justify-content: flex-end;
-}
-/* 当前视图页签（设备列表 / AOA工作台）主色渐变高亮，与主机桌面
-   布局页签（单屏/左右/上下/四屏）、用户管理页签同一套视觉语言。
-   双 ID 特异度高于任何通用 .btn hover，悬停不会覆盖 active 背景。 */
-#page-devices #devices-view-tabs .btn-xs.active {
-    background: var(--primary-gradient);
-    color: #fff;
-    border-color: var(--primary-color);
-}
 /* 拉丁混排标题（Gerrit/Redmine）保持输入原样，不吃基类 uppercase。 */
 #page-gerrit-dashboard .page-header-row > .section-title,
 #page-redmine-agent .page-header-row > .section-title { text-transform: none; }
@@ -832,8 +819,7 @@ body {
 #page-users .page-title-icon,
 #page-tools .page-title-icon { transform: translateY(-3.5px); }
 /* 页头动作区与紧凑控件共用28px高度，标签保持单行。 */
-.page-header-actions :is(button, select),
-#page-devices #devices-view-tabs :is(button, select) {
+.page-header-actions :is(button, select) {
     box-sizing: border-box;
 
     min-height: var(--ui-control-height-dense);
@@ -923,7 +909,7 @@ body {
 
 /* 知识库、私人助理 等分栏页共用的面板。列宽由 .kb-layout / .agent-layout 决定。 */
 
-.kb-layout { grid-template-columns: var(--ui-workspace-navigation-width) 300px minmax(0, 1fr); }
+.kb-layout { grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr); }
 
 .pane-bar.spread { justify-content: space-between; }
 .pane-bar.end { align-items: flex-end; }
@@ -945,7 +931,7 @@ body {
     background: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: 6px;
-    padding: 6px 10px;
+    padding: var(--ui-spacing-xs) 10px;
     box-shadow: var(--shadow-sm);
     backdrop-filter: blur(10px);
     flex-shrink: 0;
@@ -982,7 +968,7 @@ body {
 .right-frame {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--ui-spacing-xs);
 }
 
 /* ADB 设备与操作控制区。 */
@@ -1007,10 +993,15 @@ body {
 }
 
 .device-list-container {
+    /* Reserve three rows, two gaps, two canvas insets and two 1px borders. */
+    --device-canvas-inset: var(--ui-spacing-xs);
+    --device-canvas-height: calc(3 * var(--ui-control-height-dense) +
+        2 * var(--ui-spacing-xs) + 2 * var(--device-canvas-inset) + 2px);
     display: flex;
     gap: 6px;
-    flex: 1;
-    min-height: 100px;
+    flex: 0 0 var(--device-canvas-height);
+    height: var(--device-canvas-height);
+    min-height: var(--device-canvas-height);
 }
 
 .device-canvas {
@@ -1020,7 +1011,9 @@ body {
     border-radius: 6px;
     display: flex;
     gap: 6px;
-    max-height: 150px;
+    height: 100%;
+    min-height: 0;
+    padding: var(--device-canvas-inset);
     overflow: hidden;
 }
 
@@ -1041,14 +1034,17 @@ body {
 .device-column {
     flex: 1;
     overflow-y: auto;
-    padding: 5px;
+    overscroll-behavior-y: contain;
+    padding: 0;
     min-width: 0;
+    min-height: 0;
 }
 
 .device-column.device-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-    gap: 4px 6px;
+    gap: var(--ui-spacing-xs) 6px;
+    grid-auto-rows: var(--ui-control-height-dense);
     align-content: start;
 }
 
@@ -1207,14 +1203,15 @@ body {
     grid-template-columns: 16px minmax(0, 1fr) auto;
     column-gap: 8px;
     align-items: center;
-    padding: 4px 6px;
+    padding: 1px 6px;
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
     border-radius: 4px;
     margin-bottom: 4px;
     cursor: pointer;
-    transition: all 0.2s;
-    min-height: 28px;
+    transition: background-color 0.2s, border-color 0.2s;
+    height: var(--ui-control-height-dense);
+    min-height: var(--ui-control-height-dense);
 }
 
 .device-item:hover {
@@ -1389,38 +1386,6 @@ body {
 .log-error { color: var(--danger-color); }
 .log-warning { color: var(--warning-color); }
 .log-system { color: var(--info-color); }
-
-/* Log area tabs (system operations vs module test output) */
-.log-tabs {
-    display: flex;
-    justify-content: flex-end;
-    gap: 4px;
-    margin-left: auto;
-    flex: 0 0 auto;
-}
-
-.log-tab-btn {
-    padding: 2px 8px;
-    min-height: 24px;
-    background: transparent;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    color: var(--text-secondary);
-
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.log-tab-btn:hover {
-    color: var(--text-primary);
-    border-color: var(--primary-color);
-}
-
-.log-tab-btn.active {
-    background: var(--primary-gradient);
-    color: #fff;
-    border-color: var(--primary-color);
-}
 
 /* 测试页日志工具按钮：收窄 .btn-xxs，作用域限定在测试按钮区。 */
 .test-btn-frame .btn-xxs {

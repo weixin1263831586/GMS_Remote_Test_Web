@@ -10,6 +10,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from lxml import html
 
+from foundation.timestamps import utc_iso_offset as utc_now
+
 from ..fetching import fetch_html
 from ..models import (
     BulletinPatchRecord,
@@ -24,7 +26,6 @@ from ..parsing import (
     stable_hash,
     table_rows,
     text_content,
-    utc_now,
 )
 
 

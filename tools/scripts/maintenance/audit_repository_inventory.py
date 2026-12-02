@@ -12,6 +12,7 @@ import ast
 import json
 import re
 import subprocess
+import symtable
 import sys
 from collections import Counter, defaultdict
 from hashlib import sha256
@@ -86,7 +87,9 @@ def module_exports(names: list[str]) -> dict[str, set[str]]:
         if path.suffix != ".py" or path.parts[0] not in LOCAL_IMPORT_ROOTS:
             continue
         try:
-            syntax = ast.parse((ROOT / path).read_text(encoding="utf-8"), filename=name)
+            source = (ROOT / path).read_text(encoding="utf-8")
+            syntax = ast.parse(source, filename=name)
+            symbols = symtable.symtable(source, name, "exec").get_symbols()
         except (OSError, SyntaxError, UnicodeError):
             continue
         nodes = list(ast.walk(syntax))
@@ -100,13 +103,12 @@ def module_exports(names: list[str]) -> dict[str, set[str]]:
             continue
         exports = {"__name__", "__path__", "__file__", "__package__", "__all__",
                    "__spec__", "__loader__", "__doc__", "__dict__", "__builtins__", "__annotations__"}
-        for node in nodes:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                exports.add(node.name)
-            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                exports.add(node.id)
-            elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                exports.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        # Nested locals and class attributes are not importable module members.
+        exports.update(
+            symbol.get_name() for symbol in symbols
+            if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace()
+            or symbol.is_declared_global()
+        )
         parts = path.parent.parts if path.name == "__init__.py" else path.with_suffix("").parts
         result[".".join(parts)] = exports
     return result
@@ -151,8 +153,29 @@ def missing_local_imports(name: str, tree: ast.AST, modules: set[str],
     return findings
 
 
+def broken_document_links(name: str, source: str, tracked: set[str]) -> list[dict]:
+    """Resolve repository-relative links against the tracked tree, not local build output."""
+    findings = []
+    for match in RE_LINK.finditer(source):
+        target = match.group(1).split("#", 1)[0].strip()
+        if not target or target.startswith((*EXTERNAL, "<", "/")):
+            continue
+        target = unquote(urlsplit(target).path)
+        resolved = (ROOT / name).parent.joinpath(target).resolve()
+        if not resolved.is_relative_to(ROOT):
+            findings.append({"kind": "broken_doc_link", "path": name, "target": target})
+            continue
+        relative = resolved.relative_to(ROOT).as_posix()
+        if relative not in tracked and relative != "." and not any(
+            item.startswith(relative + "/") for item in tracked
+        ):
+            findings.append({"kind": "broken_doc_link", "path": name, "target": target})
+    return findings
+
+
 def examine() -> dict:
     names = tracked_files()
+    tracked = set(names)
     modules = repository_modules(names)
     exports = module_exports(names)
     declared = set(re.findall(r'<symbol\s+id="([^"]+)"',
@@ -215,19 +238,9 @@ def examine() -> dict:
                     if symbol not in declared:
                         findings.append({"kind": "missing_ui_symbol",
                                          "path": name, "symbol": symbol})
-            if suffix == ".md" and (name.startswith("docs/") or name in
-                                    {"README.md", "AGENTS.md", "tools/README.md"}):
-                for match in RE_LINK.finditer(source):
-                    target = match.group(1).split("#", 1)[0].strip()
-                    if not target or target.startswith(EXTERNAL) or target.startswith("<"):
-                        continue
-                    if target.startswith("/"):
-                        continue  # Web route, not a repository-relative file.
-                    target = unquote(urlsplit(target).path)
-                    resolved = (path.parent / target).resolve()
-                    if not resolved.is_file() and not resolved.is_dir():
-                        findings.append({"kind": "broken_doc_link", "path": name,
-                                         "target": target})
+            if suffix == ".md" and (name.startswith(("docs/", "features/", "worker/", "foundation/", "bootstrap/", "scripts/", "tools/scripts/"))
+                                    or name in {"README.md", "AGENTS.md", "tools/README.md"}):
+                findings.extend(broken_document_links(name, source, tracked))
             markers = RE_MARKER.findall(source)
             if markers and not name.startswith(("tests/", "plugins/")):
                 record["markers"] = len(markers)

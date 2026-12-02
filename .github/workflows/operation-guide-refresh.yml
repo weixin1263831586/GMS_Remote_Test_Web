@@ -1,0 +1,119 @@
+name: Operation guide screenshot refresh
+
+on:
+  push:
+    branches: ['audit/**']
+    paths:
+      - 'app.py'
+      - 'bootstrap/**'
+      - 'configs/**'
+      - 'features/**'
+      - 'foundation/**'
+      - 'web/**'
+      - '!web/static/images/guide/**'
+      - 'worker/**'
+      - 'tools/scripts/docs/**'
+      - 'tools/scripts/_common.py'
+      - 'requirements*.txt'
+      - 'pyproject.toml'
+      - '.github/workflows/operation-guide-refresh.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: operation-guide-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    if: startsWith(github.ref, 'refs/heads/audit/')
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 25
+    steps:
+      - name: Confirm dedicated Runner
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = "ats-041055-64g"
+          test "$(id -un)" = hcq
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.10"
+      - name: Generate current guide using isolated Chromium
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/gms-guide-${GITHUB_RUN_ID}"
+          source "$RUNNER_TEMP/gms-guide-${GITHUB_RUN_ID}/bin/activate"
+          python -m pip install --disable-pip-version-check -r requirements-dev.txt
+          python -m playwright install chromium
+          python tools/scripts/docs/generate_guide_screenshots.py
+      - name: Upload complete guide gallery
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: operation-guide-images
+          path: web/static/images/guide/*.png
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    if: startsWith(github.ref, 'refs/heads/audit/')
+    needs: generate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: operation-guide-images
+          path: ${{ runner.temp }}/guide-images
+      - name: Validate gallery and publish generated images only
+        env:
+          GUIDE_IMAGE_DIR: ${{ runner.temp }}/guide-images
+        run: |
+          set -euo pipefail
+          branch="$GITHUB_REF_NAME"
+          case "$branch" in audit/*) ;; *) exit 1 ;; esac
+          git fetch --no-tags origin "refs/heads/$branch"
+          latest="$(git rev-parse FETCH_HEAD)"
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            # Only publish onto a descendant with identical runtime inputs.
+            git merge-base --is-ancestor "$GITHUB_SHA" "$latest"
+            if ! git diff --quiet "$GITHUB_SHA" "$latest" -- app.py bootstrap configs features foundation web worker 'requirements*.txt' pyproject.toml tools/scripts/docs tools/scripts/_common.py .github/workflows/operation-guide-refresh.yml ':!web/static/images/guide/**'; then
+              echo "::error::Guide inputs changed during capture; regenerate at the new branch head."
+              exit 1
+            fi
+            git checkout --detach "$latest"
+          fi
+          python - <<'PY'
+          import os
+          import re
+          import shutil
+          import struct
+          from pathlib import Path
+
+          target = Path('web/static/images/guide')
+          source = Path(os.environ['GUIDE_IMAGE_DIR'])
+          html = Path('web/shell/dialogs/sidebar-visibility.html').read_text(encoding='utf-8')
+          expected = set(re.findall(r'/static/images/guide/([^"?]+\.png)', html))
+          assert expected == {p.name for p in source.iterdir() if p.is_file()}
+          assert expected
+          for name in sorted(expected):
+              assert Path(name).name == name
+              data = (source / name).read_bytes()
+              assert data.startswith(b'\x89PNG\r\n\x1a\n')
+              assert struct.unpack('>II', data[16:24]) == (1912, 1058)
+              shutil.copyfile(source / name, target / name)
+          PY
+          git add -- web/static/images/guide/*.png
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'docs: regenerate operation guide images from current UI'
+          git push origin "HEAD:refs/heads/$branch"

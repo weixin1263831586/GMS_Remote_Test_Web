@@ -30,6 +30,8 @@
 | 移动端触控目标（普通/危险） | `--ui-touch-target-height` / `--ui-touch-target-danger-height` | 40 / 44px |
 | AOA 命令行按钮/编辑框（720p 特例） | `--ui-aoa-command-button-height` / `--ui-aoa-command-editor-height` | 20 / 22px |
 | AOA 普通配置及操作控件 | `--ui-control-height-dense` | 28px |
+| 测试界面设备卡片 | `--ui-control-height-dense` | 28px |
+| 测试界面三列参数配置（输入、下拉、同行按钮） | `--ui-control-height-dense` | 28px |
 
 页面外围唯一尺寸定义为 `ui-sizing.css` 中的 `--ui-page-edge: 8px`。该文件只实现全局通用模板：Shell 页面以公共 `.page-content.container` 选择器生效；独立工作区使用 `.ui-page-edge` 标记内容区域。**不允许在统一尺寸文件列出业务页面 ID、模块名称或各页独立覆写。** 各业务样式不得独立声明页面外围 padding/margin，四边统一 8px；卡片、表格、弹框、终端内部内容间距不是页面外围间距，继续由组件自身管理。具有固定顶部页签栏的独立页面仅对内容区域应用这一模板，避免外框与内部页签栏重复叠加留白。
 
@@ -37,7 +39,7 @@
 
 ## 公共工作区布局
 
-外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。分栏内的紧凑工具栏总高 36px，内部控件 28px。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识库文档栏和 Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
+外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。分栏内的紧凑工具栏总高 36px，内部控件 28px。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
 
 短文字动作预留 56px（刷新、查询及三个汉字状态），普通文字动作预留 72px；图标及长文字动作保留 82/92px。状态文字必须完整显示且不改变按钮几何。
 
@@ -105,3 +107,5 @@ CSS 引用审核同时记录媒体查询/容器查询上下文与动态类名前
 普通独立工作区使用 `ui-standalone-controls` 与 Shell 字段共用基础表单外观；紧凑工具栏和 AOA 专用控件继续使用对应尺寸角色。`ui-segmented` 用于标题级视图切换，`workspace-header--content` 用于内容区 Tab（APK Manifest 长标签允许较宽，常规工作区 Tab 保持 110px）。状态字体由 typography 共享语义规则管理，业务颜色仍由各模块提供。测试启停按钮固定宽度 90px，开始、启动中、停止及停止中保持等宽。
 
 Redmine 与 Gerrit 共用趋势网格、范围设置按钮、条形图及部门数据表样式。图表数据、查询参数和表格列宽由各模块管理。
+
+测试界面设备区固定三行：28px 卡片、4px 行间距、4px 容器内边距（公共 `--ui-spacing-xs`）和 1px 边框，总高 102px。滚动区位于内边距以内，第四行不会在初始状态露出；设备数量变化不影响日志工作区高度。

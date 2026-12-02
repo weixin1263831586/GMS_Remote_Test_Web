@@ -3,6 +3,7 @@
 import json
 from contextlib import closing
 
+import pytest
 from lxml import html
 
 from features.gms.models import FetchedDocument
@@ -59,6 +60,238 @@ def test_nested_sections_markers_tables_and_scope():
     assert len(parsed.requirement_table_rows) == 1
     assert json.loads(parsed.requirement_table_rows[0].headers_json) == ['Device', 'Limits / Minimum', 'Limits / Maximum']
     assert 'GMS-VSR-2-001' not in next(item.text_excerpt for item in parsed.requirement_sections if item.number == '1.1')
+
+
+def test_official_approval_window_question_selects_only_exact_version_rows(tmp_path):
+    from features.gms.requirement_lookup import lookup_requirement_sections, policy_lookup_target
+
+    headers = ('OS version (API level)', 'Android release', 'New DEVICE', 'New S/W BUILD ',
+               'Handheld devices', 'Handheld Go and tablet devices',
+               'Security backport end date', 'ACK support end dates')
+    values = ('Release A', 'New device cutoff A', 'Android 19 launch',
+              'Handheld expiry A', 'Go expiry A', 'Backport end A', 'ACK end A')
+    table = '<table><tr>' + ''.join(
+        f'<th>{label}<sup><a href="#software-build-note">4</a></sup></th>' if i == 3 else f'<th>{label}</th>'
+        for i, label in enumerate(headers)
+    ) + '</tr>{}</table>'
+    def row(version):
+        return '<tr>' + ''.join(f'<td>{value}</td>' for value in (version, *values)) + '</tr>'
+
+    body = f"""<article class="devsite-article"><h2>2.1. Launch approval windows</h2>
+    <h3 id="gms-approval-windows">GMS approval windows by release</h3>
+    {table.format(row('17 (37)') + row('12L (32)') + row('12 (31)'))}
+    <h4 id="gms-approval-windows-older-releases">Older releases</h4>
+    {table.format(row('10 (29)'))}
+    <ol><li id="software-build-note">A source note about software builds.<p>Additional condition.</p></li></ol>
+    <h2>2.2. Platform fixes</h2><p>[GMS-2.2-001] MUST preserve the policy index.</p>
+    </article>"""
+    overview = policy_lookup_target('GMS认证窗口时间')
+    assert overview == 'section:topic:GMS approval windows by release'
+    assert policy_lookup_target('Android17 GMS 认证截止时间') == overview + ';android=17'
+    assert policy_lookup_target('Android 17、12L GMS 安全回补结束时间') == overview + ';android=12L,17'
+    assert policy_lookup_target('GMS认证要多久') == ''
+    assert policy_lookup_target(f'{SOURCE.url}?authuser=2#gms_approval_windows_by_release') == SOURCE.url + '#gms-approval-windows'
+    with closing(connect(tmp_path / 'approval.sqlite3')) as conn, conn:
+        sync_source(conn, 1, fetched(body), force=True, timestamp='2026-12-01')
+        ranges = lookup_requirement_sections(conn, overview)
+        assert ranges['lookup_scope'] == 'policy_topic'
+        current, legacy = ranges['sections']
+        assert current['table_rows'][0]['values'][0] == '17 (37)'
+        assert legacy['table_rows'][0]['values'][0] == '10 (29)'
+        footnote, = current['structured_evidence']['tables'][0]['footnotes']
+        assert footnote['source_url'] == SOURCE.url + '#software-build-note'
+        assert footnote['text'] == 'A source note about software builds. Additional condition.'
+
+        exact = lookup_requirement_sections(conn, overview + ';android=17')
+        section, = exact['sections']
+        version, = section['version_rows']
+        assert version['values'][3] == 'Android 19 launch'
+        assert version['android_version'] == '17'
+        assert lookup_requirement_sections(conn, overview + ';android=18')['status'] == 'no_match'
+        distinct = lookup_requirement_sections(conn, overview + ';android=12L')['sections'][0]
+        assert [item['values'][0] for item in distinct['version_rows']] == ['12L (32)']
+
+
+def test_agent_keywords_prefer_punctuation_and_prefix_matching_heading_over_unrelated_body(tmp_path):
+    from features.gms.requirement_lookup import lookup_requirement_sections, policy_topic_target
+
+    body = """<article class="devsite-article">
+    <h2 id="terms">1.1. Definitions</h2>
+    <p>Powered by Android boot screen requirement GMS may be found in another chapter.</p>
+    <h3 id="region">Regional definitions</h3><p>Unrelated child section.</p>
+    <h2 id="branding">1.2. Android branding</h2>
+    <h3 id="bootup-screen">"Powered by Android" bootup screen</h3>
+    <p>[GMS-1.2-001] MUST meet the relevant screen marking requirement.</p>
+    </article>"""
+    target = policy_topic_target('Google Partner 开机标识的 GMS 认证要求？',
+                                 'Powered by Android boot screen requirement GMS')
+    with closing(connect(tmp_path / 'topic.sqlite3')) as conn, conn:
+        sync_source(conn, 1, fetched(body), force=True, timestamp='2026-12-01')
+        answer = lookup_requirement_sections(conn, target)
+        assert answer['topic_match'] == 'heading'
+        only, = answer['sections']
+        assert only['source_url'].endswith('#bootup-screen')
+        assert only['clauses'][0]['requirement_id'] == 'GMS-1.2-001'
+
+
+def test_exact_clause_lookup_keeps_launch_and_chipset_conditions(tmp_path, monkeypatch):
+    from features.gms import requirement_lookup
+
+    body = """<article class="devsite-article"><h2 id="vulkan">3.2.2 Vulkan</h2>
+    <p>[GMS-VSR-3.2.2-001] MUST preserve the baseline feature.</p>
+    <p>Start of requirements added in Android 17</p>
+    <p>For devices launching with Android 17 or higher whose chipsets are set to API
+    level 202604 or higher via ro.board.first_api_level or ro.board.api_level and support Vulkan:</p>
+    <ul><li>[GMS-VSR-3.2.2-008] MUST declare the specified Vulkan dEQP level.</li></ul>
+    <p>End of added requirements (GMS-VSR-3.2.2-008)</p>
+    <p>[GMS-VSR-3.2.2-009] MUST preserve another feature.</p></article>"""
+    query = requirement_lookup.policy_lookup_target(f"请参考 {SOURCE.url} 查询 GMS-VSR-3.2.2-008")
+    assert query == 'section:GMS-VSR-3.2.2-008'
+    monkeypatch.setattr(requirement_lookup, 'MAX_ROWS', 1)
+    with closing(connect(tmp_path / 'lookup.sqlite3')) as conn, conn:
+        sync_source(conn, 1, fetched(body), force=True, timestamp='2026-12-01')
+        result = requirement_lookup.lookup_requirement_sections(conn, query)
+        items = result['sections'][0]['clauses']
+        assert [item['requirement_id'] for item in items] == ['GMS-VSR-3.2.2-008']
+        assert items[0]['change_version'] == 'Android 17'
+        assert 'launching with Android 17 or higher' in items[0]['context_text']
+        assert 'level 202604 or higher via ro.board.first_api_level or ro.board.api_level and support Vulkan' in items[0]['context_text']
+        after = requirement_lookup.lookup_requirement_sections(conn, 'section:GMS-VSR-3.2.2-009')
+        assert after['sections'][0]['clauses'][0]['context_text'] == ''
+
+
+def test_devsite_selector_indexes_all_panels_and_filters_exact_chipset(tmp_path):
+    from features.gms import requirement_lookup
+
+    panels = ''.join(f"""<section {'hidden' if version != 17 else ''}>
+      <h3 id="chipset-{version}">CHIPSET-{version}</h3>
+      <p>For CHIPSET-{version} with the example feature:</p>
+      <ul><li>[VSR-3.2.2-008] MUST support level {version}.</li></ul>
+      <table><tr><th>Level</th></tr><tr><td>{version}</td></tr></table>
+      <p>Note: Applies to chipset {version} only.</p>
+    </section>""" for version in range(17, 10, -1))
+    body = f"""<article class="devsite-article"><h2 id="graphics">3. Graphics</h2>
+    <p>VSR requirements</p><div><devsite-selector>{panels}
+      <section><h3>Hide CHIPSET</h3></section></devsite-selector></div>
+    <p>[GMS-VSR-3.2.2-008] MUST declare the device feature.</p></article>"""
+    with closing(connect(tmp_path / 'selector.sqlite3')) as conn, conn:
+        sync_source(conn, 1, fetched(body), force=True, timestamp='2026-12-01')
+        status = requirement_lookup.read_requirement_index_status(conn)
+        assert status['selector_coverage']['complete_for_response']
+        assert status['selector_coverage']['observed'] == status['selector_coverage']['indexed'] == 8
+        all_panels = requirement_lookup.lookup_requirement_sections(conn, 'section:VSR-3.2.2-008')
+        assert len(all_panels['sections']) == 7 and not all_panels['truncated']
+        query = requirement_lookup.policy_lookup_target('CHIPSET-16 的 VSR-3.2.2-008')
+        result = requirement_lookup.lookup_requirement_sections(conn, query)
+        assert result['requested_chipset'] == 'CHIPSET-16'
+        section, = result['sections']
+        assert section['selector_panel']['label'] == 'CHIPSET-16'
+        assert section['title'] == '3. Graphics / VSR requirements / CHIPSET-16'
+        assert section['table_rows'][0]['values'] == ['16']
+        assert section['structured_evidence']['notes'][0]['text'] == 'Note: Applies to chipset 16 only.'
+        clause, = section['clauses']
+        assert json.loads(clause['scope_json']) == ['VSR requirements', 'CHIPSET-16']
+        assert clause['context_text'].startswith('For CHIPSET-16')
+        assert clause['original_text'].endswith('level 16.')
+        query = requirement_lookup.policy_lookup_target('CHIPSET-17 的 GMS-VSR-3.2.2-008')
+        assert query == 'section:GMS-VSR-3.2.2-008'
+        device_clause, = requirement_lookup.lookup_requirement_sections(conn, query)['sections'][0]['clauses']
+        assert json.loads(device_clause['scope_json']) == []
+
+
+def test_feature_lookup_uses_exact_flag_and_requested_version_marker(tmp_path):
+    from features.gms.requirement_lookup import lookup_requirement_sections, policy_lookup_target
+
+    flag = 'android.software.opengles.deqp.level'
+    body = f"""<article class="devsite-article"><h2>1. Graphics</h2>
+    <p>Start of requirements added in Android 16</p>
+    <p>[GMS-VSR-1-001] MUST declare {flag} at level 1.</p>
+    <p>End of added requirements</p>
+    <p>Start of requirements added in Android 17</p>
+    <p>For devices launching with Android 17 and supporting the example graphics API:</p>
+    <ul><li><span id="GMS-VSR-1-007">[GMS-VSR-1-007]</span> MUST declare {flag} at level 2.
+    <table><tr><th>Value</th></tr><tr><td>2</td></tr></table></li>
+    <li>[GMS-VSR-1-008] MUST declare android.software.vulkan.deqp.level at level 3.</li>
+    <li>[GMS-VSR-1-009] MUST declare {flag}.extended at level 4.</li></ul>
+    <p>End of added requirements</p></article>"""
+    assert not policy_lookup_target(f'Android 17 CDD {flag} 要求')
+    assert not policy_lookup_target(f'怎么查看 {flag}')
+    query = policy_lookup_target(f'Android17 {flag}要求')
+    assert query == f'section:feature:{flag};android=17'
+    with closing(connect(tmp_path / 'features.sqlite3')) as conn, conn:
+        doc = FetchedDocument(SOURCE, html.fromstring(body), 'Requirements', 'source-hash',
+                              200, SOURCE.url + '?authuser=1')
+        sync_source(conn, 1, doc, force=True, timestamp='2026-12-01')
+        result = lookup_requirement_sections(conn, query)
+        assert result['lookup_scope'] == 'feature_flag'
+        assert result['feature_total_matches'] == 2 and result['feature_marked_matches'] == 1
+        section, = result['sections']
+        clause, = section['clauses']
+        assert clause['requirement_id'] == 'GMS-VSR-1-007'
+        assert clause['original_text'].endswith('level 2.')
+        assert 'launching with Android 17' in clause['context_text']
+        assert section['table_rows'][0]['values'] == ['2']
+        assert not section['text']
+        linked = lookup_requirement_sections(conn, SOURCE.url + '#GMS-VSR-1-007')
+        assert linked['status'] == 'matched'
+
+
+def test_unlabeled_panel_response_keeps_previous_policy_revision(tmp_path):
+    from features.gms.requirement_lookup import read_requirement_index_status
+
+    body = """<article class="devsite-article"><h2>1. Test</h2>
+    <devsite-selector><section><p>[VSR-1-001] MUST keep a feature.</p></section></devsite-selector>
+    </article>"""
+    with closing(connect(tmp_path / 'selector.sqlite3')) as conn:
+        with conn:
+            sync_source(conn, 1, fetched(), force=True, timestamp='2026-12-01')
+        with pytest.raises(ValueError, match='panels incomplete'), conn:
+            sync_source(conn, 2, fetched(body), force=True, timestamp='2026-12-02')
+        assert read_requirement_index_status(conn)['indexed_run_id'] == 1
+
+
+def test_response_without_any_panels_keeps_previous_tabbed_revision(tmp_path):
+    from features.gms.requirement_lookup import read_requirement_index_status
+
+    body = """<article class="devsite-article"><h2>1. Test</h2>
+    <devsite-selector><section><h3>CHIPSET-17</h3>
+    <p>[VSR-1-001] MUST keep a feature.</p></section></devsite-selector></article>"""
+    with closing(connect(tmp_path / 'selector.sqlite3')) as conn:
+        with conn:
+            sync_source(conn, 1, fetched(body), force=True, timestamp='2026-12-01')
+        with pytest.raises(ValueError, match='selector panels missing'), conn:
+            sync_source(conn, 2, fetched(), force=True, timestamp='2026-12-02')
+        status = read_requirement_index_status(conn)
+        assert status['indexed_run_id'] == 1
+        assert status['selector_coverage']['indexed'] == 1
+
+
+def test_legacy_version_markers_follow_their_document_container():
+    body = """<article class="devsite-article"><h2 id="graphics">3. Graphics</h2>
+    <p>VSR requirements</p><devsite-selector>
+      <section><h3>CHIPSET-15</h3>
+        <div class="change-header">Start of Android 15 requirements</div>
+        <div class="old-version old-version-section">
+          <div class="change-header">Start of Android 14 requirements</div>
+          <p>[VSR-3-001] MUST use the earlier level.</p>
+        </div>
+        <div class="new-version new-version-section">
+          <h4 class="new-version-section" id="android-15">Start of Android 15 requirements</h4>
+          <p>[VSR-3-002] MUST use the new level.</p>
+        </div>
+        <p>[VSR-3-003] MUST use the panel level.</p>
+      </section>
+      <section><h3>CHIPSET-16</h3><p>[VSR-3-004] MUST use another level.</p></section>
+    </devsite-selector><p>[VSR-3-005] MUST use the global level.</p></article>"""
+    parsed = parse_gms_requirements(fetched(body))
+    by_id = {clause.requirement_id: clause for clause in parsed.requirement_clauses}
+    assert [by_id[f'VSR-3-00{i}'].change_version for i in range(1, 6)] == [
+        'Android 14', 'Android 15', 'Android 15', '', '',
+    ]
+    assert by_id['VSR-3-002'].source_url.endswith('#android-15')
+    assert by_id['VSR-3-003'].section_title == '3. Graphics / VSR requirements / CHIPSET-15'
+    assert not parsed.requirement_coverage['unclosed_markers']
+    assert not parsed.requirement_coverage['orphan_end_markers']
 
 
 def test_publish_derived_index_with_scan_records(tmp_path):
@@ -406,3 +639,23 @@ def test_policy_table_notes_and_explicit_footnotes_are_revision_bound(tmp_path):
         assert evidence['notes'][1]['association'] == 'adjacent_candidate'
         assert all('Unrelated' not in n['text'] for n in evidence['notes'])
         assert not evidence['applicability_verified']
+
+
+def test_nested_footnote_fragments_keep_explicit_anchor_and_offsets():
+    parsed = parse_gms_requirements(fetched("""<article class="devsite-article">
+    <h2 id="policy">1. Policy</h2>
+    <p>[GMS-1-001] MUST meet the limit.</p>
+    <table><tr><th>Limit</th></tr><tr><td>4 GB <a href="#fn1">1</a></td></tr></table>
+    <div id="fn1" role="doc-footnote"><p>Only handheld devices.</p>
+    <p>Except devices meeting the alternate requirement.</p></div>
+    <p>[GMS-1-002] MUST retain the setting.</p></article>"""))
+    section = parsed.requirement_sections[0]
+    links = parsed.requirement_coverage['section_evidence_links'][section.section_key]
+    notes = links['notes']
+    assert [note['anchor'] for note in notes] == ['fn1', 'fn1']
+    assert [section.text_excerpt[note['start']:note['end']] for note in notes] == [
+        'Only handheld devices.', 'Except devices meeting the alternate requirement.',
+    ]
+    assert links['tables'][0]['local_links'] == ['fn1']
+    assert all(note['table_index'] == links['tables'][0]['table_index'] for note in notes)
+    assert parsed.requirement_clauses[-1].context_text != 'Except devices meeting the alternate requirement.'

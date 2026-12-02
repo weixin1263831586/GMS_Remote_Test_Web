@@ -11,12 +11,12 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
 from typing import Any
 
 from foundation.automation_port import AutomationWorkerStatus
 from foundation.config import config_manager
 from foundation.test_execution_options import validate_execution_options
+from foundation.timestamps import elapsed_seconds, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -69,29 +69,6 @@ def _resolve_services():
     return automation_service, get_build_service()
 
 
-def _parse_iso(value: str) -> datetime | None:
-    if not value:
-        return None
-    try:
-        cleaned = value.replace("Z", "+00:00")
-        return datetime.fromisoformat(cleaned)
-    except ValueError:
-        return None
-
-
-def _age_seconds(value: str) -> float | None:
-    parsed = _parse_iso(value)
-    if parsed is None:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - parsed).total_seconds()
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def run_options(run: dict) -> dict:
     try:
         value = json.loads(run.get('test_plan_json') or '{}')
@@ -100,21 +77,14 @@ def run_options(run: dict) -> dict:
         return validate_execution_options({})
 
 
-def elapsed(value: str) -> float | None:
-    try:
-        started = datetime.fromisoformat(value.replace('Z', '+00:00'))
-        return (datetime.now(timezone.utc) - started.replace(tzinfo=started.tzinfo or timezone.utc)).total_seconds()
-    except (ValueError, AttributeError):
-        return None
-
-
 def enforce_extra_timeouts(service, cfg: dict) -> int:
     cancelled = 0
     for run in service.list_runs(limit=500):
         options = run_options(run)
         reason = ''
         if run['status'] == 'queued' and options['queue_timeout_seconds']:
-            age = elapsed(max(run.get('created_at') or '', run.get('not_before') or ''))
+            ages = [elapsed_seconds(run.get(key) or '') for key in ('created_at', 'not_before')]
+            age = min((value for value in ages if value is not None), default=None)
             if age is not None and age > options['queue_timeout_seconds']:
                 reason = 'Run queue timeout exceeded'
         elif run['status'] == 'test_running' and options['output_idle_timeout_seconds'] and run.get('cluster_job_id'):
@@ -130,7 +100,7 @@ def enforce_extra_timeouts(service, cfg: dict) -> int:
                     # Start measuring at test acceptance, rather than firmware/build time.
                     last = next((event['created_at'] for event in service.list_events(run['id'])
                                  if event.get('stage') == 'test_running'), '')
-                age = elapsed(last)
+                age = elapsed_seconds(last)
                 if age is not None and age > options['output_idle_timeout_seconds']:
                     reason = 'Test output idle timeout exceeded'
             except (RuntimeError, AttributeError):
@@ -165,20 +135,20 @@ def stale_sweep_once(
 
     for status in (JOB_RUNNING, JOB_QUEUED):
         for job in build_svc.list_jobs(status=status, limit=500):
-            age = _age_seconds(job.get("started_at") or job.get("created_at") or "")
+            age = elapsed_seconds(job.get("started_at") or job.get("created_at") or "")
             if age is not None and age > threshold_build:
                 build_svc.store.update_job(
                     job["id"],
                     status=JOB_FAILED,
                     error="stale before worker start",
-                    finished_at=_utc_now_iso(),
+                    finished_at=utc_iso(),
                 )
                 builds_marked += 1
 
     for run in auto_svc.list_runs(limit=500):
         if run["status"] in TERMINAL_STATUSES:
             continue
-        age = _age_seconds(run.get("updated_at") or run.get("created_at") or "")
+        age = elapsed_seconds(run.get("updated_at") or run.get("created_at") or "")
         if age is not None and age > threshold_run:
             try:
                 auto_svc.orchestrator(cfg["executor"]).cancel_run(
@@ -242,7 +212,7 @@ def sweep_waiting_device_timeouts(
             )
         except Exception:
             logger.debug("failed to resolve waiting_device entry time", exc_info=True)
-        age = _age_seconds(entered_at or run.get("updated_at") or "")
+        age = elapsed_seconds(entered_at or run.get("updated_at") or "")
         if age is not None and age > timeout:
             try:
                 auto_svc.orchestrator(cfg["executor"]).cancel_run(
@@ -270,7 +240,7 @@ def _stage_entry_age_seconds(
         )
     except Exception:
         logger.debug("failed to resolve %s entry time", stage, exc_info=True)
-    return _age_seconds(entered_at or run.get("updated_at") or "")
+    return elapsed_seconds(entered_at or run.get("updated_at") or "")
 
 
 def sweep_active_stage_timeouts(
@@ -378,12 +348,6 @@ def run_maintenance_sync(
         enforce_extra_timeouts(auto_svc, cfg)
     except Exception:
         logger.exception('[AutomationWorker] per-run timeout sweep failed')
-    from features.cluster import run_artifact_retention
-
-    try:
-        run_artifact_retention()
-    except Exception:
-        logger.exception('[AutomationWorker] artifact retention sweep failed')
     global _last_ops_sweep_at, _last_disk_hygiene_at
     ops_now = time.monotonic()
     # 告警扫描（评估 + 投递重试）分钟级：worker offline / 磁盘压力 /
@@ -425,7 +389,7 @@ def advance_runs_sync(
     kill-switch（ops 标志 ``advancement_paused``）打开时直接返回：不认领
     新 run、不触发计划调度；正在执行的当前步骤自然完成后停止。维护通道
     （``run_maintenance_sync``）不受影响——停机不等于冻结，超时清理、
-    retention 与告警照常运行（ADR 0030）。
+    磁盘卫生与告警照常运行（ADR 0030）。
     """
     try:
         from foundation.automation_port import advancement_paused

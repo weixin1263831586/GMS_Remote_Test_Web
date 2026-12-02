@@ -127,7 +127,8 @@ def _service_for_request(request: Request | None) -> DailyBriefService:
 
 
 class SingleIssueAnalysisRequest(BaseModel):
-    issue_id: int = Field(strict=True, gt=0, le=9223372036854775807)
+    # Exclusive power-of-two bound stays exact in OpenAPI numeric serialization.
+    issue_id: int = Field(strict=True, gt=0, lt=2**63)
     analysis_mode: Literal["incremental", "full"] = "incremental"
     device_serial: str = Field(default="", max_length=64)
     device_serials: list[str] = Field(default_factory=list)

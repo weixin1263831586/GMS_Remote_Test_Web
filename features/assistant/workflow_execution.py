@@ -22,8 +22,8 @@ from features.assistant.plan_context import (
 from features.assistant.session_log import (
     _append_message,
     _append_step,
-    complete_recovery_step,
-    confirm_recovery_step,
+    clear_monitor_recovery,
+    confirm_monitor_recovery,
 )
 from features.assistant.session_registry import (
     AgentRequestShim,
@@ -609,7 +609,7 @@ async def monitor_workflow_run(
                 run = None
             if not run:
                 if _monitor_run_is_current(session, monitor_token):
-                    complete_recovery_step(
+                    clear_monitor_recovery(
                         session, active, status="warning", detail="恢复后读取 ATS 工作流失败。",
                     )
                     _finish_run_state(session, "error")
@@ -630,7 +630,7 @@ async def monitor_workflow_run(
             if status in AUTOMATION_TERMINAL_STATUSES:
                 break
             # Non-terminal status: monitoring is back, the ATS run is not done.
-            confirm_recovery_step(session, active)
+            confirm_monitor_recovery(session, active)
             await asyncio.sleep(5)
         if not _monitor_run_is_current(session, monitor_token):
             return

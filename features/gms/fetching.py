@@ -142,12 +142,13 @@ class BatchFetcher:
                 response = self.session.get(key, **kwargs)
                 code = response.status_code
                 evidence = (code, '', 'failed', attempt)
+                same = False
                 if code == 200:
                     try:
                         final = canonical_url(response.url)
-                        doc = html.fromstring(response.content)
                         a,b=urlsplit(key),urlsplit(final)
                         same=(a.hostname==b.hostname and a.path==b.path)
+                        doc = html.fromstring(response.content)
                         from .parsers import bulletin_month_identity
                         month=bulletin_month_identity(key)
                         if month and month==bulletin_month_identity(final):
@@ -156,7 +157,14 @@ class BatchFetcher:
                             evidence = (code, stable_doc_hash(doc), 'ready', attempt)
                     except (ValueError, TypeError, etree.ParserError):
                         pass
-                if evidence[2] == 'ready' or code not in RETRYABLE:
+                # Partner child pages can temporarily return 404 or a same-URL
+                # HTTP 200 shell without the article. Retry these boundedly;
+                # do not repeatedly request a login redirect or a 403.
+                mainline_child = (urlsplit(key).hostname == 'docs.partner.android.com'
+                    and urlsplit(key).path.startswith('/mainline/release/release-notes/'))
+                retryable = code in RETRYABLE or (mainline_child and
+                    (code == 404 or (code == 200 and same and evidence[2] != 'ready')))
+                if evidence[2] == 'ready' or not retryable:
                     break
             except requests.RequestException:
                 evidence = (0, '', 'failed', attempt)

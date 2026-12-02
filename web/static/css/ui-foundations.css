@@ -60,7 +60,8 @@
 /* Both rows use the first row's eleven-column pitch; narrow panes scroll. */
 #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) {
   --device-action-gap: 2px;
-  --device-action-width: max(76px, calc((100% - 10 * var(--device-action-gap)) / 11));
+  --device-action-min-width: 76px;
+  --device-action-width: max(var(--device-action-min-width), calc((100% - 10 * var(--device-action-gap)) / 11));
   flex-wrap: nowrap;
   gap: var(--device-action-gap);
   min-width: 0;
@@ -91,6 +92,11 @@
   width: 1.08em;
   height: 1.08em;
   padding: 1px;
+}
+@media (max-width: 768px) {
+    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) {
+        --device-action-min-width: var(--ui-action-width-icon);
+    }
 }
 @media (min-width: 1200px) and (max-width: 1599.98px) {
     #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
@@ -215,7 +221,13 @@ button > .ui-icon:last-child:first-child { margin-right: 0; }
 .device-battery.is-low { color: var(--danger-color); }
 .device-battery.is-medium { color: var(--warning-color); }
 .device-battery.is-high { color: var(--success-color); }
-.device-status { --status-color: var(--success-color); justify-content: center; flex-shrink: 0; }
+.device-status {
+    --status-color: var(--success-color);
+    justify-content: center;
+    flex-shrink: 0;
+    /* A 28px device card leaves 24px inside its border and padding. */
+    padding-block: 2px;
+}
 .device-status[data-tone="warning"] { --status-color: var(--warning-color); }
 .device-status[data-tone="info"] { --status-color: var(--info-color); }
 .device-status[data-tone="neutral"] { --status-color: var(--text-secondary); }

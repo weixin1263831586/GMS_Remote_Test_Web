@@ -1,11 +1,7 @@
-"""私人助理 会话注册表：内存生命周期 + 崩溃恢复锚点。
+"""私人助理会话生命周期、运行关联和监控恢复。
 
-会话生命周期独立于 HTTP 入口模块管理：Controller 重启后 session_id 与
-cluster_job_id / automation_run_id / attempt_id / 执行阶段的关联不丢失，
-监控可恢复。
-本模块把会话生命周期从路由层分离，并通过
-``session_store`` 持久化最小恢复锚点（不含消息正文、asyncio.Task 或
-pre_actions 密码）；消息/步骤等完整 UI 状态仍是可丢弃的。
+恢复锚点关联后台任务；脱敏对话记录独立恢复消息和执行步骤。
+待确认计划、运行协程和凭据不持久化。
 """
 
 from __future__ import annotations
@@ -15,7 +11,6 @@ import logging
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -24,6 +19,8 @@ from fastapi import Request
 from features.assistant import session_store
 from features.users import owner_id_from_request
 from foundation.responses import error_response, success_response
+from foundation.timestamps import legacy_host_time_key
+from foundation.timestamps import utc_iso_seconds_offset as _now_iso
 
 
 AGENT_SESSION_TTL_SECONDS = 6 * 60 * 60
@@ -64,10 +61,6 @@ class AgentRequestShim:
 
     async def json(self):
         return dict(self._json_body)
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def expired_session_payload(session_id: str) -> dict[str, Any]:
@@ -129,13 +122,9 @@ async def cleanup_sessions() -> None:
         for sid, session in _agent_sessions.items():
             if session.get("agent_image_busy"):
                 continue
-            try:
-                updated = datetime.fromisoformat(session.get("updated_at", "")).timestamp()
-            except Exception:
-                updated = 0
-            try:
-                created = datetime.fromisoformat(session.get("created_at", "")).timestamp()
-            except Exception:
+            updated = legacy_host_time_key(session.get("updated_at")) or 0
+            created = legacy_host_time_key(session.get("created_at"))
+            if created is None:
                 created = updated
             if created < max_lifetime_cutoff or (
                 updated < cutoff
@@ -213,9 +202,14 @@ def finish_run_state(session: dict[str, Any], status: str) -> None:
     """
     # A recovered monitor is transient. Final status belongs to the real task.
     if session.get("active_run"):
-        from .session_log import complete_recovery_step
+        from .session_log import clear_monitor_recovery
 
-        complete_recovery_step(session, session["active_run"])
+        uncertain = status in {"error", "cancelled"}
+        clear_monitor_recovery(
+            session, session["active_run"],
+            status="warning" if uncertain else "done",
+            detail="已停止跟踪，后台任务状态未确认；请到对应任务页面查看。" if uncertain else "",
+        )
     session["status"] = status
     session["active_run"] = None
     clear_session_anchor(session)
@@ -300,6 +294,9 @@ def restore_session(session_id: str, client_id: str, owner_id: str = "") -> dict
             ):
                 session["messages"] = list(transcript.get("messages") or [])
                 session["steps"] = list(transcript.get("steps") or [])
+            from .session_log import clear_legacy_monitor_steps
+
+            clear_legacy_monitor_steps(session)
             _agent_sessions[session_id] = session
         return session
 
@@ -342,6 +339,9 @@ def _restore_session_from_transcript(
     if session["status"] in {"running", "monitoring", "thinking"}:
         # 记录里的运行状态已无人续接，不能伪装成进行中。
         session["status"] = "idle"
+    from .session_log import clear_legacy_monitor_steps
+
+    clear_legacy_monitor_steps(session)
     _agent_sessions[session_id] = session
     return session
 

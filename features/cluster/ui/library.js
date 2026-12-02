@@ -24,7 +24,7 @@ function renderLibrary(){
   const key=archiveKey(a);
   // 同时保留 id（library-worker-${i}）与 class：既有冒烟测试与
   // deployArchive 兼容旧 id 选择器；草稿保存/恢复已改用 archive key。
-  return `<tr data-archive-key="${esc(key)}"><td title="${esc(a.name)}">${esc(a.name)}${a.complete===false?' <span style="color:#c62828" title="压缩包不完整（可能下载中断），无法下发">不完整</span>':''}</td><td>${formatBytes(a.size)}</td><td>${new Date(a.modified*1000).toLocaleString()}</td><td><select id="library-worker-${i}" class="library-worker">${workers.map(w=>`<option value="${esc(w.id)}">${esc(w.name||w.id)}</option>`).join('')}</select></td><td><input id="library-folder-${i}" class="library-folder" value="${esc(archiveFolder(a.name))}"></td><td><button class="primary" data-action="deploy-archive" data-archive-key="${esc(key)}" ${workers.length&&a.complete!==false?'':'disabled title="没有可接收命令的在线 Worker 或压缩包不完整"'}>下发并解压</button> <span class="progress-wrap"><span class="progress-track"><span class="progress-bar"></span></span><span class="deploy-progress"></span></span></td></tr>`;
+  return `<tr data-archive-key="${esc(key)}"><td title="${esc(a.name)}">${esc(a.name)}${a.complete===false?' <span style="color:#c62828" title="压缩包不完整（可能下载中断），无法下发">不完整</span>':''}</td><td>${formatBytes(a.size)}</td><td>${formatLocalTimestamp(new Date(a.modified*1000),{fallback:'-'})}</td><td><select id="library-worker-${i}" class="library-worker">${workers.map(w=>`<option value="${esc(w.id)}">${esc(w.name||w.id)}</option>`).join('')}</select></td><td><input id="library-folder-${i}" class="library-folder" value="${esc(archiveFolder(a.name))}"></td><td><button class="primary" data-action="deploy-archive" data-archive-key="${esc(key)}" ${workers.length&&a.complete!==false?'':'disabled title="没有可接收命令的在线 Worker 或压缩包不完整"'}>下发并解压</button> <button type="button" data-action="fingerprint-archive" data-archive-key="${esc(key)}" ${a.complete===false?'disabled':''} title="${esc(verifiedLibraryFingerprint(a)?.sha256 || '计算 SHA-256')}">校验 / 指纹</button> <button type="button" data-action="warm-archive" data-archive-key="${esc(key)}" ${verifiedLibraryFingerprint(a)&&workers.some(w=>w.capabilities?.suite_cache_sha256_v1)?'':'disabled'}>预热到 Worker</button> <span class="progress-wrap"><span class="progress-track"><span class="progress-bar"></span></span><span class="deploy-progress"></span></span></td></tr>`;
  }).join('')||clusterLoadFailureRow('library','测试套件压缩包',6)||'<tr><td colspan="6" class="empty table-placeholder">Controller 套件目录中没有压缩包</td></tr>';
  body.setAttribute('aria-busy','false');
  // 恢复草稿：仅当条目仍存在且选项仍然有效。
@@ -50,6 +50,37 @@ function renderLibrary(){
 
 }
 function archiveKey(a){return `${a.name}|${a.size}`}
+const libraryFingerprints = new Map();
+function verifiedLibraryFingerprint(archive) {
+ const fingerprint = libraryFingerprints.get(archiveKey(archive));
+ return fingerprint && fingerprint.modified === archive.modified && fingerprint.size === archive.size ? fingerprint : null;
+}
+async function fingerprintArchive(key) {
+ const archive = state.library.find(a => archiveKey(a) === key); if (!archive || archive.complete===false || activeDeployments.has(key)) return;
+ activeDeployments.add(key);
+ try { const payload = await api(`/api/cluster/suite-library/${encodeURIComponent(archive.name)}/fingerprint`, {method:'POST'}); libraryFingerprints.set(key, payload.data ?? payload); toast('资源指纹已计算'); }
+ catch (error) { toast(error.message); }
+ finally { activeDeployments.delete(key); renderLibrary(); }
+}
+async function warmArchive(key) {
+ const archive = state.library.find(a => archiveKey(a) === key); if (!archive || archive.complete===false || activeDeployments.has(key)) return;
+ const row = document.querySelector(`#library tr[data-archive-key="${cssEscape(key)}"]`);
+ const worker = row?.querySelector('select.library-worker')?.value;
+ const progress = row?.querySelector('.deploy-progress');
+ const fingerprint = verifiedLibraryFingerprint(archive);
+ if (!worker || !fingerprint || !progress || !commandWorkers().some(w => w.id === worker && w.capabilities?.suite_cache_sha256_v1)) { toast('请选择支持 SHA-256 缓存的在线 Worker，并先校验指纹'); return; }
+ activeDeployments.add(key);
+ try {
+  const safe = archive.name.replace(/[^A-Za-z0-9._+-]/g, '_');
+  const url = `${location.origin}/api/cluster/suite-library-download/${encodeURIComponent(safe)}/${encodeURIComponent(archive.name)}?worker_id=${encodeURIComponent(worker)}`;
+  const response = await api('/api/cluster/suites/download',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({worker_id:worker,url,filename:archive.name,size_bytes:fingerprint.size,sha256:fingerprint.sha256})});
+  const accepted = response.data ?? response;
+  progress.textContent = '缓存预热中';
+  const result = await waitCommand(accepted.command_id, progress);
+  progress.textContent = result.cache_hit ? '缓存命中' : '预热完成'; toast(progress.textContent);
+ } catch (error) { progress.textContent = error.message; toast(error.message); }
+ finally { setTimeout(()=>{activeDeployments.delete(key);renderLibrary()},15000); }
+}
 function cssEscape(value){return window.CSS&&CSS.escape?CSS.escape(String(value)):String(value).replace(/([^\w-])/g,'\\$1')}
 async function loadLibrary(){const button=document.querySelector('#reload-library');if(button){button.disabled=true;button.setAttribute('aria-busy','true')}try{const d=await api('/api/cluster/suite-library');state.library=d.archives||[];renderLibrary();toast('测试套件已更新')}catch(e){toast(e.message)}finally{if(button){button.disabled=false;button.removeAttribute('aria-busy')}}}
 async function waitCommand(id,progress,onProgress){for(let i=0;i<7200;i++){const d=await api(`/api/cluster/commands/${encodeURIComponent(id)}`),c=d.command;if(c.status==='completed')return c.result||{};if(['failed','cancelled'].includes(c.status))throw new Error(c.error||`${c.command_type}失败`);if(onProgress&&c.result?.downloaded_bytes)onProgress(c.result);else if(i%10===0)progress.textContent=`处理中 ${Math.floor(i/10)}s`;await new Promise(r=>setTimeout(r,1000))}throw new Error('操作超时')}

@@ -1,6 +1,7 @@
 // Automation page events chunk; loaded by page.html in dependency order.
 
 async function loadEvents(runId) {
+    const originPane = activeWorkflowPane;
     selectedRunId = runId;
     const run = atsRuns.find(r => r.id === runId)
         || await api(`/api/automation/runs/${encodeURIComponent(runId)}`);
@@ -17,12 +18,24 @@ async function loadEvents(runId) {
         origin_page: 'automation'
     });
     qs('events-title').textContent = run ? `全链路时间线 / ${run.profile_id || run.id}` : '全链路时间线';
+    qs('task-detail-summary').textContent = [
+        '运行 ID：' + runId,
+        '创建者：' + (run?.created_by_username || run?.created_by || '-'),
+        '阶段：' + statusLabel(run?.current_stage || run?.status),
+        '设备：' + formatDevices(run?.devices_json),
+        '主机：' + (run?.worker_id || '-'),
+        '测试：' + [run?.test_type, run?.test_suite, run?.test_module].filter(Boolean).join(' / '),
+        ...(run?.artifact_path || run?.artifact_url ? ['固件：' + (run.artifact_path || run.artifact_url)] : []),
+        ...(run?.retry_of_run_id ? ['重跑来源：' + run.retry_of_run_id] : []),
+        ...(run?.source_type === 'auto_retry' ? ['失败用例自动重试：' + run.retry_index + ' / ' + run.retry_limit] : []),
+        ...(run?.error ? ['失败原因：' + run.error] : []),
+    ].join('\n');
     renderEventSourceStrip(run);
     renderRelatedOpsAlerts(run);
     const traceButton = qs('events-trace-button');
     if (traceButton) traceButton.disabled = false;
-    qs('automation-runs').querySelectorAll('.run-card').forEach(el => el.classList.remove('active'));
-    const card = qs('automation-runs').querySelector(`.run-card[data-click="loadEvents"][data-a0="${runId}"]`);
+    qs('automation-runs').querySelectorAll('.task-row').forEach(el => el.classList.remove('active'));
+    const card = [...qs("automation-runs").querySelectorAll(".task-row")].find(row => row.dataset.runKey === runId);
     if (card) card.classList.add('active');
     const [data, trace] = await Promise.all([
         api(`/api/automation/runs/${encodeURIComponent(runId)}/timeline`),
@@ -36,8 +49,9 @@ async function loadEvents(runId) {
         const progress = await api(`/api/automation/runs/${encodeURIComponent(runId)}/progress`);
         if (selectedRunId === runId) renderLiveProgress(progress);
     } catch (_) { qs('automation-live-progress').textContent = '模块进度暂不可用，可查看原始日志。'; }
+    if (selectedRunId !== runId) return;
     renderEventLog();
-    switchWorkflowPane('events');
+    if (activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events');
 }
 
 function eventLevelClass(event) {
@@ -165,6 +179,7 @@ function renderEventSourceStrip(run) {
         buttons.push('<button type="button" class="btn-xs" data-click="jumpToAgentFromEvents">回到私人助理 ↗</button>');
     }
     if (run.report_timestamp) {
+        buttons.push(`<button type="button" class="btn-xs" data-click="openRunReport" data-r0="event" data-a1="${esc(run.id)}">报告详情</button>`);
         buttons.push(`<button type="button" class="btn-xs" data-click="openRunAnalysis" data-r0="event" data-a1="${esc(run.id)}">分析报告</button>`);
     }
     if (!chips.length && !buttons.length) {

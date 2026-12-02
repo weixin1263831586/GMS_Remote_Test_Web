@@ -1,37 +1,36 @@
 """Automation workflows, permissions and workspace selection."""
 
 import json
+import os
 import re
+from pathlib import Path
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeAutomationTests(RuntimeUiHarness):
+    def capture_ats_evidence(self, page, name):
+        target = os.environ.get("GMS_UI_PREVIEW_DIR")
+        if target:
+            folder = Path(target) / "ats-two-page"
+            folder.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(folder / (name + ".png")))
+
     def test_automation_workflow_and_status_filter_survive_refresh(self):
         page = self.new_page()
         try:
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
             page.wait_for_function("document.body.dataset.automationReady === 'true'")
-            page.locator('[data-workflow="overview"]').focus()
-            page.locator('[data-workflow="overview"]').press("ArrowRight")
-            expect(page.locator('[data-workflow="create"]')).to_have_attribute(
-                "aria-selected", "true"
-            )
-            page.locator('[data-workflow="create"]').press("End")
-            expect(page.locator('[data-workflow="resources"]')).to_have_attribute(
-                "aria-selected", "true"
-            )
-            page.locator('[data-workflow="resources"]').press("Home")
-            expect(page.locator('[data-workflow="overview"]')).to_have_attribute(
-                "aria-selected", "true"
-            )
+            page.locator('[data-workflow="runs"]').focus()
+            page.locator('[data-workflow="runs"]').press("ArrowRight")
+            expect(page.locator('[data-workflow="plans"]')).to_have_attribute("aria-selected", "true")
+            page.locator('[data-workflow="plans"]').press("Home")
+            expect(page.locator('[data-workflow="runs"]')).to_have_attribute("aria-selected", "true")
             page.evaluate("switchWorkflowPane('runs'); setStatusFilter('queued')")
             expect(page.locator('[data-workflow="runs"]')).to_have_class(
                 re.compile(r"\bactive\b")
             )
-            expect(page.locator('[data-status="queued"]')).to_have_class(
-                re.compile(r"\bactive\b")
-            )
+            expect(page.locator('#history-status-runs')).to_have_value('queued')
 
             page.reload(wait_until="domcontentloaded")
             page.wait_for_function("document.body.dataset.automationReady === 'true'")
@@ -42,15 +41,127 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator("#workflow-pane-runs")).to_have_class(
                 re.compile(r"\bactive\b")
             )
-            expect(page.locator('[data-status="queued"]')).to_have_class(
-                re.compile(r"\bactive\b")
-            )
+            expect(page.locator('#history-status-runs')).to_have_value('queued')
             self.assertEqual(
                 page.evaluate("({pane: activeWorkflowPane, status: atsStatus})"),
                 {"pane": "runs", "status": "queued"},
             )
             self.assertIn("tab=runs", page.url)
             self.assertIn("status=queued", page.url)
+        finally:
+            page.close()
+
+    def test_ats_overview_icon_kpis_contain_all_content(self):
+        page = self.new_page()
+        page.route("**/api/automation/dashboard", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"success": True, "data": {
+                "run_total": 123, "completed_total": 100, "build_total": 42,
+                "run_by_status": {"completed": 100, "queued": 23},
+            }}),
+        ))
+        try:
+            page.goto(f"{self.base_url}/automation?tab=overview", wait_until="domcontentloaded")
+            cards = page.locator("#dashboard-stats .ui-kpi-card--icon")
+            expect(cards).to_have_count(4)
+            for width, height in ((1792, 856), (1440, 900), (1280, 720), (390, 844)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    geometry = cards.evaluate_all("""cards => cards.map(card => {
+                        const outer = card.getBoundingClientRect();
+                        const icon = card.querySelector('.ui-kpi-icon').getBoundingClientRect();
+                        const copy = card.querySelector('.ui-kpi-copy').getBoundingClientRect();
+                        const value = card.querySelector('.stat-value').getBoundingClientRect();
+                        const label = card.querySelector('.stat-label').getBoundingClientRect();
+                        const contained = box => box.top >= outer.top - 0.5
+                            && box.bottom <= outer.bottom + 0.5
+                            && box.left >= outer.left - 0.5
+                            && box.right <= outer.right + 0.5;
+                        return {direction: getComputedStyle(card).flexDirection,
+                            horizontal: icon.right <= copy.left + 0.5,
+                            contained: [icon, copy, value, label].every(contained)};
+                    })""")
+                    for item in geometry:
+                        self.assertEqual(item["direction"], "row", geometry)
+                        self.assertTrue(item["horizontal"], geometry)
+                        self.assertTrue(item["contained"], geometry)
+        finally:
+            page.close()
+
+    def test_ats_two_tabs_sdk_reuse_and_guided_task_creation(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1792, "height": 856})
+            page.goto(f"{self.base_url}/automation?tab=create", wait_until="domcontentloaded")
+            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            expect(page.locator('.workflow-tab')).to_have_count(2)
+            self.assertEqual(page.locator('.workflow-tab').all_text_contents(),
+                             ["自动化任务", "定时计划"])
+            self.assertEqual(page.locator('#workflow-pane-reports, #workflow-pane-resources').count(), 0)
+            matched = page.evaluate("""() => {
+                const previous = registeredBuildSources;
+                registeredBuildSources = [
+                    {provider:'ssh_git', ssh_host:'build.example', ssh_username:'builder', ssh_port:22, repo_root:'/src/android16'},
+                    {provider:'ssh_git', ssh_host:'other.example', ssh_username:'builder', ssh_port:22, repo_root:'/src/android17'},
+                    {provider:'ssh_git', ssh_host:'build.example', ssh_username:'other', ssh_port:22, repo_root:'/src/android18'},
+                    {provider:'ssh_git', ssh_host:'build.example', ssh_username:'builder', ssh_port:22, repo_root:'/src-other/android'},
+                ];
+                const result = registeredWorkspaces({host:'build.example', username:'builder', port:22, workspace_root:'/src'});
+                registeredBuildSources = previous;
+                return result;
+            }""")
+            self.assertEqual(matched, ["/src/android16"])
+            dialog = page.locator('#workflow-pane-create')
+            expect(dialog).to_be_visible()
+            expect(page.locator('#automation-flash-mode')).to_have_value('skip')
+            self.assertEqual(page.locator('#automation-flash-mode option').count(), 3)
+            first_height = dialog.locator('.modal-content').bounding_box()["height"]
+            self.assertLess(first_height, 480)
+            expect(dialog.locator('.task-wizard-steps [aria-current="step"]')).to_have_count(1)
+            colors = dialog.locator('.task-wizard-steps button').evaluate_all(
+                "buttons => buttons.map(button => getComputedStyle(button).backgroundColor)"
+            )
+            self.assertNotEqual(colors[0], colors[1])
+            self.capture_ats_evidence(page, '01-task-type')
+            page.locator('#automation-flash-mode').select_option('firmware')
+            page.locator('#task-wizard-next').click()
+            expect(page.locator('#automation-artifact')).to_be_visible()
+            expect(page.locator('#build-config-section')).to_be_hidden()
+            self.capture_ats_evidence(page, '02-existing-firmware')
+            page.locator('#task-wizard-back').click()
+            page.locator('#automation-flash-mode').select_option('build')
+            page.locator('#task-wizard-next').click()
+            expect(page.locator('#automation-artifact')).to_be_hidden()
+            expect(page.locator('#build-config-section')).to_be_visible()
+            self.capture_ats_evidence(page, '03-sdk-build')
+            page.locator('#task-wizard-back').click()
+            page.locator('#automation-flash-mode').select_option('skip')
+            page.locator('#task-wizard-next').click()
+            expect(page.locator('.build-panel')).to_be_hidden()
+            self.capture_ats_evidence(page, '04-test-only')
+            page.locator('#task-wizard-next').click()
+            expect(page.locator('#task-review')).to_contain_text('仅执行 GMS 测试')
+            expect(dialog.locator('.modal-buttons #automation-create-run')).to_be_visible()
+            expect(dialog.locator('.modal-buttons #automation-preflight-run')).to_be_visible()
+            expect(dialog.locator('.modal-buttons #task-wizard-next')).to_be_hidden()
+            self.capture_ats_evidence(page, '05-confirmation')
+            for width, height in ((1792, 856), (1440, 900), (1280, 720)):
+                with self.subTest(width=width, height=height):
+                    page.set_viewport_size({"width": width, "height": height})
+                    launch = page.locator('#automation-create-run')
+                    expect(launch).to_be_visible()
+                    rect = launch.bounding_box()
+                    self.assertLessEqual(rect["y"] + rect["height"], height)
+                    self.assertGreaterEqual(rect["x"], 0)
+                    self.assertLessEqual(rect["x"] + rect["width"], width)
+            page.keyboard.press('Escape')
+            expect(dialog).to_be_hidden()
+            page.locator('[data-workflow="runs"]').focus()
+            page.keyboard.press('ArrowRight')
+            expect(page.locator('[data-workflow="plans"]')).to_have_attribute('aria-selected', 'true')
+            self.capture_ats_evidence(page, '06-scheduled-plans')
+            page.keyboard.press('ArrowRight')
+            expect(page.locator('[data-workflow="runs"]')).to_have_attribute('aria-selected', 'true')
         finally:
             page.close()
 
@@ -137,22 +248,26 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
             page.wait_for_function("document.body.dataset.automationReady === 'true'")
             page.evaluate("document.querySelector('button[data-workflow=\"create\"]').click()")
-            page.wait_for_selector("#automation-create-run")
+            page.select_option("#automation-flash-mode", "firmware")
+            page.locator("#task-wizard-next").click()
             page.fill("#automation-artifact", "/tmp/update.img")
             expect(page.locator("#artifact-mode-hint")).to_contain_text("直接使用已有固件")
             expect(page.locator("#build-server")).to_be_disabled()
-            page.check('#automation-device-list input[value="TESTSERIAL001"]', force=True)
-            page.evaluate("document.getElementById('automation-create-run').click()")
+            page.check('#automation-device-list input[value="TESTSERIAL001"]')
+            page.locator("#task-wizard-next").click()
+            page.locator("#automation-create-run").click()
             expect(page.locator('dialog[open]')).to_be_visible()
             self.assertEqual(runs, [])
             page.locator('dialog[open] button[type=submit]').click()
             expect(page.locator("#automation-toast")).to_contain_text("流水线已启动")
             expect(page.locator("#automation-events .event-line")).to_have_count(1)
             expect(page.locator("#automation-events .event-line-message")).to_contain_text("Tradefed started")
-            page.evaluate("switchWorkflowPane('reports')")
-            expect(page.locator("#automation-runs-report .report-card")).to_have_count(1)
-            expect(page.locator("#automation-runs-report")).to_contain_text("分析报告")
-            page.evaluate("switchWorkflowPane('runs')")
+            page.locator('#workflow-pane-events .modal-close').click()
+            page.locator('#history-reports-only-runs').check()
+            expect(page.locator("#automation-runs .task-row")).to_have_count(1)
+            expect(page.locator("#automation-runs")).to_contain_text("分析报告")
+            expect(page.locator("#automation-runs")).to_contain_text("报告详情")
+            page.locator('#history-reports-only-runs').uncheck()
             page.evaluate(
                 """async () => {
                     const response = await fetch('/api/automation/worker/tick?executor=stub', {method: 'POST'});
@@ -160,8 +275,8 @@ class RuntimeAutomationTests(RuntimeUiHarness):
                     await loadRuns();
                 }"""
             )
-            page.evaluate("document.querySelector('button[data-status=\"queued\"]').click()")
-            expect(page.locator('button[data-status="queued"]')).to_have_class(re.compile(r"active"))
+            page.locator("#history-status-runs").select_option("queued")
+            expect(page.locator("#history-status-runs")).to_have_value("queued")
         finally:
             page.close()
 
@@ -370,6 +485,8 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             )
             self.assertEqual(guided_copy_layout, {"display": "flex", "whiteSpace": "nowrap"})
             expect(page.locator("#automation-profile")).to_have_value("manual")
+            page.select_option("#automation-flash-mode", "build")
+            page.locator("#task-wizard-next").click()
             expect(page.locator("#build-server")).to_have_value("mock-build")
             expect(page.locator("#build-template-hint")).to_contain_text("source build/envsetup.sh")
             expect(page.locator(".build-panel-actions")).to_contain_text("仅编译（调试）")
@@ -400,7 +517,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             )
             self.assertEqual(
                 page.locator(".workflow-tab").all_text_contents(),
-                ["概览", "发起", "追踪与诊断", "测试报告", "平台"],
+                ["自动化任务", "定时计划"],
             )
             page.wait_for_function("!document.querySelector('#build-workspace-refresh').disabled")
             page.evaluate("document.querySelector('#build-workspace-refresh').click()")
@@ -425,8 +542,9 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_automation_shows_local_controller_and_two_column_device_picker(self):
+    def test_automation_shows_local_controller_and_responsive_device_picker(self):
         page = self.new_page()
+        page.set_viewport_size({"width": 1792, "height": 856})
 
         def json_response(route, payload):
             route.fulfill(
@@ -510,6 +628,8 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
             page.wait_for_function("document.body.dataset.automationReady === 'true'")
             page.evaluate("document.querySelector('button[data-workflow=\"create\"]').click()")
+            page.select_option("#automation-flash-mode", "build")
+            page.locator("#task-wizard-next").click()
             page.wait_for_function(
                 "document.querySelectorAll('#automation-device-list input').length === 12"
             )
@@ -527,8 +647,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             device_list_size = page.locator("#automation-device-list").evaluate(
                 "element => ({height: element.clientHeight, scrollHeight: element.scrollHeight})"
             )
-            self.assertGreaterEqual(device_list_size["height"], 112)
-            self.assertLessEqual(device_list_size["height"], 124)
+            self.assertLessEqual(device_list_size["height"], 110)
             self.assertGreater(device_list_size["scrollHeight"], device_list_size["height"])
             device_header_layout = page.locator(".device-field-copy").evaluate(
                 """element => ({
@@ -538,15 +657,33 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             )
             self.assertEqual(
                 device_header_layout,
-                {"display": "flex", "whiteSpace": "nowrap"},
+                {"display": "flex", "whiteSpace": "normal"},
             )
             expect(page.locator("#automation-device-list")).to_contain_text(
                 "ADB Proxy · worker-source · 仅免刷机测试"
             )
             adb_proxy = page.locator('#automation-device-list input[data-transport="adb_proxy"]')
             expect(adb_proxy).to_be_disabled()
+            page.locator("#task-wizard-back").click()
             page.select_option("#automation-flash-mode", "skip")
+            page.locator("#task-wizard-next").click()
             expect(adb_proxy).to_be_enabled()
+            for width, expected in ((1792, 4), (860, 3), (620, 2), (390, 1)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": 856})
+                    grid = page.locator("#automation-device-list")
+                    layout = grid.evaluate("""element => ({
+                        columns: getComputedStyle(element).gridTemplateColumns.split(' ').length,
+                        width: element.clientWidth, scrollWidth: element.scrollWidth,
+                        height: element.clientHeight, scrollHeight: element.scrollHeight
+                    })""")
+                    self.assertEqual(layout["columns"], expected, layout)
+                    self.assertLessEqual(layout["scrollWidth"], layout["width"] + 1, layout)
+                    self.assertLessEqual(layout["height"], 110, layout)
+                    if expected < 4:
+                        self.assertGreater(layout["scrollHeight"], layout["height"], layout)
+            page.set_viewport_size({"width": 1792, "height": 856})
+            self.capture_ats_evidence(page, '09-four-column-devices')
             expect(page.locator("#flash-mode-hint")).to_contain_text("仅测试")
             self.assertEqual(
                 page.locator("#automation-test-type option").all_text_contents(),
@@ -571,91 +708,27 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator("#automation-test-suite")).to_have_value(
                 "/suite/android-gts-14.1-R1/tools"
             )
-            create_layout_size = page.locator(".create-layout").evaluate(
-                "element => ({height: element.clientHeight, scrollHeight: element.scrollHeight})"
-            )
-            self.assertLessEqual(
-                create_layout_size["scrollHeight"],
-                create_layout_size["height"] + 1,
-            )
-            outer_spacing = page.locator(".ats-shell").evaluate(
-                """shell => {
-                    const toolbar = shell.querySelector('.ats-toolbar').getBoundingClientRect();
-                    const surface = shell.querySelector('.workflow-surface').getBoundingClientRect();
-                    const layout = shell.querySelector('.create-layout').getBoundingClientRect();
-                    const profile = shell.querySelector('.profile-panel').getBoundingClientRect();
-                    const launch = shell.querySelector('.launch-panel').getBoundingClientRect();
-                    const shellRect = shell.getBoundingClientRect();
-                    return {
-                        shellTop: shellRect.top,
-                        toolbarTop: toolbar.top,
-                        toolbarBottom: toolbar.bottom,
-                        surfaceTop: surface.top,
-                        layoutTop: layout.top,
-                        profileTop: profile.top,
-                        launchBottom: launch.bottom,
-                        shellBottom: shellRect.bottom,
-                        layoutBottom: layout.bottom,
-                    };
-                }"""
-            )
-            self.assertLessEqual(
-                outer_spacing["toolbarTop"] - outer_spacing["shellTop"],
-                8,
-            )
-            self.assertLessEqual(
-                outer_spacing["surfaceTop"] - outer_spacing["toolbarBottom"],
-                6,
-            )
-            self.assertLessEqual(
-                outer_spacing["layoutBottom"] - outer_spacing["launchBottom"],
-                1,
-            )
-            for workflow_name in ["overview", "create", "runs", "reports"]:
+            # Verify geometry against the dialog rather than the removed full-page form.
+            page.set_viewport_size({"width": 1440, "height": 720})
+            box = page.locator("#workflow-pane-create .modal-content").bounding_box()
+            footer = page.locator("#workflow-pane-create .modal-buttons").bounding_box()
+            self.assertGreaterEqual(box["x"], 0)
+            self.assertGreaterEqual(box["y"], 0)
+            self.assertLessEqual(box["x"] + box["width"], 1440)
+            self.assertLessEqual(box["y"] + box["height"], 720)
+            self.assertLessEqual(footer["y"] + footer["height"], box["y"] + box["height"])
+            page.locator("#task-wizard-next").click()
+            expect(page.locator("#automation-create-run")).to_be_visible()
+            page.locator("#workflow-pane-create .modal-close").click()
+            for workflow_name in ["plans", "runs"]:
                 page.locator(f'.workflow-tab[data-workflow="{workflow_name}"]').click()
                 pane_top_gap = page.locator(f"#workflow-pane-{workflow_name}").evaluate(
                     """pane => {
                         const surface = pane.closest('.workflow-surface');
-                        const top = surface.getBoundingClientRect().top;
-                        const inset = parseFloat(getComputedStyle(surface).paddingTop) || 0;
-                        return pane.getBoundingClientRect().top - top - inset;
+                        return pane.getBoundingClientRect().top - surface.getBoundingClientRect().top
+                            - (parseFloat(getComputedStyle(surface).paddingTop) || 0);
                     }"""
                 )
                 self.assertLessEqual(abs(pane_top_gap), 1)
-            # build / events 已并入「追踪与诊断」组（无顶级 Tab），经 pane
-            # 切换函数进入，验证同一布局契约仍然成立。
-            for workflow_name in ["build", "events"]:
-                page.evaluate(f"switchWorkflowPane('{workflow_name}', {{persist: false}})")
-                pane_top_gap = page.locator(f"#workflow-pane-{workflow_name}").evaluate(
-                    """pane => {
-                        const surface = pane.closest('.workflow-surface');
-                        const top = surface.getBoundingClientRect().top;
-                        const inset = parseFloat(getComputedStyle(surface).paddingTop) || 0;
-                        return pane.getBoundingClientRect().top - top - inset;
-                    }"""
-                )
-                self.assertLessEqual(abs(pane_top_gap), 1)
-            page.locator('.workflow-tab[data-workflow="create"]').click()
-            page.set_viewport_size({"width": 1440, "height": 720})
-            create_panel_edges = page.locator("#workflow-pane-create").evaluate(
-                """element => {
-                    const testPanel = element.querySelector('.test-panel').getBoundingClientRect();
-                    const testContent = element.querySelector('.test-panel .advanced-test-options').getBoundingClientRect();
-                    const launchPanel = element.querySelector('.launch-panel').getBoundingClientRect();
-                    return {
-                        testPanelBottom: testPanel.bottom,
-                        testContentBottom: testContent.bottom,
-                        launchPanelTop: launchPanel.top,
-                    };
-                }"""
-            )
-            self.assertLessEqual(
-                create_panel_edges["testContentBottom"],
-                create_panel_edges["testPanelBottom"],
-            )
-            self.assertLess(
-                create_panel_edges["testPanelBottom"],
-                create_panel_edges["launchPanelTop"],
-            )
         finally:
             page.close()

@@ -60,3 +60,36 @@ class RuntimeSystemSettingsTests(RuntimeUiHarness):
             expect(page.locator("#sidebar-visibility-modal")).to_be_visible()
         finally:
             page.close()
+
+    def test_gms_assistant_page_configuration_shortcut(self):
+        page = self.new_page()
+        url = "http://172.16.14.248:5173/public/agents/new/chat"
+        writes = []
+
+        def respond(route):
+            if route.request.method == "POST":
+                writes.append(route.request.post_data_json)
+            route.fulfill(json={"success": True, "data": {"gms_assistant_url": url}})
+
+        page.route("**/api/config/external-services", respond)
+        page.route("**/gms-assistant/entry", lambda route: route.fulfill(
+            status=200, content_type="text/html", body="<html>Assistant</html>",
+        ))
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('gms-assistant')")
+            page.locator("#page-gms-assistant").get_by_role("button", name="配置", exact=True).click()
+            expect(page.locator("#gms-assistant-url")).to_be_visible()
+            expect(page.locator("#gms-assistant-url")).to_have_value(url)
+            self.assertEqual(writes, [])
+            with page.expect_request(
+                lambda request: request.url.endswith("/gms-assistant/entry")
+            ), page.expect_response(
+                lambda response: response.url.endswith("/api/config/external-services")
+                and response.request.method == "POST"
+            ):
+                page.locator('[data-click="saveGmsAssistantConfig"]').click()
+            expect(page.locator("#gms-assistant-url")).to_have_value(url)
+            self.assertEqual(writes, [{"gms_assistant_url": url}])
+        finally:
+            page.close()

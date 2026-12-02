@@ -190,7 +190,7 @@
                 : '未绑定');
             addMeta(meta, '波特率', port.binding ? String(port.binding.baudrate) : '未绑定');
             addMeta(meta, '常驻采集', port.capture_enabled ? (port.capture_active ? '采集中' : '等待端口') : '关闭');
-            addMeta(meta, '最近输出', port.last_output_at ? new Date(port.last_output_at).toLocaleString() : '—');
+            addMeta(meta, '最近输出', formatLocalTimestamp(port.last_output_at, {fallback: '—'}));
             if (port.binding?.note) addMeta(meta, '备注', port.binding.note);
             card.append(meta);
             if (port.error) card.append(element('div', 'port-error', friendlySerialError(port.error)));
@@ -260,7 +260,7 @@
             state.ports = data.ports || [];
             renderPorts();
             syncSessionHeadings();
-            $('refresh-status').textContent = `串口更新于 ${new Date().toLocaleTimeString()}`;
+            $('refresh-status').textContent = `串口更新于 ${formatLocalTimestamp(new Date(), {precision: 'time'})}`;
         } catch (error) {
             if (generation !== state.portsRequestGeneration) return;
             $('refresh-status').textContent = '刷新失败';
@@ -482,7 +482,7 @@
         const list = session.pane.querySelector('.console-activity');
         list.querySelector('.empty')?.remove();
         const row = element('li');
-        row.append(element('time', 'mono', new Date().toLocaleTimeString()), element('span', '', label));
+        row.append(element('time', 'mono', formatLocalTimestamp(new Date(), {precision: 'time'})), element('span', '', label));
         list.prepend(row);
         while (list.children.length > 4) list.lastElementChild.remove();
     }

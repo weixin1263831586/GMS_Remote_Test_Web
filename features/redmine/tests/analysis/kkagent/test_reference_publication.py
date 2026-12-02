@@ -129,11 +129,12 @@ async def test_repeated_factual_revision_is_bounded_and_never_published(monkeypa
     rejection.update(status="needs_revision", findings=["实际 SPL 未核实。"])
     responses = [complete_trace(report=bad), final_trace(report=json.dumps(rejection))]
     for _ in range(2):
-        responses.extend([final_trace(report=bad), final_trace(report=json.dumps(rejection))])
+        responses.append(final_trace(report=bad))
     stream = mock_stream(monkeypatch, analyzer, responses)
     outcome = await analyzer.analyze({**ENTRY, "output_style": "summary"})
     assert not outcome.ok and "实际 SPL 未核实" in outcome.error
-    assert stream.await_count == 6
+    assert outcome.error_type == "claim_review_failed"
+    assert stream.await_count == 4
 
 
 @pytest.mark.asyncio

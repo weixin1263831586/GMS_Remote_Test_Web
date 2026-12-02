@@ -35,6 +35,13 @@ _ASSET_TYPES = {
 async def redmine_agent_page(request: Request):
     template = "settings.html" if request.query_params.get("settings") == "1" else "page.html"
     html = (_UI_DIR / template).read_text(encoding="utf-8")
+    if template == "page.html" and request.query_params.get("analysis_view") == "1":
+        # Render the existing analysis components without dashboard markup.
+        head, _, remaining = html.partition("<!-- REDMINE_WORKSPACE_START -->")
+        _, _, scripts = remaining.partition("<!-- REDMINE_WORKSPACE_END -->")
+        scripts, _, _ = scripts.partition("<!-- REDMINE_SCRIPTS_END -->")
+        head = head.replace('class="loading-orbit-page ui-dashboard"', 'class="loading-orbit-page ui-dashboard redmine-analysis-view"', 1)
+        html = head + '<div id="redmine-analysis-loading" role="status">正在加载分析…</div>\n' + scripts + "</body></html>"
     html = html.replace(
         "{{REDMINE_CSS}}",
         (_UI_DIR / "page.css").read_text(encoding="utf-8").rstrip(),

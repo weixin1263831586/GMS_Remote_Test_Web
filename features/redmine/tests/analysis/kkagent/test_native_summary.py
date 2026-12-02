@@ -1,6 +1,7 @@
 """Unbudgeted diagnosis preserves final Markdown answers."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, patch
 
 from features.redmine.analysis.kkagent.analyzer import KkAgentRedmineAnalyzer, _StreamFallback
@@ -225,30 +226,77 @@ def test_native_summary_passes_without_repair_when_evidence_gate_is_complete():
     assert stream.await_count == 2
 
 
-def test_native_summary_rejects_unapproved_new_evidence_in_same_session():
-    """Report-only correction does not authorize new MCP evidence calls."""
+def test_native_summary_drops_unapproved_repair_calls_but_keeps_the_report():
+    """Report-only correction that also called tools must not lose the report:
+    the unapproved calls are removed from the evidence trace (so nothing can
+    cite them) and the report continues through the gate. Pre-dispatch fence
+    is authoritative; this covers an older MCP plugin without the guard."""
     analyzer = KkAgentRedmineAnalyzer()
-    repaired_report = "## 关键结论\n\n- [事实][file:PackageSignatureTest.java] 证据已补齐。\n"
+    # First pass already gathered complete evidence but returned an empty last
+    # round (the nightly #664346 shape); the repair prompt is report-only.
+    repaired = complete_trace(report="## 关键结论\n\n- [事实][file:PackageSignatureTest.java] 证据已补齐。\n")
+    rogue = ToolTrace(tool_call_id="rogue", tool_name="mcp__gms__gms_rt_redmine_history_search",
+                      tool_input={"q": "rogue"}, status="succeeded")
+    repaired.tool_calls.append(rogue)
     stream = AsyncMock(side_effect=[
-        (final_trace(), _StreamFallback(), False),
-        (complete_trace(report=repaired_report), _StreamFallback(), False),
+        (complete_trace(report=""), _StreamFallback(), False),
+        (repaired, _StreamFallback(), False),
+        (review_trace(repaired.final_event["message"]), _StreamFallback(), False),
     ])
     with patch.object(analyzer, "_run_stream", stream), patch(
         "features.redmine.analysis.kkagent.analyzer.probe_kkagent_mcp_health",
         AsyncMock(return_value=McpHealthProbe(ok=True, skipped=True)),
     ):
         outcome = asyncio.run(analyzer.analyze(ENTRY))
-    assert not outcome.ok
-    assert outcome.result is None
-    assert outcome.error_type == "evidence_gate_failed"
-    assert stream.await_count == 2
+    assert outcome.ok, outcome.error
+    assert outcome.trace["errors"] == [
+        "report-only correction called an unapproved tool (dropped from evidence): gms_rt_redmine_history_search"
+    ]
+    assert all(call["tool_call_id"] != "rogue" for call in outcome.trace["tools"])
     repair_command = stream.await_args_list[1].args[0]
     assert "--resume" in repair_command
-    assert "native gms_rt_* MCP tools directly" in repair_command[-1]
-    assert "no JSON" in repair_command[-1]
+    assert "Do NOT call tools or broaden evidence gathering" in repair_command[-1]
+
+
+def test_history_gate_gap_allows_only_history_search_in_the_repair_round():
+    """A missing history search is a bounded gather action, never a rewrite-only fix."""
+    analyzer = KkAgentRedmineAnalyzer()
+    trace = complete_trace(report="## 关键结论\n\n- [事实][file:PackageSignatureTest.java] 证据已补齐。\n")
+    trace.tool_calls = [call for call in trace.tool_calls if "history_search" not in call.tool_name]
+    repaired = complete_trace(report=trace.final_event["message"])
+    repaired.tool_calls.append(ToolTrace(
+        tool_call_id="h3", tool_name="gms_rt_redmine_history_search",
+        tool_input={"q": "third query"}, status="succeeded",
+    ))
+    stream = AsyncMock(side_effect=[
+        (trace, _StreamFallback(), False),
+        (repaired, _StreamFallback(), False),
+        (review_trace(repaired.final_event["message"]), _StreamFallback(), False),
+    ])
+    seen_env = []
+
+    async def capture_env(*args, config_env=None, **kwargs):
+        if config_env:
+            seen_env.append(config_env)
+        return await stream(*args, **kwargs)
+
+    with patch.object(analyzer, "_run_stream", capture_env), patch(
+        "features.redmine.analysis.kkagent.analyzer.probe_kkagent_mcp_health",
+        AsyncMock(return_value=McpHealthProbe(ok=True, skipped=True)),
+    ):
+        outcome = asyncio.run(analyzer.analyze(ENTRY))
+    assert outcome.ok, outcome.error
+    policy = json.loads(seen_env[0]["GMS_MCP_REPAIR_POLICY"])
+    assert policy["mode"] == "bounded"
+    assert policy["allowed_tools"] == ["gms_rt_redmine_history_search"]
+    assert "Evidence gathering is allowed ONLY with these read-only tools: gms_rt_redmine_history_search" in stream.await_args_list[1].args[0][-1]
 
 
 def test_native_summary_cannot_complete_when_gate_stays_open():
+    """Zero-evidence sessions end as mcp_evidence_unavailable. The first repair
+    round is allowed to gather the missing evidence; when the model gathers
+    nothing and the gap is unchanged, the controller stops instead of issuing
+    the same gather prompt again."""
     analyzer = KkAgentRedmineAnalyzer()
     stream = AsyncMock(side_effect=[
         (final_trace(), _StreamFallback(), False),
@@ -262,7 +310,8 @@ def test_native_summary_cannot_complete_when_gate_stays_open():
         outcome = asyncio.run(analyzer.analyze(ENTRY))
     assert not outcome.ok
     assert outcome.error_type == "mcp_evidence_unavailable"
-    assert stream.await_count == 3
+    assert stream.await_count == 2
+    assert "Evidence gathering is allowed ONLY with these read-only tools" in stream.await_args_list[1].args[0][-1]
 
 
 def test_native_summary_without_reproducible_source_requires_human_review():
@@ -319,3 +368,26 @@ def test_cancellation_does_not_attempt_budget_recovery():
         else:
             raise AssertionError("cancellation must propagate")
     assert stream.await_count == 1
+
+
+def test_journal_citations_bind_to_the_journals_call_that_listed_them():
+    """`[journal:<id>]` is the reference format the journals tool itself prints;
+    it must resolve to that call instead of being reported as an unknown EV id."""
+    trace = complete_trace(report="## 关键结论\n\n- [事实][journal:6919978,journal:6920370] 支持侧答复后客户追问。\n")
+    trace.tool_calls[1].journal_ids = ["6919459", "6919978", "6920370"]
+    result = native_summary_result(trace, ENTRY)
+    assert result["claim_binding_errors"] == []
+    assert result["claims"][0]["evidence_ids"] == ["EV-002"]
+    # A journal id the call never listed is still an unknown reference.
+    unknown = complete_trace(report="## 关键结论\n\n- [事实][journal:1] 未列出的条目。\n")
+    unknown.tool_calls[1].journal_ids = ["6919978"]
+    assert native_summary_result(unknown, ENTRY)["claim_binding_errors"]
+
+
+def test_repair_prompt_index_maps_journal_ids_and_prompt_template_shows_the_format():
+    trace = complete_trace()
+    trace.tool_calls[1].journal_ids = ["6919978"]
+    prompt = native_evidence_repair_prompt(["unknown EV-006"], trace.evidence_ledger())
+    assert '"journal:6919978"' in prompt
+    assert "`- [事实][art_xxx,journal:123] ...`" in prompt
+    assert "[EV-001,EV-002]" not in prompt

@@ -112,14 +112,19 @@ async function updateDashTrend(force=false){
  if(!data.length)return;
  // Build x-axis: show hour label only when the hour changes, blank otherwise
  let lastHour=-1;
- const times=data.map(m=>{try{const d=new Date(m.recorded_at);const h=d.getHours();if(h!==lastHour){lastHour=h;if(h%2===0)return(h<10?'0':'')+h+':00'}return ''}catch(e){return''}});
- // Ensure the first label is always shown
- if(times.length)times[0]=data[0].recorded_at?(()=>{try{const d=new Date(data[0].recorded_at);return(d.getHours()<10?'0':'')+d.getHours()+':00'}catch(e){return''}})():'';
+ const times=data.map((m,index)=>{
+  const clock=formatLocalTimestamp(m.recorded_at,{precision:'time',fallback:''});
+  if(!clock)return '';
+  const h=Number(clock.slice(0,2));
+  const changed=h!==lastHour;
+  lastHour=h;
+  return index===0||(changed&&h%2===0)?clock.slice(0,2)+':00':'';
+ });
  const cpu=data.map(m=>Math.round(Number(m.cpu_percent)*10)/10);
  const mem=data.map(m=>Math.round(Number(m.memory_percent)*10)/10);
  const chart=getDashChart('trend','#dash-trend-chart');if(!chart)return;
  chart.setOption({
-  tooltip:{trigger:'axis',formatter:params=>{const m=data[params[0].dataIndex];const ts=m?(()=>{try{return new Date(m.recorded_at).toLocaleString('zh-CN',{hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}catch(e){return m.recorded_at}})():'';return ts+'<br/>'+params.map(p=>p.marker+' '+p.seriesName+': '+p.value+'%').join('<br/>')}},
+  tooltip:{trigger:'axis',formatter:params=>{const m=data[params[0].dataIndex];const ts=m?(()=>{try{return formatLocalTimestamp(m.recorded_at,{precision:'minute'})}catch(e){return m.recorded_at}})():'';return ts+'<br/>'+params.map(p=>p.marker+' '+p.seriesName+': '+p.value+'%').join('<br/>')}},
   grid:{left:35,right:15,top:8,bottom:25},
   xAxis:{type:'category',data:times,axisLabel:{color:dashColor.muted,fontSize:9,interval:0,formatter:val=>val||' '},axisLine:{lineStyle:{color:'#303642'}},axisTick:{alignWithLabel:false}},
   yAxis:{type:'value',max:100,axisLabel:{color:dashColor.muted,fontSize:9},splitLine:{lineStyle:{color:'rgba(48,54,66,.5)'}}},

@@ -547,6 +547,19 @@ def sync_source(conn: sqlite3.Connection, run_id: int, fetched: FetchedDocument,
     }
     if fetched.source.parser in primary and not primary[fetched.source.parser]:
         raise ValueError(f'{fetched.source.key}: no records parsed; existing records retained')
+    if fetched.source.parser == 'gms_requirements':
+        coverage = parsed.requirement_coverage
+        observed = coverage.get('selector_panels_observed', 0)
+        indexed = len(coverage.get('selector_panels', {}))
+        if observed != indexed:
+            raise ValueError(f'GMS policy panels incomplete ({indexed}/{observed}); existing records retained')
+        if not observed:
+            previous = conn.execute(
+                'SELECT coverage_json FROM gms_update_requirement_coverage WHERE source_key=?',
+                (fetched.source.key,),
+            ).fetchone()
+            if previous and json.loads(previous[0]).get('selector_panels_observed'):
+                raise ValueError('GMS policy selector panels missing; existing records retained')
     if fetched.source.parser == 'gms_bulletins':
         if not parsed.bulletin_patches:
             raise ValueError('Critical Fix overview contains no patch records; existing records were retained')

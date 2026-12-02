@@ -8,9 +8,9 @@ import sqlite3
 from typing import Any
 
 from foundation.private_config import write_atomic_text
+from foundation.timestamps import normalize_legacy_host_fields, utc_iso
 
 from ..users import (
-    _now,
     name_keys,
 )
 from ..utils import build_search_fts_query, search_query_tokens
@@ -284,7 +284,7 @@ class RepositoryStorageMixin:
         with self.connect() as conn:
             conn.execute(
                 "INSERT INTO redmine_agent_issue_status_history (issue_id, old_status, new_status, detected_at) VALUES (?, ?, ?, ?)",
-                (issue_id, old_status, new_status, _now()),
+                (issue_id, old_status, new_status, utc_iso()),
             )
 
     # Attachments
@@ -330,7 +330,7 @@ class RepositoryStorageMixin:
                         ref.get("reason") or "",
                         self._json_value(ref.get("match_details") or {}),
                         ref.get("source") or "",
-                        _now(),
+                        utc_iso(),
                     )
                     for ref in references
                     if ref.get("issue_id")
@@ -409,7 +409,7 @@ class RepositoryStorageMixin:
 
     @staticmethod
     def _decode_row(row: sqlite3.Row) -> dict[str, Any]:
-        item = dict(row)
+        item = normalize_legacy_host_fields(dict(row), 'started_at', 'finished_at', 'created_at')
         for key in ("summary_json", "journals_json", "attachments_json", "failures_json", "references_json", "ai_json", "match_details_json"):
             if key in item:
                 try:

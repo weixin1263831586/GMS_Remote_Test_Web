@@ -3,9 +3,9 @@
 
     <!-- Analysis workbench: same 84px compact intake and 29px controls as APK. -->
     <div class="analysis-upload-frame report-workbench-upload analysis-intake">
-        <div id="report-upload-zone" class="report-upload-zone analysis-upload-surface upload-empty">
-            <input type="file" id="report-file-input" accept=".xml,.zip,.rar,.tar,.tar.gz,.txt,.log" multiple style="display:none">
-            <input type="file" id="report-folder-input" webkitdirectory directory style="display:none">
+        <input type="file" id="report-file-input" accept=".xml,.zip,.rar,.tar,.tar.gz,.txt,.log" multiple style="display:none">
+        <input type="file" id="report-folder-input" webkitdirectory directory style="display:none">
+        <div id="report-upload-zone" class="report-upload-zone analysis-upload-surface upload-empty" data-click="_actClickById" data-a0="report-file-input">
             <div class="report-upload-content analysis-upload-row">
                 <span class="report-upload-mark analysis-upload-symbol" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg></span>
                 <div class="analysis-upload-copy">

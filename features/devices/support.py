@@ -5,12 +5,12 @@ import contextlib
 import functools
 import inspect
 import logging
-from datetime import datetime
 from typing import Any
 
 from fastapi.responses import JSONResponse
 
 from foundation.error_model import ApiError
+from foundation.timestamps import utc_iso
 
 from . import runtime
 from .locks import device_lock_manager
@@ -241,7 +241,7 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
         'disconnected': disconnected or [],
         'connected': connected or [],
         'source': source,
-        'timestamp': datetime.now().isoformat()
+        'timestamp': utc_iso(timespec='auto')
     }
 
     logger.info(f"[Broadcast] Notifying {len(runtime.global_state.websocket_connections)} clients about device change (source: {source})")
@@ -413,12 +413,12 @@ def get_or_create_user_state(client_id: str) -> dict:
                 'ssh_connected': False,
                 'log_file': None,
                 'test_type': 'cts',
-                'created_at': datetime.now().isoformat(),
+                'created_at': utc_iso(timespec='auto'),
                 'client_id': client_id,
-                'last_seen': datetime.now().isoformat()
+                'last_seen': utc_iso(timespec='auto')
             }
         else:
-            runtime.global_state.user_states[client_id]['last_seen'] = datetime.now().isoformat()
+            runtime.global_state.user_states[client_id]['last_seen'] = utc_iso(timespec='auto')
         return runtime.global_state.user_states[client_id]
 
 

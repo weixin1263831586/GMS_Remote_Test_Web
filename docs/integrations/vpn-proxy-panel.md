@@ -13,13 +13,7 @@
 
 Controller 必须与 VPN 代理运行在**同一主机网络命名空间**，使 `127.0.0.1:17898` 指向 vpn-proxy 的统计服务；若 GMS Controller 在容器/另一台服务器，则状态会正确提示统计不可用，不会从浏览器直连统计端口。
 
-建议 GMS Controller 使用专用的、非 root 系统账号，并用 `visudo` 为**该账号**配置最小可执行权限。假设 `/usr/bin/systemctl` 是实际路径（先用 `command -v systemctl` 核实），仅允许以下三个精确命令（将 `GMS_SERVICE_USER` 替换成服务账号）：
-
-```sudoers
-GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start rk-vpn-proxy-firewall.service, /usr/bin/systemctl start rk-vpn-proxy.service, /usr/bin/systemctl stop rk-vpn-proxy.service
-```
-
-使用 `sudo visudo -f /etc/sudoers.d/gms-vpn-proxy` 添加并检查权限，**不要**允许 `systemctl *`、整个 `sudo` 或任意脚本执行。没有 sudoers 时按钮会明确报错，不会静默成功。
+Controller 安装器在检测到同机已部署的代理和防火墙时，自动启用仅运行账号可访问的 systemd 本地控制套接字。先安装 Controller 的主机可在部署代理后补装套接字。参见[代理启停授权与重启行为](../deployment/vpn-proxy-management.md#2-授权受限的服务启停)。
 
 系统服务必须已由上游 `sudo bash install.sh` 完整部署。本适配器不会安装 Squid、修改 VPN 路由、开放端口或更改白名单。
 

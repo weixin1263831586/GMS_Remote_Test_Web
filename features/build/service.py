@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -26,13 +27,17 @@ from features.build.models import (
     JOB_RUNNING,
     TERMINAL_JOB_STATUSES,
     BuildJobCreateRequest,
-    utc_now_iso,
 )
 from features.build.repository import BuildConfigRepository, BuildStore
 from features.build.runtime_passwords import RuntimePasswordStore
+from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.timestamps import elapsed_seconds
+from foundation.timestamps import utc_iso as utc_now_iso
 
 
 logger = logging.getLogger(__name__)
+# Allow an interrupted SSH launch time to settle before checking its result.
+_BUILD_LAUNCH_RECOVERY_SECONDS = 120
 
 
 class BuildNotFoundError(LookupError):
@@ -137,16 +142,11 @@ class BuildService:
         max_concurrent = int(server.get("max_concurrent_jobs") or 1)
         if max_concurrent <= 0:
             return True
-        in_flight = [
-            job
-            for job in self.store.list_jobs(status=JOB_RUNNING, limit=500)
-            if job.get("server_id") == server["id"]
-        ]
-        if len(in_flight) < max_concurrent:
+        if self.store.count_running_jobs(server["id"]) < max_concurrent:
             return True
         # 达到容量时，仅无运行时密码的服务器允许排队。
         auth = server.get("auth") if isinstance(server.get("auth"), dict) else {}
-        queueable = auth.get("type") in {"key", "env_password", ""}
+        queueable = (auth.get("type") or "") in {"key", "env_password", ""}
         if queueable:
             return False  # leave as JOB_QUEUED; worker promotes it when capacity frees
         raise BuildExecutionError(
@@ -157,16 +157,15 @@ class BuildService:
     def start_queued_jobs(self) -> int:
         """Promote queued jobs whose server now has free capacity. Returns count started."""
         started = 0
-        for job in self.store.list_jobs(status=JOB_QUEUED, limit=100):
-            server = self._with_runtime_password(
-                self._get_server(job["server_id"]),
-                self._runtime_passwords.get(job["id"]),
-            )
+        for job in self.store.list_queued_jobs():
             try:
+                password = self._runtime_passwords.get(job["id"])
+                server = self._with_runtime_password(self._get_server(job["server_id"]), password)
                 if not self._maybe_defer_for_capacity(server, True):
                     continue
-                self.start_job(job["id"], server_password=self._runtime_passwords.get(job["id"]))
-                started += 1
+                result = self.start_job(job["id"], server_password=password)
+                if result and result.get("status") == JOB_RUNNING:
+                    started += 1
             except BuildExecutionError as exc:
                 logger.info("Queued build %s remains deferred: %s", job.get("id"), exc)
                 continue
@@ -189,38 +188,72 @@ class BuildService:
             json.loads(job.get("parameters_json") or "{}"),
         )
         backend = self._backend(server)
-        claimed = self.store.claim_queued_job(
-            job["id"],
-            server_id=server["id"],
-            max_concurrent=int(server.get("max_concurrent_jobs") or 1),
-        )
-        if claimed is None:
-            # A separate worker won the race. Return authoritative state and
-            # never invoke the remote backend twice for the same job.
-            return self.store.get_job(job["id"])
-        job = claimed
+        with self._launch_lock(job_id) as owns_launch:
+            if not owns_launch:
+                return self.store.get_job(job_id)
+            claimed = self.store.claim_queued_job(
+                job_id, server_id=server["id"],
+                max_concurrent=int(server.get("max_concurrent_jobs") or 1),
+                remote_workspace=prepared.workspace,
+            )
+            if claimed is None:
+                return self.store.get_job(job_id)
+            try:
+                started = backend.start(
+                    server=server, job_id=job_id, prepared=prepared,
+                    init_commands=prepared.init_commands,
+                    timeout_sec=int(template.get("timeout_sec") or 21600),
+                )
+            except Exception as exc:
+                failed = self.store.update_job(
+                    job_id, expected_status=JOB_RUNNING, status=JOB_FAILED,
+                    error=str(exc), finished_at=utc_now_iso(),
+                )
+                self._runtime_passwords.pop(job_id)
+                return failed
+            return self.store.update_job(
+                job_id, expected_status=JOB_RUNNING, remote_session=started["session"],
+                remote_log_path=started["log_path"],
+            )
+
+    @contextmanager
+    def _launch_lock(self, job_id: str) -> Iterator[bool]:
+        key = hashlib.sha256(job_id.encode()).hexdigest()
+        descriptor = try_acquire_sync_lock(self.store.db_path.parent / "launch-locks" / key)
         try:
-            started = backend.start(
-                server=server,
-                job_id=job["id"],
-                prepared=prepared,
-                init_commands=prepared.init_commands,
-                timeout_sec=int(template.get("timeout_sec") or 21600),
-            )
-        except Exception as exc:
-            failed = self.store.update_job(
-                job["id"],
-                status=JOB_FAILED,
-                error=str(exc),
-                finished_at=utc_now_iso(),
-            )
-            self._runtime_passwords.pop(job["id"])
-            return failed
-        return self.store.update_job(
-            job["id"],
-            remote_session=started["session"],
-            remote_log_path=started["log_path"],
-        )
+            yield descriptor is not None
+        finally:
+            if descriptor is not None:
+                release_sync_lock(descriptor)
+
+    def _recover_launch(self, job: dict[str, Any]) -> dict[str, Any]:
+        age = elapsed_seconds(job.get("started_at") or job.get("created_at") or "")
+        if age is None or age < _BUILD_LAUNCH_RECOVERY_SECONDS:
+            return job
+        job_id = job["id"]
+        with self._launch_lock(job_id) as owns_launch:
+            if not owns_launch:
+                return job
+            job = self.store.get_job(job_id)
+            if not job:
+                raise BuildNotFoundError("Build job not found")
+            if job["status"] != JOB_RUNNING or (job.get("remote_session") and job.get("remote_log_path")):
+                return job
+            server = self._with_runtime_password(self._get_server(job["server_id"]), self._runtime_passwords.get(job_id))
+            launch = self._backend(server).recover_start(server=server, job=job)
+            if launch:
+                job = self.store.update_job(
+                    job_id, expected_status=JOB_RUNNING, remote_session=launch["session"], remote_log_path=launch["log_path"],
+                )
+            else:
+                job = self.store.update_job(
+                    job_id, expected_status=JOB_RUNNING, status=JOB_FAILED,
+                    error="构建启动中断，未找到构建会话或完成记录", finished_at=utc_now_iso(),
+                )
+                self._runtime_passwords.pop(job_id)
+            if not job:
+                raise BuildNotFoundError("Build job not found")
+            return job
 
     def poll_job(self, job_id: str) -> dict[str, Any]:
         job = self.store.get_job(job_id)
@@ -231,6 +264,10 @@ class BuildService:
             return self._decorate_job(job)
         if job["status"] == JOB_QUEUED:
             return self._decorate_job(self.start_job(job_id))
+        if not job.get("remote_session") or not job.get("remote_log_path"):
+            job = self._recover_launch(job)
+            if job["status"] != JOB_RUNNING or not job.get("remote_session") or not job.get("remote_log_path"):
+                return self._decorate_job(job)
         server = self._with_runtime_password(self._get_server(job["server_id"]), self._runtime_passwords.get(job_id))
         template = self._get_template(job["template_id"])
         backend = self._backend(server)
@@ -241,7 +278,7 @@ class BuildService:
         )
         status = result.get("status")
         if status == JOB_RUNNING:
-            return self._decorate_job(job)
+            return self.get_job(job_id)
         updates: dict[str, Any] = {}
         if status == JOB_COMPLETED:
             updates = {
@@ -257,8 +294,11 @@ class BuildService:
                 "finished_at": utc_now_iso(),
             }
         if updates:
-            job = self.store.update_job(job_id, **updates)
-            self._runtime_passwords.pop(job_id)
+            job = self.store.update_job(job_id, expected_status=JOB_RUNNING, **updates)
+            if job and job["status"] in TERMINAL_JOB_STATUSES:
+                self._runtime_passwords.pop(job_id)
+        if not job:
+            raise BuildNotFoundError("Build job not found")
         return self._decorate_job(job)
 
     def tail_log(self, job_id: str, lines: int = 200) -> str:
@@ -277,15 +317,35 @@ class BuildService:
         if job["status"] in TERMINAL_JOB_STATUSES:
             self._runtime_passwords.pop(job_id)
             return self._decorate_job(job)
+        if job["status"] == JOB_QUEUED:
+            # A queued job needs no connection, even if its server was removed.
+            job = self.store.update_job(
+                job_id, expected_status=JOB_QUEUED,
+                status=JOB_CANCELLED, finished_at=utc_now_iso(),
+            )
+            if not job:
+                raise BuildNotFoundError("Build job not found")
+            if job["status"] in TERMINAL_JOB_STATUSES:
+                self._runtime_passwords.pop(job_id)
+                return self._decorate_job(job)
+        if not job.get("remote_session"):
+            job = self._recover_launch(job)
+            if job["status"] in TERMINAL_JOB_STATUSES:
+                return self._decorate_job(job)
+            if not job.get("remote_session"):
+                raise BuildExecutionError("构建任务正在启动，远端会话尚未就绪，请稍后重试取消")
         server = self._with_runtime_password(self._get_server(job["server_id"]), self._runtime_passwords.get(job_id))
-        if job.get("remote_session"):
-            self._backend(server).cancel(server=server, session=job["remote_session"])
+        self._backend(server).cancel(server=server, session=job["remote_session"])
         cancelled = self.store.update_job(
             job_id,
+            expected_status=JOB_RUNNING,
             status=JOB_CANCELLED,
             finished_at=utc_now_iso(),
         )
-        self._runtime_passwords.pop(job_id)
+        if not cancelled:
+            raise BuildNotFoundError("Build job not found")
+        if cancelled["status"] in TERMINAL_JOB_STATUSES:
+            self._runtime_passwords.pop(job_id)
         return self._decorate_job(cancelled)
 
     def set_job_password(self, job_id: str, server_password: str) -> dict[str, Any]:

@@ -79,6 +79,21 @@ class RuntimeClusterTests(RuntimeUiHarness):
                             + '<td>available</td><td>model</td><td>source</td></tr>';
                         document.querySelector('#devices').innerHTML = row.repeat(60);
                         const pane = document.querySelector('#tab-management');
+                        const jobs = pane.querySelector('#jobs');
+                        jobs.innerHTML = '<tr><td>job-e62c4ac12345</td><td>hcq@172.16.14.233</td>'
+                            + '<td>ats-worker-controller</td><td><span class="ui-status is-success">完成</span></td>'
+                            + '<td>66df75a34ebd</td><td>2026-12-01 12:34:56</td>'
+                            + '<td><button>查看</button> <button disabled>停止中…</button></td></tr>';
+                        const jobTable = jobs.closest('table');
+                        const jobWrap = jobTable.closest('.table-wrap');
+                        const jobHead = [...jobTable.tHead.rows[0].cells];
+                        const jobCells = [...jobs.rows[0].cells];
+                        const box = node => node.getBoundingClientRect();
+                        const actionCell = jobCells[6];
+                        const timeCell = jobCells[5];
+                        const timeRange = document.createRange();
+                        timeRange.selectNodeContents(timeCell);
+                        const timeStyle = getComputedStyle(timeCell);
                         const panels = [...pane.querySelectorAll(
                             '.cluster-management-grid > .cluster-pnl')];
                         const table = pane.querySelector('#cluster-device-table');
@@ -94,7 +109,20 @@ class RuntimeClusterTests(RuntimeUiHarness):
                             panelHeights: panels.map(p =>
                                 p.getBoundingClientRect().height),
                             outerBottom: outer.bottom,
-                            scrollerScrollable: scroller.scrollHeight > scroller.clientHeight
+                            scrollerScrollable: scroller.scrollHeight > scroller.clientHeight,
+                            jobWidths: jobHead.map(cell => box(cell).width),
+                            jobAligned: jobCells.every((cell, i) =>
+                                Math.abs(box(cell).left - box(jobHead[i]).left) < 1 &&
+                                Math.abs(box(cell).width - box(jobHead[i]).width) < 1),
+                            jobActionsFit: [...actionCell.querySelectorAll('button')].every(button =>
+                                box(button).left >= box(actionCell).left &&
+                                box(button).right <= box(actionCell).right),
+                            jobTimeFits: timeCell.scrollWidth <= timeCell.clientWidth + 1 &&
+                                timeRange.getBoundingClientRect().right <=
+                                    box(timeCell).right - parseFloat(timeStyle.paddingRight) + 1,
+                            jobTimeLines: timeRange.getClientRects().length,
+                            jobScrollWidth: jobWrap.scrollWidth,
+                            jobWrapWidth: jobWrap.clientWidth
                         };
                     }""")
                     self.assertEqual(dimensions["overflowY"], "hidden", dimensions)
@@ -109,6 +137,19 @@ class RuntimeClusterTests(RuntimeUiHarness):
                         for panel_height in dimensions["panelHeights"]
                     ), dimensions)
                     self.assertTrue(dimensions["scrollerScrollable"], dimensions)
+                    self.assertAlmostEqual(dimensions["jobWidths"][3], 68, delta=1, msg=str(dimensions))
+                    self.assertGreater(dimensions["jobWidths"][1], dimensions["jobWidths"][3], dimensions)
+                    self.assertGreater(dimensions["jobWidths"][2], dimensions["jobWidths"][3], dimensions)
+                    self.assertTrue(dimensions["jobAligned"], dimensions)
+                    self.assertTrue(dimensions["jobActionsFit"], dimensions)
+                    self.assertAlmostEqual(dimensions["jobWidths"][1], 134, delta=1, msg=str(dimensions))
+                    self.assertAlmostEqual(dimensions["jobWidths"][4], 104, delta=1, msg=str(dimensions))
+                    self.assertAlmostEqual(dimensions["jobWidths"][5], 148, delta=1, msg=str(dimensions))
+                    self.assertAlmostEqual(dimensions["jobWidths"][6], 120, delta=1, msg=str(dimensions))
+                    self.assertTrue(dimensions["jobTimeFits"], dimensions)
+                    self.assertEqual(dimensions["jobTimeLines"], 1, dimensions)
+                    if width == 1792:
+                        self.assertLessEqual(dimensions["jobScrollWidth"], dimensions["jobWrapWidth"] + 1, dimensions)
 
             # Job details remain accessible without reintroducing outer scroll.
             page.evaluate("document.querySelector('#detail').hidden = false")
@@ -951,6 +992,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
                         return {
                             topWidth: rect(top).width,
                             libraryWidth: rect(library).width,
+                            shortActionWidth: getComputedStyle(top).getPropertyValue("--ui-action-width-short").trim(),
                             topMinWidth: getComputedStyle(top).minWidth,
                             libraryMinWidth: getComputedStyle(library).minWidth,
                             libraryRight: rect(library).right,
@@ -966,8 +1008,8 @@ class RuntimeClusterTests(RuntimeUiHarness):
                         layout["libraryRight"], layout["sectionRight"] + 1,
                         layout,
                     )
-                    self.assertEqual(layout["topMinWidth"], "0px")
-                    self.assertEqual(layout["libraryMinWidth"], "0px")
+                    self.assertEqual(layout["topMinWidth"], layout["shortActionWidth"])
+                    self.assertEqual(layout["libraryMinWidth"], layout["shortActionWidth"])
                     page.locator('[data-dash-tab="dashboard"]').click()
 
             page.locator('[data-dash-tab="management"]').click()

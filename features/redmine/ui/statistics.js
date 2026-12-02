@@ -209,7 +209,7 @@ function renderMiniIssueList(title, items, emptyText, sectionId) {
         <span>${esc(reply)}${note ? ' | ' + esc(trunc(note, 120)) : ''}</span>
       </div>
       <div class="issue-mini-right">
-        <div class="issue-mini-right-meta">${esc(item.priority_name || '-')}<br>${esc(String(time).slice(0, 16))}</div>
+        <div class="issue-mini-right-meta">${esc(item.priority_name || '-')}<br>${esc(formatRedmineAnalysisTime(time, 'minute'))}</div>
         ${replyBtn}
       </div>
     </div>`;
@@ -370,7 +370,7 @@ function renderProjectIssue(item) {
       <strong title="${esc(item.subject || '')}">${esc(item.subject || '-')}</strong>
       <span>指派给: ${esc(item.assigned_to_name || '-')}</span>
     </div>
-    <div class="issue-mini-meta">${esc(item.priority_name || '-')}<br>${esc(String(updated).slice(0, 16))}</div>
+    <div class="issue-mini-meta">${esc(item.priority_name || '-')}<br>${esc(formatRedmineAnalysisTime(updated, 'minute'))}</div>
   </div>`;
 }
 
@@ -389,7 +389,7 @@ function renderDepartmentOverdue(data) {
   const users = (data.users || []).slice().sort(function(a, b) {
     return String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hans-CN-u-co-pinyin');
   });
-  const generatedAt = String(data.generated_at || '-').replace('T', ' ').replace(/:\d{2}$/, '');
+  const generatedAt = formatRedmineAnalysisTime(data.generated_at, 'minute') || '-';
   const profile = data.profile || {};
   const sd = data.stale_days || 20;
   window._departmentStaleDays = sd;
@@ -605,7 +605,7 @@ function renderProjectDashboard(data) {
     statsConfig.dashboard = Object.assign({}, statsConfig.dashboard || {}, {project_profiles: data.available_profiles});
   }
   window._projectUsers = data.assignees || [];
-  const generatedAt = String(data.generated_at || '-').replace('T', ' ').replace(/:\d{2}$/, '');
+  const generatedAt = formatRedmineAnalysisTime(data.generated_at, 'minute') || '-';
   const profileSelect = `<div class="select-with-add">
     <select id="projectProfileSelect" data-change="onProjectProfileChange" style="min-width:220px">${projectOptionsHtml(projectProfileId)}</select>
     <button class="select-add-btn" type="button" data-click="showAddProjectModal" title="添加项目">＋</button>

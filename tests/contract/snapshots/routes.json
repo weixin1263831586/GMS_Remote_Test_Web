@@ -751,30 +751,6 @@
   },
   {
     "methods": [
-      "POST"
-    ],
-    "path": "/api/cluster/retention/apply"
-  },
-  {
-    "methods": [
-      "POST"
-    ],
-    "path": "/api/cluster/retention/artifacts/{artifact_id}/pin"
-  },
-  {
-    "methods": [
-      "PUT"
-    ],
-    "path": "/api/cluster/retention/policy"
-  },
-  {
-    "methods": [
-      "GET"
-    ],
-    "path": "/api/cluster/retention/preview"
-  },
-  {
-    "methods": [
       "GET"
     ],
     "path": "/api/cluster/status"
@@ -3687,6 +3663,12 @@
       "GET"
     ],
     "path": "/gms-assistant"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/gms-assistant/entry"
   },
   {
     "methods": [

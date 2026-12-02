@@ -6,10 +6,11 @@ import json
 import logging
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import timedelta
 from typing import Any, TypedDict
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation.timestamps import utc_iso, utc_now
 
 from ..state_machine import InvalidJobTransitionError
 
@@ -20,10 +21,6 @@ logger = logging.getLogger(__name__)
 # budget (sequence ≤ MAX_TOTAL_RUNTIME_MS + wait_adb). A local row still
 # "running" after this window is an orphan from a Controller restart.
 STALE_LOCAL_DEVICE_ACTION_SECONDS = MAX_AOA_OPERATION_SECONDS + 120
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class AoaDebugQueueEntry(TypedDict):
@@ -59,11 +56,7 @@ class ClusterCommandRepositoryMixin:
         命令的事件会永久累积（烧写一条可产生数千行日志）。终态命令的
         实时日志在完成通知触达后即失去价值，按 updated_at 定期清理。
         """
-        cutoff = (
-            datetime.now(timezone.utc).timestamp() - retention_hours * 3600
-        )
-        cutoff_str = datetime.fromtimestamp(
-            cutoff, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cutoff_str = utc_iso(utc_now() - timedelta(hours=retention_hours))
         deleted = 0
         with self.connect() as conn:
             rows = conn.execute(
@@ -106,7 +99,7 @@ class ClusterCommandRepositoryMixin:
         with self.connect() as conn:
             conn.execute(
                 "UPDATE cluster_commands SET result_json=?,updated_at=? WHERE id=?",
-                (json.dumps(result, separators=(",", ":")), _utc_now(), command_id),
+                (json.dumps(result, separators=(",", ":")), utc_iso(), command_id),
             )
 
     def dispatch_job_start_command(
@@ -159,7 +152,7 @@ class ClusterCommandRepositoryMixin:
         Recovery must not fail an attempt already advanced by a Worker or
         release its claims when the failure transition itself could not commit.
         """
-        now = _utc_now()
+        now = utc_iso()
         error = f"dispatch command failed: {exc}"
         try:
             with self._lock, self.connect() as conn:
@@ -232,7 +225,7 @@ class ClusterCommandRepositoryMixin:
         return True
 
     def create_command(self, data: dict[str, Any], *, attach_to_job: bool = False) -> dict[str, Any]:
-        now = _utc_now()
+        now = utc_iso()
         command_id = f"cmd-{uuid.uuid4().hex}"
         token = uuid.uuid4().hex
         requested_operation_id = str(data.get("operation_id") or "")
@@ -336,7 +329,7 @@ class ClusterCommandRepositoryMixin:
             queue.append({"sequence": sequence, "request_id": request_id, "command": text})
             payload["aoa_debug_queue"] = queue
             conn.execute("UPDATE cluster_commands SET payload_json=?,updated_at=? WHERE id=?",
-                         (json.dumps(payload, separators=(",", ":")), _utc_now(), command_id))
+                         (json.dumps(payload, separators=(",", ":")), utc_iso(), command_id))
             return sequence
 
     def read_aoa_debug_command(
@@ -381,7 +374,7 @@ class ClusterCommandRepositoryMixin:
             revision = int(payload.get("aoa_control_revision") or 0) + 1
             payload.update(aoa_control_action=action, aoa_control_revision=revision)
             conn.execute("UPDATE cluster_commands SET payload_json=?,updated_at=? WHERE id=?",
-                         (json.dumps(payload, separators=(",", ":")), _utc_now(), row["id"]))
+                         (json.dumps(payload, separators=(",", ":")), utc_iso(), row["id"]))
             command = self._decode(row)
             command["payload"] = payload
             return command, revision
@@ -403,7 +396,7 @@ class ClusterCommandRepositoryMixin:
         “start_local_command/线程启动失败”的派发即孤儿场景。
         """
         threshold = int(max_age_seconds or STALE_LOCAL_DEVICE_ACTION_SECONDS)
-        now = _utc_now()
+        now = utc_iso()
         failed: list[dict[str, Any]] = []
         with self._lock, self.connect() as conn:
             rows = conn.execute(
@@ -454,7 +447,7 @@ class ClusterCommandRepositoryMixin:
         with self._lock, self.connect() as conn:
             return conn.execute(
                 "UPDATE cluster_commands SET status='running',updated_at=? WHERE id=? AND status='accepted'",
-                (_utc_now(), command_id),
+                (utc_iso(), command_id),
             ).rowcount == 1
 
     def append_command_events(
@@ -467,7 +460,7 @@ class ClusterCommandRepositoryMixin:
         UNIQUE(command_id, sequence) 幂等去重。
         """
         inserted = 0
-        now = _utc_now()
+        now = utc_iso()
         with self.connect() as conn:
             owner = conn.execute(
                 "SELECT worker_id FROM cluster_commands WHERE id=?", (command_id,)
@@ -514,7 +507,7 @@ class ClusterCommandRepositoryMixin:
     def poll_commands(
         self, worker_id: str, limit: int = 5, redelivery_seconds: int = 120
     ) -> list[dict[str, Any]]:
-        now = _utc_now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
@@ -556,7 +549,7 @@ class ClusterCommandRepositoryMixin:
     def ack_command(
         self, worker_id: str, command_id: str, data: dict[str, Any]
     ) -> dict[str, Any] | None:
-        now = _utc_now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = conn.execute(
@@ -602,7 +595,7 @@ class ClusterCommandRepositoryMixin:
 
     def claim_terminal_notification(self, command_id: str) -> bool:
         """Atomically reserve the one terminal notification for a command."""
-        now = _utc_now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             updated = conn.execute(
                 """UPDATE cluster_commands
@@ -684,7 +677,7 @@ class ClusterCommandRepositoryMixin:
             if status != "completed" or job_status not in {"cancelled", "completed", "failed"}:
                 return
             status = job_status
-        now = _utc_now()
+        now = utc_iso()
         release_claim = False
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")

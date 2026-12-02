@@ -67,7 +67,7 @@ TASK_SOURCES = {
     'requirements': ('gms_requirements',),
     'packages': ('gms_downloads',),
     'mainline': (MAINLINE,),
-    'artifacts': ('cts_downloads', 'vts_downloads', 'gts_downloads', 'gms_downloads'),
+    'artifacts': ('cts_downloads', 'vts_downloads', 'gts_downloads'),
     'bulletins': ('gms_bulletins',),
     'exemptions': (MAINLINE,),
     'security_patches': (MAINLINE,),

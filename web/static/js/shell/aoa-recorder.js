@@ -121,7 +121,7 @@ async function aoaExecuteRecorderInput(input, {refresh = true, pace = true} = {}
                     const saved = await aoaApi('/api/devices/aoa/calibrations', {
                     method: 'POST',
                     body: {mapping: result.touch_calibration.mapping,
-                           label: `${target.device} @ ${new Date().toISOString().slice(0, 19)}`},
+                           label: `${target.device} @ ${formatLocalTimestamp(new Date())}`},
                     });
                     calibration.record_id = saved.calibration.id;
                     delete calibration.save_error;

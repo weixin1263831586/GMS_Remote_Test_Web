@@ -124,13 +124,13 @@ class RuntimeUiHarness(unittest.TestCase):
         if runtime_dir:
             runtime_dir.cleanup()
 
-    def new_page(self):
+    def new_page(self, *, bypass_csp=True):
         # Runtime smoke tests intentionally execute helper expressions in the
         # page context.  Keep the production CSP strict while allowing that
         # Playwright-only instrumentation in this isolated browser context.
         page = self.browser.new_page(
             viewport={"width": 1440, "height": 960},
-            bypass_csp=True,
+            bypass_csp=bypass_csp,
         )
         page.set_default_timeout(8000)
         page.set_default_navigation_timeout(15000)

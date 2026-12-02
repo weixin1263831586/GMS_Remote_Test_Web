@@ -240,7 +240,7 @@ function firmwareShareDate(ts) {
     if (!ts) return '-';
     const date = new Date(Number(ts) * 1000);
     if (Number.isNaN(date.getTime())) return '-';
-    return date.toLocaleString();
+    return formatLocalTimestamp(date);
 }
 
 async function loadFirmwareShares() {

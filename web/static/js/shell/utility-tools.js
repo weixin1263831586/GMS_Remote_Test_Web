@@ -55,6 +55,7 @@ const UT_BUILTIN_TOOLS = {
             description: '查看Mainline包豁免项，支持按模块、用例和豁免ID搜索',
             url: '/gms-update-center?tab=exemptions',
             action: 'mainline-sync',
+            scan_task: 'exemptions',
             builtin_id: 'mainline-known-issues'
         },
         {
@@ -64,17 +65,17 @@ const UT_BUILTIN_TOOLS = {
             url: '/gms-update-center?tab=critical',
             action: 'gms-update-sync',
             builtin_id: 'gms-bulletins-monitor',
-            sync_sources: ['gms_bulletins'],
+            scan_task: 'bulletins',
             sync_title: 'Critical_Patch'
         },
         {
             icon: '✅',
             title: '测试套件更新',
-            description: '扫描Android 14+ CTS/VTS/GTS和GMS包更新，默认全量扫描',
+            description: '扫描Android 14+ CTS/VTS/GTS套件更新，默认全量扫描',
             url: '/gms-update-center?tab=artifacts',
             action: 'gms-update-sync',
             builtin_id: 'gms-update-suite-monitor',
-            sync_sources: ['cts_downloads', 'vts_downloads', 'gts_downloads', 'gms_downloads'],
+            scan_task: 'artifacts',
             sync_title: '测试套件更新'
         },
         {
@@ -84,17 +85,17 @@ const UT_BUILTIN_TOOLS = {
             url: '/gms-update-center?tab=packages',
             action: 'gms-update-sync',
             builtin_id: 'gms-package-monitor',
-            sync_sources: ['gms_downloads'],
+            scan_task: 'packages',
             sync_title: 'GMS包更新'
         },
         {
             icon: '🚆',
             title: 'Mainline包更新',
-            description: '扫描并查看Mainline PRELOAD包更新表格，默认抓取近12个月',
+            description: '扫描Mainline发布说明，共享更新PRELOAD包、豁免与CVE',
             url: '/gms-update-center?tab=mainline',
             action: 'gms-update-sync',
             builtin_id: 'gms-mainline-monitor',
-            sync_sources: ['mainline_preload'],
+            scan_task: 'mainline',
             sync_title: 'Mainline包更新'
         },
         {
@@ -104,7 +105,7 @@ const UT_BUILTIN_TOOLS = {
             url: '/gms-update-center?tab=requirements',
             action: 'gms-update-sync',
             builtin_id: 'gms-requirements-monitor',
-            sync_sources: ['gms_requirements'],
+            scan_task: 'requirements',
             sync_title: 'GMS要求'
         }
     ]
@@ -113,10 +114,24 @@ let ut_categorizedTools = {};
 let ut_categoryMeta = {};
 let ut_editingCategory = null;
 let ut_editingTool = null;
-let ut_mainlinePollTimer = null;
-let ut_mainlinePollGeneration = 0;
-let ut_gmsUpdatePollTimer = null;
-let ut_gmsUpdatePollGeneration = 0;
+let ut_mainlineSelection = null;
+const ut_scanController = GmsScanController.create({
+    onChange: ut_renderScanButtons,
+    post: url => apiCall(url, 'POST', null, {silentToast: true}),
+    onError: (error, title) => showToast(title + '启动扫描失败: ' + error.message, 'error'),
+    onFinish: (run, task) => {
+        if (!task.initiated) return;
+        const success = run.state === 'completed';
+        const title = task.title + (success ? '扫描完成' : '扫描未完整完成');
+        const detail = success ? '扫描完成' : run.error || '请查看扫描记录';
+        showToast(title + (success ? '' : ': ' + detail), success ? 'success' : 'error');
+        if (typeof notifyOperationResult === 'function') {
+            notifyOperationResult(title, detail, success ? 'success' : 'error', 'system',
+                 {gms_scan_run_id: run.run_id, gms_scan_started_at: run.started_at});
+        }
+        if (success && task.task === 'artifacts') ut_promptNewSuiteDownloads(task.keys, run.run_id);
+    },
+});
 
 // ==================== 常用工具 UI 逻辑 ====================
 // 原内联于 weekly-report.js 尾部的常用工具网格/编辑/同步逻辑，
@@ -264,8 +279,7 @@ function ut_renderToolsGrid() {
             const index = Number.parseInt(el.dataset.index || '', 10);
             const tool = ut_categorizedTools[el.dataset.category]?.[index];
             if (!tool) return;
-            if (el.dataset.syncKind === 'gms-update-sync') ut_startGmsUpdateMonitorSync(el, tool);
-            else ut_startMainlineKnownIssuesSync(el);
+            ut_startToolScan(tool);
         },
         'radar-edit': el => {
             el.disabled = true;
@@ -285,65 +299,21 @@ function ut_renderToolsGrid() {
             showToast(`已隐藏「${tool.title}」`, 'info');
         },
     });
-    ut_restoreSyncButtonState();
+    ut_renderScanButtons();
+    ut_scanController.refresh();
 }
 
-async function ut_restoreSyncButtonState() {
-    try {
-        const checks = [
-            {
-                action: 'mainline-sync',
-                url: '/api/gms-update-center/scan/status',
-                parse: data => (data.data && data.data.status) || {},
-                poll: (btn) => { ut_mainlineSyncButton = btn; ut_pollMainlineKnownIssuesSync(btn, '触发扫描'); }
-            },
-            {
-                action: 'gms-update-sync',
-                url: '/api/gms-update-center/scan/status',
-                parse: data => (data.data && data.data.status) || {},
-                poll: (btn, tool) => {
-                    ut_gmsUpdateSyncButton = btn;
-                    ut_pollGmsUpdateMonitorSync(
-                        btn,
-                        '触发扫描',
-                        (tool && tool.sync_title) || 'GMS/CTS更新',
-                        (tool && tool.sync_sources) || []
-                    );
-                }
-            }
-        ];
-        for (const check of checks) {
-            const response = await fetch(check.url);
-            const result = await response.json();
-            const status = check.parse(result);
-            if (!status.running) continue;
-            const runningSources = Array.isArray(status.source) ? status.source : [];
-            const syncTool = ut_categorizedTools && Object.values(ut_categorizedTools)
-                .flat().find(t => {
-                    if (t.action !== check.action) return false;
-                    if (check.action !== 'gms-update-sync' || runningSources.length === 0) return true;
-                    const toolSources = Array.isArray(t.sync_sources) ? t.sync_sources : [];
-                    return toolSources.length === runningSources.length &&
-                        runningSources.every(source => toolSources.includes(source));
-                });
-            if (!syncTool) continue;
-            const cards = document.querySelectorAll('#ut-grid .tool-card, #ut-grid [style*="cursor: pointer"]');
-            for (const card of cards) {
-                const titleEl = card.querySelector('div[style*="font-weight: var(--ui-type-weight-semibold)"]');
-                if (titleEl && titleEl.textContent === syncTool.title) {
-                    const btn = card.querySelector('button');
-                    if (btn) {
-                        btn.disabled = true;
-                        btn.textContent = '扫描中';
-                        check.poll(btn, syncTool);
-                    }
-                    break;
-                }
-            }
-        }
-    } catch (e) {
-        // 静默失败，不影响页面加载
-    }
+function ut_renderScanButtons() {
+    document.querySelectorAll('#ut-grid [data-tools-action="trigger-sync"]').forEach(button => {
+        const tool = ut_categorizedTools[button.dataset.category]?.[Number(button.dataset.index)];
+        if (!tool) return;
+        const busy = ut_scanController.isBusy(tool.scan_task);
+        button.disabled = !ut_scanController.canStart(tool.scan_task);
+        button.textContent = busy ? '扫描中' : ut_scanController.unavailable ? '确认中' : '触发扫描';
+        button.setAttribute('aria-busy', String(busy));
+        button.setAttribute('aria-label', button.textContent);
+        button.title = busy ? '对应数据源正在扫描' : ut_scanController.unavailable ? '扫描状态暂不可用，正在重试' : '触发当前数据源扫描';
+    });
 }
 
 function ut_renderAllCategories(grid) {
@@ -394,8 +364,8 @@ function ut_createToolCard(tool, category, index, cardColor) {
     // sync 工具显示触发按钮
     if (isSyncTool) {
         actions.push(`
-                <button type="button" class="btn-act act-primary" aria-label="触发扫描" title="${tool.action === 'gms-update-sync' ? '扫描 GMS/CTS 更新' : '扫描 Mainline release notes'}" data-tools-action="trigger-sync" data-sync-kind="${tool.action}" data-category="${escapeIconAttr(category)}" data-index="${index}">
-                    触发扫描
+                <button type="button" class="btn-act act-primary" aria-label="触发扫描" title="${tool.action === 'gms-update-sync' ? '扫描 GMS/CTS 更新' : '扫描 Mainline release notes'}" data-tools-action="trigger-sync" data-sync-kind="${tool.action}" data-category="${escapeIconAttr(category)}" data-index="${index}" disabled>
+                    确认中
                 </button>`);
     }
     // 只有有 url 的非内置工具才显示下载按钮
@@ -478,248 +448,46 @@ function ut_handleCategoryDrop(e) {
     ut_renderToolsGrid();
 }
 
-let ut_mainlineSyncButton = null;
-let ut_gmsUpdateSyncButton = null;
-
-async function ut_startMainlineKnownIssuesSync(button) {
-    ut_mainlineSyncButton = button;
-    // 检查 db 是否存在，不存在则直接全量扫描
-    try {
-        const resp = await fetch('/api/gms-update-center/scan/status');
-        const data = await resp.json();
-        if (data.data?.status?.running) {
-            showToast('扫描正在进行中，请稍候', 'warning');
-            return;
-        }
-        if (!data.data?.status?.db_exists) {
-            // db 不存在，弹框提示后直接全量扫描
-            showConfirmDialog(
-                '首次扫描提示',
-                '首次使用需要全量扫描。扫描会读取本机 Firefox 中 docs.partner.android.com 的 Google 登录 Cookie（页面无需打开），登录已失效时请在 Firefox 中重新登录后重试。'
-            ).then(confirmed => {
-                if (confirmed) {
-                    ut_confirmMainlineKnownIssuesSync('full');
-                }
-            });
-            return;
-        }
-    } catch (e) {
-        // 查询失败，继续弹框选择
+async function ut_startToolScan(tool) {
+    const status = await ut_scanController.refresh();
+    if (!status) {
+        showToast('扫描状态暂不可用，正在重试', 'warning');
+        return;
     }
-    // db 存在，弹框选择扫描方式（ModalManager 是 modal 状态唯一真源）
-    ModalManager.open('mainline-sync-modal');
+    if (!ut_scanController.canStart(tool.scan_task)) return;
+    const title = tool.sync_title || tool.title;
+    if (tool.action === 'mainline-sync' && status.db_exists) {
+        ut_mainlineSelection = {task: tool.scan_task, title};
+        ModalManager.open('mainline-sync-modal');
+        return;
+    }
+    const confirmed = await showConfirmDialog(
+        status.db_exists ? title + '扫描' : '首次扫描提示',
+        status.db_exists ? '确定执行全量扫描吗？' :
+            '首次使用将执行全量扫描。扫描读取本机 Firefox 登录 Cookie；登录失效时请重新登录后重试。'
+    );
+    if (confirmed) await ut_submitToolScan('full', {task: tool.scan_task, title});
 }
 
 function ut_closeMainlineSyncModal() {
+    ut_mainlineSelection = null;
     ModalManager.close('mainline-sync-modal');
 }
 
 async function ut_confirmMainlineKnownIssuesSync(mode) {
-    const button = ut_mainlineSyncButton;
+    const selection = ut_mainlineSelection;
     ut_closeMainlineSyncModal();
-    if (!button) {
-        showToast('未找到扫描按钮，请刷新页面后重试', 'error');
-        return;
-    }
-    const modeText = mode === 'full' ? '全量扫描' : '增量扫描';
-    const originalText = button.textContent;
-    button.disabled = true;
-    button.textContent = '扫描中';
-    try {
-        const result = await apiCall(
-            '/api/gms-update-center/scan?source=mainline_preload&mode=' + encodeURIComponent(mode),
-            'POST'
-        );
-        if (!result.success) {
-            throw new Error(result.error || '启动扫描失败');
-        }
-        showToast('Mainline包豁免项' + modeText + '已启动', 'info');
-        ut_pollMainlineKnownIssuesSync(button, originalText);
-    } catch (error) {
-        button.disabled = false;
-        button.textContent = originalText;
-        showToast('启动扫描失败: ' + error.message, 'error');
-    }
+    if (selection) await ut_submitToolScan(mode, selection);
 }
 
-async function ut_pollMainlineKnownIssuesSync(button, originalText, generation = null) {
-    if (generation === null) {
-        if (ut_mainlinePollTimer) clearTimeout(ut_mainlinePollTimer);
-        generation = ++ut_mainlinePollGeneration;
-    }
-    try {
-        const response = await fetch('/api/gms-update-center/scan/status');
-        const result = await response.json();
-        if (generation !== ut_mainlinePollGeneration) return;
-        const status = (result.data && result.data.status) || {};
-        if (status.running) {
-            ut_mainlinePollTimer = setTimeout(
-                () => ut_pollMainlineKnownIssuesSync(button, originalText, generation),
-                3000
-            );
-            return;
-        }
-        ut_mainlinePollTimer = null;
-        button.disabled = false;
-        button.textContent = originalText;
-        if (status.error) {
-            showToast('扫描失败: ' + status.error, 'error');
-            if (typeof notifyOperationResult === 'function') {
-                notifyOperationResult('Mainline包豁免项扫描失败', status.error, 'error', 'system');
-            }
-            return;
-        }
-        let duration = '';
-        if (status.started_at && status.finished_at) {
-            const sec = Math.round((new Date(status.finished_at) - new Date(status.started_at)) / 1000);
-            duration = sec >= 60 ? `耗时 ${Math.floor(sec / 60)}分${sec % 60}秒` : `耗时 ${sec}秒`;
-        }
-        const msg = `Mainline包豁免项扫描完成${duration ? '（' + duration + '）' : ''}`;
-        showToast(msg, 'success');
-        if (typeof notifyOperationResult === 'function') {
-            notifyOperationResult('Mainline包豁免项扫描完成', duration || '扫描已完成', 'success', 'system');
-        }
-    } catch (error) {
-        if (generation !== ut_mainlinePollGeneration) return;
-        ut_mainlinePollTimer = null;
-        button.disabled = false;
-        button.textContent = originalText;
-        showToast('扫描状态查询失败: ' + error.message, 'error');
-    }
+async function ut_submitToolScan(mode, selection) {
+    const run = await ut_scanController.start(selection.task, mode, selection.title);
+    if (run?.running) showToast(selection.title + (run.joined ? '已关联正在运行的扫描' : '扫描已启动'), 'info');
 }
 
-async function ut_startGmsUpdateMonitorSync(button, tool) {
-    ut_gmsUpdateSyncButton = button;
-    const syncTitle = (tool && tool.sync_title) || 'GMS/CTS更新';
-    const sources = (tool && Array.isArray(tool.sync_sources)) ? tool.sync_sources : [];
+async function ut_promptNewSuiteDownloads(sources, runId) {
     try {
-        const resp = await fetch('/api/gms-update-center/scan/status');
-        const data = await resp.json();
-        const status = (data.data && data.data.status) || {};
-        if (status.running) {
-            showToast('更新扫描正在进行中，请稍候', 'warning');
-            return;
-        }
-        if (!status.db_exists) {
-            const confirmed = await showConfirmDialog(
-                '首次扫描提示',
-                '首次使用将执行全量扫描。扫描会读取本机 Firefox 中 docs.partner.android.com 的 Google 登录 Cookie（页面无需打开），登录已失效时请在 Firefox 中重新登录后重试。'
-            );
-            if (confirmed) {
-                ut_confirmGmsUpdateMonitorSync('full', sources, syncTitle);
-            }
-            return;
-        }
-    } catch (e) {
-        // 查询失败时继续确认全量扫描
-    }
-    const confirmed = await showConfirmDialog(
-        syncTitle + '扫描',
-        '确定执行全量扫描吗？'
-    );
-    if (confirmed) {
-        ut_confirmGmsUpdateMonitorSync('full', sources, syncTitle);
-    }
-}
-
-async function ut_confirmGmsUpdateMonitorSync(mode, sources, syncTitle) {
-    const button = ut_gmsUpdateSyncButton;
-    if (!button) {
-        showToast('未找到扫描按钮，请刷新页面后重试', 'error');
-        return;
-    }
-    sources = Array.isArray(sources) ? sources : [];
-    syncTitle = syncTitle || 'GMS/CTS更新';
-    const modeText = mode === 'full' ? '全量扫描' : '增量扫描';
-    const originalText = button.textContent;
-    button.disabled = true;
-    button.textContent = '扫描中';
-    try {
-        const params = new URLSearchParams({ mode });
-        sources.forEach(source => params.append('source', source));
-        const result = await apiCall(
-            '/api/gms-update-center/scan?' + params.toString(),
-            'POST'
-        );
-        if (!result.success) {
-            throw new Error(result.error || '启动扫描失败');
-        }
-        showToast(syncTitle + modeText + '已启动', 'info');
-        ut_pollGmsUpdateMonitorSync(button, originalText, syncTitle, sources);
-    } catch (error) {
-        button.disabled = false;
-        button.textContent = originalText;
-        showToast('启动扫描失败: ' + error.message, 'error');
-    }
-}
-
-async function ut_pollGmsUpdateMonitorSync(
-    button, originalText, syncTitle, sources, generation = null, failures = 0
-) {
-    syncTitle = syncTitle || 'GMS/CTS更新';
-    sources = Array.isArray(sources) ? sources : [];
-    if (generation === null) {
-        if (ut_gmsUpdatePollTimer) clearTimeout(ut_gmsUpdatePollTimer);
-        generation = ++ut_gmsUpdatePollGeneration;
-    }
-    try {
-        const response = await fetch('/api/gms-update-center/scan/status');
-        const result = await response.json();
-        if (generation !== ut_gmsUpdatePollGeneration) return;
-        const status = (result.data && result.data.status) || {};
-        if (status.running) {
-            ut_gmsUpdatePollTimer = setTimeout(
-                () => ut_pollGmsUpdateMonitorSync(
-                    button, originalText, syncTitle, sources, generation, 0
-                ),
-                3000
-            );
-            return;
-        }
-        ut_gmsUpdatePollTimer = null;
-        button.disabled = false;
-        button.textContent = originalText;
-        if (status.error) {
-            showToast(syncTitle + '扫描失败: ' + status.error, 'error');
-            if (typeof notifyOperationResult === 'function') {
-                notifyOperationResult(syncTitle + '扫描失败', status.error, 'error', 'system');
-            }
-            return;
-        }
-        let duration = '';
-        if (status.started_at && status.finished_at) {
-            const sec = Math.round((new Date(status.finished_at) - new Date(status.started_at)) / 1000);
-            duration = sec >= 60 ? `耗时 ${Math.floor(sec / 60)}分${sec % 60}秒` : `耗时 ${sec}秒`;
-        }
-        showToast(syncTitle + '扫描完成' + (duration ? '，' + duration : ''), 'success');
-        if (typeof notifyOperationResult === 'function') {
-            notifyOperationResult(syncTitle + '扫描完成', (status.stdout || '').trim() || '扫描完成', 'success', 'system');
-        }
-        if (syncTitle === '测试套件更新') {
-            ut_promptNewSuiteDownloads(sources);
-        }
-    } catch (error) {
-        if (generation !== ut_gmsUpdatePollGeneration) return;
-        if (failures >= 5) {
-            ut_gmsUpdatePollTimer = null;
-            button.disabled = false;
-            button.textContent = originalText;
-            showToast('扫描状态查询失败: ' + error.message, 'error');
-            return;
-        }
-        const delay = Math.min(30000, 3000 * (2 ** failures));
-        ut_gmsUpdatePollTimer = setTimeout(
-            () => ut_pollGmsUpdateMonitorSync(
-                button, originalText, syncTitle, sources, generation, failures + 1
-            ),
-            delay
-        );
-    }
-}
-
-async function ut_promptNewSuiteDownloads(sources) {
-    try {
-        const params = new URLSearchParams({ limit: '20' });
+        const params = new URLSearchParams({ limit: '20', run_id: String(runId) });
         (Array.isArray(sources) ? sources : []).forEach(source => params.append('source_key', source));
         const response = await fetch('/api/gms-update-center/artifacts/new?' + params.toString());
         const result = await response.json();

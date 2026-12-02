@@ -102,3 +102,82 @@ def test_review_disagreement_drops_claim_and_no_fabricated_citation():
     result = IntelligentRAG([source], lambda *_args, **_kw: next(replies)).run("RAM")
     assert result["status"] == "insufficient_evidence"
     assert result["claims"] == []
+
+
+def test_expanded_read_replaces_short_hit_with_same_reference():
+    short = RetrievalHit("docs", "doc:10", "r1", "Prerequisite.")
+    full = RetrievalHit("docs", "doc:10", "r1", "Prerequisite. Then run the verified command.")
+    source = IntelligentSource("docs", "Docs", lambda *_: RetrievalResult([short], "matched"), lambda _: True)
+    rag = IntelligentRAG([source], lambda *_args, **_kwargs: {})
+    rag._collect(source, RetrievalResult([short], "matched"), "search")
+    rag._collect(source, RetrievalResult([full], "matched"), "read")
+    assert len(rag.hits) == 1
+    assert rag.hits["E1"].text == full.text
+    rag._collect(source, RetrievalResult([short], "matched"), "search")
+    assert rag.hits["E1"].text == full.text
+
+
+
+def test_cross_source_related_search_uses_only_current_literal_entities():
+    from features.retrieval import IntelligentRAG, IntelligentSource, RetrievalHit, RetrievalResult
+
+    first = RetrievalHit("first", "r1", "v1", "Mainline uses APEX.")
+    other = RetrievalHit("second", "r2", "v1", "APEX contains modules.")
+    queried = []
+    sources = [
+        IntelligentSource("first", "first", lambda *_: RetrievalResult([first], "matched"),
+                          lambda hit: hit == first, entities=lambda _: ["Invented", "APEX"]),
+        IntelligentSource("second", "second", lambda query, _: (
+            queried.append(query) or RetrievalResult([other] if query == "APEX" else [], "matched")),
+                          lambda hit: hit == other),
+    ]
+    rag = IntelligentRAG(sources, lambda *_args, **_kwargs: {})
+    rag._search("first", "Mainline")
+    rag.initial = False
+    rag._expand_related()
+    assert queried == ["APEX"]
+    assert {hit.reference for hit in rag.hits.values()} == {"r1", "r2"}
+
+
+
+def test_conflict_review_requires_two_raw_citations_and_blocks_disputed_claim():
+    first = RetrievalHit("docs", "a", "r1", "RAM MUST be 4 GB.")
+    second = RetrievalHit("docs", "b", "r1", "RAM MUST be 6 GB.")
+    replies = iter([
+        response(searches=[]),
+        response(reads=[]),
+        response(claims=[{"statement": "RAM is 4 GB",
+                          "citations": [{"id": "E1", "quote": first.text}]}]),
+        response(verdicts=[{"id": "C1", "supported": True}], conflicts=[
+            {"kind": "possible_conflict", "description": "Different minimums",
+             "citations": [{"id": "E1", "quote": first.text}, {"id": "E2", "quote": second.text}]},
+            {"kind": "possible_conflict", "description": "Invalid citation",
+             "citations": [{"id": "E1", "quote": first.text}, {"id": "E2", "quote": "8 GB"}]},
+        ]),
+    ])
+    source = IntelligentSource("docs", "Docs", lambda *_: RetrievalResult([first, second], "matched"),
+                               lambda _: True)
+    result = IntelligentRAG([source], lambda *_args, **_kwargs: next(replies)).run("RAM")
+    assert not result["claims"] and result["status"] == "insufficient_evidence"
+    assert len(result["conflicts"]) == 1
+    assert not result["conflicts"][0]["independently_verified"]
+
+
+def test_understanding_retains_grounded_relation_without_standalone_facts():
+    from features.retrieval.intelligence import understand_passages
+
+    text = "Android 16 supports Feature X."
+    result = understand_passages(
+        [{"id": "p", "text": text}],
+        lambda *_args, **_kwargs: response(items=[{
+            "id": "p", "facts": [], "terms": [],
+            "relations": [
+                {"subject": "Android 16", "predicate": "supports", "object": "Feature X", "quote": text},
+                {"subject": "Android 17", "predicate": "supports", "object": "Feature X", "quote": text},
+            ],
+        }]),
+    )
+    assert result["p"]["facts"] == []
+    assert len(result["p"]["relations"]) == 1
+    assert result["p"]["relations"][0]["quote"] == text
+    assert "Feature X" in result["p"]["search_text"]

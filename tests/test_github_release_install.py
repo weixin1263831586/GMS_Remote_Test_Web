@@ -49,6 +49,8 @@ class GitHubReleaseInstallContracts(unittest.TestCase):
     def test_invalid_tag_and_fingerprint_refuse_before_network_or_sudo(self):
         for arguments in (
             ["--tag", "../main", "--fingerprint", "0" * 40],
+            ["--tag", "gms-v..", "--fingerprint", "0" * 40],
+            ["--tag", "other-1.0", "--fingerprint", "0" * 40],
             ["--fingerprint", "not-a-valid-publisher-fingerprint"],
         ):
             with self.subTest(args=arguments):
@@ -160,6 +162,48 @@ shutil.copyfile(Path(os.environ["GMS_TEST_RELEASE_ASSETS"]) / name, dest)
                        "0" * 40, "--download-only"], env=clean_env)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("fingerprint does not match", bad.stderr)
+
+            checksum = release_files / (ARCHIVE + ".sha256")
+            original_checksum = checksum.read_text(encoding="utf-8")
+            checksum.write_text(original_checksum + original_checksum, encoding="utf-8")
+            wrong_checksum = run(["bash", str(INSTALLER), "--fingerprint",
+                                  fingerprint, "--download-only"], env=clean_env)
+            self.assertNotEqual(wrong_checksum.returncode, 0)
+            self.assertIn("invalid release checksum file", wrong_checksum.stderr)
+            checksum.write_text(original_checksum, encoding="utf-8")
+
+            metadata_file = release_files / "release.json"
+            metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+            metadata["assets"][0]["browser_download_url"] = (
+                f"https://github.com/{REPO}/releases/download/gms-v2.0.0/{ARCHIVE}"
+            )
+            metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+            wrong_release = run(["bash", str(INSTALLER), "--fingerprint",
+                                 fingerprint, "--download-only"], env=clean_env)
+            self.assertNotEqual(wrong_release.returncode, 0)
+            self.assertIn("does not match the selected release", wrong_release.stderr)
+            metadata["assets"][0]["browser_download_url"] = (
+                f"https://github.com/{REPO}/releases/download/gms-v1.0.0/{ARCHIVE}"
+            )
+            metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+
+            # Internally consistent download URLs must still identify the same version.
+            metadata["tag_name"] = "gms-v2.0.0"
+            for asset in metadata["assets"]:
+                asset["browser_download_url"] = (
+                    f"https://github.com/{REPO}/releases/download/gms-v2.0.0/{asset['name']}"
+                )
+            metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+            mismatched_version = run(["bash", str(INSTALLER), "--fingerprint",
+                                      fingerprint, "--download-only"], env=clean_env)
+            self.assertNotEqual(mismatched_version.returncode, 0)
+            self.assertIn("compiled archive version does not match release tag", mismatched_version.stderr)
+            metadata["tag_name"] = "gms-v1.0.0"
+            for asset in metadata["assets"]:
+                asset["browser_download_url"] = (
+                    f"https://github.com/{REPO}/releases/download/gms-v1.0.0/{asset['name']}"
+                )
+            metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
 
             # A tampered asset must fail before any installer is invoked.
             archive.write_bytes(archive.read_bytes() + b"tampered")

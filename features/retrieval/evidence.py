@@ -202,7 +202,14 @@ def summarize_evidence(tool: str, payload: Any) -> dict | None:
             gaps.append("stale_candidate")
     if len(references) > 16:
         gaps.append("bounded_or_unconfirmed")
+    lexical_evidence = (tool == "knowledge_search" and isinstance(retrieval_status, dict)
+                        and retrieval_status.get("lexical_scope") == "bounded_document_candidates"
+                        and any(isinstance(item, dict) and item.get("snippet")
+                                and item.get("reference") and item.get("source_revision")
+                                and "lexical" in (item.get("retrieval_channels") or [])
+                                for item in (records or [])))
     return {"tool": tool, "returned": len(records) if records is not None else None,
+            **({"lexical_evidence_available": True} if lexical_evidence else {}),
             "coverage_complete": (data.get("coverage_complete") is True
                                   and data.get("source_coverage_complete") is not False
                                   and data.get("index_complete") is not False
@@ -250,6 +257,17 @@ def evidence_followup_required(observations: list) -> bool:
                   "remote_search_failed", "more_result_pages", "batch_query_without_match",
                   "no_match_in_returned_scope", "bounded_or_unconfirmed",
                   "selected_sdk_scope_only", "sdk_revision_unpinned", "tool_failed", "stale_candidate"}
-    return any(gap in actionable or gap.startswith(("source:", "semantic:", "source_revision_not_current:",
-                                                    "source_coverage:"))
-               for item in evidence for gap in item.get("gaps", []) if isinstance(gap, str))
+    for item in evidence:
+        for gap in item.get("gaps", []):
+            if not isinstance(gap, str):
+                continue
+            # Optional dense-index health is not a missing fact when verified
+            # lexical passages are available. Keep the status in the trace.
+            if item.get("lexical_evidence_available") and (
+                gap == "incomplete_evidence_index" or gap.startswith("semantic:knowledge_search:")
+            ):
+                continue
+            if gap in actionable or gap.startswith(("source:", "semantic:", "source_revision_not_current:",
+                                                    "source_coverage:")):
+                return True
+    return False

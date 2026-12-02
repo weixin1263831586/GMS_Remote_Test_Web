@@ -85,6 +85,7 @@ def test_business_flows_show_real_ownership_and_monitoring_boundaries():
     assert ('References', 'Collect', '引用正文', '-->') in agent_edges
     assert ('Collect', 'Review', '预检证据包', '-->') in agent_edges
     assert ('Planner', 'Monitor', 'run_id 查询', '-.->') in agent_edges
+    assert ('Monitor', 'Reply', '状态 / 结果', '-->') in agent_edges
 
     page = (ROOT / 'web/templates/architecture.html').read_text(encoding='utf-8')
     for name in ('platform', 'usbip', 'aoa', 'firmware', 'test-flow', 'agent-analysis'):
@@ -92,6 +93,8 @@ def test_business_flows_show_real_ownership_and_monitoring_boundaries():
         assert f'data-arch-pane="{name}"' in page
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
     assert 'run_id' in data and 'Linux Source' in data
+    assert '监控恢复复用原任务步骤' in data
+    assert '查询完成不等于分析完成' in data
 
 
 def test_architecture_views_render_as_local_svg():

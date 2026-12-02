@@ -1,6 +1,6 @@
 <div class="container page-content page-ui-rework" id="page-test" data-default-page="true">
             <!-- 参数设置区 -->
-            <div class="input-container">
+            <div class="input-container ui-form--dense">
                 <!-- 使用表格布局确保对齐 -->
                 <table class="input-table">
                     <tr>
@@ -9,7 +9,7 @@
                             <div class="left-frame">
                                 <div class="form-row">
                                     <label>测试类型:</label>
-                                    <select id="test-type" class="combo-box" data-test-config-control>
+                                    <select id="test-type" class="combo-box ui-control ui-control--dense" data-test-config-control>
                                         <option value="" disabled selected></option>
                                         <option value="CTS">CTS</option>
                                         <option value="GSI">GSI</option>
@@ -23,11 +23,11 @@
                                 </div>
                                 <div class="form-row">
                                     <label>测试模块:</label>
-                                    <input type="text" id="test-module" class="entry-field" spellcheck="false" autocomplete="off" data-test-config-control />
+                                    <input type="text" id="test-module" class="entry-field ui-control ui-control--dense" spellcheck="false" autocomplete="off" data-test-config-control />
                                 </div>
                                 <div class="form-row">
                                     <label>测试用例:</label>
-                                    <input type="text" id="test-case" class="entry-field" spellcheck="false" autocomplete="off" data-test-config-control />
+                                    <input type="text" id="test-case" class="entry-field ui-control ui-control--dense" spellcheck="false" autocomplete="off" data-test-config-control />
                                 </div>
                             </div>
                         </td>
@@ -37,20 +37,20 @@
                             <div class="middle-frame">
                                 <div class="form-row">
                                     <label>测试脚本:</label>
-                                    <input type="text" id="script-path" class="entry-field readonly" value="{{ config.script_path }}" readonly />
+                                    <input type="text" id="script-path" class="entry-field readonly ui-control ui-control--dense" value="{{ config.script_path }}" readonly />
                                 </div>
                                 <div class="form-row">
                                     <label>测试套件:</label>
-                                    <select id="test-suite" class="combo-box" data-test-config-control>
+                                    <select id="test-suite" class="combo-box ui-control ui-control--dense" data-test-config-control>
                                         <option value="" disabled selected></option>
                                     </select>
-                                    <button id="refresh-suites-btn" class="btn-xxs ui-refresh-action" data-busy-size="plain" data-click="refreshTestSuites">刷新套件</button>
+                                    <button id="refresh-suites-btn" class="btn-xxs ui-refresh-action ui-control ui-control--dense" data-busy-size="plain" data-click="refreshTestSuites">刷新套件</button>
                                 </div>
                                 <div class="form-row">
                                     <label>测试报告:</label>
                                     <div class="input-with-btn">
-                                        <input type="text" id="retry-result" class="entry-field" data-test-config-control />
-                                        <button class="btn-small" data-click="browseRemoteFile" data-a0="retry" data-test-config-control><span class="test-action-icon" aria-hidden="true">📁</span> 选择报告</button>
+                                        <input type="text" id="retry-result" class="entry-field ui-control ui-control--dense" data-test-config-control />
+                                        <button class="btn-small ui-control ui-control--dense" data-click="browseRemoteFile" data-a0="retry" data-test-config-control><span class="test-action-icon" aria-hidden="true">📁</span> 选择报告</button>
                                     </div>
                                 </div>
                             </div>
@@ -61,17 +61,17 @@
                             <div class="right-frame">
                                 <div class="form-row">
                                     <label>测试主机:</label>
-                                    <select id="cluster-worker" class="combo-box" data-change="switchTestWorker" disabled aria-busy="true">
+                                    <select id="cluster-worker" class="combo-box ui-control ui-control--dense" data-change="switchTestWorker" disabled aria-busy="true">
                                         <option value="">加载中...</option>
                                     </select>
                                 </div>
                                 <div class="form-row">
                                     <label>设备主机:</label>
-                                    <input type="text" id="device-host" class="entry-field" value="" placeholder="自动检测中..." readonly title="设备主机地址在 configs/local/config.json 中配置，页面内不可修改" />
+                                    <input type="text" id="device-host" class="entry-field ui-control ui-control--dense" value="" placeholder="自动检测中..." readonly title="设备主机地址在 configs/local/config.json 中配置，页面内不可修改" />
                                 </div>
                                 <div class="form-row">
                                     <label>本地主机:</label>
-                                    <input type="text" id="local-server" class="entry-field" value="{{ config.local_server }}" />
+                                    <input type="text" id="local-server" class="entry-field ui-control ui-control--dense" value="{{ config.local_server }}" />
                                 </div>
                             </div>
                         </td>
@@ -141,7 +141,7 @@
                     <div class="upload-frame" data-operation-log-tab="system">
                         <div class="form-row">
                             <label><span class="test-action-icon" aria-hidden="true">📁</span> 本地文件:</label>
-                            <div id="drop-zone" class="drop-zone">
+                            <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="选择本地文件">
                                 <input type="file" id="local-file" class="file-input" style="display: none;" />
                                 <div class="drop-zone-text" id="drop-zone-text">
                                     点击选择文件 或 拖拽文件到此处
@@ -171,9 +171,9 @@
             <div class="log-frame">
                 <div class="log-frame-header">
                     <div class="section-title">日志</div>
-                    <div class="log-tabs" role="tablist" aria-label="日志类型">
-                        <button class="log-tab-btn active" data-log-tab="system" role="tab" aria-selected="true" aria-controls="log-tab-system" data-click="switchLogTab" data-a0="system">系统日志</button>
-                        <button class="log-tab-btn" data-log-tab="module" role="tab" aria-selected="false" aria-controls="log-tab-module" data-click="switchLogTab" data-a0="module">测试日志</button>
+                    <div class="ui-segmented" role="tablist" aria-label="日志类型">
+                        <button type="button" class="btn-xs active" data-log-tab="system" role="tab" tabindex="0" aria-selected="true" aria-controls="log-tab-system" data-click="switchLogTab" data-a0="system">系统日志</button>
+                        <button type="button" class="btn-xs" data-log-tab="module" role="tab" tabindex="-1" aria-selected="false" aria-controls="log-tab-module" data-click="switchLogTab" data-a0="module">测试日志</button>
                     </div>
                 </div>
                 <div class="log-tab-content active" id="log-tab-system" role="tabpanel">

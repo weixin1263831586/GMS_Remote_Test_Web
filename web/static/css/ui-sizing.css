@@ -178,6 +178,11 @@
 .suite-file-row { min-height: var(--ui-table-row-height); }
 .ui-panel-heading--table { min-height: var(--ui-table-header-height); }
 
+/* Compact cells keep the shared row height while reserving more space for text or actions. */
+:is(th, td).ui-table-cell--compact {
+    --ui-table-cell-padding-inline: var(--ui-spacing-xs);
+}
+
 /* Key/value descriptions have no header row and grow with their text. */
 table.ui-detail-table > tbody > tr > :is(th, td) {
     padding: var(--ui-table-cell-padding-block) var(--ui-table-cell-padding-inline);

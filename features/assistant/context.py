@@ -94,64 +94,31 @@ def resolve_reference(session: dict[str, Any], text: str) -> dict[str, Any]:
     entities = ctx.get("last_entities", {})
     last_category = ctx.get("last_category", "")
 
-    # --- 代词解析 ---
-    if re.search(r"它|它\d|这个|那个|这件|那件", text):
-        result["resolved"] = True
-        # 如果消息中包含类型提示词（"那个报告"、"这个设备"），优先匹配该类型
-        if re.search(r"报告|report", text) and "reports" in entities:
-            result["entities"] = {"reports": entities.get("reports", [])}
-            result["intent_hint"] = "report_detail"
-        elif re.search(r"设备|device", text) and "devices" in entities:
-            result["entities"] = {"devices": entities.get("devices", [])}
-            result["intent_hint"] = "device_detail"
-        elif re.search(r"套件|suite", text) and "suites" in entities:
-            result["entities"] = {"suites": entities.get("suites", [])}
-            result["intent_hint"] = "suite_detail"
-        elif re.search(r"任务|task", text) and "tasks" in entities:
-            result["entities"] = {"tasks": entities.get("tasks", [])}
-            result["intent_hint"] = "apk_detail"
-        # 否则按上次工具类型决定
-        elif last_category in ("device",) or "devices" in entities:
-            result["entities"] = {"devices": entities.get("devices", [])}
-            result["intent_hint"] = "device_detail"
-        elif last_category in ("report",) or "reports" in entities:
-            result["entities"] = {"reports": entities.get("reports", [])}
-            result["intent_hint"] = "report_detail"
-        elif last_category in ("test",) or "suites" in entities:
-            result["entities"] = {"suites": entities.get("suites", [])}
-            result["intent_hint"] = "suite_detail"
-        elif last_category in ("apk",) or "tasks" in entities:
-            result["entities"] = {"tasks": entities.get("tasks", [])}
-            result["intent_hint"] = "apk_detail"
-        else:
-            # 通用：返回所有实体
-            result["entities"] = entities
+    category_keys = {"device": "devices", "report": "reports", "test": "suites", "apk": "tasks", "user": "users"}
+    detail_hints = {"devices": "device_detail", "reports": "report_detail",
+                    "suites": "suite_detail", "tasks": "apk_detail", "users": "users_detail"}
+    explicit_key = next((key for pattern, key in (
+        (r"报告|report", "reports"), (r"设备|device", "devices"),
+        (r"套件|suite", "suites"), (r"APK|任务|task", "tasks"),
+        (r"用户|user", "users"),
+    ) if re.search(pattern, text, re.IGNORECASE)), "")
+    entity_key = explicit_key or category_keys.get(last_category, "")
+    items = entities.get(entity_key, [])
 
-    # --- 序数词解析 ---
-    ordinal_match = re.search(r"第([一二三四五六七八九十\d]+)[个台份项]", text)
+    # An ordinal must resolve within one category, never another historical list.
+    ordinal_match = re.search(r"第([一二三四五六七八九十两\d]+)[个台份项]", text)
     if ordinal_match:
-        idx = _parse_chinese_number(ordinal_match.group(1)) - 1  # 0-indexed
-        result["resolved"] = True
+        idx = _parse_chinese_number(ordinal_match.group(1)) - 1
+        if 0 <= idx < len(items) and items[idx]:
+            return {"resolved": True, "entities": {entity_key: [items[idx]]},
+                    "intent_hint": detail_hints[entity_key]}
+        return result
 
-        # 优先使用最近类别的实体列表
-        for entity_key in ("devices", "reports", "suites", "tasks", "users"):
-            items = entities.get(entity_key, [])
-            if items and 0 <= idx < len(items):
-                result["entities"] = {entity_key: [items[idx]]}
-                result["intent_hint"] = f"{entity_key}_detail"
-                break
-
-    # --- "详细信息/详情" 解析 ---
-    if re.search(r"详细|详情|更多信息|详细信|具体", text) and not result["resolved"]:
-        result["resolved"] = True
-        result["entities"] = entities
-        # 根据上次分类推断
-        if last_category == "device":
-            result["intent_hint"] = "device_detail"
-        elif last_category == "report":
-            result["intent_hint"] = "report_detail"
-        else:
-            result["intent_hint"] = f"{last_category}_detail" if last_category else ""
+    if re.search(r"它|这个|那个|这件|那件|详细|详情|更多信息|具体", text):
+        if items and any(items):
+            return {"resolved": True, "entities": {entity_key: items},
+                    "intent_hint": detail_hints[entity_key]}
+        return result
 
     # --- "下载" 解析（针对上次的报告/文件） ---
     if re.search(r"下载|download", text) and not result["resolved"]:

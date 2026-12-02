@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import urllib.parse
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -21,6 +20,7 @@ from foundation.config import TOOLS_DATA_FILE
 from foundation.errors import handle_api_errors
 from foundation.private_config import write_private_json
 from foundation.responses import error_response
+from foundation.timestamps import parse_utc, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -99,7 +99,7 @@ def _save_user_tools_entry(all_tools_data, client_id, tools, request):
     """Update and save a single user's tools entry."""
     all_tools_data[client_id] = {
         'tools': tools,
-        'last_updated': datetime.now().isoformat(),
+        'last_updated': utc_iso(timespec='auto'),
         'client_ip': request.client.host if request.client else 'unknown',
     }
     return save_tools_data(all_tools_data)
@@ -235,15 +235,9 @@ async def sync_user_tools(request: Request):
             and local_timestamp
         ):
             try:
-                server_time = datetime.fromisoformat(server_timestamp.replace('Z', '+00:00'))
-                local_time = datetime.fromisoformat(local_timestamp.replace('Z', '+00:00'))
-                # 服务端写入的是本地 naive 时间，客户端（如
-                # new Date().toISOString()）带 Z 后缀为 aware 时间；
-                # naive 一侧先归一到本地时区再比较，避免直接比较抛 TypeError。
-                if server_time.tzinfo is None and local_time.tzinfo is not None:
-                    server_time = server_time.astimezone()
-                if local_time.tzinfo is None and server_time.tzinfo is not None:
-                    local_time = local_time.astimezone()
+                # Legacy server records used Controller wall time; current clients send ISO instants.
+                server_time = parse_utc(server_timestamp, naive_timezone=None)
+                local_time = parse_utc(local_timestamp, naive_timezone=None)
                 use_local = local_time >= server_time
             except (ValueError, TypeError) as e:
                 logger.warning(f"[ToolsData] Error comparing timestamps: {e}, using local data")

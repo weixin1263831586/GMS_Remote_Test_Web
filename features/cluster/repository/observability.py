@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
 from typing import Any
 
+from foundation.timestamps import utc_iso
+
 from ..state_machine import InvalidJobTransitionError, validate_job_transition
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class ClusterObservabilityRepositoryMixin:
@@ -50,7 +47,7 @@ class ClusterObservabilityRepositoryMixin:
                 to_state,
                 message,
                 json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":")),
-                _utc_now(),
+                utc_iso(),
             ),
         )
 
@@ -115,7 +112,7 @@ class ClusterObservabilityRepositoryMixin:
         if from_status == to_status:
             return False
         validate_job_transition(from_status, to_status)
-        now = _utc_now()
+        now = utc_iso()
         terminal = to_status in {"completed", "failed", "cancelled"}
         cursor = conn.execute(
             """UPDATE cluster_jobs SET status=?,error=?,updated_at=?,
@@ -198,7 +195,7 @@ class ClusterObservabilityRepositoryMixin:
                 if not transitioned:
                     continue
                 notified.append((job_id, str(row["owner_id"] or "")))
-                now = _utc_now()
+                now = utc_iso()
                 attempt = conn.execute(
                     "SELECT current_attempt_id FROM cluster_jobs WHERE id=?", (job_id,)
                 ).fetchone()

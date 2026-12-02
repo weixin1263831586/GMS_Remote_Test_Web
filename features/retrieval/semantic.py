@@ -9,6 +9,7 @@ import os
 import sqlite3
 import struct
 import threading
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -37,6 +38,8 @@ class LocalEmbedding:
         self.identity = hashlib.sha256(f"{self.path}\0{revision}".encode()).hexdigest()
         self._model = None
         self._lock = threading.Lock()
+        # Only a digest and vectors; no document or query text is cached.
+        self._encoded = OrderedDict()
 
     def encode(self, texts):
         if len(texts) > MAX_BATCH:
@@ -49,9 +52,24 @@ class LocalEmbedding:
 
                 self._model = SentenceTransformer(str(self.path), device="cpu",
                                                   local_files_only=True, trust_remote_code=False)
-            rows = self._model.encode([str(text)[:MAX_TEXT] for text in texts], batch_size=16,
-                                      normalize_embeddings=True, show_progress_bar=False)
-            return [list(map(float, row)) for row in rows]
+            normalized = [str(text)[:MAX_TEXT] for text in texts]
+            keys = [hashlib.sha256(text.encode()).hexdigest() for text in normalized]
+            missing = {key: text for key, text in zip(keys, normalized, strict=True)
+                       if key not in self._encoded}
+            resolved = {key: self._encoded[key] for key in keys if key in self._encoded}
+            if missing:
+                rows = self._model.encode(list(missing.values()), batch_size=16,
+                                          normalize_embeddings=True, show_progress_bar=False)
+                if len(rows) != len(missing):
+                    raise ValueError("Embedding count mismatch")
+                resolved.update({key: tuple(map(float, row))
+                                 for key, row in zip(missing, rows, strict=True)})
+            for key in keys:
+                self._encoded[key] = resolved[key]
+                self._encoded.move_to_end(key)
+            while len(self._encoded) > 256:
+                self._encoded.popitem(last=False)
+            return [list(resolved[key]) for key in keys]
         finally:
             self._lock.release()
 

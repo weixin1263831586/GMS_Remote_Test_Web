@@ -247,19 +247,65 @@ function getCurrentPageName() {
     return active?.id?.replace(/^page-/, '') || '';
 }
 
-const agentBeijingTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai', hourCycle: 'h23',
-    hour: '2-digit', minute: '2-digit', second: '2-digit'
-});
-
 function formatAgentTime(value) {
-    if (!value) return '';
-    const raw = String(value).trim();
-    // 兼容旧会话保存的北京时间（无时区）；新时间戳始终携带时区。
-    const timestamp = /^\d{4}-\d{2}-\d{2}T/.test(raw) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
-        ? `${raw}+08:00` : raw;
-    const date = new Date(timestamp);
-    return Number.isNaN(date.getTime()) ? '' : agentBeijingTimeFormatter.format(date);
+    return formatLocalTimestamp(value, {precision: 'time', legacyOffset: '+08:00', fallback: ''});
+}
+
+// Keep stored evidence intact; only localize explicit instants in displayed prose.
+function formatAgentProseTimestamps(value) {
+    let anchor = null;
+    let fence = '';
+    const full = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:\d{2})$/;
+    const clock = /^(\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:\d{2})$/;
+    const tokens = /https?:\/\/[^\s]+|`[^`\n]+`|(?<![\w./:+-])(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})(?![\w./:+-])/g;
+    function localize(token) {
+        const match = full.exec(token);
+        if (match) {
+            const local = formatLocalTimestamp(token, {fallback: ''});
+            if (!local) return token;
+            anchor = {date: match[1], offset: match[3], localDate: local.slice(0, 10)};
+            return local;
+        }
+        const short = clock.exec(token);
+        // A clock without a date is not an independent instant. Only use a
+        // preceding explicitly dated timestamp in the same paragraph/offset.
+        if (!short || !anchor || short[2] !== anchor.offset) return token;
+        const local = formatLocalTimestamp(anchor.date + 'T' + token, {fallback: ''});
+        if (!local) return token;
+        return local.slice(0, 10) === anchor.localDate ? local.slice(11) : local;
+    }
+    return String(value ?? '').split(/(\r\n|\r|\n)/).map((line, index) => {
+        if (index % 2) return line;
+        const marker = line.trim().match(/^(`{3,}|~{3,})/);
+        if (marker) {
+            if (!fence) fence = marker[1];
+            else if (marker[1][0] === fence[0] && marker[1].length >= fence.length
+                     && line.trim() === marker[1]) fence = '';
+            anchor = null;
+            return line;
+        }
+        if (fence) return line;
+        if (!line.trim()) anchor = null;
+        return line.replace(tokens, token => {
+            if (token.startsWith('http')) return token;
+            if (token.startsWith('`')) return '`' + localize(token.slice(1, -1)) + '`';
+            return localize(token);
+        });
+    }).join('');
+}
+
+function formatAgentMessageContent(message) {
+    const content = String(message.content ?? '');
+    return message.role === 'user' ? content : formatAgentProseTimestamps(content);
+}
+
+function formatAgentStepDetail(step) {
+    const detail = String(step.detail || '');
+    if (!step.data?.redmine_run_id && step.data?.kind !== 'redmine_status_query') return detail;
+    return formatAgentProseTimestamps(detail.replace(/^最近活动：([^\n]+)$/m, (line, stamp) => {
+        const local = formatLocalTimestamp(stamp, {precision: 'time', fallback: ''});
+        return local ? '最近活动：' + local : line;
+    }));
 }
 
 function getAgentMessageTone(message) {
@@ -361,12 +407,24 @@ function openAgentImagePreview(button) {
 }
 
 function renderAgentInline(text) {
-    const parts = text.split(/(`[^`]+`|\*\*)/);
+    const parts = text.split(/(`[^`]+`|\*\*|<https?:\/\/[^\s<>]+>|\[[^\]\n]+\]\(https?:\/\/[^\s<>]+\))/gi);
     let remainingMarkers = parts.filter((part, index) => index % 2 && part === '**').length;
     let strong = false;
     return parts.map((part, index) => {
         if (index % 2 === 0) return escapeHtml(part);
-        if (part !== '**') return `<code>${escapeHtml(part.slice(1, -1))}</code>`;
+        if (part !== '**') {
+            if (part.startsWith('`')) return '<code>' + escapeHtml(part.slice(1, -1)) + '</code>';
+            const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s<>]+)\)$/i);
+            const url = link ? link[2] : part.slice(1, -1);
+            try {
+                const parsed = new URL(url);
+                if (['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+                    return '<a href="' + escapeHtml(parsed.href) + '" target="_blank" rel="noopener noreferrer">'
+                        + escapeHtml(link ? link[1] : url) + '</a>';
+                }
+            } catch (_) { /* Keep invalid links as plain text. */ }
+            return escapeHtml(part);
+        }
         if (remainingMarkers-- === 1 && !strong) return '**';
         strong = !strong;
         return strong ? '<strong>' : '</strong>';
@@ -391,12 +449,43 @@ function renderAgentAnswer(content) {
         blocks.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
         code = null;
     };
-    for (const line of content.split(/\r\n?|\n/)) {
+    const lines = content.split(/\r\n?|\n/);
+    const tableCells = line => {
+        const text = line.trim().replace(/\|(?:\s*\[\d+\])+\s*$/, '|').replace(/^\|/, '').replace(/\|$/, '');
+        return text.split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
+    };
+    const isDivider = line => line.includes('|') && tableCells(line)
+        .every(cell => /^:?-{3,}:?$/.test(cell));
+    for (let index = 0; index < lines.length; index++) {
+        const line = lines[index];
         const trimmed = line.trim();
         if (code) {
             if (trimmed.startsWith(fence) && /^`+$/.test(trimmed)) flushCode();
             else code.push(line);
             continue;
+        }
+        if (trimmed.includes('|') && index + 1 < lines.length && isDivider(lines[index + 1])) {
+            const headers = tableCells(line);
+            if (headers.length > 1 && headers.length === tableCells(lines[index + 1]).length) {
+                flushParagraph();
+                closeList();
+                index++;
+                const rows = [];
+                while (index + 1 < lines.length && lines[index + 1].includes('|')
+                        && tableCells(lines[index + 1]).length === headers.length) {
+                    const row = lines[++index];
+                    const cells = tableCells(row);
+                    const suffix = row.match(/\|((?:\s*\[\d+\])+\s*)$/);
+                    if (suffix) cells[cells.length - 1] += suffix[1];
+                    rows.push(cells);
+                }
+                const cell = (tag, value) => '<' + tag + '>' + renderAgentInline(value) + '</' + tag + '>';
+                blocks.push('<div class="agent-answer-table"><table class="list-table"><thead><tr>'
+                    + headers.map(value => cell('th', value)).join('') + '</tr></thead><tbody>'
+                    + rows.map(row => '<tr>' + row.map(value => cell('td', value)).join('') + '</tr>').join('')
+                    + '</tbody></table></div>');
+                continue;
+            }
         }
         const opening = trimmed.match(/^(`{3,})[^`]*$/);
         const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
@@ -537,10 +626,24 @@ function renderAgentMessages(session) {
             return '<button type="button" class="agent-image-preview" aria-label="查看图片 ' + (index + 1) + '" title="查看图片 ' + (index + 1) + '">'
                 + '<img src="' + url + '" loading="lazy" alt="查看图片 ' + (index + 1) + '"></button>';
         }).join('') + '</div>' : '';
-        const content = String(message.content ?? '');
+        const content = formatAgentMessageContent(message);
+        // Structured source details replace the duplicate generated footer
+        // in the visual transcript; exported text retains its original citations.
+        const answerContent = !isUser && data.knowledge_route && data.knowledge_sources?.length
+            ? content.replace(/\n\n\*\*来源\*\*\n(?:- \[\d+\][^\n]*(?:\n|$))+$/, '') : content;
         const messageHtml = isPlanLike ? renderAgentPlanContent(content)
-            : isUser ? escapeHtml(content) : renderAgentAnswer(content);
-        const contentHtml = messageHtml
+            : isUser ? escapeHtml(content) : renderAgentAnswer(answerContent);
+        const sourceDetails = !isUser && Array.isArray(data.knowledge_sources) && data.knowledge_sources.length
+            ? '<details class="agent-knowledge-sources"><summary>查看原文来源（'
+                + data.knowledge_sources.length + '）</summary>'
+                + data.knowledge_sources.map((source, index) => '<div class="agent-source-row">'
+                    + '<span>[' + (index + 1) + '] ' + escapeHtml(source.title || '知识文档') + ' · '
+                    + escapeHtml(String(source.heading || '').replace(
+                        String(source.title || '') + ' / ', '')) + '</span>'
+                    + (source.doc_id ? '<button type="button" class="btn-xs" data-click="openAgentPageAction" data-a0="notes" data-a1="'
+                        + escapeJsAttr(JSON.stringify({doc_id: source.doc_id})) + '">打开当前文档</button>' : '')
+                    + '</div>').join('') + '</details>' : '';
+        const contentHtml = messageHtml + sourceDetails
             + imageCount + imageHtml + (data.question ? renderAgentQuestion(message, session) : '');
         const toneClass = tone ? ` ${tone}` : '';
         const bodyClass = isPlanLike ? 'agent-message-body plan-body' : 'agent-message-body';
@@ -672,13 +775,49 @@ function formatAgentDuration(seconds) {
     return rest ? `${minutes} 分 ${rest} 秒` : `${minutes} 分钟`;
 }
 
+// The running analysis owns the latest execution state, not later read-only queries.
+function agentExecutionSteps(session) {
+    const steps = (session?.steps || []).filter(step => step.data?.kind !== 'agent_recovery_monitor'
+        && step.title !== '任务监控恢复' && step.title !== '会话已恢复');
+    const active = session?.active_run || {};
+    const isAnalysis = step => Boolean(step.data?.redmine_run_id);
+    let index = -1;
+    if (active.redmine_run_id) {
+        index = steps.findIndex(step => step.id === active.redmine_step_id && isAnalysis(step));
+        if (index < 0) {
+            index = steps.findIndex(step => isAnalysis(step)
+                && step.data.redmine_run_id === active.redmine_run_id && step.status === 'running');
+        }
+        if (index >= 0 && steps[index].status === 'running') {
+            steps.push(...steps.splice(index, 1));
+        }
+    } else {
+        // On completion keep the result after queries made before it finished,
+        // without changing persisted history or moving it past a later task.
+        index = steps.findLastIndex(isAnalysis);
+        const step = steps[index];
+        const finished = parseTimestampMillis(step?.finished_at, {legacyOffset: '+08:00'});
+        if (index >= 0 && step.status !== 'running' && Number.isFinite(finished)) {
+            let end = index;
+            while (end + 1 < steps.length) {
+                const next = steps[end + 1];
+                const created = parseTimestampMillis(next.created_at, {legacyOffset: '+08:00'});
+                if (isAnalysis(next) || !Number.isFinite(created) || created > finished) break;
+                end += 1;
+            }
+            if (end > index) steps.splice(end, 0, ...steps.splice(index, 1));
+        }
+    }
+    return steps;
+}
+
 function renderAgentSteps(session) {
     const stepsEl = $('agent-steps');
     const statusEl = $('agent-status');
     if (statusEl) statusEl.textContent = getAgentStatusLabel(session?.status);
     if (!stepsEl) return;
 
-    const steps = session?.steps || [];
+    const steps = agentExecutionSteps(session);
     const sessionKey = String(session?.session_id || '');
     const previousTop = stepsEl.scrollTop;
     // Follow the tail unless the user is reading earlier steps.
@@ -699,22 +838,23 @@ function renderAgentSteps(session) {
     };
 
     stepsEl.innerHTML = steps.map(step => {
-        const presentation = presentationByStatus[step.status] || ['neutral', 'clock', '待执行'];
-        const waitStarted = Date.parse(step.data?.started_at || '');
+        const recovering = step.status === 'running' && session.active_run?.monitor_recovering
+            && step.id === session.active_run.monitor_step_id;
+        const presentation = recovering ? ['accent', 'clock', '恢复监控中']
+            : step.status === 'done' && step.data?.kind === 'redmine_status_query'
+                ? ['success', 'check', '已查询']
+                : presentationByStatus[step.status] || ['neutral', 'clock', '待执行'];
+        const waitStarted = parseTimestampMillis(step.data?.started_at, {legacyOffset: '+08:00'});
         const waiting = step.status === 'running' && step.data?.kind === 'agent_model_wait' && Number.isFinite(waitStarted);
         const waitDetail = waiting ? ` · 已等待 ${Math.max(0, Math.floor((Date.now() - waitStarted) / 1000))} 秒` : '';
         // 耗时：终态用后端落盘的 duration_seconds；运行中从 started_at
         // 实时累计（轮询刷新时自动更新）。取不到起点则不显示。
         let durationText = '';
-        // Recovery is a transient connectivity indicator, not a timed job.
-        // Only the actual Redmine/ATS/test step owns elapsed execution time.
-        if (step.data?.kind !== 'agent_recovery_monitor') {
-            const startMs = Date.parse(step.started_at || step.created_at || '');
-            if (step.status === 'running' && Number.isFinite(startMs)) {
-                durationText = `已进行 ${formatAgentDuration((Date.now() - startMs) / 1000)}`;
-            } else if (step.duration_seconds !== undefined && step.duration_seconds !== null) {
-                durationText = `耗时 ${formatAgentDuration(step.duration_seconds)}`;
-            }
+        const startMs = parseTimestampMillis(step.started_at || step.created_at, {legacyOffset: '+08:00'});
+        if (step.status === 'running' && Number.isFinite(startMs)) {
+            durationText = `已进行 ${formatAgentDuration((Date.now() - startMs) / 1000)}`;
+        } else if (step.duration_seconds !== undefined && step.duration_seconds !== null) {
+            durationText = `耗时 ${formatAgentDuration(step.duration_seconds)}`;
         }
         // Run 卡片：内嵌实时阶段条（后端监控循环回写 data.progress），
         // 不再只是一个跳转按钮；跳转保留为次级操作。
@@ -728,15 +868,25 @@ function renderAgentSteps(session) {
                 <div style="margin-top: 6px;">
                     <button class="btn-xs" type="button" data-click="openAgentRunInAts" data-a0="${escapeHtml(runId)}">在 GMS ATS 中查看 Run ${escapeHtml(runId)}</button>
                 </div>` : '';
+        const redmineRunId = String(step.data?.redmine_run_id || '');
+        const redmineIssueId = Number(step.data?.redmine_issue_id
+            || (session.active_run?.redmine_run_id === redmineRunId ? session.active_run.redmine_issue_id : 0)
+            || /^Redmine #(\d+) 分析$/.exec(step.title || '')?.[1]);
+        const redmineLink = redmineRunId && Number.isSafeInteger(redmineIssueId) && redmineIssueId > 0
+            ? ` role="button" tabindex="0" title="查看 Redmine 分析" aria-label="查看 Redmine #${redmineIssueId} 分析"
+                style="cursor:pointer" data-click="openAgentPageAction" data-keydown="openAgentPageAction"
+                data-key="Enter,32" data-prevent data-a0="redmine-agent"
+                data-a1="${escapeJsAttr(JSON.stringify({tab: 'daily-brief', analysis_run_id: redmineRunId, analysis_issue_id: redmineIssueId}))}"`
+            : '';
         return `
             <article class="agent-step" data-status="${escapeHtml(step.status || 'pending')}">
                 <span class="agent-step-marker" aria-hidden="true">${GmsUi.icon(presentation[1])}</span>
-                <div class="agent-step-card ui-card">
+                <div class="agent-step-card ui-card"${redmineLink}>
                     <div class="agent-step-heading">
                         <span class="agent-step-title">${escapeHtml(step.title || '')}</span>
                         ${GmsUi.badge(...presentation)}
                     </div>
-                    <div class="agent-step-detail">${escapeHtml((step.detail || '') + waitDetail)}</div>
+                    <div class="agent-step-detail">${escapeHtml(recovering ? '正在重新连接后台任务，确认实际执行进度…' : formatAgentStepDetail(step) + waitDetail)}</div>
                     <time class="agent-step-time"><span>${escapeHtml(formatAgentTime(step.created_at))}</span>${durationText ? `<span class="agent-step-duration">${escapeHtml(durationText)}</span>` : ''}</time>
                     ${runLink}
                 </div>
@@ -893,20 +1043,20 @@ function exportAgentSessionTranscript() {
     const lines = [
         '# GMS 私人助理 会话记录',
         `会话：${session.session_id}`,
-        `导出时间：${new Date().toLocaleString('zh-CN')}`,
+        `导出时间：${formatLocalTimestamp(new Date())}`,
         '',
     ];
     if (steps.length) {
         lines.push('## 执行步骤', '');
         steps.forEach(step => {
-            lines.push(`[${formatAgentTime(step.created_at)}] ${step.title}${step.detail ? ` — ${step.detail}` : ''}`);
+            lines.push(`[${formatAgentTime(step.created_at)}] ${step.title}${step.detail ? ` — ${formatAgentStepDetail(step)}` : ''}`);
         });
         lines.push('');
     }
     if (messages.length) {
         lines.push('## 对话内容', '');
         messages.forEach(message => {
-            lines.push(`[${formatAgentTime(message.created_at)}] ${message.role === 'user' ? '你' : 'Agent'}：`, message.content || '', '');
+            lines.push(`[${formatAgentTime(message.created_at)}] ${message.role === 'user' ? '你' : 'Agent'}：`, formatAgentMessageContent(message), '');
         });
     }
     const blob = new Blob([lines.join('\n')], {type: 'text/plain;charset=utf-8'});
@@ -916,8 +1066,10 @@ function exportAgentSessionTranscript() {
 
 async function fetchAgentSession() {
     if (!agentSessionId) return;
+    const requestedSession = agentSessionId;
     try {
-        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(agentSessionId)}`);
+        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(requestedSession)}`);
+        if (agentSessionId !== requestedSession) return;
         if (!response.ok) {
             // 会话真的不存在才丢掉本地 id。502/503/504 是轮询抖动，
             // 清掉会话会把仍在服务端运行的分析变成空白对话。
@@ -925,16 +1077,26 @@ async function fetchAgentSession() {
             return;
         }
         const result = await response.json();
+        if (agentSessionId !== requestedSession) return;
         if (result.data?.expired) {
             newAgentSession();
             return;
         }
         if (result.success && result.data?.session) {
-            renderAgentSession(result.data.session);
+            const session = result.data.session;
+            const planningFinished = agentCurrentSession?.status === 'thinking' && session.status !== 'thinking';
+            renderAgentSession(session);
+            if (planningFinished) readLatestAgentPolicy(session);
         }
     } catch (error) {
         debugLog('[Agent] session fetch failed:', error);
     }
+}
+
+function readLatestAgentPolicy(session) {
+    if (!session.messages?.at(-1)?.data?.gms_policy_lookup) return;
+    const buttons = $('agent-chat-messages')?.querySelectorAll('[data-gms-policy-query]');
+    buttons?.[buttons.length - 1]?.click();
 }
 
 function startAgentPolling() {
@@ -1024,11 +1186,7 @@ async function sendAgentMessage(execute = false, overrideMessage = '') {
             clearAgentImageDrafts();
         }
         renderAgentSession(result.data.session);
-        const last = result.data.session.messages?.at(-1);
-        if (last?.data?.gms_policy_lookup && !execute) {
-            const buttons = $('agent-chat-messages')?.querySelectorAll('[data-gms-policy-query]');
-            buttons?.[buttons.length - 1]?.click();
-        }
+        if (!execute) readLatestAgentPolicy(result.data.session);
     } catch (error) {
         const indicator = document.getElementById('agent-typing');
         if (indicator) indicator.remove();
@@ -1108,12 +1266,78 @@ async function sendAgentAction(action, paramsJson = '{}', label = '') {
     }
 }
 
+function openAgentRedmineAnalysis(runId, issueId) {
+    const target = String(runId || '').trim();
+    const issue = Number(issueId);
+    if (!target || !Number.isSafeInteger(issue) || issue <= 0) return;
+    const modalId = 'agent-redmine-analysis-modal';
+    if (ModalManager.isOpen(modalId)) return;
+    const title = '查看 Redmine #' + issue + ' 分析';
+    const modal = buildAnalysisModal(modalId, title, '正在加载分析…');
+    modal.setAttribute('aria-label', title);
+    modal.setAttribute('aria-busy', 'true');
+    const loading = modal.querySelector('.modal-content');
+    loading.classList.replace('modal-m', 'modal-workspace');
+    loading.classList.add('modal-embedded-loading');
+    loading.querySelector('.modal-body').innerHTML = loadingOrbitHtml('正在加载分析…');
+    const frame = document.createElement('iframe');
+    frame.className = 'modal-embedded-frame modal-workspace';
+    frame.id = 'agent-redmine-analysis-frame';
+    frame.title = 'Redmine 分析详情';
+    frame.tabIndex = -1;
+    frame.inert = true;
+    frame.setAttribute('aria-hidden', 'true');
+    const query = new URLSearchParams({analysis_view: '1', analysis_run_id: target, analysis_issue_id: String(issue)});
+    frame.src = '/redmine-agent?' + query.toString();
+    modal.append(frame);
+    const failLoading = () => {
+        if (!modal.isConnected || !loading.isConnected) return;
+        ModalManager.close(modalId);
+        showToast('加载 Redmine 分析超时或失败，请重新打开。后台分析不受影响。', 'warning');
+    };
+    const timeout = setTimeout(failLoading, 30000);
+    frame.addEventListener('error', failLoading);
+    const onMessage = event => {
+        if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+        if (event.data?.type === 'redmine-analysis-view-ready' && loading.isConnected) {
+            clearTimeout(timeout);
+            loading.remove();
+            modal.removeAttribute('aria-busy');
+            frame.removeAttribute('aria-hidden');
+            frame.inert = false;
+            frame.tabIndex = 0;
+            frame.setAttribute('data-modal-initial-focus', '');
+            frame.focus();
+        }
+        if (event.data?.type === 'redmine-analysis-view-close') ModalManager.close(modalId);
+        if (event.data?.type === 'redmine-agent-notification') {
+            showToast([event.data.title, event.data.message].filter(Boolean).join('：'), event.data.level || 'info');
+        }
+    };
+    window.addEventListener('message', onMessage);
+    ModalManager.onClose(modalId, () => {
+        clearTimeout(timeout);
+        window.removeEventListener('message', onMessage);
+        frame.removeEventListener('error', failLoading);
+    });
+    modal.addEventListener('click', event => {
+        if (event.target === modal) ModalManager.close(modalId);
+    });
+    ModalManager.registerDynamic(modal);
+}
+
 function openAgentPageAction(page, paramsJson = '{}') {
     let params = {};
     try {
         params = JSON.parse(paramsJson || '{}');
     } catch (_) {
         params = {};
+    }
+    if (page === 'notes' && typeof params.doc_id === 'string' && params.doc_id) {
+        switchPage(page, null);
+        Promise.resolve(window.kbOpenCitedDocument?.(params.doc_id))
+            .catch(() => showToast('无法打开知识文档，可能已删除或权限发生变化。', 'error'));
+        return;
     }
     if (page === 'test-suites' && params.worker_id && params.suite_path) {
         const query = new URLSearchParams({worker_id: params.worker_id,
@@ -1127,6 +1351,10 @@ function openAgentPageAction(page, paramsJson = '{}') {
         const query = new URLSearchParams();
         query.set('tab', params.tab || 'stats');
         if (params.name) query.set('name', params.name);
+        if (params.analysis_run_id && params.analysis_issue_id) {
+            openAgentRedmineAnalysis(params.analysis_run_id, params.analysis_issue_id);
+            return;
+        }
         if (frame) window.setLazyFrameSource?.(frame, '/redmine-agent?' + query.toString());
     }
     if (page === 'gerrit-dashboard') {

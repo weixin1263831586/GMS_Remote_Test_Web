@@ -1,7 +1,7 @@
 // Automation page build-config chunk; loaded by page.html in dependency order.
-function openRunAnalysis(event, runId) {
+async function openRunAnalysis(event, runId) {
     event?.stopPropagation?.();
-    const run = atsRuns.find(item => item.id === runId);
+    const run = await resolveReportRun(runId);
     if (!run?.report_timestamp) return;
     syncAutomationWorkspaceSelection({
         worker_id: run.worker_id || atsLocalWorkerId,
@@ -101,6 +101,7 @@ async function api(path, options, retried = false) {
 async function loadProfiles() {
     const data = await api('/api/automation/profiles?enabled_only=true');
     atsProfiles = data.items || [];
+    refreshHistoryFilterOptions();
     const select = qs('automation-profile');
     select.innerHTML = atsProfiles.length
         ? atsProfiles.map(p => `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join('')
@@ -171,6 +172,7 @@ function applySelectedProfile() {
     pendingBuildLunchTarget = String(parameters.lunch_target || '');
     setSelectValue('build-server', build.server_id);
     renderBuildTemplates(build.template_id);
+    renderBuildWorkspaces(registeredWorkspaces(selectedBuildServer()), pendingBuildWorkspace);
     setSelectValue('build-workspace', pendingBuildWorkspace);
     invalidateLunchOptions(pendingBuildLunchTarget
         ? `请读取源码目录，确认 Profile 中的 ${pendingBuildLunchTarget} 是否可用`
@@ -180,7 +182,7 @@ function applySelectedProfile() {
 
     const testPlan = profile.test_plan || {};
     const flashPlan = profile.flash || testPlan.flash || {};
-    setSelectValue('automation-flash-mode', flashPlan.mode || 'firmware');
+    if (activeWorkflowPane !== 'create') qs('automation-flash-mode').value = flashPlan.mode === 'skip' ? 'skip' : 'build';
     setSelectValue('automation-test-type', testPlan.test_type);
     renderSuiteOptions(testPlan.test_suite);
     qs('automation-test-module').value = testPlan.test_module || (testPlan.modules || [])[0] || '';
@@ -189,14 +191,34 @@ function applySelectedProfile() {
     updateStepIndicators();
 }
 
+let registeredBuildSources = [];
+function registeredWorkspaces(server) {
+    const root = String(server.workspace_root || '').replace(/\/$/, '');
+    if (!root || !server.host || !server.username) return [];
+    return [...new Set(registeredBuildSources.filter(source => source.provider === 'ssh_git'
+        && source.ssh_host === server.host && source.ssh_username === server.username
+        && Number(source.ssh_port || 22) === Number(server.port || 22)
+        && String(source.repo_root || '').startsWith(root + '/')
+        && !String(source.repo_root).split('/').includes('..')).map(source => source.repo_root))];
+}
+async function refreshRegisteredBuildWorkspaces() {
+    const sources = await api('/api/sdk/manage/sources');
+    registeredBuildSources = Array.isArray(sources?.sources) ? sources.sources : [];
+    const select = qs('build-workspace');
+    const values = [...select.options].map(option => option.value).filter(Boolean);
+    renderBuildWorkspaces([...new Set([...values, ...registeredWorkspaces(selectedBuildServer())])], select.value);
+}
 async function loadBuildConfig() {
-    const servers = await api('/api/build/servers');
-    const templates = await api('/api/build/templates?enabled_only=true');
+    const [servers, templates, sources] = await Promise.all([
+        api('/api/build/servers'), api('/api/build/templates?enabled_only=true'),
+        api('/api/sdk/manage/sources').catch(() => ({sources: []})),
+    ]);
+    registeredBuildSources = Array.isArray(sources?.sources) ? sources.sources : [];
     buildServers = servers.items || [];
     buildTemplates = templates.items || [];
     qs('build-server').innerHTML = buildServers.map(s => `<option value="${esc(s.id)}">${esc(s.name || s.id)}</option>`).join('');
     renderBuildTemplates();
-    renderBuildWorkspaces([]);
+    renderBuildWorkspaces(registeredWorkspaces(selectedBuildServer()));
     invalidateLunchOptions('选择源码目录后自动读取该目录的 Lunch Target');
     qs('build-server').onchange = handleBuildServerChange;
     qs('build-template').onchange = () => {
@@ -258,7 +280,7 @@ function syncBuildCommandTitle() {
 }
 
 function collectBuildPlan({forceBuild = false} = {}) {
-    if (!forceBuild && qs('automation-artifact')?.value.trim()) return null;
+    if (!forceBuild && qs('automation-flash-mode').value !== 'build') return null;
     const serverId = qs('build-server').value;
     const templateId = qs('build-template').value;
     const workspace = qs('build-workspace').value;
@@ -363,8 +385,7 @@ function setBuildControlBusy(id, busy) {
 }
 
 function syncBuildSectionState() {
-    const enabled = currentFlashMode() !== 'skip'
-        && !Boolean(qs('automation-artifact')?.value.trim());
+    const enabled = qs('automation-flash-mode').value === 'build';
     qs('automation-build-fields')?.classList.toggle('is-disabled', !enabled);
     const server = qs('build-server');
     const template = qs('build-template');
@@ -400,18 +421,24 @@ function syncArtifactMode() {
         hint.classList.toggle('ready', Boolean(artifact));
     }
     const buildSection = qs('build-config-section');
-    if (buildSection) buildSection.hidden = Boolean(artifact);
+    if (buildSection) buildSection.hidden = qs('automation-flash-mode').value !== 'build';
     syncBuildSectionState();
     invalidateRunPreflight();
     updateStepIndicators();
 }
 
 function currentFlashMode() {
-    return qs('automation-flash-mode')?.value || 'firmware';
+    return qs('automation-flash-mode')?.value === 'skip' ? 'skip' : 'firmware';
 }
 
 function handleFlashModeChange({invalidate = true} = {}) {
     const skip = currentFlashMode() === 'skip';
+    const fields = document.querySelector('.create-fields');
+    if (fields) fields.dataset.flashMode = skip ? 'skip' : 'firmware';
+    const buildPanel = document.querySelector('.build-panel');
+    if (buildPanel) buildPanel.hidden = skip;
+    qs('step-3').textContent = skip ? '2' : '3';
+    qs('step-4').textContent = skip ? '3' : '4';
     const hint = qs('flash-mode-hint');
     if (hint) {
         hint.textContent = skip
@@ -420,9 +447,13 @@ function handleFlashModeChange({invalidate = true} = {}) {
         hint.classList.toggle('ready', skip);
     }
     const artifact = qs('automation-artifact');
-    if (artifact) artifact.disabled = skip;
+    if (artifact) artifact.disabled = qs('automation-flash-mode').value !== 'firmware';
+    const artifactRow = document.querySelector('[data-firmware-input]');
+    if (artifactRow) artifactRow.hidden = qs('automation-flash-mode').value !== 'firmware';
     const buildSection = qs('build-config-section');
-    if (buildSection) buildSection.hidden = skip || Boolean(artifact?.value.trim());
+    if (buildSection) buildSection.hidden = qs('automation-flash-mode').value !== 'build';
+    const compile = document.querySelector('.build-panel-actions');
+    if (compile) compile.hidden = qs('automation-flash-mode').value !== 'build';
     const label = qs('device-selection-label');
     if (label) label.textContent = skip ? '目标设备（可多选）' : '目标设备（烧写模式限选 1 台）';
     document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
@@ -546,10 +577,16 @@ async function handleBuildServerChange() {
     workspaceDiscoveryRequest += 1;
     renderBuildTemplates();
     applyBuildTemplateDefaults();
-    renderBuildWorkspaces([]);
+    const registered = registeredWorkspaces(selectedBuildServer());
+    renderBuildWorkspaces(registered);
     invalidateLunchOptions();
-    setBuildFieldStatus('build-workspace-status', '正在扫描所选服务器的源码目录…', 'loading');
-    await refreshBuildWorkspaces();
+    if (registered.length) {
+        setBuildFieldStatus('build-workspace-status', `已复用 ${registered.length} 个 SDK 配置源码目录`, 'ready');
+        await handleBuildWorkspaceChange();
+    } else {
+        setBuildFieldStatus('build-workspace-status', '正在扫描所选服务器的源码目录…', 'loading');
+        await refreshBuildWorkspaces();
+    }
 }
 
 async function handleBuildWorkspaceChange() {
@@ -577,7 +614,7 @@ async function refreshBuildWorkspaces() {
             body: JSON.stringify({server_id: serverId, server_password: password}),
         });
         if (requestId !== workspaceDiscoveryRequest || serverId !== qs('build-server').value) return;
-        const items = data.items || [];
+        const items = [...new Set([...(data.items || []), ...registeredWorkspaces(selectedBuildServer())])];
         renderBuildWorkspaces(items, preferredWorkspace);
         invalidateLunchOptions();
         setBuildFieldStatus(

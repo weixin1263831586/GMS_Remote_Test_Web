@@ -12,7 +12,6 @@ import subprocess
 import threading
 import time
 from copy import deepcopy
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +24,7 @@ from foundation.automation_port import get_worker_status
 from foundation.config import settings
 from foundation.product import APPLICATION_VERSION, SERVICE_NAME
 from foundation.security import bearer_token
+from foundation.timestamps import utc_iso
 
 
 _CACHE_LOCK = threading.Lock()
@@ -247,13 +247,13 @@ async def health_check():
         'status': 'alive',
         'service': SERVICE_NAME,
         'version': APPLICATION_VERSION,
-        'timestamp': datetime.now().isoformat(),
+        'timestamp': utc_iso(timespec='auto'),
     })
 
 
 @router.get('/api/system/health/live')
 async def liveness_check():
-    return {'status': 'alive', 'timestamp': datetime.now().isoformat()}
+    return {'status': 'alive', 'timestamp': utc_iso(timespec='auto')}
 
 
 @router.get('/api/system/health/ready')
@@ -264,7 +264,7 @@ async def readiness_check(request: Request):
         content={
             'status': 'ready' if result['ready'] else 'not_ready',
             'degraded': bool(result['degraded_checks']),
-            'timestamp': datetime.now().isoformat(),
+            'timestamp': utc_iso(timespec='auto'),
         },
     )
 

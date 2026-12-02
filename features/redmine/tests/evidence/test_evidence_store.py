@@ -144,7 +144,7 @@ class EvidenceRetentionTests(unittest.TestCase):
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    monkeypatch.setattr(evidence_store, "_now", lambda: "2026-10-27T10:00:00")
+    monkeypatch.setattr(evidence_store, "utc_iso", lambda: "2026-10-27T10:00:00Z")
     return evidence_store.EvidenceStore(tmp_path)
 
 

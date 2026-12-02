@@ -7,7 +7,8 @@ import logging
 from contextlib import suppress
 from typing import Any
 
-from ..users import _now
+from foundation.timestamps import utc_iso
+
 from .analysis_events import finish_analysis_progress
 from .repository import TERMINAL_RUN_STATUSES
 
@@ -65,6 +66,11 @@ async def analyze_with_persisted_cancel(
         with suppress(Exception):
             finish_analysis_progress(progress, ok=False, error_type="exception")
         raise
+    finally:
+        # A repository/polling failure must not leave an unowned analyzer running.
+        if not analysis_task.done():
+            analysis_task.cancel()
+            await asyncio.gather(analysis_task, return_exceptions=True)
 
 
 async def gather_cancel_on_error(coroutines: list[Any]) -> None:
@@ -132,13 +138,13 @@ def mark_reanalysis_cancelled(repository: Any, run: Any, issue_id: int) -> dict[
     record = repository.get_issue(run.run_id, issue_id)
     if record is not None:
         record.status = "cancelled"
-        record.finished_at = _now()
+        record.finished_at = utc_iso()
         record.error = ""
         record.error_type = ""
         repository.upsert_issue(record)
     run.status = "cancelled"
     run.error = ""
-    run.finished_at = _now()
+    run.finished_at = utc_iso()
     repository.update_run(run)
     return {"run_id": run.run_id, "issue_id": issue_id, "status": "cancelled"}
 

@@ -77,7 +77,7 @@
 /* The log content already has a top border. Don't draw a second divider
    under the log title/tabs: it looked like two horizontal lines. */
 #page-test.page-ui-rework .log-frame-header {
-    min-height: 26px;
+    min-height: var(--ui-control-height-dense);
     border-bottom: 0;
     padding-bottom: 0;
     margin-bottom: 2px;
@@ -85,31 +85,13 @@
 #page-test.page-ui-rework :is(.device-canvas, .log-text) {
     background: var(--darker-bg); border-color: var(--border-color);
 }
-/* Show exactly three complete 28px rows at rest, without the top of row 4:
-   row 3 ends at 1px border + 5px top padding + 3×28px + 2×4px = 98px.
-   row 4 begins at 102px; a 100px outer viewport keeps it fully clipped
-   while retaining a small bottom clearance (scroll inside .device-column).
-   The former 104px size exposed a 2px sliver of row 4. */
-#page-test.page-ui-rework .adb-frame > .device-list-container {
-    height: 100px;
-    min-height: 100px;
-    flex: 0 0 100px;
-}
+/* Keep the fixed three-row viewport at every breakpoint; the scrollport
+   excludes the canvas padding, so row four cannot peek through. */
 #page-test.page-ui-rework .device-canvas {
-    box-sizing: border-box;
-    height: 100%;
-    min-height: 0;
     max-height: none;
-    overflow: hidden;
 }
 #page-test.page-ui-rework .device-canvas > .device-column {
     min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-}
-#page-test.page-ui-rework .device-canvas > .device-column.device-grid {
-    grid-auto-rows: minmax(28px, max-content);
-    align-content: start;
 }
 #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) {
     margin-top: 4px;
@@ -146,13 +128,6 @@
     white-space: nowrap;
     line-height: 20px;
 }
-#page-test.page-ui-rework .log-tab-btn {
-    min-height: 26px; border-radius: 6px;
-}
-#page-test.page-ui-rework .log-tab-btn.active {
-    color: var(--primary-light); border-color: var(--primary-color);
-    background: color-mix(in srgb, var(--primary-color) 16%, var(--card-bg));
-}
 /* 主机桌面/终端：不干预 noVNC、xterm 节点尺寸与连接逻辑。 */
 #page-desktop.page-ui-rework .host-workspace-title-state,
 #page-terminal.page-ui-rework .host-workspace-title-state {
@@ -162,7 +137,17 @@
 #page-reports.page-ui-rework > .list-table-wrap {
     display: flex; flex-direction: column; min-height: 0; overflow: auto;
 }
-#page-reports.page-ui-rework .list-table { min-width: 1120px; }
+/* 1420px base fixed columns (216px suite, three 84px counts and 420px
+   for six actions) + 220px flexible report name. Wider viewports grow
+   the count columns to 100px before the report name absorbs surplus.
+   Only genuinely narrower viewports need local horizontal scrolling. */
+#page-reports.page-ui-rework .list-table { min-width: 1640px; }
+#page-reports .reports-metric-cell { white-space: nowrap; }
+#page-reports .list-table tbody td:is(.reports-mono-cell, .reports-type-cell) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 /* 报告分析 / APK：强化上传/结果/失败列表层级，保留原 tab 和内容容器。 */
 #page-apk-analysis.page-ui-rework .apk-source-frame {
     border: 1px solid var(--border-color); border-radius: var(--ui-radius-card);
@@ -197,16 +182,14 @@
 #page-notes .kb-source-actions > button { flex-shrink: 0; }
 #page-notes :is(.kb-layout, [data-kb-reset])[hidden] { display: none; }
 
-/* 知识空间导航及文档卡片。 */
-#page-notes .kb-nav-button { width: 100%; margin-bottom: var(--ui-spacing-xs); justify-content: flex-start; text-align: left; }
-#page-notes .kb-nav-node { padding-left: var(--kb-indent, 6px); }
-#page-notes :is(.kb-nav-button,.kb-doc-card).is-selected { border-color: var(--primary-color); }
-#page-notes .kb-doc-card { margin-bottom: var(--ui-spacing-sm); cursor: pointer; }
-#page-notes .kb-doc-title { margin-bottom: var(--ui-spacing-xs); }
-#page-notes .kb-doc-summary { color: var(--text-secondary); line-height: 1.5; }
-#page-notes .kb-doc-tags { display: flex; flex-wrap: wrap; gap: var(--ui-spacing-xs); margin-top: var(--ui-spacing-xs); }
+/* 知识空间目录和搜索结果共用单行导航。 */
+#page-notes .kb-nav-button { display: flex; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; margin-bottom: var(--ui-spacing-xs); justify-content: flex-start; text-align: left; }
+#page-notes .kb-nav-node { padding-left: min(var(--kb-indent, 6px), 48px); }
+#page-notes .kb-nav-label { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-notes .kb-nav-button.is-selected { border-color: var(--primary-color); }
+#page-notes #kb-space-list { overflow-x: hidden; }
 
-/* 知识空间：沿用 Agent 的三栏 pane 文法和原有滚动归属。 */
+/* 知识空间编辑区。 */
 #page-notes.page-ui-rework #kb-doc-content {
     min-height: 0; border: 0; padding: 12px;
     background: var(--card-bg); color: var(--text-primary); line-height: 1.65;
@@ -673,16 +656,22 @@
 #page-users :is(.agent-token-table,.sdk-source-table) .agent-access-empty {
     white-space:normal;overflow:visible;text-overflow:clip;
 }
+/* At the 1470px floor, keep 340px for categories and compact status/count/actions.
+   Distribute every extra pixel across seven identity, scope and time columns
+   (12/14/14/12/24/10/14 percent), not just one text column. */
 #page-users .agent-token-table {width:100%;min-width:1470px;table-layout:fixed}
-#page-users .agent-token-table th:nth-child(1) {width:135px}
-#page-users .agent-token-table th:nth-child(2) {width:160px}
-#page-users .agent-token-table th:nth-child(3) {width:82px}
-#page-users .agent-token-table th:nth-child(4) {width:108px}
-#page-users .agent-token-table th:nth-child(5) {width:150px}
-#page-users .agent-token-table th:nth-child(6),#page-users .agent-token-table th:nth-child(7) {width:140px}
-#page-users .agent-token-table th:nth-child(8) {width:135px}
-#page-users .agent-token-table th:nth-child(9),#page-users .agent-token-table th:nth-child(10) {width:135px}
+#page-users .agent-token-table th:nth-child(1) {width:calc(12% - 56.4px)}
+#page-users .agent-token-table th:nth-child(2) {width:calc(14% - 25.8px)}
+#page-users .agent-token-table th:nth-child(3) {width:76px}
+#page-users .agent-token-table th:nth-child(4) {width:88px}
+#page-users .agent-token-table th:nth-child(5) {width:340px}
+#page-users .agent-token-table th:nth-child(6) {width:calc(14% - 95.8px)}
+#page-users .agent-token-table th:nth-child(7) {width:calc(12% - 76.4px)}
+#page-users .agent-token-table th:nth-child(8) {width:calc(24% - 202.8px)}
+#page-users .agent-token-table th:nth-child(9) {width:calc(10% - 47px)}
+#page-users .agent-token-table th:nth-child(10) {width:calc(14% - 93.8px)}
 #page-users .agent-token-table th:nth-child(11) {width:94px}
+#page-users .agent-token-table :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(9),:nth-child(10)) {text-align:center}
 #page-users .agent-token-id,#page-users .agent-token-cell-name strong {
     display:inline-block;max-width:100%;margin:0;overflow:hidden;
     text-overflow:ellipsis;vertical-align:middle;white-space:nowrap;

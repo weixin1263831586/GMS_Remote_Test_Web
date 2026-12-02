@@ -9,9 +9,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from foundation.timestamps import utc_iso
+
 
 def utc_text(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+    return utc_iso(value, timespec='microseconds', naive_timezone=None)
 
 
 class RetryPolicy(BaseModel):

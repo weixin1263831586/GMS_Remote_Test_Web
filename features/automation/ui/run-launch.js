@@ -6,13 +6,10 @@ function collectTestPlan() {
     const profilePlan = profile.test_plan || {};
     const plan = {
         ...profilePlan,
-        flash: {
-            ...(profile.flash || profilePlan.flash || {}),
-            mode: currentFlashMode(),
-        },
         device_selector: profile.device_selector || profilePlan.device_selector || {},
         reporting: profile.reporting || profilePlan.reporting || {},
         ...extra,
+        flash: {...(profile.flash || profilePlan.flash || {}), ...(extra.flash || {}), mode: currentFlashMode()},
         test_type: qs('automation-test-type').value.trim(),
         test_suite: qs('automation-test-suite').value,
         test_module: qs('automation-test-module').value.trim(),
@@ -58,8 +55,9 @@ function renderPreparationOrder() {
 }
 
 async function collectRunPayload() {
-    const artifact = currentFlashMode() === 'skip'
-        ? '' : qs('automation-artifact').value.trim();
+    const kind = qs('automation-flash-mode').value;
+    const artifact = kind === 'firmware' ? qs('automation-artifact').value.trim() : '';
+    if (kind === 'firmware' && !artifact) throw new Error('请填写已有固件路径或 URL');
     const checkedDevices = Array.from(qs('automation-device-list').querySelectorAll('input[type="checkbox"]:checked'))
         .map(opt => opt.value)
         .filter(Boolean);
@@ -201,7 +199,7 @@ async function createRun() {
         if (button) {
             button.dataset.busy = 'false';
             button.disabled = false;
-            button.textContent = '预检并启动一条龙流程';
+            button.textContent = '预检并启动';
         }
     }
 }

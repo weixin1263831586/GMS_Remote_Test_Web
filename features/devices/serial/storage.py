@@ -7,12 +7,12 @@ import json
 import logging
 import re
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from foundation.cluster_port import get_local_worker_id
 from foundation.private_config import write_atomic_text
+from foundation.timestamps import utc_iso as utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -20,10 +20,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_BAUDRATE = 1_500_000
 PORT_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")
 SUPPORTED_NEWLINES = {"cr": "\r", "lf": "\n", "crlf": "\r\n", "none": ""}
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
 def load_serial_module():

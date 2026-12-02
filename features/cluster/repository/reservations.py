@@ -4,23 +4,19 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any
 
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from foundation.timestamps import utc_iso, utc_now
 
 
 def _expires(seconds: int) -> str:
-    return (datetime.now(timezone.utc) + timedelta(seconds=max(60, seconds))).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    return utc_iso(utc_now() + timedelta(seconds=max(60, seconds)))
 
 
 class ClusterReservationRepositoryMixin:
     def _expire_device_reservations(self, conn: sqlite3.Connection, now: str | None = None) -> int:
-        now = now or _now()
+        now = now or utc_iso()
         rows = conn.execute(
             """SELECT reservation_id,device_id FROM cluster_device_reservations
                WHERE status='active' AND expires_at<=?""",
@@ -80,7 +76,7 @@ class ClusterReservationRepositoryMixin:
                 requested.append(device_id)
         if not requested:
             raise ValueError("at least one device is required")
-        now = _now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_device_reservations(conn, now)
@@ -203,7 +199,7 @@ class ClusterReservationRepositoryMixin:
     def get_reservation_by_source(self, source_id: str) -> dict[str, Any] | None:
         if not source_id:
             return None
-        now = _now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_device_reservations(conn, now)
@@ -216,7 +212,7 @@ class ClusterReservationRepositoryMixin:
         return payload or None
 
     def renew_reservation(self, reservation_id: str, ttl_seconds: int = 6 * 60 * 60) -> bool:
-        now = _now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_device_reservations(conn, now)
@@ -268,7 +264,7 @@ class ClusterReservationRepositoryMixin:
     ) -> bool:
         if status not in {"released", "cancelled", "converted", "expired"}:
             raise ValueError("invalid reservation release status")
-        now = _now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(

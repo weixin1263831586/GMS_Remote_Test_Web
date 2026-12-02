@@ -5,8 +5,7 @@
 // thinking/redacted_thinking 在服务端已过滤，这里只消费可见块。
 
 function issueSessionTimelineTime(value) {
-  var text = String(value || '');
-  return text.replace('T', ' ').replace(/\.\d+(?:Z)?$/, '').replace(/Z$/, '');
+  return formatRedmineAnalysisTime(value);
 }
 
 // 把 kkagent 回放回合渲染成时间线行：text 截断 400 字，tool_use 显示
@@ -150,13 +149,22 @@ function analysisTimelineSetTitle(view, statusText) {
       + (statusText ? ' · ' + esc(statusText) : '') + '</span>' : '');
 }
 
-function renderAnalysisTimelineBox() {
+function analysisTimelineScrollContainer(box) {
+  return box.closest('.daily-brief-modal-body') || box;
+}
+
+function renderAnalysisTimelineBox(forceLatest) {
   var state = analysisTimelineState;
   var box = document.getElementById(state.modalId + '-timeline');
   if (!box) return;
-  var stick = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  var scroll = analysisTimelineScrollContainer(box);
+  var previousTop = scroll.scrollTop;
+  var stick = forceLatest || !state.timelineRendered
+    || scroll.scrollHeight - previousTop - scroll.clientHeight < 60;
   box.innerHTML = renderAnalysisTimelineBody();
-  if (stick) box.scrollTop = box.scrollHeight;
+  state.timelineRendered = true;
+  // The modal body owns overflow; the timeline itself expands with its rows.
+  scroll.scrollTop = stick ? scroll.scrollHeight : previousTop;
 }
 
 async function loadAnalysisTimelineSessionHistory() {

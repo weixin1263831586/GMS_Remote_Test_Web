@@ -234,9 +234,39 @@ def test_invalid_json_with_escaped_keys_is_masked_but_log_tags_survive():
     assert 'private-value' not in out
 
 
+def test_requirement_citations_survive_json_fragment_redaction():
+    # CDD/GMS citations are bracketed tags, not JSON containers: masking them
+    # would strip the exact identifier an answer must quote back.
+    for citation in ('[7.1.4.2/H-2-1]', '[GMS-10.0-001]', '[VSR-3.7.10-001]', '[H-0-1]'):
+        payload = {'snippet': citation + ' MUST support the requirement.'}
+        assert redact_sensitive_data(payload)['snippet'] == citation + ' MUST support the requirement.'
+
+
 def test_decoder_recursion_error_falls_back_to_a_mask(monkeypatch):
     decoder = Mock()
     decoder.decode.side_effect = RecursionError('fixture decoder limit')
     monkeypatch.setattr(redaction, '_JSON_DECODER', decoder)
     out = redact_sensitive_data({'error': 'payload=[{"pass\\u0077ord":"private-value"}]'})
     assert out['error'] == 'payload=***'
+
+
+def test_markdown_password_column_is_masked_without_removing_address():
+    text = (
+        "| 地址 | 账户 | 密码 |\n"
+        "| --- | --- | --- |\n"
+        "| ftp://example.invalid | guest | fixture-password |\n"
+        "| ftp://backup.invalid | other | fixture-second |\n"
+        "\n普通说明"
+    )
+    result = redact_sensitive_text(text)
+    assert "fixture-password" not in result and "fixture-second" not in result
+    assert "ftp://example.invalid" in result and "guest" in result
+    assert result.count("***REDACTED***") == 2
+    assert result.endswith("普通说明")
+    assert redact_sensitive_text(result) == result
+
+
+def test_ftp_userinfo_is_masked():
+    result = redact_sensitive_text("ftp://guest:fixture-password@example.invalid")
+    assert "fixture-password" not in result
+    assert result == "ftp://***REDACTED***@example.invalid"

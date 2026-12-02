@@ -466,11 +466,12 @@ def knowledge_agent_tools() -> list[AgentTool]:
         AgentTool(
             name="knowledge_search",
             category="knowledge",
-            description="搜索知识空间 Wiki 文档",
+            label="搜索知识空间",
+            description="搜索当前登录用户上传或创建的知识空间文档，返回正文命中片段、文档ID及修订引用。技术术语、内部产品机制和简称优先查询此工具；与公开规范分开引用。",
             api_path="/api/knowledge/search",
             method="GET",
             params=[
-                {"name": "q", "type": "string", "required": True, "desc": "搜索关键词"},
+                {"name": "q", "type": "string", "required": True, "desc": "关键词；read:<reference> 读取原文；outline:<reference> 读取目录；翻页直接使用返回的查询"},
                 {"name": "space_id", "type": "string", "required": False, "desc": "知识空间 ID"},
                 {"name": "limit", "type": "integer", "required": False, "desc": "返回数量"},
             ],
@@ -484,12 +485,13 @@ def knowledge_agent_tools() -> list[AgentTool]:
         AgentTool(
             name="knowledge_ask",
             category="knowledge",
-            description="基于知识空间进行问答",
+            description="知识空间问答入口；模型规划中统一转换为知识证据检索，避免嵌套模型。受限 Partner 导入不进入此路径。",
             api_path="/api/knowledge/ask",
             method="POST",
             params=[
                 {"name": "question", "type": "string", "required": True, "desc": "问题"},
                 {"name": "space_id", "type": "string", "required": False, "desc": "知识空间 ID"},
+                {"name": "include_external", "type": "boolean", "required": False, "desc": "同时检索公开及已授权外部知识"},
             ],
             keywords=_kw("knowledge", "知识库问答", "问Wiki", "基于文档回答"),
             is_readonly=True,

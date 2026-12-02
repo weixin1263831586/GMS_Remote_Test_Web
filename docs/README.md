@@ -8,12 +8,14 @@
 | --- | --- | --- |
 | Controller 部署 | [快速安装](deployment/quick-install.md) | [生产服务](deployment/production.md)、[配置](deployment/configuration.md)、[Worker](deployment/worker.md)、[排障](deployment/troubleshooting.md) |
 | GMS ATS | [运行管理](automation.md) | 创建、测试计划、团队可读权限、追踪、重跑、设备预约释放 |
-| GMS更新雷达 | [监听与通知](gms-update-radar.md) | 每日全量扫描、六项任务选择、差异记录和邮件汇总 |
+| GMS 更新中心 | [统一扫描服务](gms-update-scanner.md) | 数据源、并发锁、扫描批次、覆盖证据与失败恢复 |
+| GMS更新雷达 | [监听与通知](gms-update-radar.md) | 每日全量扫描、七项任务选择、差异记录和邮件汇总 |
 | AOA 工作台 | [用户指南](aoa/user-guide.md) | 命令编辑、回放、调试、类别认证和语义模板 |
 | USB/IP 与固件 | [接入选型](usbip/overview.md) | [ADB Proxy 对比](usbip/adb-proxy-vs-usbip.md)、[烧写](usbip/firmware-flashing.md)、[故障处理](usbip/troubleshooting.md) |
 | Bootloader | [OEM 命令与恢复](devices/bootloader-oem-commands.md) | 版本判据、执行路径及失败边界 |
 | Redmine 晨报 | [每日晨报](redmine-daily-brief.md) | 账号配置、后台 Worker、诊断、进度和取消 |
-| GMS Agent 日常闭环诊断 | [Redmine → APK/SDK → 构建与设备](agent/redmine-to-device-diagnosis.md) | 证据链、CodeSearch/Wiki、受控编译/部署、串口与复测 |\n| Agent | [概览](agent/overview.md) | [安装](agent/installation.md)、[profile](agent/profiles.md)、[安全边界](agent/security-model.md)、[排障](agent/troubleshooting.md) |
+| GMS Agent 日常闭环诊断 | [Redmine → APK/SDK → 构建与设备](agent/redmine-to-device-diagnosis.md) | 证据链、CodeSearch/Wiki、受控编译/部署、串口与复测 |
+| Agent | [概览](agent/overview.md) | [安装](agent/installation.md)、[profile](agent/profiles.md)、[安全边界](agent/security-model.md)、[排障](agent/troubleshooting.md) |
 | CLI | [约定与示例](cli/examples.md) | [生成的命令参考](cli/command-reference.md) |
 | API 变更 | [废弃/移除 API 迁移说明](api-deprecations.md) | 外部脚本的迁移指引：被删接口、替代路径与 curl 对照 |
 | 支持环境 | [Python / Ubuntu 矩阵](platform-support-matrix.md) | 当前 CI 基线、OCR 限制及迁移条件 |

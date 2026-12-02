@@ -1,18 +1,20 @@
 """Unified, source-transactional GMS scanner; no legacy database reads."""
 import argparse
 import json
+from collections import Counter
 from contextlib import closing
 from dataclasses import asdict
 from urllib.parse import urlsplit
 
 from foundation.redaction import redact_sensitive_text
+from foundation.timestamps import utc_iso_offset as utc_now
 
 from . import mainline_records as mr
 from .fetching import BatchFetcher, build_session, canonical_url, fetch_source
 from .models import ParsedSource
 from .parsers import PARSERS, mainline_entries, parse_mainline_package
 from .parsers import mainline as ml
-from .parsing import stable_hash, utc_now
+from .parsing import stable_hash
 from .repository import connect
 from .sources import MAINLINE, select_sources
 from .update_records import bulletin_detail_coverage, record_change, sync_source
@@ -20,23 +22,34 @@ from .update_records import bulletin_detail_coverage, record_change, sync_source
 
 # Bump whenever parser semantics change. A new parser is a reindex, not
 # evidence that Google published new information.
-PARSER_VERSION = '8'
+PARSER_VERSION = '11'
 ISSUE_KEYS = ('product_section','issue_type','test_module','test_case','exemption_id','android_versions')
 CVE_KEYS = ('source_url','cve_id','mainline_module')
 VOLATILE = {'id','first_seen_at','last_seen_at','content_hash','detail_fetched_at'}
 
 
-def recover_interrupted(conn):
-    now = utc_now()
-    conn.execute("""UPDATE gms_update_source_results SET state='interrupted',error='scan interrupted'
-                    WHERE state IN ('pending','running')""")
+def recover_interrupted(conn, keys):
+    """Only recover batches overlapping sources already exclusively reserved."""
+    placeholders = ','.join('?' for _ in keys)
+    ids = [row[0] for row in conn.execute(
+        f"""SELECT DISTINCT s.id FROM gms_update_scan_runs s
+            JOIN gms_update_source_results r ON r.run_id=s.id
+            WHERE s.state='running' AND r.source_key IN ({placeholders})""", tuple(keys))]
+    for run_id in ids:
+        interrupt_run(conn, run_id)
+
+
+def interrupt_run(conn, run_id, error='scan interrupted'):
+    conn.execute("""UPDATE gms_update_source_results SET state='interrupted',error=?
+                    WHERE run_id=? AND state IN ('pending','running')""", (error, run_id))
     conn.execute("""UPDATE gms_update_scan_runs SET state='interrupted',finished_at=?,success=0,
-                    error='scan interrupted' WHERE state='running'""", (now,))
+                    error=? WHERE id=? AND state='running'""", (utc_now(), error, run_id))
 
 
 def begin_run(conn, mode, sources, trigger):
     with conn:
-        recover_interrupted(conn)
+        conn.execute('BEGIN IMMEDIATE')
+        recover_interrupted(conn, [source.key for source in sources])
         stamp = utc_now()
         cursor = conn.execute("""INSERT INTO gms_update_scan_runs
             (mode,source_filter,started_at,finished_at,sources_scanned,sources_skipped,
@@ -96,8 +109,17 @@ def mainline_data(fetched, fetcher, timeout, depth):
                 packages.append(parse_mainline_package(fetched, preload[p.url], f.doc))
             results.append((p, f, issues, patches))
         except Exception as exc:
-            failures.append((p.url,type(exc).__name__))
             code,digest,state,attempts=fetcher.documents[p.url]
+            if state == 'ready':
+                reason = ('missing PRELOAD partner zip' if 'missing partner zip evidence' in str(exc)
+                          else f'parse error ({type(exc).__name__})')
+            elif code == 200:
+                reason = 'HTTP 200 invalid article or redirect'
+            elif code == 0:
+                reason = 'request failed'
+            else:
+                reason = f'HTTP {code}'
+            failures.append((p.url, reason))
             if state=='ready':
                 fetcher.documents[p.url]=(code,digest,'parse_failed',attempts)
                 if fetcher.on_document:
@@ -164,8 +186,8 @@ def record_documents(conn, run_id, source, docs):
 
 
 def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
-             browser='auto', mainline_depth=0, session_factory=build_session):
-    """Caller owns the single cross-process scan lock for the whole batch."""
+             browser='auto', mainline_depth=0, session_factory=build_session, run_id=None):
+    """Caller owns the requested source locks throughout the batch."""
     sources = select_sources(keys)
     if mode not in ('full','incremental'):
         raise ValueError('invalid scan mode')
@@ -173,7 +195,13 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
     errors = {}
     counts = dict(scanned=0,skipped=0,artifacts=0,packages=0,sections=0,rows=0,changes=0)
     with closing(connect(path)) as conn:
-        run_id = begin_run(conn,mode,sources,trigger)
+        if run_id is None:
+            run_id = begin_run(conn,mode,sources,trigger)
+        else:
+            row = conn.execute('SELECT mode,source_filter,trigger,state FROM gms_update_scan_runs WHERE id=?', (run_id,)).fetchone()
+            expected = (mode, ','.join(source.key for source in sources), trigger, 'running')
+            if row is None or tuple(row) != expected:
+                raise ValueError('scan reservation does not match persisted batch')
         try:
             with session_factory(args) as session:
                 fetcher = BatchFetcher(session)
@@ -219,7 +247,14 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                             discovered=set(fetcher.documents)
                             missing=old_urls-discovered
                             if failures or missing:
-                                partial_error=f'Mainline coverage incomplete: {len(failures)} failed, {len(missing)} previously indexed pages absent; verified records published without deletion'
+                                reasons = Counter(reason for _, reason in failures)
+                                details = ', '.join(f'{reason}: {count}' for reason, count in sorted(reasons.items()))
+                                partial_error = (f'Mainline coverage incomplete: {len(failures)} failed, '
+                                                 f'{len(missing)} previously indexed pages absent; '
+                                                 'verified records published without deletion')
+                                if details:
+                                    partial_error += f'; failure breakdown: {details}'
+                                partial_error += f'; scan evidence: /api/gms-update-center/scan/runs/{run_id}'
                         elif source.key=='gms_bulletins':
                             parsed=parser(fetched,session=fetcher,timeout=timeout)
                             if not parsed.bulletin_month_status or any(v!='ready' for v in parsed.bulletin_month_status.values()):

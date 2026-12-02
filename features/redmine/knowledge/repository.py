@@ -11,7 +11,8 @@ import logging
 import sqlite3
 from typing import Any
 
-from ..users import _now
+from foundation.timestamps import utc_iso
+
 from ..utils import build_search_fts_query
 from .schema import KnowledgeSchemaMixin
 
@@ -35,7 +36,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
         issue_id = int(payload.get("issue_id") or 0)
         if not issue_id:
             raise ValueError("case_fact requires issue_id")
-        now = _now()
+        now = utc_iso()
         # Hold the write lock across the read, merge and write.
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -347,7 +348,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
 
     def upsert_mature_case(self, payload: dict[str, Any]) -> int:
         case_id = payload.get("case_id")
-        now = _now()
+        now = utc_iso()
         fields = {
             "title": payload.get("title") or "",
             "status": payload.get("status") or "draft",
@@ -436,7 +437,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
                 SET status='approved', approved_by=?, approved_at=?, updated_at=?
                 WHERE case_id=?
                 """,
-                (approved_by, _now(), _now(), int(case_id)),
+                (approved_by, utc_iso(), utc_iso(), int(case_id)),
             )
             return cur.rowcount > 0
 
@@ -451,7 +452,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
                 ON CONFLICT(case_id, issue_id) DO UPDATE SET
                     score=excluded.score, reason=excluded.reason, evidence_json=excluded.evidence_json
                 """,
-                (int(case_id), int(issue_id), float(score or 0), reason, self._json_value(evidence or {}), _now()),
+                (int(case_id), int(issue_id), float(score or 0), reason, self._json_value(evidence or {}), utc_iso()),
             )
 
     def list_links_for_case(self, case_id: int) -> list[dict[str, Any]]:
@@ -473,7 +474,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
     # reference_outputs
 
     def insert_reference_output(self, issue_id: int, source: str, payload: dict[str, Any]) -> int:
-        now = _now()
+        now = utc_iso()
         with self.connect() as conn:
             cur = conn.execute(
                 """
@@ -521,7 +522,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
                     self._json_value(payload.get("missing_fields") or payload.get("missing_fields_json") or []),
                     self._json_value(payload.get("mismatch_fields") or payload.get("mismatch_fields_json") or []),
                     self._json_value(payload.get("suggestions") or payload.get("suggestions_json") or []),
-                    _now(),
+                    utc_iso(),
                 ),
             )
             return int(cur.lastrowid or 0)
@@ -550,7 +551,7 @@ class RedmineKnowledgeDB(KnowledgeSchemaMixin):
                     int(payload.get("internal_issue_id") or 0),
                     payload.get("created_by") or "",
                     self._json_value(payload.get("payload") or payload.get("payload_json") or {}),
-                    _now(),
+                    utc_iso(),
                 ),
             )
             return int(cur.lastrowid or 0)

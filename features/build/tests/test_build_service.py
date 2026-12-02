@@ -595,3 +595,147 @@ def test_build_job_list_applies_owner_filter_before_limit(tmp_path):
     ]
     assert store.list_jobs(limit=2, owner="owner-missing") == []
     assert [job["id"] for job in store.list_jobs(limit=1, owner=None)] == ["job-5"]
+
+
+def test_queue_promotion_isolates_removed_servers_and_counts_running_jobs(tmp_path, monkeypatch):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    config = tmp_path / "build_servers.json"
+    config.write_text(json.dumps({"servers": [{"id": "available", "backend": "local",
+                                                "workspace_root": str(tmp_path)}], "templates": []}))
+    service = BuildService(store=store, config_path=config)
+    for index, (job_id, server_id) in enumerate((
+        ("removed", "deleted-server"), ("still-queued", "available"), ("running-next", "available"),
+    )):
+        store.create_job({"id": job_id, "server_id": server_id, "status": "queued",
+                          "created_at": f"2026-11-17T00:00:0{index}Z"})
+    calls = []
+
+    def start(job_id, server_password=""):
+        calls.append(job_id)
+        status = "running" if job_id == "running-next" else "queued"
+        return store.update_job(job_id, status=status)
+
+    monkeypatch.setattr(service, "start_job", start)
+    assert service.start_queued_jobs() == 1
+    assert calls == ["still-queued", "running-next"]
+    assert store.get_job("removed")["status"] == "queued"
+
+
+def test_scheduler_uses_fifo_without_recent_job_limit(tmp_path):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    for index in range(101):
+        store.create_job({
+            "id": f"queued-{index:03d}", "server_id": "server", "status": "queued",
+            "created_at": f"2026-11-17T00:{index // 60:02d}:{index % 60:02d}Z",
+        })
+    queued = store.list_queued_jobs()
+    assert len(queued) == 101
+    assert [job["id"] for job in queued] == [f"queued-{i:03d}" for i in range(101)]
+    assert store.list_jobs(status="queued", limit=1)[0]["id"] == "queued-100"
+
+
+def test_capacity_precheck_counts_running_jobs_beyond_history_limit(tmp_path):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    store.create_job({
+        "id": "target", "server_id": "target-server", "status": "running",
+        "created_at": "2026-11-16T00:00:00Z",
+    })
+    for index in range(500):
+        store.create_job({
+            "id": f"other-{index}", "server_id": "other-server", "status": "running",
+            "created_at": "2026-11-17T00:00:00Z",
+        })
+    service = BuildService(store=store, config_path=tmp_path / "build_servers.json")
+    assert store.count_running_jobs("target-server") == 1
+    assert store.count_running_jobs("other-server") == 500
+    assert not service._maybe_defer_for_capacity({"id": "target-server", "max_concurrent_jobs": 1}, True)
+    assert not service._maybe_defer_for_capacity(
+        {"id": "target-server", "max_concurrent_jobs": 1, "auth": {"type": "key"}}, True,
+    )
+    for auth_type in ("password", "runtime_password"):
+        with pytest.raises(BuildExecutionError, match="at capacity"):
+            service._maybe_defer_for_capacity(
+                {"id": "target-server", "max_concurrent_jobs": 1, "auth": {"type": auth_type}}, True,
+            )
+    assert service._maybe_defer_for_capacity({"id": "target-server", "max_concurrent_jobs": 2}, True)
+
+
+def test_cancel_queued_job_without_configured_server(tmp_path):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    store.create_job({"id": "queued", "server_id": "removed", "status": "queued"})
+    assert service.cancel_job("queued")["status"] == "cancelled"
+
+
+def test_claimed_build_without_remote_session_cannot_be_falsely_cancelled(tmp_path):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    store.create_job({"id": "starting", "status": "running"})
+    assert service.poll_job("starting")["status"] == "running"
+    with pytest.raises(BuildExecutionError, match="远端会话尚未就绪"):
+        service.cancel_job("starting")
+    assert store.get_job("starting")["status"] == "running"
+
+
+@pytest.mark.parametrize("launch_exists", [True, False])
+def test_recover_interrupted_build_launch_without_reexecuting_it(tmp_path, monkeypatch, launch_exists):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    store.create_job({
+        "id": "starting", "server_id": "server", "template_id": "template", "status": "running",
+        "started_at": "2026-01-01T00:00:00Z", "remote_workspace": "/build/workspace",
+    })
+    monkeypatch.setattr(service, "_get_server", lambda _id: {"id": "server", "backend": "local"})
+    monkeypatch.setattr(service, "_get_template", lambda _id: {})
+    backend = service.backends["local"]
+    recovered = []
+
+    def recover_start(*, server, job):
+        recovered.append(job["id"])
+        return {"session": "session", "log_path": "/build/workspace/job.log"} if launch_exists else None
+
+    monkeypatch.setattr(backend, "recover_start", recover_start)
+    monkeypatch.setattr(backend, "poll", lambda **_: {"status": "running"})
+    with service._launch_lock("starting") as owns_launch:
+        assert owns_launch
+        assert service.poll_job("starting")["status"] == "running"
+        assert not recovered
+    result = service.poll_job("starting")
+    assert recovered == ["starting"]
+    assert result["status"] == ("running" if launch_exists else "failed")
+    assert result["remote_session"] == ("session" if launch_exists else "")
+
+
+def test_stale_build_poll_cannot_overwrite_cancelled_state(tmp_path, monkeypatch):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    store.create_job({
+        "id": "running", "server_id": "server", "template_id": "template",
+        "status": "running", "remote_session": "session", "remote_log_path": "/tmp/build.log",
+    })
+    monkeypatch.setattr(service, "_get_server", lambda _id: {"id": "server", "backend": "local"})
+    monkeypatch.setattr(service, "_get_template", lambda _id: {})
+
+    def poll(**_kwargs):
+        store.update_job("running", status="cancelled")
+        return {"status": "completed", "artifacts": []}
+
+    monkeypatch.setattr(service.backends["local"], "poll", poll)
+    assert service.poll_job("running")["status"] == "cancelled"
+    assert store.get_job("running")["status"] == "cancelled"
+
+
+def test_build_cancel_preserves_concurrent_completion(tmp_path, monkeypatch):
+    store = BuildStore(tmp_path / "build.sqlite3")
+    service = BuildService(store=store, config_path=tmp_path / "servers.json")
+    store.create_job({
+        "id": "running", "server_id": "server",
+        "status": "running", "remote_session": "session",
+    })
+    monkeypatch.setattr(service, "_get_server", lambda _id: {"id": "server", "backend": "local"})
+
+    def cancel(**_kwargs):
+        store.update_job("running", status="completed")
+
+    monkeypatch.setattr(service.backends["local"], "cancel", cancel)
+    assert service.cancel_job("running")["status"] == "completed"

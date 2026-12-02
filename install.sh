@@ -339,15 +339,17 @@ copy_project() {
 }
 
 setup_python_env() {
-    sudo -H -u "${RUN_USER}" python3 -m venv "${INSTALL_DIR}/.venv"
-    sudo -H -u "${RUN_USER}" "${INSTALL_DIR}/.venv/bin/python" -m pip install --upgrade pip wheel
-    sudo -H -u "${RUN_USER}" "${INSTALL_DIR}/.venv/bin/python" -m pip install -r "${INSTALL_DIR}/requirements.txt"
-    sudo -H -u "${RUN_USER}" bash -c "cd '${INSTALL_DIR}' && '${INSTALL_DIR}/.venv/bin/python' - <<'PY'
-import importlib
-
-for module in ('jinja2', 'uvicorn', 'fastapi', 'app'):
-    importlib.import_module(module)
-PY"
+    source "${PROJECT_DIR}/scripts/deployment/python_runtime.sh"
+    local bootstrap_python
+    bootstrap_python="$(gms_base_python)" || fail "找不到 Python 解释器，请检查 GMS_PYTHON_BIN 或安装 python3"
+    gms_is_supported_python "${bootstrap_python}" || fail "创建虚拟环境需要 Python 3.10+：${bootstrap_python}"
+    INSTALL_PYTHON="$(gms_venv_python "${INSTALL_DIR}")"
+    sudo -H -u "${RUN_USER}" "${bootstrap_python}" -m venv "${INSTALL_DIR}/.venv"
+    sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" -m pip install --upgrade pip wheel
+    sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" -m pip install -r "${INSTALL_DIR}/requirements.txt"
+    gms_check_controller_python "${INSTALL_PYTHON}" "${RUN_USER}" "${INSTALL_DIR}"
+    sudo -H -u "${RUN_USER}" bash -c 'cd -- "$1" && exec "$2" -c "import app"' \
+        _ "${INSTALL_DIR}" "${INSTALL_PYTHON}"
 }
 
 setup_runtime_secrets() {
@@ -361,7 +363,7 @@ setup_runtime_secrets() {
 
     sudo -H -u "${RUN_USER}" mkdir -p "${secret_root}" "$(dirname "${worker_config}")"
     sudo -H -u "${RUN_USER}" chmod 700 "${secret_root}"
-    sudo -H -u "${RUN_USER}" "${INSTALL_DIR}/.venv/bin/python" - \
+    sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" - \
         "${secret_key}" "${worker_token}" "${env_file}" "${worker_config}" \
         "${INSTALL_DIR}/configs/local/cluster.json" "${worker_tokens_file}" \
         "${CERT_CRT}" "${RUN_HOME}" \
@@ -609,7 +611,7 @@ setup_local_ssh_key() {
 }
 
 write_runtime_config() {
-    sudo -H -u "${RUN_USER}" "${INSTALL_DIR}/.venv/bin/python" - "${INSTALL_DIR}" "${RUN_USER}" "${HOST_IP}" "${RUN_HOME}" "${SSH_KEY_PATH}" "${PORT}" <<'PY'
+    sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" - "${INSTALL_DIR}" "${RUN_USER}" "${HOST_IP}" "${RUN_HOME}" "${SSH_KEY_PATH}" "${PORT}" <<'PY'
 import json
 import os
 import sys
@@ -666,7 +668,7 @@ PY
 }
 
 verify_runtime_config() {
-    sudo -H -u "${RUN_USER}" "${INSTALL_DIR}/.venv/bin/python" - "${INSTALL_DIR}" "${RUN_USER}" "${HOST_IP}" <<'PY'
+    sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" - "${INSTALL_DIR}" "${RUN_USER}" "${HOST_IP}" <<'PY'
 import json
 import sys
 
@@ -765,7 +767,7 @@ Environment=UBUNTU_USER=${RUN_USER}
 Environment=UBUNTU_HOST=${HOST_IP}
 Environment=GMS_LOCAL_SERVER=${RUN_USER}@${HOST_IP}
 Environment=GMS_PRIVATE_KEY_PATH=${SSH_KEY_PATH}
-ExecStart=${INSTALL_DIR}/.venv/bin/python -m bootstrap.server app:app --host 0.0.0.0 --port ${PORT} --workers 1 --backlog 2048 --limit-concurrency 512 --timeout-keep-alive 120 --log-level info --access-log --ssl-keyfile ${CERT_KEY} --ssl-certfile ${CERT_CRT}
+ExecStart=${INSTALL_PYTHON} -m bootstrap.server app:app --host 0.0.0.0 --port ${PORT} --workers 1 --backlog 2048 --limit-concurrency 512 --timeout-keep-alive 120 --log-level info --access-log --ssl-keyfile ${CERT_KEY} --ssl-certfile ${CERT_CRT}
 Restart=always
 RestartSec=3
 UMask=0077
@@ -813,7 +815,7 @@ Environment=GMS_WORKER_CONFIG=${INSTALL_DIR}/data/local-worker/config.json
 Environment=GMS_ADB_PROXY_BIN_DIR=${RUN_HOME}/.local/bin
 Environment=GMS_ADB_PROXY_STATE_ROOT=${RUN_HOME}/.local/state/gms-adbproxy
 Environment=PYTHONPYCACHEPREFIX=${INSTALL_DIR}/data/pycache-worker
-ExecStart=${INSTALL_DIR}/.venv/bin/python -m worker.app
+ExecStart=${INSTALL_PYTHON} -m worker.app
 Restart=on-failure
 RestartSec=5
 KillMode=process
@@ -981,6 +983,7 @@ install_web_app() {
     setup_suite_dir
     configure_sudoers
     configure_networkmanager_policy
+    sudo bash "${PROJECT_DIR}/scripts/deployment/install_vpn_proxy_control.sh" "${RUN_USER}" "${SERVICE_NAME}"
     install_systemd_service
     install_local_worker_service
     install_local_software_service
@@ -1002,7 +1005,7 @@ install_web_app() {
 }
 
 initialize_configuration() {
-    sudo -H -u "${RUN_USER}" "${INSTALL_DIR}/.venv/bin/python" - "${INSTALL_DIR}" <<'PY'
+    sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" - "${INSTALL_DIR}" <<'PY'
 import sys
 from pathlib import Path
 

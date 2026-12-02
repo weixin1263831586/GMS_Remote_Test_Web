@@ -136,7 +136,6 @@ def test_legacy_completed_run_is_repaired_and_keeps_completion_status(context, m
     monkeypatch.setattr(worker, 'sweep_waiting_device_timeouts', lambda *args, **kwargs: 0)
     monkeypatch.setattr(worker, 'sweep_active_stage_timeouts', lambda *args, **kwargs: {})
     monkeypatch.setattr('features.automation.worker.enforce_extra_timeouts', lambda *args: None)
-    monkeypatch.setattr('features.cluster.run_artifact_retention', lambda: None)
     monkeypatch.setattr(worker, '_last_ops_sweep_at', worker.time.monotonic())
     monkeypatch.setattr(worker, '_last_disk_hygiene_at', worker.time.monotonic())
     worker.run_maintenance_sync({'executor': 'stub'}, automation_service=service, build_service=object())

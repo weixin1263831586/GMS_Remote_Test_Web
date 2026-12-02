@@ -26,7 +26,9 @@ from features.assistant.session_log import (
     _append_message,
     _append_step,
     _format_params,
-    append_recovery_step,
+    append_gms_policy_lookup,
+    begin_monitor_recovery,
+    clear_legacy_monitor_steps,
 )
 from features.assistant.session_log import jsonable as _jsonable
 from features.assistant.session_log import session_payload as _session_payload
@@ -276,13 +278,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
 
         target = policy_lookup_target(message)
         if target:
-            _append_message(
-                session, "assistant",
-                "正在读取 GMS Requirements 对应政策章节。以下按条款和表格展示授权索引，"
-                "此结果不进入模型上下文。Low RAM 声明不等同于 Android Go 产品认证。",
-                data={"gms_policy_lookup": target},
-            )
-            _append_step(session, "GMS 政策来源定位", "done", "已选择授权原文查询入口，尚未读取内容")
+            append_gms_policy_lookup(session, target)
             return success_response({"session": _session_payload(session)}, "Agent updated")
 
     # Model-led discovery covers the project tool catalog; rules remain a fallback.
@@ -291,6 +287,12 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
 
         if await start_project_turn(session, request, req):
             return success_response({"session": _session_payload(session)}, "Agent updated")
+        if not req.action and not req.execute:
+            from features.gms import is_partner_policy_question, policy_topic_target
+
+            if is_partner_policy_question(message) and (target := policy_topic_target(message, message)):
+                append_gms_policy_lookup(session, target)
+                return success_response({"session": _session_payload(session)}, "Agent updated")
 
     # --- 2. Resolve intent through multi-stage router ---
     from features.assistant.intent import resolve as resolve_intent
@@ -538,6 +540,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
 @router.get("/api/agent/sessions")
 async def list_agent_sessions(request: Request):
     """List this client's Agent sessions (live + recoverable anchors)."""
+    require_human_principal_when_auth_required(request)
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     return success_response({"sessions": _session_directory(client_id, owner_id)})
@@ -573,6 +576,7 @@ async def get_agent_image(session_id: str, image_id: str, request: Request):
 @router.get("/api/agent/sessions/{session_id}")
 async def get_agent_session(session_id: str, request: Request):
     """Get Agent session status."""
+    require_human_principal_when_auth_required(request)
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     session = _agent_sessions.get(session_id)
@@ -583,10 +587,7 @@ async def get_agent_session(session_id: str, request: Request):
         if session and session_id not in _agent_monitor_tasks:
             request_shim = AgentRequestShim(request)
             redmine_active = bool((session.get("active_run") or {}).get("redmine_run_id"))
-            # 恢复步骤保持 running（不能立即标 done——监控尚未确认后台
-            # 任务真实状态，绿勾会被当成"分析完成"）；由监控器首次成功
-            # 轮询后收敛。重复恢复（监控退出后再 GET）幂等不重复追加。
-            append_recovery_step(session, session.get("active_run") or {})
+            begin_monitor_recovery(session, session.get("active_run") or {})
             if redmine_active:
                 from features.assistant.redmine_analysis import monitor_redmine_run
 
@@ -605,11 +606,13 @@ async def get_agent_session(session_id: str, request: Request):
             session = _restore_session_from_transcript(session_id, client_id, owner_id)
     if not session or session.get("client_id") != client_id:
         return success_response(_expired_session_payload(session_id), "Agent session expired")
+    clear_legacy_monitor_steps(session)
     active = session.get("active_run") or {}
     task = _agent_monitor_tasks.get(session_id)
     if active.get("redmine_run_id") and (task is None or task.done()):
         from features.assistant.redmine_analysis import monitor_redmine_run
 
+        begin_monitor_recovery(session, active)
         _agent_monitor_tasks[session_id] = asyncio.create_task(monitor_redmine_run(
             session_id, AgentRequestShim(request), active.get("monitor_token"),
         ))
@@ -619,6 +622,7 @@ async def get_agent_session(session_id: str, request: Request):
 @router.post("/api/agent/sessions/{session_id}/cancel")
 async def cancel_agent_session(session_id: str, request: Request):
     """Cancel Agent monitoring state. Running tests should still be stopped from the test page."""
+    require_human_principal_when_auth_required(request)
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     session = _agent_sessions.get(session_id)

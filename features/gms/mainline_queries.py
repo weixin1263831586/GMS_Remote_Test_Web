@@ -197,12 +197,12 @@ async def list_mainline_critical_patches(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
-    """Critical Fix Supplementary Bulletins 补丁（数据源：GMS Update Monitor 库）。
+    """Critical Fix Supplementary Bulletins 补丁（数据源：GMS 更新统一数据库）。
 
     patch_id 形如 ``A-568181732``，数字段与 Mainline 豁免表的
     exemption_id 同属 Google bug ID 空间；命中豁免时附带
     ``exemptions``（issue_type / test_module / test_case），供分析
-    「补丁修复 ↔ 豁免条目」关联。库不存在时优雅降级为空集。
+    「补丁修复 ↔ Mainline包豁免项」关联。库不存在时返回空集。
     """
     updates_db = DB_PATH
     if not updates_db.exists():

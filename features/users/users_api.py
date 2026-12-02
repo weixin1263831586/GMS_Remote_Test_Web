@@ -1,7 +1,7 @@
 """User management routes - client info, detection, username, user list."""
 
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -18,6 +18,7 @@ from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.devices_port import host_local_device_inventory
 from foundation.errors import handle_api_errors
 from foundation.responses import error_response
+from foundation.timestamps import parse_utc, utc_now
 
 from . import runtime
 from .clients import (
@@ -200,7 +201,7 @@ async def list_users(
     _user: CurrentUser | None = Depends(require_elevated_admin_when_auth_required),
 ):
     """获取所有在线用户列表"""
-    now = datetime.now()
+    now = utc_now()
     config = runtime.config_manager.load_config()
     configured_client_hosts = config.get('client_hosts') or {}
 
@@ -245,7 +246,7 @@ async def list_users(
         is_online = False
         if 'last_seen' in state:
             try:
-                last_seen = datetime.fromisoformat(state['last_seen'])
+                last_seen = parse_utc(state['last_seen'], naive_timezone=None)
                 if (now - last_seen) > timedelta(hours=24):
                     continue
                 is_online = (now - last_seen) <= USER_ONLINE_WINDOW

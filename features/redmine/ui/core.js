@@ -425,9 +425,7 @@ function showDailyBriefAnalysisModal(modal) {
   // the Tabs. Measure the live header because it wraps to two rows on narrow
   // viewports; a fixed 44px offset would overlap it in that state.
   var header = document.querySelector('body > header');
-  if (header) {
-    modal.style.setProperty('--daily-brief-modal-top', Math.ceil(header.getBoundingClientRect().height) + 'px');
-  }
+  modal.style.setProperty('--daily-brief-modal-top', (header ? Math.ceil(header.getBoundingClientRect().height) : 0) + 'px');
   document.body.appendChild(modal);
   showModal(modal.id);
 }
@@ -996,8 +994,12 @@ function dailyBriefQualityChip(result) {
   return '<span class="daily-brief-quality-chip ' + cls + '">' + esc(label) + '</span>';
 }
 
+function formatRedmineAnalysisTime(value, precision) {
+  return formatLocalTimestamp(value, {precision: precision || 'second'});
+}
+
 function singleIssueAnalysisMeta(run, issue) {
-  var timestamp = String(run.finished_at || run.started_at || '').replace('T', ' ').slice(0, 16);
+  var timestamp = formatRedmineAnalysisTime(run.finished_at || run.started_at, 'minute');
   var tags = timestamp ? ['<span>分析时间 ' + esc(timestamp) + '</span>'] : [];
   var serial = String(run.device_serial || '').trim();
   if (serial) {

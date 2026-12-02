@@ -15,20 +15,16 @@ from __future__ import annotations
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.timestamps import utc_iso as utc_now_iso
 
 
 # 正文预览长度：足够辨认是哪封邮件，不足以成为第二个正文存储。
 _BODY_PREVIEW_CHARS = 500
 _MAX_ROWS = 5000
-
-
-def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class EmailOutboxStore:

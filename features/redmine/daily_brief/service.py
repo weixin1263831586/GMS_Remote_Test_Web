@@ -14,8 +14,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
 from typing import Any
+
+from foundation.timestamps import parse_utc, utc_iso, utc_now
 
 from ..ai_execution_ledger import AIExecutionLedger
 from ..analysis.kkagent import (
@@ -25,7 +26,6 @@ from ..analysis.kkagent import (
     preflight_gms_auth,
 )
 from ..analysis.kkagent.evidence_preflight import collect_deep_analysis_evidence
-from ..users import _now
 from . import cancellation as cancellation
 from .analysis_events import (
     event_store_for_repository,
@@ -106,7 +106,7 @@ async def precollect_deep_evidence(
     triage = entry.get("analysis_mode") == "triage"
     progress = entry.get("_progress_recorder")
     if progress is not None:
-        progress.stage_changed("正在执行 Controller 证据预采集（Redmine/设备快照）")
+        progress.stage_changed("正在执行 Controller 证据预采集（Redmine/设备快照）", stage="preflight")
     preflight = await collect_deep_analysis_evidence(
         issue_id=issue_id,
         device_serial="" if triage else str(entry.get("device_serial") or ""),
@@ -422,7 +422,7 @@ class DailyBriefService:
         run = DailyBriefRun(
             owner_id=self.owner_id, brief_date=brief_date_today(),
             mode=mode, run_id=new_run_id(),
-            started_at=_now(), prompt_version=PROMPT_VERSION, issue_count=1,
+            started_at=utc_iso(), prompt_version=PROMPT_VERSION, issue_count=1,
             device_serial=device_serial, analysis_hint=analysis_hint,
         )
         issue = DailyBriefIssue(
@@ -477,7 +477,7 @@ class DailyBriefService:
             mode=mode,
             run_id=new_run_id(),
             status="pending",
-            started_at=_now(),
+            started_at=utc_iso(),
             prompt_version=PROMPT_VERSION,
         )
         return self._enqueue_new_run(run)
@@ -512,7 +512,7 @@ class DailyBriefService:
             mode="delta",
             run_id=new_run_id(),
             status="pending",
-            started_at=_now(),
+            started_at=utc_iso(),
             prompt_version=PROMPT_VERSION,
         )
         return self._enqueue_new_run(run)
@@ -571,7 +571,7 @@ class DailyBriefService:
         """
         run.status = "pending"
         run.error = ""
-        run.started_at = _now()
+        run.started_at = utc_iso()
         run.finished_at = ""
         run.report_json = {}
         run.report_markdown = ""
@@ -667,7 +667,7 @@ class DailyBriefService:
             if not auth_ok:
                 run.status = "failed"
                 run.error = mask_secrets(auth_reason, 1000)
-                run.finished_at = _now()
+                run.finished_at = utc_iso()
                 self.repository.update_run(run)
                 # 预检失败不重试：issue 必须跟着收敛，否则前端读到
                 # 「run 失败 + issue 进行中」的矛盾状态。
@@ -681,7 +681,7 @@ class DailyBriefService:
             # 已完成的 issue 结果保留，未开始的保持 pending 可续跑。
             run.status = "cancelled"
             run.error = ""
-            run.finished_at = _now()
+            run.finished_at = utc_iso()
             self.repository.update_run(run)
         except asyncio.CancelledError:
             if self.repository.is_cancel_requested(run_id):
@@ -689,14 +689,14 @@ class DailyBriefService:
                 # 属于用户停止，收敛为 cancelled 终态后正常返回（不外抛）。
                 run.status = "cancelled"
                 run.error = ""
-                run.finished_at = _now()
+                run.finished_at = utc_iso()
                 self.repository.update_run(run)
                 return self.repository.get_run(run_id)
             # 独立 Worker 停止时先留下明确、可恢复的持久状态；Worker 的
             # job requeue 随后会把它转回 pending。
             run.status = "failed"
             run.error = "interrupted while analysis worker was stopping"
-            run.finished_at = _now()
+            run.finished_at = utc_iso()
             self.repository.update_run(run)
             raise
         except Exception as exc:
@@ -705,7 +705,7 @@ class DailyBriefService:
             # 落库前打码：异常文本可能含 URL/header/token 片段（HTTP 层
             # 已隐藏细节，DB 层是最后防线）。
             run.error = mask_secrets(str(exc), 1000)
-            run.finished_at = _now()
+            run.finished_at = utc_iso()
             self.repository.update_run(run)
             # 未捕获异常即终态失败：同步收敛残留的进行中 issue 行。
             self.repository.settle_pending_issues(run_id, "failed", run.error)
@@ -777,7 +777,7 @@ class DailyBriefService:
         run.analysis_backend = str(config.get("analysis_backend") or "kkagent")
         run.model_name = str(config.get("model") or "")
         run.status = "analyzing"
-        run.started_at = run.started_at or _now()
+        run.started_at = run.started_at or utc_iso()
         self.repository.update_run(run)
 
         # retry/force(refreeze) 会复用 run_id；先删旧快照条目，避免已不在
@@ -836,7 +836,7 @@ class DailyBriefService:
     def _recover_interrupted_runs(self, config: dict[str, Any]) -> int:
         """Recover orphan runs without judging live jobs by their elapsed time."""
         try:
-            marked = self.repository.reset_stale_running(_now())
+            marked = self.repository.reset_stale_running(utc_iso())
             if marked:
                 logger.info("marked %d interrupted daily-brief run(s) as failed", marked)
             return marked
@@ -863,7 +863,7 @@ class DailyBriefService:
         if self.repository.is_cancel_requested(run.run_id):
             raise cancellation.RunCancelledError()
         record.status = "running"
-        record.started_at = _now()
+        record.started_at = utc_iso()
         record.attempt_count += 1
         self.repository.upsert_issue(record)
         # 实时进度时间线（preflight/kkagent/终态统一落库点；终态事件由
@@ -1026,7 +1026,7 @@ class DailyBriefService:
             # 通用异常也必须收敛 issue 行（否则停留 running、汇总计数错），
             # 标记 failed 后按原语义继续向上传播（run 级收敛由调用方负责）。
             record.status = "failed"
-            record.finished_at = _now()
+            record.finished_at = utc_iso()
             record.duration_ms = int((time.monotonic() - started) * 1000)
             record.error = mask_secrets(f"analysis crashed: {exc}", 200)
             record.error_type = "exception"
@@ -1035,7 +1035,7 @@ class DailyBriefService:
         finally:
             receipt_heartbeat.cancel()
             await asyncio.gather(receipt_heartbeat, return_exceptions=True)
-        record.finished_at = _now()
+        record.finished_at = utc_iso()
         record.duration_ms = int((time.monotonic() - started) * 1000)
         record.raw_response = outcome.raw_output
         if progress is not None:
@@ -1245,11 +1245,9 @@ def valid_resume_trace(
     ):
         return None
     try:
-        expiry = datetime.fromisoformat(
-            str(lease["lease_expires_at"]).replace("Z", "+00:00")
-        )
+        expiry = parse_utc(str(lease["lease_expires_at"]))
         summary = checkpoint.get("trace") or {}
-        if expiry <= datetime.now(timezone.utc):
+        if expiry <= utc_now():
             return None
         if summary.get("session_id") != checkpoint["session_id"]:
             return None

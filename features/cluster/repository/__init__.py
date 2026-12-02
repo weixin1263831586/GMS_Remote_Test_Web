@@ -5,7 +5,6 @@ import shutil
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +12,7 @@ from typing_extensions import Unpack
 
 from foundation.cluster_port import TransferUpdate
 from foundation.device_claims import DeviceClaimRegistry
+from foundation.timestamps import utc_iso as utc_now
 
 from ..admission import worker_admission_state
 from ..config import normalize_max_jobs
@@ -24,10 +24,6 @@ from .inventory import ClusterInventoryRepositoryMixin
 from .observability import ClusterObservabilityRepositoryMixin
 from .reconciliation import ClusterReconciliationRepositoryMixin
 from .reservations import ClusterReservationRepositoryMixin
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class ClusterRepository(
@@ -99,9 +95,6 @@ class ClusterRepository(
             schema.migrate_device_lease_unique_constraint(conn)
             schema.migrate_recovery_observability(conn)
             schema.create_indexes(conn)
-            from ..artifact_retention import initialize_retention_schema
-
-            initialize_retention_schema(conn)
 
     @staticmethod
     def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:

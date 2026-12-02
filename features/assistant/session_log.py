@@ -5,12 +5,11 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import asdict, is_dataclass
-from datetime import datetime, timezone
 from typing import Any
 
 from features.assistant import session_store
-from features.assistant.session_registry import _now_iso
 from foundation.redaction import redact_sensitive_data
+from foundation.timestamps import elapsed_seconds, parse_utc, utc_iso_seconds_offset
 
 
 _logger = logging.getLogger(__name__)
@@ -62,19 +61,12 @@ def _settle_step(step: dict[str, Any]) -> None:
     """
     if step.get("status") not in _STEP_TERMINAL_STATUSES or step.get("finished_at"):
         return
-    finished = _now_iso()
+    finished = utc_iso_seconds_offset()
     step["finished_at"] = finished
-    duration = 0.0
-    try:
-        started = datetime.fromisoformat(
-            str(step.get("started_at") or step.get("created_at") or finished)
-        )
-        duration = max(
-            0.0,
-            (datetime.fromisoformat(finished) - started).total_seconds(),
-        )
-    except (TypeError, ValueError):
-        pass
+    duration = max(0.0, elapsed_seconds(
+        str(step.get("started_at") or step.get("created_at") or finished),
+        now=parse_utc(finished), naive_timezone=None,
+    ) or 0.0)
     step["duration_seconds"] = round(duration, 1)
 
 
@@ -100,13 +92,13 @@ def _new_message(role: str, content: str, kind: str = "text", data: dict[str, An
         "kind": kind,
         "content": content,
         "data": data or {},
-        "created_at": _now_iso(),
+        "created_at": utc_iso_seconds_offset(),
     }
 
 
 def _append_step(session: dict[str, Any], title: str, status: str = "done", detail: str = "",
                  data: dict[str, Any] | None = None, *, started_at: str | None = None) -> None:
-    now = _now_iso()
+    now = utc_iso_seconds_offset()
     step = {
         "id": str(uuid.uuid4()),
         "title": title,
@@ -119,144 +111,103 @@ def _append_step(session: dict[str, Any], title: str, status: str = "done", deta
     safe = display_record(session, step)
     session.setdefault("steps", []).append(safe)
     _settle_step(safe)
-    session["updated_at"] = _now_iso()
+    session["updated_at"] = utc_iso_seconds_offset()
     _persist_transcript(session)
 
 
-# This step is a transient monitor indicator, not the Redmine/ATS/test result.
-# Earlier versions accumulated "会话已恢复"/done on each Controller restart.
 RECOVERY_STEP_TITLE = "任务监控恢复"
 _RECOVERY_TITLES = frozenset((RECOVERY_STEP_TITLE, "会话已恢复"))
-_RUN_ID_KEYS = ("redmine_run_id", "automation_run_id", "cluster_job_id")
 
 
-def _find_step(session: dict[str, Any], step_id: Any) -> dict[str, Any] | None:
-    if not step_id:
-        return None
-    return next(
-        (item for item in session.get("steps", []) if item.get("id") == step_id),
-        None,
-    )
-
-
-def _step_timestamp(value: Any) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(str(value))
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
-def _recovery_steps(session: dict[str, Any], active: dict[str, Any]) -> list[dict[str, Any]]:
-    """Identify the current run's markers, including old untagged transcripts."""
+def clear_legacy_monitor_steps(session: dict[str, Any]) -> None:
+    """Remove obsolete internal monitor markers from persisted UI history."""
     steps = session.get("steps") or []
-    run_key = next((key for key in _RUN_ID_KEYS if active.get(key)), None)
-    run_id = str(active.get(run_key)) if run_key else ""
-    anchor_id = active.get("recovery_step_id")
-    analysis_id = active.get("redmine_step_id")
-    analysis_index = next(
-        (index for index, item in enumerate(steps) if item.get("id") == analysis_id),
-        None,
-    ) if analysis_id else None
-    started = _step_timestamp(active.get("started_at")) if analysis_index is None else None
-    matching = []
-    for index, step in enumerate(steps):
-        if step.get("title") not in _RECOVERY_TITLES:
-            continue
-        if anchor_id and step.get("id") == anchor_id:
-            matching.append(step)
-            continue
+    remaining = [step for step in steps if step.get("title") not in _RECOVERY_TITLES
+                 and (step.get("data") or {}).get("kind") != "agent_recovery_monitor"]
+    if len(remaining) != len(steps):
+        session["steps"] = remaining
+        _persist_transcript(session)
+    (session.get("active_run") or {}).pop("recovery_step_id", None)
+
+
+def active_monitor_step(session: dict[str, Any], active: dict[str, Any]) -> dict[str, Any] | None:
+    """Match the business step to the durable run, never to a query or recovery marker."""
+    for step in reversed(session.get("steps") or []):
         data = step.get("data") or {}
-        # Explicit IDs take priority over timestamps; never touch another run.
-        if any(data.get(key) for key in _RUN_ID_KEYS):
-            if run_key and str(data.get(run_key) or "") == run_id:
-                matching.append(step)
+        if step.get("title") in _RECOVERY_TITLES or data.get("kind") == "agent_recovery_monitor":
             continue
-        if analysis_index is not None:
-            if index > analysis_index:
-                matching.append(step)
-        elif started:
-            created = _step_timestamp(step.get("created_at"))
-            if created and created >= started:
-                matching.append(step)
-    return matching
+        if active.get("redmine_run_id"):
+            if (data.get("redmine_run_id") == active["redmine_run_id"]
+                    and (step.get("id") == active.get("redmine_step_id")
+                         or step.get("title") == f"Redmine #{active.get('redmine_issue_id')} 分析")):
+                return step
+        elif active.get("automation_run_id"):
+            if (data.get("automation_run_id") == active["automation_run_id"]
+                    and step.get("title") == "创建 ATS 工作流"):
+                return step
+        elif active.get("cluster_job_id"):
+            job_id = data.get("cluster_job_id") or (data.get("correlation") or {}).get("cluster_job_id")
+            if job_id == active["cluster_job_id"] and step.get("title") in {"启动测试", "启动 retry"}:
+                return step
+    return None
 
 
-def append_recovery_step(
-    session: dict[str, Any], active: dict[str, Any],
-    detail: str = "正在重新关联后台任务监控…",
-) -> None:
-    """One running recovery indicator per active run, including across restarts."""
-    if not any(active.get(key) for key in _RUN_ID_KEYS):
+def begin_monitor_recovery(session: dict[str, Any], active: dict[str, Any]) -> None:
+    """Reconnect the original task without introducing a separate execution step."""
+    if not any(active.get(key) for key in ("redmine_run_id", "automation_run_id", "cluster_job_id")):
         return
-    matches = _recovery_steps(session, active)
-    if matches:
-        step = matches[0]
-        duplicate_ids = {item.get("id") for item in matches[1:]}
-        changed = bool(duplicate_ids)
-        if duplicate_ids:
-            session["steps"] = [
-                item for item in session["steps"]
-                if item.get("id") not in duplicate_ids
-            ]
-        if step.get("title") != RECOVERY_STEP_TITLE or step.get("status") != "running":
-            step["title"] = RECOVERY_STEP_TITLE
-            step["status"] = "running"
-            step["detail"] = redact_sensitive_data(detail)
-            step.pop("finished_at", None)
-            step.pop("duration_seconds", None)
-            changed = True
-        payload = step.setdefault("data", {})
-        if payload.get("kind") != "agent_recovery_monitor":
-            payload["kind"] = "agent_recovery_monitor"
-            changed = True
-        if changed:
-            session["updated_at"] = _now_iso()
-            _persist_transcript(session)
-    else:
-        ids = {key: active[key] for key in _RUN_ID_KEYS if active.get(key)}
-        ids["kind"] = "agent_recovery_monitor"
-        _append_step(session, RECOVERY_STEP_TITLE, "running", detail, ids)
+    clear_legacy_monitor_steps(session)
+    step = active_monitor_step(session, active)
+    if step is None:
+        if active.get("redmine_run_id"):
+            title = f"Redmine #{active['redmine_issue_id']} 分析"
+            data = {key: active[key] for key in ("redmine_run_id", "redmine_issue_id")}
+        elif active.get("automation_run_id"):
+            title = "创建 ATS 工作流"
+            data = {"automation_run_id": active["automation_run_id"]}
+        else:
+            title = "启动测试"
+            data = {"cluster_job_id": active["cluster_job_id"]}
+        _append_step(session, title, "running", "等待后台任务状态", data,
+                     started_at=active.get("started_at"))
         step = session["steps"][-1]
-    if active.get("recovery_step_id") != step["id"]:
-        active["recovery_step_id"] = step["id"]
-        # Persist the reference: old code only changed the in-memory dict.
-        from .session_registry import save_session_anchor
+        if active.get("started_at"):
+            step["created_at"] = active["started_at"]
+    if active.get("redmine_run_id"):
+        active["redmine_step_id"] = step["id"]
+    active["monitor_recovering"] = True
+    active["monitor_step_id"] = step["id"]
+    session["updated_at"] = utc_iso_seconds_offset()
+    _persist_transcript(session)
+    from .session_registry import save_session_anchor
 
-        save_session_anchor(session)
-
-
-def confirm_recovery_step(
-    session: dict[str, Any], active: dict[str, Any],
-    detail: str = "后台任务仍在执行，监控已恢复。",
-) -> None:
-    """First successful poll confirms connectivity, NOT task completion."""
-    step = _find_step(session, active.get("recovery_step_id"))
-    if step and step.get("status") == "running" and step.get("detail") != detail:
-        step["detail"] = redact_sensitive_data(detail)
-        session["updated_at"] = _now_iso()
-        _persist_transcript(session)
+    save_session_anchor(session)
+    _logger.info("Agent monitor reconnecting: %s", session.get("session_id"))
 
 
-def complete_recovery_step(
+def confirm_monitor_recovery(session: dict[str, Any], active: dict[str, Any]) -> None:
+    """A successful read confirms the connection, not completion of the task."""
+    if active.pop("monitor_recovering", False):
+        active.pop("monitor_step_id", None)
+        session["updated_at"] = utc_iso_seconds_offset()
+        _logger.info("Agent monitor reconnected: %s", session.get("session_id"))
+
+
+def clear_monitor_recovery(
     session: dict[str, Any], active: dict[str, Any], *,
-    status: str = "done", detail: str = "已重新关联后台任务监控。",
+    status: str = "done", detail: str = "",
 ) -> None:
-    """Drop transient recovery markers when the actual run leaves monitoring.
-
-    The real analysis/test/ATS step owns final status and duration. A second
-    green 'recovery completed' step is redundant and misleading.
-    """
-    _ = (status, detail)
-    matches = _recovery_steps(session, active)
-    if matches:
-        ids = {step.get("id") for step in matches}
-        session["steps"] = [
-            step for step in session.get("steps", []) if step.get("id") not in ids
-        ]
-        session["updated_at"] = _now_iso()
-        _persist_transcript(session)
-    active.pop("recovery_step_id", None)
+    """Clear connection state; uncertain monitoring must not imply backend failure."""
+    confirm_monitor_recovery(session, active)
+    active.pop("monitor_step_id", None)
+    clear_legacy_monitor_steps(session)
+    if status == "warning":
+        step = active_monitor_step(session, active)
+        if step and step.get("status") == "running":
+            step.update(status="warning", detail=redact_sensitive_data(detail))
+            _settle_step(step)
+            session["updated_at"] = utc_iso_seconds_offset()
+            _persist_transcript(session)
 
 
 def _derive_session_title(session: dict[str, Any], content: str) -> None:
@@ -268,13 +219,23 @@ def _derive_session_title(session: dict[str, Any], content: str) -> None:
         session["title"] = first_line[:40]
 
 
+def append_gms_policy_lookup(session, target):
+    """Give the browser a lookup reference for the elevated read route."""
+    _append_message(
+        session, "assistant",
+        "正在读取 GMS Requirements，按条款与表格展示授权原文及适用条件。",
+        data={"gms_policy_lookup": target},
+    )
+    _append_step(session, "GMS 政策来源定位", "done", "已选择授权原文查询入口，尚未读取内容")
+
+
 def _append_message(session: dict[str, Any], role: str, content: str, kind: str = "text", data: dict[str, Any] | None = None, *, private_params=None) -> dict[str, Any]:
     if role == "user":
         _derive_session_title(session, content)
     msg = _new_message(role, content, kind=kind, data=data)
     msg = display_record(session, msg, private_params)
     session.setdefault("messages", []).append(msg)
-    session["updated_at"] = _now_iso()
+    session["updated_at"] = utc_iso_seconds_offset()
     _persist_transcript(session)
     return msg
 

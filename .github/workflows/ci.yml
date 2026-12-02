@@ -336,6 +336,8 @@ jobs:
           test -f "${idx}" || { echo "::error::temp index missing: ${idx}"; exit 1; }
           GMS_WIKI_INDEX_DB="${idx}" pytest \
             "features/knowledge/tests/test_external_provider.py::GoldenQueryCorpusTests" -v
+      - name: Personal knowledge real-guide retrieval comparison
+        run: python -m tools.scripts.testing.audit_personal_rag
       - name: Diagnosis development replay quality gate
         run: |
           pytest tests/quality -q
@@ -514,9 +516,9 @@ jobs:
           root = Path("tests/runtime_ui")
           groups = [
               list(root.glob("test_[a-c]*.py")),
-              [path for path in root.glob("test_[d-m]*.py") if path.name != "test_daily_brief_review.py"],
+              [path for path in root.glob("test_[d-m]*.py") if not path.name.startswith("test_daily_brief_review")],
               list(root.glob("test_[n-z]*.py")),
-              [root / "test_daily_brief_review.py"],
+              list(root.glob("test_daily_brief_review*.py")),
           ]
           all_tests = list(root.glob("test_*.py"))
           selected = [path for group in groups for path in group]
@@ -542,7 +544,7 @@ jobs:
             dashboards)
               files=()
               for file in tests/runtime_ui/test_[d-m]*.py; do
-                if [[ "$file" != tests/runtime_ui/test_daily_brief_review.py ]]; then
+                if [[ "$file" != tests/runtime_ui/test_daily_brief_review*.py ]]; then
                   files+=("$file")
                 fi
               done
@@ -550,7 +552,7 @@ jobs:
                 -o faulthandler_timeout=180 --durations=25 \
                 --junitxml=artifacts/browser-dashboards.xml ;;
             daily-brief-review)
-              pytest tests/runtime_ui/test_daily_brief_review.py -vv \
+              pytest tests/runtime_ui/test_daily_brief_review*.py -vv \
                 -o faulthandler_timeout=180 --durations=25 \
                 --junitxml=artifacts/browser-daily-brief-review.xml ;;
             late)

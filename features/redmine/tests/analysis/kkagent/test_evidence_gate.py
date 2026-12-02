@@ -163,6 +163,30 @@ class EvidenceGateTests(unittest.TestCase):
         self.assertEqual(gate["window_read_only_artifact_ids"], [])
         self.assertFalse(any("only window-read" in e for e in gate_errors(gate)))
 
+    def test_downloaded_attachment_counts_as_read_and_full_text(self):
+        # 分析器按工具说明下载原始字节后本地 grep：下载即已读，且已拿到全文，
+        # 不应再被要求补 artifact_read 或 coverage-complete 搜索。
+        trace = _full_trace()
+        attachment_call = next(
+            call for call in trace.tool_calls if "redmine_attachments" in call.tool_name
+        )
+        attachment_call.text_artifact_ids = ["bugreport-1"]
+        consume_line(trace, json.dumps({
+            "type": "tool_call", "tool_call_id": "download-1",
+            "tool_name": "mcp__gms__gms_rt_redmine_attachment_download",
+            "input": {"artifact_id": "bugreport-1"},
+        }))
+        consume_line(trace, json.dumps({
+            "type": "tool_result", "tool_call_id": "download-1",
+            "is_error": False, "output": "saved to ~/.local/state/gms-remote-test/artifacts/bugreport-1",
+        }))
+
+        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        self.assertTrue(gate["attachments_checked"])
+        self.assertNotIn("bugreport-1", gate["unread_text_artifact_ids"])
+        self.assertNotIn("bugreport-1", gate["window_read_only_artifact_ids"])
+        self.assertFalse(any("only window-read" in e for e in gate_errors(gate)))
+
     def test_partial_coverage_search_does_not_claim_full_coverage(self):
         # coverage_complete=false 的搜索（如旧格式兜底/部分扫描）不得记为
         # 全文覆盖——零命中不能当否定证据。

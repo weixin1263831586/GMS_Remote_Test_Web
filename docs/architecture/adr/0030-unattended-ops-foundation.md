@@ -20,7 +20,7 @@
    标志，经 `POST /api/ops/kill-switch`（admin）切换，每次切换写一条
    审计事件。语义是**停推进、不停维护**：`advance_runs_sync` 命令通道
    不再认领新 run、不触发计划调度，正在执行的步骤自然完成；超时清理、
-   日志保留、告警 sweep 照常运行。停机不得制造僵尸 run。
+   磁盘卫生、告警 sweep 照常运行。停机不得制造僵尸 run。
 3. 告警规则是纯函数（`features.ops.rules.evaluate`），输入维护快照
    （Worker 目录、最近 run、磁盘水位、Worker 心跳），输出事件描述；
    落库与去重在 `features/ops`，通知只对未抑制事件发送。

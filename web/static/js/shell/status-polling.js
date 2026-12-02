@@ -10,6 +10,9 @@ function startStatusPolling() {
     let pollRunning = false;
     let pollRequested = false;
     let stopped = false;
+    // 服务重启/断网时轮询会连续失败；用一次提示告知用户，恢复后清除，
+    // 而不是把每次 fetch 失败都当作程序错误打到控制台。
+    let networkOutage = false;
     // WebSocket 是实时日志主通道，但 client_id 不一致或推送丢失时它会静默丢日志。
     // wsLogStallTicks 检测"服务端日志在涨、本地却没收到"的停滞后回退到增量拉取。
     // 必须使用全局 state.wsLogStallTicks，WebSocket onmessage 才能正确重置计数。
@@ -130,6 +133,12 @@ function startStatusPolling() {
                 : '/api/test/status?logs=false';
             const status = await apiCall(statusUrl, 'GET', null, {background: true, signal: documentSignal});
             if (stopped || documentSignal.aborted) return;
+            if (networkOutage) {
+                // 轮询恢复：清除断连提示并立刻回到正常间隔。
+                networkOutage = false;
+                debugLog('[StatusPolling] Controller reachable again; resuming normal polling');
+                pollInterval = 2000;
+            }
 
             // Durable jobs survive a Controller restart and do not depend on
             // sessionStorage.  Recover the newest active job for the selected
@@ -223,6 +232,21 @@ function startStatusPolling() {
 
         } catch (error) {
             if (stopped || isApiRequestCancelled(error, documentSignal)) return;
+            // fetch 自身失败（服务重启、断网、休眠唤醒）是预期内的瞬态现象：
+            // 只在用户日志里提示一次并指数退避到 30s 等待服务回来，不打
+            // console.error。带 HTTP 状态的错误（401/403/5xx）才是需要暴露的
+            // 程序/会话问题，仍然照原样报出。
+            if (error?.network) {
+                if (!networkOutage) {
+                    networkOutage = true;
+                    debugLog('[StatusPolling] Controller unreachable; backing off until it returns');
+                    if (typeof addLogEntry === 'function') {
+                        addLogEntry('⚠️ 无法连接到服务端，正在等待服务恢复…（服务重启或网络中断时属正常现象）', 'warning');
+                    }
+                }
+                pollInterval = Math.min(Math.max(pollInterval, 2000) * 1.5, maxPollInterval);
+                return;
+            }
             console.error('Status polling error:', error);
             // 失败也要退避：会话失效（401）时轮询曾以 2 秒频率无限重试，
             // 单个后台标签页一天可产生数万次请求，持续占用本机连接。

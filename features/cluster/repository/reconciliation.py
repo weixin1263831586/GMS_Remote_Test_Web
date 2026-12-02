@@ -9,11 +9,7 @@ across the cluster and physical-claim persistence boundaries.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from foundation.timestamps import utc_iso
 
 
 class ClusterReconciliationRepositoryMixin:
@@ -42,7 +38,7 @@ class ClusterReconciliationRepositoryMixin:
             "job_claims_reacquired": 0,
             "unfenceable_jobs_failed": 0,
         }
-        now = _now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_device_reservations(conn, now)

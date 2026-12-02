@@ -32,6 +32,7 @@ from typing import Any
 from foundation.private_config import write_atomic_text
 from foundation.process_sync import hold_sync_lock
 from foundation.secrets import decrypt_secret, encrypt_secret
+from foundation.timestamps import utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -272,7 +273,7 @@ class UserSourceStore:
     ) -> dict[str, Any]:
         sid = validate_source_id(source_id)
         root = validate_repo_root(repo_root)
-        now_iso = _utcnow_iso()
+        now_iso = utc_iso()
         # Android 版本：空值时从目录名自动识别（Android17/aosp-android-16
         # 等），识别不到存空串；手动传入值原样保留（128 字符防御上限）。
         version = str(android_version or "").strip()[:128] or guess_android_version(root)
@@ -405,7 +406,7 @@ class UserSourceStore:
                 "discover_repos", "discover_ttl_hours",
             )):
                 raise UserSourceStoreError("本机 SDK 源不支持 SSH 参数", status_code=422)
-            record["updated_at"] = _utcnow_iso()
+            record["updated_at"] = utc_iso()
             record["updated_by"] = str(updated_by or "").strip()[:64]
             # 即便同一秒连续更新，也要确保旧路径后台校验无法写回。
             record["config_fingerprint"] = _config_fingerprint(
@@ -446,7 +447,7 @@ class UserSourceStore:
                 # 路径——旧校验结果不得写进新记录，直接丢弃（下次刷新
                 # 会以新指纹重新校验）。
                 return
-            record["last_verified_at"] = verified_at or _utcnow_iso()
+            record["last_verified_at"] = verified_at or utc_iso()
             record["last_verified_ok"] = bool(ok)
             sources[source_id] = record
             self._write(sources)
@@ -465,12 +466,6 @@ def _config_fingerprint(record: dict[str, Any], now_iso: str) -> str:
         now_iso,
     ))
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
-
-
-def _utcnow_iso() -> str:
-    from datetime import datetime, timezone
-
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def user_source_to_provider_config(record: dict[str, Any], *, password: str = "") -> dict[str, Any]:

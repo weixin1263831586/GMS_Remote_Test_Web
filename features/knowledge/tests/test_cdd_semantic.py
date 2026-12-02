@@ -185,3 +185,62 @@ def test_wiki_scheduler_shares_budget_and_requires_current_approval(tmp_path, mo
     wiki.sync_semantic.assert_called_once_with(batch_size=128)
     config["retrieval"]["auto_index_approved_wiki"] = False
     assert not provider.semantic_schedule_status("android_internals", wiki=True)["auto_index_enabled"]
+
+
+
+def test_long_clause_recall_returns_matching_child_and_parent_reference(tmp_path, monkeypatch):
+    provider = WebKnowledgeProvider(tmp_path / "web.sqlite3")
+    monkeypatch.setattr(web_semantic, "local_embedding", lambda _scope: Encoder())
+    url = "https://source.android.com/docs/compatibility/17/android-17-cdd"
+    source = provider.save(name="CDD 17", url=url, kind="cdd", android_version=17, license="CC-BY-4.0")
+    original = "unrelated content " * 420 + "memory capacity"
+    with provider._db(write=True) as db:
+        db.execute("UPDATE sources SET revision='r1' WHERE id=?", (source,))
+        db.execute("INSERT INTO revisions VALUES(?,?,?)", (source, "r1", "2026-01-01"))
+        db.execute("INSERT INTO clauses VALUES(?,?,?,?,?,?,?,?,?)",
+                   (source, "r1", "Policy", "C-1-1", "MUST", "For devices", original, url,
+                    "POL-" + "a" * 24))
+    status = provider.sync_semantic(source)
+    assert status["coverage_complete"] and status["total"] > 1
+    hits, _ = provider.search_with_status("运行容量", android_api_level=37)
+    hit = hits[0]
+    assert hit.source_path == "POL-" + "a" * 24
+    assert "memory capacity" in hit.snippet
+    assert hit.extra["start_char"] > 6000
+    assert original[hit.extra["start_char"]:hit.extra["end_char"]] == hit.snippet
+
+
+
+def test_web_vector_reuses_unchanged_content_after_revision_change(tmp_path):
+    provider = WebKnowledgeProvider(tmp_path / "web.sqlite3")
+    url = "https://source.android.com/docs/compatibility/17/android-17-cdd"
+    source = provider.save(name="CDD 17", url=url, kind="cdd", android_version=17, license="CC-BY-4.0")
+
+    def update(revision, changed):
+        with provider._db(write=True) as db:
+            db.execute("UPDATE sources SET revision=? WHERE id=?", (revision, source))
+            db.execute("INSERT INTO revisions VALUES(?,?,?)", (source, revision, "2026-01-01"))
+            for index, text in enumerate(("memory capacity", changed)):
+                db.execute("INSERT INTO clauses VALUES(?,?,?,?,?,?,?,?,?)",
+                           (source, revision, "Policy", "", "", "", text, url, f"{revision}-{index}"))
+
+    class RecordingEncoder(Encoder):
+        def __init__(self):
+            self.calls = []
+
+        def encode(self, texts):
+            self.calls.extend(texts)
+            return super().encode(texts)
+
+    encoder = RecordingEncoder()
+    semantic = web_semantic.WebSemantic(provider, embedder=encoder)
+    update("r1", "old behavior")
+    assert semantic.sync(source)["coverage_complete"]
+    assert len(encoder.calls) == 2
+    update("r2", "new behavior")
+    assert semantic.status(source)["indexed"] == 1
+    assert semantic.sync(source)["coverage_complete"]
+    assert len(encoder.calls) == 3
+    hits, _ = semantic.search("memory", version=17, limit=1)
+    assert hits[0][0]["token"] == "r2-0"
+    assert hits[0][0]["revision"] == "r2"

@@ -83,6 +83,30 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_knowledge_answer_tables_and_sources_are_safe(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.evaluate("""() => renderAgentMessages({session_id: 'knowledge-table', messages: [{
+                role: 'assistant',
+                content: '| 项目 | 值 |\\n| --- | --- |\\n| 等级 | <img src=x onerror=alert(1)> | [1]\\n\\n<https://example.com/path>',
+                data: {knowledge_sources: [{doc_id: 'doc-1', title: 'GMS 指南',
+                    heading: '安全补丁等级', reference: 'internal-ref'}]}
+            }]})""")
+            answer = page.locator(".agent-answer")
+            expect(answer.locator("thead th")).to_have_count(2)
+            expect(answer.locator("tbody td")).to_have_count(2)
+            expect(answer.locator("img")).to_have_count(0)
+            expect(answer.locator("a")).to_have_attribute("href", "https://example.com/path")
+            expect(answer).not_to_contain_text("internal-ref")
+            details = page.locator(".agent-knowledge-sources")
+            details.locator("summary").click()
+            expect(details).to_contain_text("安全补丁等级")
+            expect(details.get_by_role("button", name="打开当前文档")).to_be_visible()
+        finally:
+            page.close()
+
     def test_directory_render_search_switch_delete(self):
         page = self.new_page()
         console_errors = []
@@ -222,9 +246,8 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             page.locator('#page-notes [data-kb-view="personal"]').click()
             expect(page.locator("#page-notes .kb-layout")).to_be_visible()
             check("#page-notes", [".kb-layout > .ui-workspace-panel:nth-child(1) > .pane-bar",
-                                  ".kb-layout > .ui-workspace-panel:nth-child(2) > .pane-bar",
                                   ".kb-editor-toolbar"], aligned=True)
-            check("#page-notes", [".kb-editor-tags"])
+            self.assertEqual(page.locator("#kb-editor .kb-editor-tags").count(), 0)
             page.locator('#page-notes [data-kb-view="external"]').click()
             expect(page.locator("#page-notes [data-kb-source-form]")).to_be_visible()
             check("#page-notes", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)

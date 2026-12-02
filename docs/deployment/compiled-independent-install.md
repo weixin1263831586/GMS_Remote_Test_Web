@@ -28,6 +28,8 @@ GMS_RELEASE_SIGNING_KEY='<签名密钥ID>' \
     ./install.sh package --version 1.0.0 --dist-dir dist
 ~~~
 
+版本号必须以 ASCII 字母或数字开头，最多 63 个字符，后续仅允许 ASCII 字母、数字、点、连字符和下划线。GitHub Release 标签固定为 `gms-v<版本号>`，标签、压缩包文件名与签名包内 manifest 版本必须一致。
+
 目前 install.sh package 默认构建 compiled-v1：
 Nuitka 编译 -> 静态资源白名单 -> 源码/私钥/内层档案检查 ->
 native doctor -> 临时隔离环境 init 和 production smoke ->
@@ -71,10 +73,11 @@ curl -fsSLo gms-install.sh https://raw.githubusercontent.com/weixin1263831586/GM
 - 必须录入可信渠道获得的完整 **40 位 GPG 发布者指纹**（或
   `--fingerprint FINGERPRINT`）。仅信任同一个 Release 附带的公钥不构成
   独立的发布者身份认证；引导脚本会在校验失败时拒绝继续。
-- 验证顺序：GitHub Release URL 和文件名 → SHA-256 → GPG 签名及签署者 →
+- 验证顺序：Release tag、资产 URL 和文件名 → 单一安装包 SHA-256 校验记录 → GPG 签名及签署者 →
   tar 成员路径与类型 → 内层 manifest → 执行 `sudo ./install.sh`。
-- 安装程序继续交互输入服务账号、IP/域名、端口、管理员密码和 Redmine；
-  仍支持 `--no-admin-prompt` 延后管理员设置。
+- 安装程序继续交互输入服务账号、IP/域名、端口、管理员密码和 Redmine。
+  如需从 GitHub 引导脚本延后管理员设置，使用 `bash gms-install.sh -- --no-admin-prompt`；
+  分隔符 `--` 后的参数转交编译包内的安装器。
 - 只验证、不安装可用 `bash gms-install.sh --download-only`；
   指定测试版本可用 `bash gms-install.sh --tag gms-v1.0.0`。
 - 此命令依赖公开的 GitHub Release 和互联网下载能力。**仓库目前尚未发布

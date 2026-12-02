@@ -83,9 +83,9 @@ function initApkAnalysisPage() {
 
     // 绑定文件选择事件
     fileInput.addEventListener('change', (e) => {
-        if (e.target.files.length > 0) {
-            handleApkFile(e.target.files[0]);
-        }
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (file) handleApkFile(file);
     });
 }
 

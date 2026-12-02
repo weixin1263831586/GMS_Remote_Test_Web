@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from features.automation.artifacts import artifact_download_progress
+from foundation.timestamps import parse_utc, utc_now
 
 
 def run_progress(run: dict, cluster) -> dict:
@@ -33,8 +32,8 @@ def run_progress(run: dict, cluster) -> dict:
             preparations[key] = {k: progress.get(k, '') for k in ('action', 'device', 'state')}
     for module in modules.values():
         try:
-            started = datetime.fromisoformat(module['first_reported_at'].replace('Z', '+00:00'))
-            ended = datetime.now(timezone.utc) if module.get('state') == 'running' else datetime.fromisoformat(module['last_reported_at'].replace('Z', '+00:00'))
+            started = parse_utc(module['first_reported_at'])
+            ended = utc_now() if module.get('state') == 'running' else parse_utc(module['last_reported_at'])
             module['observed_seconds'] = max(0, int((ended - started).total_seconds()))
         except (ValueError, TypeError):
             module['observed_seconds'] = None

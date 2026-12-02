@@ -17,12 +17,12 @@
 - **Agent Service Token（Bearer）**：Agent/CLI 在 `Authorization: Bearer <token>`
   头携带服务令牌。principal 角色为 `agent_service`，其权力完全来自 scopes
   （见 [AGENT_SCOPES](../features/auth/constants.py)），不是角色阶梯的一级。
-  **无效/未知的 Bearer 令牌 fail-closed**：`get_authenticated_user` 置
-  `credentials_rejected` 并返回 `None`，绝不回退到 cookie 认证或 dev 匿名，
-  由 `require_authenticated_user` 直接 401。
+  **Bearer 认证方案名不区分大小写**。无效、未知或缺失凭据的 Bearer 请求
+  由 `get_authenticated_user` 标记 `credentials_rejected`，不回退到 cookie 认证
+  或 dev 匿名；受保护的请求由认证中间件或 `require_authenticated_user` 拒绝。
 
 此外还有第三条面向 **Worker** 的机器凭据：Worker 使用按 worker id 独立的
-bearer token（`features/cluster/worker_tokens`，配置 `configs/secrets/worker_tokens.json`），
+bearer token（`features/cluster/worker_auth.py`，配置 `configs/secrets/worker_tokens.json`），
 生产模式下强制存在（见下「生产启动自检」）。Worker 与 Controller 只通过带
 Worker Token 的 HTTP(S) 通信，设备所在主机无需开放入站执行通道
 （[ADR-0001](architecture/adr/0001-controller-worker-boundary.md)）。

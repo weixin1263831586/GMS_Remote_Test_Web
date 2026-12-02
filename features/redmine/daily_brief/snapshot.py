@@ -15,6 +15,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from foundation.timestamps import elapsed_seconds, utc_iso
+
 from ..api import get_redmine_service_for_owner
 from ..org_chart import load_redmine_user_map_for_owner
 from ..users import (
@@ -314,11 +316,8 @@ def _unreplied_days(entry: dict[str, Any], snapshot_at: datetime) -> float:
     last = str(entry.get("last_external_reply_at") or "").strip()
     if not last:
         return 0.0
-    try:
-        last_dt = datetime.fromisoformat(last.replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
-    except ValueError:
-        return 0.0
-    return round(max(0.0, (snapshot_at - last_dt).total_seconds() / 86400.0), 1)
+    seconds = elapsed_seconds(last, now=snapshot_at, naive_timezone=None)
+    return round(max(0.0, (seconds or 0.0) / 86400.0), 1)
 
 
 async def build_daily_triage_snapshot(
@@ -415,7 +414,7 @@ async def build_daily_triage_snapshot(
 
     snapshot = {
         "brief_date": brief_date_today(snapshot_at),
-        "generated_at": snapshot_at.isoformat(timespec="seconds"),
+        "generated_at": utc_iso(snapshot_at, naive_timezone=None),
         "stale_days": stale_days,
         "synced": synced,
         "source_sync_status": source_sync_status,

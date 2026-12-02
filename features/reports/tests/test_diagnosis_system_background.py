@@ -6,6 +6,7 @@ provider 异常不影响其余召回、空 query 短路。
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import unittest
 from unittest.mock import patch
@@ -121,7 +122,12 @@ class DiagnosisPayloadTests(unittest.TestCase):
         import features.reports.analysis_api as api
 
         source = inspect.getsource(api.diagnose_report_failure)
-        self.assertIn('"system_background_results"', source)
+        tree = ast.parse(source)
+        self.assertTrue(any(
+            isinstance(node, ast.Dict)
+            and any(isinstance(key, ast.Constant) and key.value == "system_background_results" for key in node.keys)
+            for node in ast.walk(tree)
+        ))
         self.assertIn("search_system_background", source)
 
     def test_diagnosis_forwards_api_level_from_request(self):

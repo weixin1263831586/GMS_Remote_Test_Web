@@ -389,7 +389,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertEqual(len(adb['iconGaps']), 11, metrics)
                     self.assertEqual(len(vnc['iconGaps']), 6, metrics)
                     self.assertAlmostEqual(adb['gap'], vnc['gap'], delta=.1)
-                    expected = max(76, (adb['toolbarWidth'] - 10 * adb['gap']) / 11)
+                    expected = max(82 if width <= 768 else 76, (adb['toolbarWidth'] - 10 * adb['gap']) / 11)
                     for bar in metrics:
                         self.assertFalse(bar['wrapping'], (width, metrics))
                         self.assertFalse(bar['truncated'], (width, metrics))
@@ -399,7 +399,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         self.assertAlmostEqual(bar['leftInset'], 0, delta=1)
                         for actual in bar['widths']:
                             self.assertAlmostEqual(actual, expected, delta=.2)
-                    if adb['toolbarWidth'] >= 11 * 76 + 10 * adb['gap']:
+                    if adb['toolbarWidth'] >= 11 * (82 if width <= 768 else 76) + 10 * adb['gap']:
                         self.assertAlmostEqual(adb['rightInset'], 0, delta=1)
                         self.assertLessEqual(adb['contentWidth'], adb['toolbarWidth'] + 1)
                     else:
@@ -443,8 +443,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                         };
                     }""")
                     self.assertTrue(all(0 < x <= 34 for x in metrics['headers']), metrics)
-                    self.assertGreaterEqual(metrics['canvasHeight'], 99, metrics)
-                    self.assertLessEqual(metrics['canvasHeight'], 101, metrics)
+                    self.assertAlmostEqual(metrics['canvasHeight'], 102, delta=.5, msg=str(metrics))
                     self.assertEqual(metrics['deviceButtons'], 11, metrics)
                     self.assertEqual(metrics['progressDisplay'], 'none', metrics)
                     self.assertLess(metrics['logTop'] - metrics['middleTop'], 275, metrics)
@@ -471,50 +470,73 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             for width, height in ((1792, 856), (1440, 900), (390, 844)):
                 with self.subTest(width=width):
                     page.set_viewport_size({'width': width, 'height': height})
-                    result = page.evaluate("""() => {
+                    result = page.evaluate("""async () => {
+                        await document.fonts.ready;
                         const canvas = document.getElementById('device-canvas');
                         const list = document.getElementById('device-list-left');
                         canvas.classList.remove('device-canvas-empty');
-                        list.style.gridTemplateColumns = 'minmax(0, 1fr)';
-                        list.innerHTML = Array.from({length: 7}, (_, index) =>
-                            '<div class="device-item"><span>设备' + index + '</span></div>'
-                        ).join('');
-                        list.scrollTop = 0;
+                        const statuses = ['online', 'fastboot', 'loader', 'offline',
+                            'unauthorized', 'unresponsive', 'usb_only', 'online', 'online'];
+                        const populate = count => {
+                            list.replaceChildren(...Array.from({length: count}, (_, index) =>
+                                buildDeviceItemEl({
+                                    deviceId: 'TEST-' + index,
+                                    displaySerial: 'TEST-' + index,
+                                    status: statuses[index % statuses.length],
+                                    selectable: index % 9 !== 8,
+                                    isLocked: index % 9 === 8,
+                                    lockedBy: 'other-user',
+                                    transport: index % 9 === 6 ? 'adb_proxy' : 'local_usb',
+                                    adbProxySourceWorkerId: 'worker-test'
+                                })));
+                            list.scrollTop = 0;
+                        };
+                        populate(12);
+                        const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length;
+                        const fixed = canvas.getBoundingClientRect().height;
+                        populate(5);
+                        const fiveHeight = canvas.getBoundingClientRect().height;
+                        populate(columns * 3);
+                        const threeRowsScroll = list.scrollHeight - list.clientHeight;
+                        const threeRowsHeight = canvas.getBoundingClientRect().height;
+                        populate(columns * 4);
                         const cards = [...list.querySelectorAll('.device-item')];
                         const positions = cards.map(el => el.getBoundingClientRect());
-                        const top = list.getBoundingClientRect().top;
                         const bottom = list.getBoundingClientRect().bottom;
                         const before = {
-                            canvasHeight: canvas.getBoundingClientRect().height,
-                            clientHeight: list.clientHeight,
+                            columns, fixed, fiveHeight, threeRowsHeight, threeRowsScroll,
+                            heights: positions.map(r => r.height),
+                            contentFits: cards.every(card => [...card.children].every(child =>
+                                child.getBoundingClientRect().top >= card.getBoundingClientRect().top + 1
+                                && child.getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom - 1)),
                             scrollHeight: list.scrollHeight,
+                            clientHeight: list.clientHeight,
                             overflow: getComputedStyle(list).overflowY,
-                            thirdBottom: positions[2].bottom,
-                            fourthTop: positions[3].top,
-                            fourthBottom: positions[3].bottom,
+                            thirdBottom: positions[columns * 3 - 1].bottom,
+                            fourthTop: positions[columns * 3].top,
                             viewportBottom: bottom,
-                            viewportTop: top,
                         };
                         list.scrollTop = list.scrollHeight;
                         return {
                             ...before,
                             scrollTop: list.scrollTop,
-                            seventhBottom: cards[6].getBoundingClientRect().bottom,
+                            lastBottom: cards.at(-1).getBoundingClientRect().bottom,
                             visibleBottom: list.getBoundingClientRect().bottom,
                         };
                     }""")
-                    self.assertGreaterEqual(result['canvasHeight'], 99, result)
-                    self.assertLessEqual(result['canvasHeight'], 101, result)
-                    self.assertLessEqual(result['thirdBottom'], result['viewportBottom'] - 0.5, result)
-                    # Assert row 4 STARTS below the viewport, not merely that it ENDS
-                    # below it (the older assertion allowed a partial fourth row).
-                    self.assertGreaterEqual(result['fourthTop'],
-                                            result['viewportBottom'] + 0.5, result)
-                    self.assertGreater(result['fourthBottom'], result['viewportBottom'], result)
+                    if width == 1792:
+                        self.assertEqual(result['columns'], 3, result)
+                    for key in ('fixed', 'fiveHeight', 'threeRowsHeight'):
+                        self.assertAlmostEqual(result[key], 102, delta=.5, msg=str(result))
+                    self.assertEqual(result['threeRowsScroll'], 0, result)
+                    self.assertTrue(all(abs(h - 28) < .5 for h in result['heights']), result)
+                    self.assertTrue(result['contentFits'], result)
+                    self.assertLessEqual(result['thirdBottom'], result['viewportBottom'] + .5, result)
+                    self.assertGreaterEqual(result['fourthTop'], result['viewportBottom'] + 3, result)
                     self.assertGreater(result['scrollHeight'], result['clientHeight'], result)
                     self.assertEqual(result['overflow'], 'auto', result)
                     self.assertGreater(result['scrollTop'], 0, result)
-                    self.assertLessEqual(result['seventhBottom'], result['visibleBottom'] + 1, result)
+                    self.assertLessEqual(result['lastBottom'], result['visibleBottom'] + 1, result)
                     if width == 1792:
                         self.capture(page, 'test-three-device-rows-scroll')
         finally:
@@ -629,15 +651,15 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     self.assertGreaterEqual(geometry['bottom'], 0)
                     self.assertLessEqual(geometry['overflow'], 1)
                     self.assertEqual(geometry['headerBottomMargin'], '4px')
-                    self.assertEqual(geometry['headerMinHeight'], '22px')
+                    self.assertEqual(geometry['headerMinHeight'], '28px')
                     self.assertEqual(geometry['headerPaddingTop'], '0px')
                     self.assertEqual(geometry['headerPaddingBottom'], '0px')
                     self.assertEqual(geometry['statusTopPadding'], '2px')
                     self.assertEqual(geometry['statusBottomPadding'], '2px')
                     self.assertAlmostEqual(geometry['statusHeight'], 22, delta=0.5)
                     self.assertAlmostEqual(geometry['gridTopGap'], 4, delta=0.5)
-                    self.assertEqual(geometry['headerGap'], '4px' if width <= 760 else '10px')
-                    self.assertLessEqual(geometry['headerHeight'], 54 if width <= 760 else 26)
+                    self.assertEqual(geometry['headerGap'], '4px' if width <= 760 else '8px')
+                    self.assertLessEqual(geometry['headerHeight'], 60 if width <= 760 else 28)
                     if width >= 1181:
                         self.assertLess(geometry['columns'][0], geometry['previous'][0])
                         self.assertGreater(geometry['columns'][1], geometry['previous'][1])

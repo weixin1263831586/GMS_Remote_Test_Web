@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -279,3 +280,45 @@ def test_source_budget_scans_extended_first_party_formats(tmp_path, monkeypatch)
     assert {path.relative_to(tmp_path).as_posix() for path in sizes.tracked_source_paths(
         sizes.BACKEND_SOURCE_SUFFIXES | sizes.FRONTEND_SOURCE_SUFFIXES
     )} == set(files[:-1])
+
+
+def test_inventory_does_not_treat_nested_names_as_module_exports(tmp_path, monkeypatch):
+    from tools.scripts.maintenance import audit_repository_inventory as audit
+
+    files = {
+        'features/example/provider.py': (
+            'PUBLIC = 1\n'
+            'def factory():\n    hidden = 1\n    return hidden\n'
+            'class Container:\n    nested = 1\n'
+        ),
+        'features/example/consumer.py': (
+            'from .provider import PUBLIC, factory, Container, hidden, nested\n'
+        ),
+    }
+    for name, source in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding='utf-8')
+    monkeypatch.setattr(audit, 'ROOT', tmp_path)
+    exports = audit.module_exports(list(files))
+    tree = ast.parse(files['features/example/consumer.py'])
+    findings = audit.missing_local_imports(
+        'features/example/consumer.py', tree, audit.repository_modules(list(files)), exports,
+    )
+    assert {item['target'] for item in findings} == {
+        'features.example.provider.hidden', 'features.example.provider.nested',
+    }
+
+
+def test_document_links_must_resolve_in_tracked_tree(tmp_path, monkeypatch):
+    from tools.scripts.maintenance import audit_repository_inventory as audit
+
+    monkeypatch.setattr(audit, 'ROOT', tmp_path)
+    (tmp_path / 'generated.md').write_text('local only', encoding='utf-8')
+    findings = audit.broken_document_links(
+        'features/README.md',
+        '[local only](../generated.md) [tracked](../docs/guide.md) [directory](../docs/) '
+        '[outside](../../outside.md) [web](/api/example)',
+        {'features/README.md', 'docs/guide.md'},
+    )
+    assert [item['target'] for item in findings] == ['../generated.md', '../../outside.md']

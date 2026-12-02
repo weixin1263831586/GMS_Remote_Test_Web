@@ -8,11 +8,10 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-
 from .repository import DB_PATH
+from .scan_locks import acquire_sources, release_sources, source_lock
 from .scanner import run_scan
-from .sources import SOURCE_KEYS
+from .sources import SOURCE_KEYS, select_sources
 
 
 def main():
@@ -25,25 +24,35 @@ def main():
     p.add_argument('--browser',choices=('auto','firefox','chromium'),default='auto')
     p.add_argument('--mainline-month-depth',type=int,choices=range(121),default=0)
     p.add_argument('--audit',action='store_true',help='Reconcile in a temporary database without modifying business data')
-    p.add_argument('--sync-lock-fd',type=int,help=argparse.SUPPRESS)
+    p.add_argument('--sync-lock-fd',type=int,action='append',help=argparse.SUPPRESS)
+    p.add_argument('--run-id',type=int,help=argparse.SUPPRESS)
     args=p.parse_args()
-    path=args.db.with_suffix('.sync.lock')
-    fd=args.sync_lock_fd
-    owned=fd is None
-    if owned:
-        fd=try_acquire_sync_lock(path)
-        if fd is None:
-            print('scan already running',file=sys.stderr)
+    keys = [source.key for source in select_sources(args.source)]
+    owned = args.sync_lock_fd is None
+    descriptors = {}
+    if args.audit:
+        if not owned or args.run_id is not None:
+            p.error('audit cannot use a production reservation')
+    elif owned:
+        if args.run_id is not None:
+            p.error('run-id requires an inherited reservation')
+        descriptors = acquire_sources(args.db, keys)
+        if descriptors is None:
+            print('requested source already running', file=sys.stderr)
             return 2
     else:
         import fcntl
-        if not os.path.samestat(os.fstat(fd),path.stat()):
-            raise ValueError('scan lock does not match database')
-        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if len(args.sync_lock_fd) != len(keys) or args.run_id is None:
+            p.error('invalid inherited scan reservation')
+        for key, fd in zip(keys, args.sync_lock_fd):
+            if not os.path.samestat(os.fstat(fd), source_lock(args.db, key).stat()):
+                raise ValueError('scan lock does not match source')
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
         def execute(db):
             return run_scan(db,args.mode,args.source,trigger=args.trigger,
-                            timeout=args.timeout,browser=args.browser,mainline_depth=args.mainline_month_depth)
+                            timeout=args.timeout,browser=args.browser,mainline_depth=args.mainline_month_depth,
+                            run_id=args.run_id)
         if args.audit:
             with TemporaryDirectory(prefix='gms-update-audit-') as directory:
                 target=Path(directory)/'audit.sqlite3'
@@ -57,7 +66,7 @@ def main():
         return int(result['state']!='completed')
     finally:
         if owned:
-            release_sync_lock(fd)
+            release_sources(descriptors)
 
 
 if __name__=='__main__':

@@ -2,13 +2,13 @@
         const kbState = {
             initialized: false,
             policyImport: false,
+            uploadDropBound: false,
             spaces: [],
             nodes: [],
             currentSpace: 'gms',
             currentParent: '',
             currentDocId: '',
             currentNodeId: '',
-            currentFavorite: false,
             dirty: false,
             docsLoaded: false,
             docsRequestGeneration: 0,
@@ -51,6 +51,10 @@
             const title = document.getElementById('kb-doc-title');
             const tags = document.getElementById('kb-doc-tags');
             [content, title, tags].forEach(el => { if (el) el.addEventListener('input', () => kbState.dirty = true); });
+            document.querySelector('[data-kb-info-toggle]')?.addEventListener('click', () => {
+                const info = document.getElementById('kb-side-info');
+                if (info) kbSetDetailsExpanded(info.hidden);
+            });
             kbInitExternalSources();
             await kbRefreshAll();
         }
@@ -300,6 +304,7 @@
                 partner.dataset.kbSource = 'gms_requirements';
                 const scan = partnerScan?.status;
                 const coverage = partnerIndex?.coverage;
+                const panelCoverage = partnerIndex?.selector_coverage;
                 const latest = partnerIndex?.latest_scan;
                 const indexed = partnerIndex?.index_consistent === true;
                 const scanning = scan?.running && (scan.source || []).includes('gms_requirements');
@@ -314,10 +319,16 @@
                     : failed || (pending && scan && !scan.running) ? (indexed ? '同步失败，保留旧索引' : '同步失败')
                     : partnerIndex.latest_confirmed ? '已同步（待核验）'
                     : indexed ? '索引待更新' : coverage ? '索引异常' : '待同步';
-                for (const value of ['GMS Certification Requirements', partnerUrl, '多版本', count, status]) {
+                const versions = panelCoverage?.observed
+                    ? `${panelCoverage.indexed}/${panelCoverage.observed} 面板` : '多版本';
+                for (const value of ['GMS Certification Requirements', partnerUrl, versions, count, status]) {
                     const cell = partner.insertCell();
                     cell.textContent = value;
                     cell.title = value;
+                }
+                if (panelCoverage?.observed) {
+                    partner.cells[2].title = Object.entries(panelCoverage.by_label || {})
+                        .map(([label, total]) => `${label}：${total}`).join('；');
                 }
                 partner.cells[3].title = indexed
                     ? `条款候选：${coverage.clause_candidates}；章节：${coverage.sections ?? 0}；表格行：${coverage.table_rows ?? 0}`
@@ -421,8 +432,8 @@
         }
 
         async function kbRefreshAll() {
-            // 三个加载互不依赖各自的返回值，并发跑省一次往返。
-            await Promise.all([kbLoadSpaces(), kbLoadTree(), kbLoadDocs()]);
+            await kbLoadSpaces();
+            await Promise.all([kbLoadTree(), kbLoadDocs()]);
         }
 
         async function kbLoadSpaces() {
@@ -433,7 +444,7 @@
             if (!box) return;
             box.innerHTML = kbState.spaces.map(sp => `
                 <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
-                    ${kbEsc(sp.name)} <span style="color:var(--text-secondary)">(${sp.doc_count || 0})</span>
+                    <span class="kb-nav-label" title="${kbEsc(sp.name)}">${kbEsc(sp.name)}</span><span style="flex-shrink:0;color:var(--text-secondary)">(${sp.doc_count || 0})</span>
                 </button>
             `).join('');
         }
@@ -457,7 +468,7 @@
                     return `
                         <div>
                             <button class="btn-xs kb-nav-button kb-nav-node${active ? ' is-selected' : ''}" style="--kb-indent:${6 + depth * 14}px" data-click="${click}" data-a0="${clickArg}">
-                                ${isDoc ? '📄' : '📁'} ${kbEsc(n.title)}
+                                <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label" title="${kbEsc(n.title)}">${kbEsc(n.title)}</span>
                             </button>
                             ${!isDoc ? render(n.node_id, depth + 1) : ''}
                         </div>
@@ -470,6 +481,17 @@
         async function kbLoadDocs() {
             const box = document.getElementById('kb-doc-list');
             const requestGeneration = ++kbState.docsRequestGeneration;
+            const tree = document.getElementById('kb-tree');
+            const q = (document.getElementById('kb-search-input')?.value || '').trim();
+            if (box) box.hidden = !q;
+            if (tree) tree.hidden = !!q;
+            if (!q) {
+                kbState.docsLoaded = false;
+                box?.replaceChildren();
+                box?.removeAttribute('aria-busy');
+                setActionButtonBusy(document.querySelector('#page-notes [data-click="kbSearch"]'), false);
+                return;
+            }
             const hadRenderedDocs = kbState.docsLoaded;
             const searchButton = document.querySelector('#page-notes [data-click="kbSearch"]');
             setActionButtonBusy(searchButton, true, '搜索中');
@@ -479,12 +501,8 @@
                     box.innerHTML = '<div class="ui-empty-state">加载中...</div>';
                 }
             }
-            const q = (document.getElementById('kb-search-input') || {}).value || '';
-            const params = new URLSearchParams();
-            params.set('space_id', kbState.currentSpace);
-            if (q.trim()) params.set('q', q.trim());
-            if (!q.trim() && kbState.currentParent) params.set('parent_id', kbState.currentParent);
-            const url = q.trim() ? '/api/knowledge/search?' + params.toString() : '/api/knowledge/docs?' + params.toString();
+            const params = new URLSearchParams({q});
+            const url = '/api/knowledge/search?' + params.toString();
             try {
                 const data = await kbFetch(url);
                 if (requestGeneration !== kbState.docsRequestGeneration) return;
@@ -496,11 +514,9 @@
                     return;
                 }
                 box.innerHTML = docs.map(doc => `
-                    <div class="kb-doc-card ui-card${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${kbEsc(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${kbEsc(doc.doc_id)}">
-                        <div class="kb-doc-title">${doc.favorite ? '★ ' : ''}${kbEsc(doc.title || '无标题')}</div>
-                        <div class="kb-doc-summary">${kbEsc(doc.summary || kbSnippet(doc.content_md || doc.raw_content, 110))}</div>
-                        <div class="kb-doc-tags">${(doc.tags || []).map(t => `<span class="ui-status is-neutral">${kbEsc(t)}</span>`).join(' ')}</div>
-                    </div>
+                    <button type="button" class="btn-xs kb-nav-button kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${kbEsc(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${kbEsc(doc.doc_id)}">
+                        <span aria-hidden="true">📄</span><span class="kb-nav-label" title="${kbEsc(doc.title || '无标题')}">${kbEsc(doc.title || '无标题')}</span>
+                    </button>
                 `).join('');
                 kbState.docsLoaded = true;
             } catch (error) {
@@ -517,6 +533,7 @@
 
         function kbSelectSpace(spaceId) {
             kbState.currentSpace = spaceId || 'gms';
+            document.getElementById('kb-search-input').value = '';
             kbState.currentParent = '';
             kbState.currentDocId = '';
             kbClearEditor();
@@ -538,42 +555,71 @@
             if (content) content.value = '';
             kbState.currentDocId = '';
             kbState.currentNodeId = '';
-            kbState.currentFavorite = false;
             kbState.dirty = false;
-            const info = kbSetInfoStatus('选择或新建一篇文档。', false);
-            if (info) info.replaceChildren();
+            kbSetInfoStatus('选择或新建一篇文档。', false);
+            document.querySelector('[data-kb-doc-info]')?.replaceChildren();
+            const history = document.querySelector('[data-kb-doc-history]');
+            if (history) {
+                history.hidden = true;
+                history.replaceChildren();
+            }
         }
 
         async function kbOpenDoc(docId) {
             const doc = await kbFetch('/api/knowledge/docs/' + encodeURIComponent(docId));
             kbState.currentDocId = doc.doc_id;
+            kbState.currentSpace = doc.space_id || kbState.currentSpace;
             kbState.currentNodeId = doc.node_id;
-            kbState.currentFavorite = !!doc.favorite;
             kbState.currentParent = doc.parent_id || '';
             document.getElementById('kb-doc-title').value = doc.title || '';
             document.getElementById('kb-doc-tags').value = (doc.tags || []).join(', ');
             document.getElementById('kb-doc-content').value = doc.content_md || '';
             kbState.dirty = false;
             kbRenderInfo(doc);
+            kbLoadSpaces();
             kbLoadTree();
             kbLoadDocs();
         }
 
-        function kbSetInfoStatus(message, showDetails = true) {
+        async function kbOpenCitedDocument(docId) {
+            if (kbState.dirty && !await showConfirmDialog('打开引用文档', '当前文档存在未保存的修改，是否继续？')) return;
+            await initNotesPage();
+            document.querySelector('#page-notes [data-kb-view="personal"]')?.click();
+            await kbOpenDoc(docId);
+        }
+
+        function kbSetDetailsExpanded(expanded) {
+            const info = document.getElementById('kb-side-info');
+            const toggle = document.querySelector('[data-kb-info-toggle]');
+            if (info) info.hidden = !expanded;
+            if (toggle) {
+                toggle.setAttribute('aria-expanded', String(expanded));
+                toggle.textContent = expanded ? '收起' : '展开';
+            }
+        }
+
+        function kbSetInfoStatus(message, available = true) {
             const footer = document.querySelector('[data-kb-doc-footer]');
             if (footer) footer.textContent = message;
-            const info = document.getElementById('kb-side-info');
-            if (info) info.hidden = !showDetails;
-            return info;
+            for (const control of document.querySelectorAll('#page-notes [data-kb-info-toggle], #page-notes [data-click="kbShowHistory"]')) {
+                control.hidden = !available;
+            }
+            kbSetDetailsExpanded(false);
         }
 
         function kbRenderInfo(doc) {
-            const info = kbSetInfoStatus('文档信息');
+            kbSetInfoStatus('文档信息');
+            const info = document.querySelector('[data-kb-doc-info]');
+            const history = document.querySelector('[data-kb-doc-history]');
+            if (history) {
+                history.hidden = true;
+                history.replaceChildren();
+            }
             if (!info) return;
             const links = doc.links || [];
             const attachments = doc.attachments || [];
             info.innerHTML = `
-                <div><b>更新：</b>${kbEsc(doc.updated_at || '')}</div>
+                <div><b>更新：</b>${kbEsc(formatLocalTimestamp(doc.updated_at))}</div>
                 <div><b>来源：</b>${kbEsc(doc.source || 'manual')}</div>
                 ${doc.summary ? `<div style="margin-top:6px;"><b>摘要：</b>${kbEsc(doc.summary)}</div>` : ''}
                 ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${kbEsc(l.target_type)}" data-link-id="${kbEsc(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${kbEsc(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
@@ -647,23 +693,19 @@
             await kbOpenDoc(doc.doc_id);
         }
 
-        async function kbToggleFavorite() {
-            if (!kbState.currentDocId) return;
-            const doc = await kbFetch('/api/knowledge/docs/' + encodeURIComponent(kbState.currentDocId), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({favorite: kbState.currentFavorite ? 0 : 1})});
-            await kbOpenDoc(doc.doc_id);
-        }
-
         async function kbShowHistory() {
             const docId = kbState.currentDocId;
             if (!docId) { showToast('请先选择文档', 'warning'); return; }
             const data = await kbFetch('/api/knowledge/docs/' + encodeURIComponent(docId) + '/versions');
             if (kbState.currentDocId !== docId) return;
             const versions = data.versions || [];
-            const info = kbSetInfoStatus('版本历史');
+            const info = document.querySelector('[data-kb-doc-history]');
             if (!info) return;
+            info.hidden = false;
+            kbSetDetailsExpanded(true);
             info.innerHTML = `<div data-ui-type-weight="semibold" class="kb-history-heading">版本历史</div>` + (versions.length
                 ? versions.map(version => `<div class="kb-history-row">
-                    <span style="flex:1;">v${version.version_no} · ${kbEsc(version.created_at)}<br>${kbEsc(version.title)}</span>
+                    <span style="flex:1;">v${version.version_no} · ${kbEsc(formatLocalTimestamp(version.created_at))}<br>${kbEsc(version.title)}</span>
                     <button class="btn-xs" data-version-id="${kbEsc(version.version_id)}" data-click="kbRestoreVersion" data-r0="dataset.versionId">恢复</button>
                   </div>`).join('')
                 : '<div>暂无历史版本</div>');
@@ -693,7 +735,31 @@
 
         function kbSearch() { kbLoadDocs(); }
 
+        function kbBindUploadDropZone() {
+            if (kbState.uploadDropBound) return;
+            const zone = document.getElementById('kb-upload-drop-zone');
+            if (!zone) return;
+            zone.addEventListener('dragover', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+            });
+            zone.addEventListener('drop', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                const files = Array.from(event.dataTransfer?.files || []);
+                if (!files.length) return;
+                if (kbState.policyImport && files.some(file => !/\.(pdf|html?)$/i.test(file.name))) {
+                    document.getElementById('kb-upload-status').textContent = '外部规范仅支持 PDF / HTML 文件。';
+                    return;
+                }
+                void kbHandleFileSelect({files});
+            });
+            kbState.uploadDropBound = true;
+        }
+
         function kbOpenUpload(policy = false) {
+            kbBindUploadDropZone();
             kbState.policyImport = policy === true;
             const input = document.getElementById('kb-upload-input');
             if (!input.dataset.defaultAccept) input.dataset.defaultAccept = input.accept || '*/*';
@@ -727,68 +793,7 @@
             }
         }
 
-        async function kbAsk() {
-            const result = await GmsDialogs.form('智能知识问答', [
-                {name: 'value', label: '问题', required: true, multiline: true}
-            ], {message: '本地 LLM 将主动检索、阅读原文及复核结论。'});
-            const question = result?.value;
-            if (!question || !question.trim()) return;
-            const includeImports = await window.showConfirmDialog('授权知识源',
-                '是否同时检索本人已授权导入的规范及公开网页？取消则仅检索当前个人知识空间。');
-            const info = kbSetInfoStatus('知识问答处理中');
-            const progress = document.createTextNode('本地 RAG 正在规划、检索和复核，请以实际完成结果为准。');
-            info?.replaceChildren(progress);
-            let data;
-            try {
-                data = await kbFetch('/api/knowledge/ask', {
-                    method: 'POST', headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({question: question.trim(), space_id: includeImports ? '' : kbState.currentSpace,
-                        include_external: !!includeImports, include_authorized_imports: !!includeImports})
-                });
-            } catch (error) {
-                if (info?.firstChild === progress) {
-                    kbSetInfoStatus('智能问答失败');
-                    info.textContent = error.message;
-                }
-                return;
-            }
-            if (info?.firstChild === progress) {
-                kbSetInfoStatus('智能问答结果');
-                const contexts = Array.isArray(data.contexts) ? data.contexts : [];
-                const steps = Array.isArray(data.rag?.steps) ? data.rag.steps : [];
-                const labels = {plan: '问题规划', search: '检索', read: '原文阅读', inspect: '证据检查',
-                    draft: '综合分析', review: '结论复核', model: '模型调用'};
-                const trace = steps.length ? `
-                    <details><summary>执行记录（${steps.length}）</summary>
-                    ${steps.map(step => `<div>${kbEsc(labels[step.stage] || step.stage)}：
-                        ${kbEsc(step.source || '')} ${kbEsc(step.status || '')}
-                        ${Number.isInteger(step.new_evidence) ? ' · 新证据 ' + step.new_evidence : ''}</div>`).join('')}
-                    </details>` : '';
-                const sources = contexts.length ? `
-                    <div data-ui-type-weight="semibold" class="kb-evidence-heading">来源</div>
-                    ${contexts.map((ctx, i) => {
-                        const title = '[' + (ctx.evidence_id || i + 1) + '] ' + (ctx.title || '无标题');
-                        const heading = ctx.doc_id
-                            ? `<button class="btn-xs" data-click="kbOpenDoc" data-a0="${kbEsc(ctx.doc_id)}">${kbEsc(title)}</button>`
-                            : `<strong>${kbEsc(title)}</strong>`;
-                        return `<details class="kb-evidence-detail">
-                            <summary>${heading}</summary>
-                            <div style="color:var(--text-secondary);white-space:pre-wrap;overflow-wrap:anywhere;">${kbEsc(ctx.snippet || '')}</div>
-                            <div style="color:var(--text-secondary);overflow-wrap:anywhere;">${kbEsc(ctx.reference || '')} · ${kbEsc(ctx.source_revision || '')}</div>
-                            <div style="color:var(--text-secondary);overflow-wrap:anywhere;">${kbEsc(ctx.source_url || '')}</div>
-                        </details>`;
-                    }).join('')}
-                ` : '';
-                info.innerHTML = `
-                    <div data-ui-type-weight="semibold" style="margin-bottom:6px;">智能问答
-                    ${data.provider ? `<span data-ui-type-weight="regular" style="color:var(--text-secondary);">(${kbEsc(data.provider)})</span>` : ''}</div>
-                    <div style="white-space:pre-wrap;color:var(--text-color);line-height:1.6;">${kbEsc(data.answer || '')}</div>
-                    ${trace}${sources}
-                `;
-            }
-        }
-
-        Object.assign(window, {initNotesPage, kbNewSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbToggleFavorite, kbShowHistory, kbRestoreVersion, kbDeleteCurrent, kbSearch, kbOpenUpload, kbCloseUpload, kbHandleFileSelect, kbAsk, kbOpenKnowledgeLink});
+        Object.assign(window, {initNotesPage, kbOpenCitedDocument, kbNewSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbShowHistory, kbRestoreVersion, kbDeleteCurrent, kbSearch, kbOpenUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
 
         async function saveToWiki(payload) {
             const notebookSpaces = {

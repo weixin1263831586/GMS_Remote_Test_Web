@@ -48,7 +48,64 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_agent_times_use_beijing_time_in_any_browser_timezone(self):
+    def test_redmine_main_step_owns_latest_state_after_read_only_queries(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.locator("#agent-steps").wait_for(state="visible")
+            result = page.evaluate("""() => {
+                const main = {id: 'main', title: 'Redmine #664457 分析', status: 'running',
+                    created_at: '2026-11-30T09:09:41Z',
+                    data: {redmine_run_id: 'run-1', redmine_issue_id: 664457}};
+                const steps = [main,
+                    {id: 'recovery', title: '任务监控恢复', status: 'running',
+                     created_at: '2026-11-30T09:14:45Z',
+                     data: {kind: 'agent_recovery_monitor', redmine_run_id: 'run-1'}},
+                    {id: 'plan', title: 'Agent 规划', status: 'done',
+                     created_at: '2026-11-30T09:18:08Z'},
+                    {id: 'query', title: '按 run_id 查询 Redmine 工单分析的进度和结果', status: 'done',
+                     detail: 'Redmine #664457：正在分析。', created_at: '2026-11-30T09:18:17Z',
+                     data: {kind: 'redmine_status_query', queried_run_id: 'run-1'}}];
+                const session = {session_id: 'redmine-status', status: 'monitoring', steps,
+                    active_run: {redmine_run_id: 'run-1', redmine_step_id: 'main'}};
+                const last = () => document.querySelector('#agent-steps .agent-step:last-child');
+                renderAgentSteps(session);
+                const running = last().dataset.status === 'running'
+                    && last().textContent.includes('Redmine #664457 分析');
+                const queryLabel = document.getElementById('agent-steps').textContent.includes('已查询');
+                const noRecoveryCard = !document.getElementById('agent-steps').textContent.includes('任务监控恢复');
+                session.active_run.monitor_recovering = true;
+                session.active_run.monitor_step_id = 'main';
+                renderAgentSteps(session);
+                const recovering = last().textContent.includes('恢复监控中')
+                    && last().textContent.includes('Redmine #664457 分析')
+                    && last().textContent.includes('已进行');
+                delete session.active_run.monitor_recovering;
+                delete session.active_run.monitor_step_id;
+                renderAgentSteps(session);
+                const reconnected = !last().textContent.includes('恢复监控中')
+                    && last().textContent.includes('进行中');
+                const unchanged = steps[0] === main && steps[3].id === 'query';
+                main.status = 'done';
+                main.finished_at = '2026-11-30T09:20:00Z';
+                session.active_run = null;
+                session.status = 'idle';
+                session.steps = steps.filter(step => step.id !== 'recovery');
+                renderAgentSteps(session);
+                const terminal = last().dataset.status === 'done'
+                    && last().textContent.includes('Redmine #664457 分析');
+                session.steps.push({title: '后续独立操作', status: 'done',
+                    created_at: '2026-11-30T09:21:00Z'});
+                renderAgentSteps(session);
+                const laterTask = last().textContent.includes('后续独立操作');
+                return {running, queryLabel, noRecoveryCard, recovering, reconnected, unchanged, terminal, laterTask};
+            }""")
+            assert all(result.values()), result
+        finally:
+            page.close()
+
+    def test_agent_times_follow_browser_timezone(self):
         page = self.new_page()
         try:
             devtools = page.context.new_cdp_session(page)
@@ -68,11 +125,50 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
                     offset: formatAgentTime('2026-11-10T15:47:15+08:00'),
                     midnight: formatAgentTime('2026-11-10T16:00:00Z'),
                     empty: formatAgentTime(''), invalid: formatAgentTime('invalid'),
+                    sameInstant: parseTimestampMillis('2026-11-10T15:47:15', {legacyOffset: '+08:00'})
+                        === parseTimestampMillis('2026-11-10T07:47:15Z'),
+                    activity: formatAgentStepDetail({data: {redmine_run_id: 'run-1'},
+                        detail: '最近活动：2026-11-10T07:47:15Z'}),
                 };
             }""")
             assert result == {
-                'message': '15:47:15', 'run': '15:47:15', 'legacy': '15:47:15',
-                'offset': '15:47:15', 'midnight': '00:00:00', 'empty': '', 'invalid': '',
+                'message': '23:47:15', 'run': '23:47:15', 'legacy': '23:47:15',
+                'offset': '23:47:15', 'midnight': '08:00:00', 'empty': '', 'invalid': '',
+                'sameInstant': True,
+                'activity': '最近活动：23:47:15',
+            }
+        finally:
+            page.close()
+
+    def test_agent_prose_timestamps_render_and_export_in_browser_timezone(self):
+        page = self.new_page()
+        try:
+            devtools = page.context.new_cdp_session(page)
+            devtools.send('Emulation.setTimezoneOverride', {'timezoneId': 'Asia/Shanghai'})
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const raw = '开始时间 2026-11-30T09:09:41Z（工单 attempt 启动 09:17:56Z），结束时间 2026-11-30T23:00:00+00:00';
+                const source = raw + '\\n\\n原始日志：\\n```\\n2026-11-30T09:09:41Z\\n```';
+                const messages = [{role: 'assistant', content: source}, {role: 'user', content: raw}];
+                renderAgentMessages({session_id: 'time-test', messages});
+                const assistant = document.querySelector('.agent-message.assistant .agent-answer');
+                const user = document.querySelector('.agent-message.user .agent-message-body');
+                return {
+                    visible: assistant.querySelector('p').textContent,
+                    code: assistant.querySelector('pre code').textContent,
+                    user: user.textContent === raw,
+                    raw: messages[0].content === source,
+                    exported: formatAgentMessageContent(messages[0]).split('\\n')[0],
+                    unchanged: formatAgentProseTimestamps('09:17:56Z / 2026-11-30 17:09:41 / https://example.test/2026-11-30T09:09:41Z'),
+                    offset: formatAgentProseTimestamps('2026-11-30T17:09:41+08:00'),
+                    step: formatAgentStepDetail({data: {kind: 'redmine_status_query'}, detail: raw}),
+                };
+            }""")
+            expected = '开始时间 2026-11-30 17:09:41（工单 attempt 启动 17:17:56），结束时间 2026-12-01 07:00:00'
+            assert result == {
+                'visible': expected, 'code': '2026-11-30T09:09:41Z', 'user': True, 'raw': True,
+                'exported': expected, 'step': expected, 'offset': '2026-11-30 17:09:41',
+                'unchanged': '09:17:56Z / 2026-11-30 17:09:41 / https://example.test/2026-11-30T09:09:41Z',
             }
         finally:
             page.close()

@@ -52,6 +52,23 @@ def test_structured_review_actions_restrict_unproven_claims_and_source_scope():
 
 
 
+def test_gate_gaps_map_to_bounded_gather_actions():
+    """Runtime gate findings must allow exactly the missing evidence kind."""
+    findings = [
+        "history search only used 0 distinct successful query/queries; at least 2 distinct history searches are required",
+        "test-suite failure: no successful source-level evidence call was made (gms_rt_sdk_* or gms_rt_apk_*); the kernel-missing-patch vs upstream-behavior-change directions must be distinguished with source evidence before claiming a root cause",
+        "official references were not checked; call gms_rt_redmine_references on this issue's snapshot",
+        "official web_documents references were omitted; discuss applicability and cite EV-002",
+        "结论引用未经提供或不存在的 evidence ID: EV-006",
+    ]
+    actions = structured_review_actions(None, findings)
+    assert [row["action"] for row in actions] == [
+        "gather_history", "gather_source", "gather_references",
+        "reuse_existing_evidence", "rewrite_only",
+    ]
+    assert all(row["target"] == "" for row in actions)
+
+
 def test_structured_review_actions_accepts_json_stream_message():
     findings = ["缺少源码 frameworks/base/core/java/android/app/Activity.java"]
     actions = [
@@ -66,6 +83,7 @@ def test_structured_review_actions_accepts_json_stream_message():
     assert [item["action"] for item in parsed] == [
         "rewrite_only", "reuse_existing_evidence",
     ]
+    assert [item["unit_id"] for item in parsed] == ["P001", "P002"]
     assert not any(item["action"] == "targeted_source" for item in parsed)
     assert structured_review_actions("{invalid-json", findings)[0]["action"] == "targeted_source"
 
@@ -93,6 +111,34 @@ def test_unknown_or_failed_evidence_cannot_support_a_claim():
     trace.tool_calls.append(ToolTrace(tool_name="gms_rt_sdk_read", status="failed"))
     payload = review_payload(SUMMARY, assessment="supported", refs=["EV-006"])
     assert any("unsuccessful evidence" in error for error in validate_review(payload, result, trace, SUMMARY_ENTRY)[1])
+
+
+def test_downloaded_attachment_text_can_support_a_claim():
+    """Analyzer greps the downloaded original, so the download is evidence."""
+    trace, result = candidate()
+    trace.tool_calls.append(ToolTrace(
+        tool_call_id="download", tool_name="gms_rt_redmine_attachment_download",
+        tool_input={"artifact_id": "art-bugreport"}, status="succeeded",
+    ))
+    payload = review_payload(SUMMARY, assessment="supported", refs=["EV-006"])
+    assert validate_review(payload, result, trace, SUMMARY_ENTRY)[1] == []
+
+
+def test_screenshot_and_shell_output_still_cannot_support_a_claim():
+    trace, result = candidate()
+    for identifier, name in (("shot", "ReadMediaFile"), ("shell", "Bash")):
+        trace.tool_calls.append(ToolTrace(tool_call_id=identifier, tool_name=name, status="succeeded"))
+    payload = review_payload(SUMMARY, assessment="supported", refs=["EV-006", "EV-007"])
+    errors = validate_review(payload, result, trace, SUMMARY_ENTRY)[1]
+    assert any("content-bearing evidence" in error for error in errors)
+    # The message names the fix so a repair round can satisfy it.
+    assert any("attachment download" in error for error in errors)
+
+
+def test_reviewer_prompt_names_downloaded_attachments_as_evidence():
+    trace, result = candidate()
+    prompt = review_prompt(result, trace, SUMMARY_ENTRY)
+    assert "downloaded" in prompt and "attachment" in prompt
 
 
 def test_a_review_must_reject_a_contradicted_code_branch():
@@ -178,9 +224,11 @@ async def test_conversation_is_reviewed_before_publication(monkeypatch):
 @pytest.mark.asyncio
 async def test_unsupported_verdict_is_repaired_and_reviewed_again(monkeypatch):
     analyzer = KkAgentRedmineAnalyzer()
-    bad = "这是上游测试缺陷，平台无责。"
+    verified = "观察到测试进程中止。"
+    contradiction = "这是上游测试缺陷，平台无责。"
+    bad = verified + "\n\n" + contradiction
     rejection = review_payload(bad)
-    rejection.update(status="needs_revision", findings=["缺少因果证据，不能排除平台责任。"])
+    rejection.update(status="needs_revision", findings=["P002: 缺少因果证据，不能排除平台责任。"])
     stream = AsyncMock(side_effect=[
         (complete_trace(report=bad), _StreamFallback(), False),
         (final_trace(report=json.dumps(rejection)), _StreamFallback(), False),
@@ -193,7 +241,11 @@ async def test_unsupported_verdict_is_repaired_and_reviewed_again(monkeypatch):
     outcome = await analyzer.analyze(SUMMARY_ENTRY)
     assert outcome.ok and outcome.result["detailed_report"] == SUMMARY
     assert stream.await_count == 4
-    assert "缺少因果证据" in stream.await_args_list[2].args[0][-1]
+    prompt = stream.await_args_list[2].args[0][-1]
+    assert "缺少因果证据" in prompt
+    assert report_digest(bad) in prompt and contradiction in prompt and '"unit_id": "P002"' in prompt
+    assert verified not in prompt
+    assert "Do not call tools" in prompt and "Complete only missing evidence checks" not in prompt
 
 
 @pytest.mark.asyncio
@@ -251,8 +303,7 @@ async def test_repeated_unsupported_verdict_never_becomes_a_completed_report(mon
     rounds = [(complete_trace(report=report), _StreamFallback(), False)]
     rounds.append((final_trace(report=json.dumps(rejection)), _StreamFallback(), False))
     for _ in range(2):
-        rounds.extend([(final_trace(report=report), _StreamFallback(), False),
-                       (final_trace(report=json.dumps(rejection)), _StreamFallback(), False)])
+        rounds.append((final_trace(report=report), _StreamFallback(), False))
     stream = AsyncMock(side_effect=rounds)
     monkeypatch.setattr(analyzer, "_run_stream", stream)
     monkeypatch.setattr("features.redmine.analysis.kkagent.analyzer.probe_kkagent_mcp_health",
@@ -260,7 +311,7 @@ async def test_repeated_unsupported_verdict_never_becomes_a_completed_report(mon
     outcome = await analyzer.analyze(SUMMARY_ENTRY)
     assert not outcome.ok and outcome.result is None
     assert "不足以排除平台因素" in outcome.error
-    assert stream.await_count == 6
+    assert stream.await_count == 4
 
 
 @pytest.mark.asyncio

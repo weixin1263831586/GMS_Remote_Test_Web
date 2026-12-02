@@ -1,58 +1,152 @@
-function switchMonitorPane(pane) {
-    switchWorkflowPane(pane);
+function switchMonitorPane(pane) { switchWorkflowPane(pane); }
+
+let atsBackgroundPane = 'runs';
+let atsDialogFocus = null;
+let atsWizardStep = 1;
+let atsReturnToPlanEditor = false;
+const ATS_DIALOGS = ['create', 'events', 'plan-editor', 'plan-import', 'plan-history'];
+
+function workflowTabGroupPrimary(pane) { return pane === 'plans' ? 'plans' : (pane === 'create' ? atsBackgroundPane : 'runs'); }
+
+function setAtsDialog(id) {
+    const open = Boolean(id);
+    if (open && !document.querySelector('.ats-shell').inert) atsDialogFocus = document.activeElement;
+    for (const key of ATS_DIALOGS) {
+        const el = qs('workflow-pane-' + key);
+        const visible = key === id;
+        el.classList.toggle('show', visible);
+        el.setAttribute('aria-hidden', String(!visible));
+    }
+    document.querySelector('.ats-shell').inert = open;
+    syncAutomationOverlayState();
+    if (open) qs('workflow-pane-' + id).querySelector('.modal-close')?.focus({preventScroll:true});
+    else if (atsDialogFocus?.isConnected) { atsDialogFocus.focus({preventScroll:true}); atsDialogFocus = null; }
 }
 
-// 旅程分组：顶部 5 个 Tab，每个 pane 归属一个组；组的 data-workflow
-// 取主 pane 键（其余成员经页首互链进入，分组只影响高亮与导航观感）。
-const AUTOMATION_TAB_GROUPS = Object.freeze({
-    overview: 'overview',
-    create: 'create',
-    plans: 'create',
-    runs: 'runs',
-    events: 'runs',
-    build: 'runs',
-    reports: 'reports',
-    resources: 'resources',
-    ops: 'resources',
-});
+function closeAtsDialog() {
+    if (qs('automation-create-run')?.dataset.busy === 'true') return;
+    if (qs('workflow-pane-create').classList.contains('show') && atsReturnToPlanEditor) {
+        atsReturnToPlanEditor = false;
+        switchWorkflowPane('plans');
+        openPlanEditor();
+    } else if (qs('workflow-pane-plan-editor').classList.contains('show')) closePlanEditor();
+    else if (['plan-import','plan-history'].some(key => qs('workflow-pane-' + key).classList.contains('show'))) setAtsDialog('');
+    else switchWorkflowPane(atsBackgroundPane);
+}
 
-function workflowTabGroupPrimary(pane) {
-    return AUTOMATION_TAB_GROUPS[pane] || pane;
+function renderTaskReview() {
+    const kind = qs('automation-flash-mode');
+    const selected = [...qs('automation-device-list').querySelectorAll('input:checked')].map(el => el.value);
+    const fields = [
+        ['任务类型', kind.selectedOptions[0]?.textContent || ''],
+        ['测试主机', qs('automation-worker').selectedOptions[0]?.textContent || ''],
+        ['目标设备', selected.join('、') || '按模板规则自动选择空闲设备', true],
+        ['测试类型', qs('automation-test-type').value],
+        ['失败重试', qs('automation-max-retries').value + ' 次'],
+        ['测试套件', qs('automation-test-suite').selectedOptions[0]?.textContent || '自动匹配', true],
+        ['测试范围', qs('automation-test-module').value || '按测试配置执行', true],
+        ...(kind.value === 'firmware' ? [['固件', qs('automation-artifact').value, true]] : kind.value === 'build' ? [['源码', qs('build-workspace').value, true], ['Lunch Target', qs('build-lunch-target').value, true]] : []),
+    ];
+    qs('task-review').replaceChildren(...fields.map(([label, value, wide]) => {
+        const row = document.createElement('div');
+        if (wide) row.className = 'task-review-wide';
+        const title = document.createElement('dt');
+        title.textContent = label;
+        const detail = document.createElement('dd');
+        detail.textContent = value;
+        row.append(title, detail);
+        return row;
+    }));
+}
+
+function setTaskWizardStep(step) {
+    const target = Math.max(1, Math.min(3, Number(step) || 1));
+    if (target === 3) {
+        try {
+            if (qs('automation-flash-mode').value === 'firmware' && !qs('automation-artifact').value.trim()) throw new Error('请填写已有固件路径或 URL');
+            collectTestPlan();
+        } catch (error) { toast(error.message); return; }
+        renderTaskReview();
+    }
+    atsWizardStep = target;
+    qs('workflow-pane-create').querySelector('.task-wizard').dataset.wizardStep = String(target);
+    qs('workflow-pane-create').querySelectorAll('.task-wizard-steps button').forEach((btn, i) => {
+        btn.classList.toggle('active', i + 1 === target);
+        btn.setAttribute('aria-current', i + 1 === target ? 'step' : 'false');
+        btn.disabled = i + 1 > target + 1;
+    });
+    qs('task-wizard-back').disabled = target === 1;
+    qs('task-wizard-next').hidden = target === 3;
+    qs('workflow-pane-create').querySelectorAll('[data-task-final]').forEach(button => { button.hidden = target !== 3; });
+    qs('workflow-pane-create').querySelector('.modal-body').scrollTop = 0;
+}
+
+function moveTaskWizardStep(delta) { setTaskWizardStep(atsWizardStep + Number(delta)); }
+
+function newTestPlan() {
+    if (atsPlanDraft.length || atsEditingPlan) { openPlanEditor(); return; }
+    clearTestPlanDraft();
+    openPlanEditor();
+    qs('test-plan-name').focus();
+}
+
+function openPlanEditor(batch = false) {
+    qs('workflow-pane-plan-editor-title').textContent = batch ? '批量设置调度' : (atsEditingPlan ? '编辑定时计划' : '新建定时计划');
+    qs('workflow-pane-plan-editor').querySelectorAll('[data-plan-single]').forEach(el => { el.hidden = batch; });
+    qs('plan-apply-bulk').hidden = !batch;
+    setAtsDialog('plan-editor');
+}
+function closePlanEditor() { atsReturnToPlanEditor = false; setAtsDialog(''); }
+function openPlanImport() { document.querySelector('.ats-more-menu').open = false; setAtsDialog('plan-import'); }
+function openPlanBatchEditor() {
+    if (!selectedPlanIds.size) return;
+    if (atsPlanDraft.length || atsEditingPlan) { toast('请先保存或清空当前计划草稿'); return; }
+    document.querySelector('.ats-more-menu').open = false;
+    openPlanEditor(true);
 }
 
 function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
-    const target = AUTOMATION_WORKFLOW_PANES.has(pane) ? pane : 'overview';
+    const previous = activeWorkflowPane;
+    const target = pane === 'overview' ? 'runs' : (AUTOMATION_WORKFLOW_PANES.has(pane) ? pane : 'runs');
+    if (target === 'create' && (previous !== 'create' || !qs('workflow-pane-create').classList.contains('show'))) {
+        atsReturnToPlanEditor = qs('workflow-pane-plan-editor').classList.contains('show');
+        atsBackgroundPane = previous === 'plans' ? 'plans' : 'runs';
+        qs('automation-flash-mode').value = 'skip';
+        handleFlashModeChange();
+        setTaskWizardStep(1);
+    } else if (target !== 'create') {
+        atsBackgroundPane = target === 'plans' ? 'plans' : 'runs';
+    }
     activeWorkflowPane = target;
-    AUTOMATION_WORKFLOW_PANES.forEach(key => {
-        const el = qs(`workflow-pane-${key}`);
-        if (el) {
-            el.classList.toggle('active', key === target);
-            el.setAttribute('aria-hidden', key === target ? 'false' : 'true');
-        }
-    });
-    // 顶部只显示 5 个旅程分组 Tab；pane 落在哪个组就点亮哪个组的 Tab
-    // （组内其它 pane 由页首互链进入，行为与旧 9-Tab 完全一致）。
+    const base = target === 'create' ? atsBackgroundPane : target === 'events' ? 'runs' : target;
+    for (const key of ['runs', 'plans', 'build', 'ops']) {
+        const el = qs('workflow-pane-' + key);
+        el.classList.toggle('active', key === base);
+        el.setAttribute('aria-hidden', String(key !== base));
+    }
+    setAtsDialog(['create','events'].includes(target) ? target : '');
+    const planning = workflowTabGroupPrimary(target) === 'plans';
+    document.querySelector('.ats-actions [data-workflow="create"]').hidden = planning;
+    qs('ats-new-plan').hidden = !planning;
+    qs('ats-plan-menu').hidden = !planning;
+    document.querySelector('.ats-more-menu').open = false;
     document.querySelectorAll('.workflow-tab').forEach(tab => {
-        const active = workflowTabGroupPrimary(tab.dataset.workflow) === workflowTabGroupPrimary(target);
+        const active = tab.dataset.workflow === workflowTabGroupPrimary(target);
         tab.classList.toggle('active', active);
-        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.setAttribute('aria-selected', String(active));
         tab.tabIndex = active ? 0 : -1;
     });
     if (persist) {
-        try { window.sessionStorage.setItem(AUTOMATION_WORKFLOW_STORAGE_KEY, target); } catch (_error) {}
-        const url = new URL(window.location.href);
-        if (target === 'overview') url.searchParams.delete('tab');
-        else url.searchParams.set('tab', target);
-        window.history.replaceState({}, '', url.toString());
+        try { sessionStorage.setItem(AUTOMATION_WORKFLOW_STORAGE_KEY, target); } catch (_) {}
+        const url = new URL(location.href);
+        url.searchParams.set('tab', target);
+        history.replaceState({}, '', url.toString());
     }
     if (!load) return;
-    if (target === 'overview') loadDashboard().catch(err => toast(err.message));
-    if (target === 'runs' || target === 'reports') {
-        loadRuns().catch(err => toast(err.message));
-    }
+    if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));
     if (target === 'plans') loadTestPlans().catch(err => toast(err.message));
-    if (target === 'resources') loadResourceCatalog().catch(err => toast(err.message));
+    if (target === 'ops') Promise.all([loadOpsStatus(), loadOpsEvents(), loadOpsDisk()]).catch(err => toast(err.message));
 }
 
 // Automation page entry chunk; loaded by page.html in dependency order.
@@ -64,10 +158,24 @@ document.addEventListener('keydown', event => {
     }
 });
 
+document.addEventListener('keydown', event => {
+    const dialog = ATS_DIALOGS.map(key => qs('workflow-pane-' + key)).find(el => el.classList.contains('show'));
+    if (event.defaultPrevented || !dialog || document.querySelector('.password-backdrop, dialog[open], #ats-trace-drawer.open')) return;
+    if (event.key === 'Escape') { event.preventDefault(); closeAtsDialog(); }
+    if (event.key === 'Tab') {
+        const nodes = [...dialog.querySelectorAll('button, input, select, textarea, summary, a[href]')]
+            .filter(el => !el.disabled && el.tabIndex >= 0 && el.offsetParent !== null);
+        const first = nodes[0], last = nodes[nodes.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+});
+
 // WAI-ARIA tabs pattern：tablist 内左右方向键移动焦点并激活页签，
 // Home/End 跳转首/尾；roving tabindex（非活跃 tab tabIndex=-1）由
 // switchWorkflowPane 维护，这里只按可见 tab 顺序循环。
 document.querySelector('.workflow-tabs')?.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
     const tabs = Array.from(document.querySelectorAll('.workflow-tab'))
         .filter(tab => tab.offsetParent !== null);
@@ -131,7 +239,7 @@ function setStatusFilter(status, {persist = true, load = true} = {}) {
     const target = AUTOMATION_STATUS_FILTERS.has(status) ? status : '';
     atsStatus = target;
     resetRunHistoryPage('runs');
-    document.querySelectorAll('.subtabs .tab').forEach(btn => btn.classList.toggle('active', btn.dataset.status === target));
+    qs('history-status-runs').value = target;
     if (persist) {
         try { window.sessionStorage.setItem(AUTOMATION_STATUS_STORAGE_KEY, target); } catch (_error) {}
         const url = new URL(window.location.href);
@@ -171,20 +279,42 @@ async function loadAll(silent = false) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', () => loadAll(silent));
     }
-    try {
-        await loadDashboard();
-    } catch (_) { /* 概览失败不阻断主流程 */ }
-    try {
-        await Promise.all([loadBuildConfig(), loadClusterWorkers()]);
-        await loadTestSuitesForAutomation();
-        await Promise.all([loadDevices(false), loadProfiles()]);
-        await Promise.all([loadRuns(), loadBuildJobs(), loadWorkerStatus(), loadOpsStatus()]);
-        if (activeWorkflowPane === 'plans') await loadTestPlans();
-        if (activeWorkflowPane === 'resources') await loadResourceCatalog();
-        if (activeWorkflowPane === 'ops') await Promise.all([loadOpsEvents(), loadOpsDisk()]);
-        await applyAutomationWorkspaceContext(atsWorkspaceContext);
-        if (!silent) toast('已刷新');
-    } catch (err) { toast(err.message); }
+    const failures = [];
+    async function settle(tasks) {
+        for (const result of await Promise.allSettled(tasks)) {
+            if (result.status === 'rejected') failures.push(result.reason?.message || String(result.reason));
+        }
+    }
+    const initial = document.body.dataset.automationReady !== 'true';
+    if (initial) {
+        await settle([loadDashboard(), loadBuildConfig(), loadClusterWorkers(), loadWorkerStatus(), loadOpsStatus()]);
+        await settle([loadTestSuitesForAutomation()]);
+        await settle([loadDevices(false), loadProfiles(), loadRuns(), loadBuildJobs()]);
+        await settle([applyAutomationWorkspaceContext(atsWorkspaceContext)]);
+    } else {
+        await settle([loadWorkerStatus(), loadOpsStatus()]);
+        if (activeWorkflowPane === 'runs' || activeWorkflowPane === 'events') await settle([loadDashboard()]);
+        if (activeWorkflowPane === 'create') {
+            const checked = new Set([...document.querySelectorAll('#automation-device-list input:checked')].map(input => input.value));
+            await settle([loadClusterWorkers(), refreshRegisteredBuildWorkspaces()]);
+            await settle([loadTestSuitesForAutomation(), loadDevices(false)]);
+            document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
+                if (!input.disabled) input.checked = checked.has(input.value);
+            });
+            updateStepIndicators();
+            invalidateRunPreflight();
+        }
+        if (activeWorkflowPane === 'runs') await settle([loadRuns()]);
+        if (activeWorkflowPane === 'build') {
+            await settle([loadBuildJobs()]);
+            if (selectedBuildJobId) await settle([loadBuildLog(selectedBuildJobId, {silent:true})]);
+        }
+        if (activeWorkflowPane === 'events' && selectedRunId) await settle([loadRuns(), refreshSelectedEvents()]);
+    }
+    if (activeWorkflowPane === 'plans') await settle([loadTestPlans()]);
+    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents(), loadOpsDisk()]);
+    if (failures.length) toast(failures.join('；'));
+    else if (!silent) toast('已刷新');
 }
 
 function userIsEditing() {
@@ -208,16 +338,12 @@ async function refreshAutomationActivity() {
 }
 
 async function refreshAutomationActivityOnce() {
-    if (userIsEditing()) return;
+    if (userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
     try {
         await loadWorkerStatus();
-        if (activeWorkflowPane === 'overview') await loadDashboard();
+        if (activeWorkflowPane === 'runs') await loadDashboard();
         if (activeWorkflowPane === 'plans') await loadTestPlans();
-        if (activeWorkflowPane === 'resources') {
-            await loadResourceCatalog();
-            await refreshResourceCommands();
-        }
-        if (activeWorkflowPane === 'runs' || activeWorkflowPane === 'reports') await loadRuns();
+        if (activeWorkflowPane === 'runs') await loadRuns();
         if (activeWorkflowPane === 'ops') {
             await loadOpsStatus();
             await loadOpsEvents();
@@ -227,7 +353,7 @@ async function refreshAutomationActivityOnce() {
             await loadBuildJobs();
             if (selectedBuildJobId) await loadBuildLog(selectedBuildJobId, {silent: true});
         }
-        if (activeWorkflowPane === 'events' && selectedRunId) await refreshSelectedEvents();
+        if (activeWorkflowPane === 'events' && selectedRunId) { await loadRuns(); await refreshSelectedEvents(); }
     } catch (_) { /* 后台刷新静默失败 */ }
 }
 
@@ -259,8 +385,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 。
     // 首屏区域占位：整页级容器渲染超新星动画，数据到达后被各自 load 覆盖。
     for (const [id, label] of [
-        ['dashboard-stats', '正在加载自动化概览...'],
-        ['automation-runs', '正在加载运行记录...'],
+        ['dashboard-stats', '正在加载任务统计...'],
         ['ops-events', '正在加载运维事件...'],
     ]) {
         const box = document.getElementById(id);

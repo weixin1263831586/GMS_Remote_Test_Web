@@ -52,6 +52,43 @@ def _write_fake_kkagent(directory: Path, behavior: str) -> Path:
             "'exit_code': 0, 'message': json.dumps({'problem_summary': 'x'})}))\n"
         ),
         "hang": "import time; time.sleep(30)",
+        # 先发出 tool_call 再长期静默：复现 wait=true 的 MCP 慢工具
+        # （issue_fetch 最长 300s）在 stdout 上长时间没有事件。
+        "hang-tool": (
+            "import json, sys, time\n"
+            "sys.stdout.write(json.dumps({'type': 'system', 'version': '0.4.3-test'}) + '\\n')\n"
+            "sys.stdout.write(json.dumps({'type': 'session', 'session_id': 'sess-hang-tool'}) + '\\n')\n"
+            "sys.stdout.write(json.dumps({'type': 'tool_call', 'tool_call_id': 'c1', "
+            "'tool_name': 'gms_rt_redmine_issue_fetch', "
+            "'input': {'issue': 1, 'wait': True, 'download': 'all'}}) + '\\n')\n"
+            "sys.stdout.flush()\n"
+            "time.sleep(30)\n"
+        ),
+        # 慢工具在途 2.5s 后返回，之后补齐证据并给出完整结果。
+        "slow-tool": (
+            "import json, sys, time\n"
+            "sys.stdout.write(json.dumps({'type': 'system', 'version': '0.4.3-test'}) + '\\n')\n"
+            "sys.stdout.write(json.dumps({'type': 'session', 'session_id': 'sess-slow-tool'}) + '\\n')\n"
+            "sys.stdout.write(json.dumps({'type': 'tool_call', 'tool_call_id': 'c1', "
+            "'tool_name': 'gms_rt_redmine_issue_fetch', "
+            "'input': {'issue': 1, 'wait': True, 'download': 'all'}}) + '\\n')\n"
+            "sys.stdout.flush()\n"
+            "time.sleep(2.5)\n"
+            "sys.stdout.write(json.dumps({'type': 'tool_result', 'tool_call_id': 'c1', "
+            "'is_error': False, 'output': "
+            "json.dumps({'issue_id': 1, 'snapshot_id': 'snap-1'})}) + '\\n')\n"
+            "sys.stdout.flush()\n"
+            "_tool(sys.stdout, 'c2', 'gms_rt_redmine_journals', 'journals', {'snapshot_id': 'snap-1'})\n"
+            "_tool(sys.stdout, 'c3', 'gms_rt_redmine_attachments', "
+            "json.dumps({'data': {'artifacts': [{'artifact_id': 'a1', 'kind': 'image', 'status': 'ready'}, {'artifact_id': 'a2', 'kind': 'image', 'status': 'ready'}]}}), "
+            "{'snapshot_id': 'snap-1'})\n"
+            "_tool(sys.stdout, 'c4', 'gms_rt_redmine_history_search', "
+            "json.dumps({'items': [{'issue_id': 646504}]}), {'q': 'Widevine L1'})\n"
+            "_tool(sys.stdout, 'c5', 'gms_rt_redmine_history_search', "
+            "json.dumps({'items': [{'issue_id': 646504}]}), {'q': 'CTS DRM'})\n"
+            f"emit_result(sys.stdout, json.loads({result_literal!r}), 'sess-slow-tool')\n"
+            "sys.stdout.flush()\n"
+        ),
         "interrupted": (
             "import sys\n"
             "sys.stderr.write('Traceback (most recent call last):\\nKeyboardInterrupt\\n')\n"

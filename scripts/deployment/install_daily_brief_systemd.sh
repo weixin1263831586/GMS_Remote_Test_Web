@@ -11,6 +11,7 @@ set -Eeuo pipefail
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly REPO_DIR="$(cd -- "${SCRIPT_DIR}/../.." && pwd -P)"
 readonly UNIT_SOURCE_DIR="${SCRIPT_DIR}/systemd"
+source "${SCRIPT_DIR}/python_runtime.sh"
 readonly WEB_UNIT="${GMS_SERVICE_NAME:-gms-web-app}.service"
 readonly WORKER_UNIT="gms-redmine-daily-brief-worker.service"
 readonly NIGHTLY_TIMER="gms-redmine-daily-brief.timer"
@@ -62,9 +63,11 @@ working_directory="$(systemctl show "${WEB_UNIT}" --property=WorkingDirectory --
 [[ -n "${working_directory}" ]] || working_directory="${REPO_DIR}"
 [[ "${working_directory}" == "${REPO_DIR}" ]] \
   || die "${WEB_UNIT} WorkingDirectory (${working_directory}) does not match this checkout (${REPO_DIR})"
-python_bin="${GMS_PYTHON_BIN:-${REPO_DIR}/.venv/bin/python}"
-[[ -x "${python_bin}" ]] || python_bin=/usr/bin/python3
-[[ -x "${python_bin}" ]] || die "expected Python interpreter is unavailable"
+if [[ -n "${GMS_PYTHON_BIN:-}" ]]; then
+  python_bin="$(gms_base_python)" || die "GMS_PYTHON_BIN does not name an executable"
+else
+  python_bin="$(gms_systemd_executable "${WEB_UNIT}")" || die "could not read ${WEB_UNIT} ExecStart"
+fi
 service_home="$(python3 -c 'import pwd, sys; print(pwd.getpwnam(sys.argv[1]).pw_dir)' "${service_user}")"
 [[ -d "${service_home}" ]] || die "home directory for ${service_user} is unavailable: ${service_home}"
 # systemd does not load the user's shell profile.  Include the usual
@@ -76,6 +79,7 @@ printf 'Installing Daily Brief units for %s (user: %s, group: %s)\n' \
 printf 'Worker PATH includes %s\n' "${service_home}/.local/bin"
 printf 'sudo may prompt in this terminal; never enter a password into this script as an argument.\n'
 sudo -v
+gms_check_controller_python "${python_bin}" "${service_user}" "${REPO_DIR}"
 
 staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/gms-daily-brief.XXXXXX")"
 cleanup() {

@@ -94,8 +94,8 @@ def batch_changes(path: Path, run_id: int, before, after, categories):
 
 
 
-def reserve_scanners():
-    service.reserve()
+def reserve_scanners(tasks=None):
+    service.reserve(sources_for_tasks(tasks) if tasks is not None else None)
 
 
 def release_scanners(error=None):

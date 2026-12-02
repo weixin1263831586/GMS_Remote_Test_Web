@@ -9,7 +9,7 @@ import logging
 import queue
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import paramiko
 from starlette.websockets import WebSocketState
@@ -25,6 +25,7 @@ from foundation.config import (
 )
 from foundation.networking import split_host_port
 from foundation.ssh_security import configure_strict_host_keys
+from foundation.timestamps import parse_utc, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ class GlobalState:
         """清理超过指定时间的旧用户状态，防止内存泄漏"""
         try:
             to_remove = []
-            now = datetime.now()
+            now = utc_now()
 
             # 收集需要清理的client_id（在锁内快速遍历）。
             # 普通条目按 USER_STATE_MAX_AGE_HOURS 回收；running=True 的条目
@@ -97,7 +98,7 @@ class GlobalState:
                     if 'last_seen' not in state:
                         continue
                     try:
-                        last_seen = datetime.fromisoformat(state['last_seen'])
+                        last_seen = parse_utc(state['last_seen'], naive_timezone=None)
                         idle = now - last_seen
                         max_age = (
                             USER_STATE_STALE_RUNNING_HOURS

@@ -45,17 +45,22 @@ Daily Brief 已有 per-attempt 的执行轨迹审计
 from __future__ import annotations
 
 import asyncio
-import datetime
 import hashlib
 import json
 import logging
 import threading
 import uuid
+from contextlib import contextmanager
 from typing import Any
 
 from foundation.database import connect_sqlite
-
-from .users import _now
+from foundation.timestamps import (
+    elapsed_seconds,
+    normalize_legacy_host_fields,
+    parse_utc,
+    register_sqlite_time_functions,
+    utc_iso,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -147,17 +152,14 @@ def input_digest(material: Any) -> str:
 
 
 def _lease_expired(row: dict[str, Any], now: str) -> bool:
-    """活跃 receipt 是否超出租约（ISO 时间字符串字典序比较）。"""
+    """Compare the receipt lease by elapsed seconds, not ISO string order."""
     started = str(row.get("updated_at") or row.get("created_at") or "")
-    if not started:
+    try:
+        current = parse_utc(now, naive_timezone=None)
+    except ValueError:
         return False
-    return started < _lease_cutoff(now)
-
-
-def _lease_cutoff(now: str) -> str:
-    moment = datetime.datetime.fromisoformat(now)
-    cutoff = moment - datetime.timedelta(seconds=RECEIPT_LEASE_SECONDS)
-    return cutoff.isoformat()
+    age = elapsed_seconds(started, now=current, naive_timezone=None)
+    return age is not None and age > RECEIPT_LEASE_SECONDS
 
 
 class AIExecutionLedger:
@@ -167,8 +169,11 @@ class AIExecutionLedger:
         self.db_path = db_path
         self._lock = threading.Lock()
 
+    @contextmanager
     def _connect(self):
-        return connect_sqlite(self.db_path)
+        with connect_sqlite(self.db_path) as conn:
+            register_sqlite_time_functions(conn)
+            yield conn
 
     def begin(
         self,
@@ -199,7 +204,7 @@ class AIExecutionLedger:
             analyzer_version=analyzer_version,
             model=model,
         )
-        now = _now()
+        now = utc_iso()
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             for statement in _SCHEMA:
@@ -207,7 +212,7 @@ class AIExecutionLedger:
             active = conn.execute(
                 "SELECT * FROM redmine_ai_execution_receipts "
                 "WHERE owner_id=? AND logical_key=? AND status IN (?, ?) "
-                "ORDER BY created_at DESC LIMIT 1",
+                "ORDER BY instant_key(created_at) DESC LIMIT 1",
                 (owner_id, key, STATUS_PENDING, STATUS_RECEIVED),
             ).fetchone()
             if active is not None:
@@ -256,7 +261,7 @@ class AIExecutionLedger:
             cursor = conn.execute(
                 "UPDATE redmine_ai_execution_receipts SET updated_at=? "
                 "WHERE receipt_id=? AND status IN (?, ?)",
-                (_now(), receipt_id, *_ACTIVE_STATUSES),
+                (utc_iso(), receipt_id, *_ACTIVE_STATUSES),
             )
             return cursor.rowcount == 1
 
@@ -274,7 +279,7 @@ class AIExecutionLedger:
         self, receipt_id: str, *, session_id: str = "", provider_request_id: str = ""
     ) -> None:
         """provider 已接受请求（pending → received）。终态后调用是 no-op 日志。"""
-        now = _now()
+        now = utc_iso()
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = self._transition(
@@ -298,7 +303,7 @@ class AIExecutionLedger:
         session_id: str = "",
     ) -> None:
         """确定终态（completed / failed）。unknown/completed/failed 不可改写。"""
-        now = _now()
+        now = utc_iso()
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = self._transition(
@@ -321,7 +326,7 @@ class AIExecutionLedger:
         提交前异常是确定的 failed——AI 请求根本没发出去。请求一旦提交
         （``mark_received`` 之后），异常路径必须走 ``mark_unknown``。
         """
-        now = _now()
+        now = utc_iso()
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = self._transition(
@@ -338,7 +343,7 @@ class AIExecutionLedger:
 
     def mark_unknown(self, receipt_id: str, *, reason: str) -> None:
         """调用结果不确定（崩溃/取消/断电）时的终态。不可改写为其他终态。"""
-        now = _now()
+        now = utc_iso()
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = self._transition(
@@ -355,7 +360,7 @@ class AIExecutionLedger:
                 "SELECT * FROM redmine_ai_execution_receipts WHERE receipt_id=?",
                 (receipt_id,),
             ).fetchone()
-            return dict(row) if row is not None else None
+            return normalize_legacy_host_fields(dict(row), 'created_at', 'updated_at', 'finished_at') if row is not None else None
 
     def stats(self, owner_id: str) -> dict[str, Any]:
         """治理视图：按状态计数 + 累计 usage（供后续 provider 预算扩展）。"""
@@ -383,7 +388,7 @@ class AIExecutionLedger:
     ) -> bool:
         columns = {
             "status": to_status,
-            "updated_at": _now(),
+            "updated_at": utc_iso(),
         }
         for name, value in fields.items():
             if value is not None:

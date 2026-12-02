@@ -142,8 +142,10 @@ function render(){
   let action=monitorOnly?'<span class="muted" title="其他用户的运行任务仅供集群监控">只读监控</span>':`<button data-action="show-job" data-job-id="${esc(job.id)}">查看</button> <button data-action="delete-job" data-job-id="${esc(job.id)}">删除</button>`;
   if(!monitorOnly&&job.status==='stopping')action=`<button data-action="show-job" data-job-id="${esc(job.id)}">查看</button> <button disabled>停止中…</button>`;
   else if(!monitorOnly&&!terminalJob(job.status))action=`<button data-action="show-job" data-job-id="${esc(job.id)}">查看</button> <button data-action="cancel-job" data-job-id="${esc(job.id)}">停止</button>`;
-  const created=job.created_at?new Date(job.created_at).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'-';
-  return `<tr><td title="${esc(job.id)}">${esc(job.id.slice(0,16))}</td><td>${esc(job.client_display_id||'-')}</td><td>${esc(job.assigned_worker_id)}</td><td>${badge(job.status)}</td><td>${esc((job.leases||[]).map(item=>item.serial).join(', '))}</td><td>${esc(created)}</td><td>${action}</td></tr>`;
+  const created=job.created_at?formatLocalTimestamp(job.created_at):'-';
+  const user=job.client_display_id||'-', worker=job.assigned_worker_id||'-';
+  const devices=(job.leases||[]).map(item=>item.serial).join(', ');
+  return `<tr><td title="${esc(job.id)}">${esc(job.id.slice(0,16))}</td><td title="${esc(user)}">${esc(user)}</td><td title="${esc(worker)}">${esc(worker)}</td><td>${badge(job.status)}</td><td title="${esc(devices)}">${esc(devices)}</td><td title="${esc(created)}">${esc(created)}</td><td class="ui-table-cell--compact">${action}</td></tr>`;
  }).join('')||clusterLoadFailureRow('jobs','集群任务监控',7)||'<tr><td colspan="7" class="empty table-placeholder">暂无集群任务</td></tr>';
 
  // Refresh preserves expanded worker diagnostics; update fixed popover position.

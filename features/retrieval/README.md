@@ -343,3 +343,142 @@ After a human reviews both answers independently, save a separate 0600 JSON file
 Use the exact hashes from the local report; verdicts are correct/incorrect/abstained/
 unreviewed. Run `python -m tools.scripts.testing.audit_rag_live --report <report> --reviews <reviews>`
 to calculate paired root-cause accuracy. No model is used as ground truth.
+
+
+### Section-aware personal evidence
+
+Personal document retrieval uses the shared offset-preserving passage layout
+(`sections-v1`) for lexical and semantic candidates. Heading context is included
+in embeddings; bounded CJK substring matching supplements SQLite FTS tokenization.
+RRF uses passage identities rather than document IDs, retaining up to three passages
+per document and preferring precise phrases. A configured local personal reranker
+can reorder the bounded candidates; failure preserves RRF results. Evidence is
+checked against the current owner, policy, document revision and redacted offsets
+before use. Versioned vector tokens invalidate older chunk layouts; the existing
+batch scheduler incrementally rebuilds and prunes obsolete derived vectors.
+Lexical retrieval remains usable during reindexing. Candidate and corpus limits
+still apply; a match or a complete vector index is not proof of answer correctness.
+
+### Derived knowledge relationships
+
+The owner and approved-Wiki passage understanding index persists bounded facts,
+terms and quote-grounded entity relationships under the existing model and source
+revision. Fact and relation offsets are relative to the submitted passage. A
+one-hop shared-entity lookup can expand current direct matches, but returns only
+resolved original passages, never model-generated claims as evidence. Each seed
+and expanded hit must resolve under the current authorization and revision.
+A complete empty manifest removes obsolete insights without a model invocation;
+partial manifests do not authorize corpus-wide deletion. Changing the passage
+understanding model key requires rebuilding derived hints. This is not a global
+knowledge graph or independent verification of the inferred relationships.
+
+### Structured web policy index
+
+CDD extraction retains nested heading paths and compound identifiers, including
+device-specific references in section 2. Unique clause-local anchors take
+precedence over section anchors; section reads remain bound to source and
+revision. The bracketed-identifier inventory exposes unrecognized candidate IDs.
+A changed web index layout requires a full fetch rather than accepting HTTP 304.
+Source revisions include the parser layout so obsolete citation tokens and vectors
+cannot resolve as the new revision. Partner policy scans retain their existing
+human-only authorization boundary.
+
+Long public web clauses retain their parent citation and original text. Semantic
+indexing uses bounded child passages with stable offsets; a hit resolves to the
+current parent revision and returns the matched child with offsets relative to
+the retained clause. Short clauses retain their existing vector identities.
+Semantic coverage counts child passages rather than parent clauses.
+
+CDD and GMS table extraction share the logical HTML table grid in foundation.
+Rowspan/colspan and leading multi-level headers are expanded before ranking;
+repeated inherited cells do not by themselves create a new CDD requirement ID.
+
+CDD LLM understanding processes all child passages of a retained clause in
+bounded batches. The parent insight stores completed child checkpoints and
+resumes missing children after restart; only fully processed parents are
+published to the derived recall index. Fact offsets address the redacted parent
+text. Oversized condition context remains explicitly bounded.
+
+Web semantic cache identity is derived from the exact embedding input and passage
+layout, independently of the citation revision. Unchanged inputs reuse vectors
+within the same source/model namespace after refresh. The current manifest
+binds each cache entry to its current parent reference and character offsets;
+old revision citations are never reused. Changed and deleted inputs are rebuilt
+or pruned. This reuse does not carry over generated LLM conclusions.
+
+The common policy provenance contract distinguishes public, approved-document
+and human-only evidence. GMS retained policy lookups expose coordinates only
+through their existing human-authorized response. CDD derived relation recall
+can expand current same-version clauses on exact shared entities. It returns
+original text, not a generated relation as policy evidence. Restricted GMS
+content is not added to model context by this contract.
+
+Owner-scoped and approved Wiki understanding now checkpoints all child passages,
+including text beyond the model's per-request limit. Same-model, exact-input
+reuse is scoped to the same source/reference and metadata; citations are rebound
+only after current authorization and revision checks. A complete manifest prunes
+obsolete inputs, while an incomplete manifest does not authorize deletion.
+
+Public CDD understanding reuses completed insights across retained revisions only
+when source identity, model, complete clause, section, condition, requirement ID
+and normative level are identical. The new revision owns the citation and FTS
+entry; old entries are removed after rebinding. Changed clauses are processed
+again rather than trusting prior generated claims.
+
+The request-scoped intelligent retrieval engine can follow up to two cross-source
+entity searches after initial recall. Only current authorized excerpts with
+verbatim quote-grounded entity names seed expansion; other adapters retain
+their own scope and current-version checks. The expansion consumes the same
+query budget and provides candidates, not proof of a cross-source conclusion.
+
+Independent claim review can return evidence-paired conflict candidates or scope
+differences. Both citations must be verbatim excerpts from distinct current
+references. Unresolved possible conflicts suppress affected claims rather than
+selecting one value silently. Different versions or device scopes are not by
+themselves contradictions. This is bounded query-time review, not a complete
+corpus-wide conflict audit or independent verification.
+
+
+## Assistant knowledge fast path and structured evidence
+
+The Assistant entry point first attempts a conservative informational route:
+L1 (lookup) or L2 (overview). Both use the existing authenticated
+knowledge search executor, never a separate document database. A strong
+topic match is required; ambiguous, live, mutating, confirmation and
+image requests retain the existing L3 task planner.
+
+- `features/knowledge/evidence_bundle.py` is the owner-scoped provider adapter.
+  It assembles current excerpts using title/section ranking, lexical/dense
+  recall, existing offline understanding aliases and grounded relation hints.
+  It preserves original coordinates and revision. A bounded overview is not
+  proof of complete document or procedure coverage.
+- `features/retrieval/structure.py` defines section and atomic command, table,
+  code and step spans. The knowledge provider stores revision/layout-bound
+  derived coordinates in its existing SQLite store and rebuilds them during
+  normal indexing or on an authorized first lookup. Document edits/deletes
+  invalidate derived coordinates. No second authoritative document store is
+  introduced.
+- `features/retrieval/grounded_answer.py` defines bounded evidence and exact
+  quote validation. Explicit Android commands in Markdown code must occur in
+  cited excerpts. Literal matching alone does not establish entailment.
+- `features/assistant/knowledge_turn.py` owns the read-only turn, asks the
+  existing kkagent bridge at most once (one configured inner turn), rechecks
+  cited documents, and emits structured source metadata. Exact labelled
+  getprop queries can skip inference altogether. The L3 planner maps its
+  knowledge_ask selection to evidence-only retrieval, so it does not start a
+  nested model loop. The explicit human API retains its authorized RAG path.
+- The existing owner index scheduler also schedules ordinary-document
+  understanding only when `allow_local_personal_llm_understanding` is enabled.
+  It reuses existing model/revision-bound checkpoints and caps the batch at 4.
+- Local embedding vectors are cached by model instance and exact input digest
+  in a bounded memory cache. The model bridge records total elapsed time and
+  the first assistant text event when emitted. This event is not necessarily
+  a token-level TTFT measurement; unverified model JSON is not streamed as a
+  final answer.
+
+Run `python -m tools.scripts.testing.audit_personal_rag` against the three
+repository guides to compare baseline and structured retrieval. The hybrid
+option requires configured local embeddings. CI runs the lexical comparison.
+The output is retrieval evidence, not an end-to-end answer correctness or
+production latency result. No production user content or credentials are
+printed.

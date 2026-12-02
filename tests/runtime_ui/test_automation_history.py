@@ -1,6 +1,8 @@
 """ATS-inspired history controls with real browser navigation and read-only load."""
 
 import json
+import os
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
@@ -56,7 +58,33 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
     def open_history(self, page):
         page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
         page.wait_for_function("document.body.dataset.automationReady === 'true'")
-        expect(page.locator('#automation-runs .run-card')).to_have_count(1)
+        expect(page.locator('#automation-runs .task-row')).to_have_count(1)
+
+    def test_task_table_and_detail_evidence(self):
+        page = self.new_page()
+        calls = self.mock_history(page)
+        try:
+            page.set_viewport_size({"width": 1792, "height": 856})
+            self.open_history(page)
+            row = page.locator("#automation-runs .task-row")
+            self.assertEqual(page.locator(".task-table thead th").count(), 7)
+            self.assertAlmostEqual(page.locator(".task-table thead").bounding_box()["height"], 36, delta=1)
+            self.assertGreaterEqual(row.bounding_box()["height"], 35)
+            target = os.environ.get("GMS_UI_PREVIEW_DIR")
+            folder = Path(target) / "ats-two-page" if target else None
+            if folder:
+                folder.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(folder / "07-task-table.png"))
+            row.get_by_role("button", name="详情", exact=True).click()
+            expect(page.locator("#workflow-pane-events")).to_be_visible()
+            expect(page.locator("#task-detail-summary")).to_contain_text("run-new")
+            if folder:
+                page.screenshot(path=str(folder / "08-run-detail.png"))
+            page.locator("#workflow-pane-events .modal-close").click()
+            expect(page.locator("#workflow-pane-events")).to_be_hidden()
+            self.assertFalse([call for call in calls if call[0] != "GET"])
+        finally:
+            page.close()
 
     def test_history_filters_pagination_and_reload_are_read_only(self):
         page = self.new_page()
@@ -79,8 +107,8 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             expect(page.locator('#automation-runs')).to_contain_text('run-new')
             page.locator('#history-query-runs').fill('rk3576')
             page.locator('#history-outcome-runs').select_option('failed')
-            page.locator('#history-profile_id-runs').fill('nightly')
-            page.locator('#history-worker_id-runs').fill('worker-1')
+            page.locator('#history-profile_id-runs').select_option('nightly')
+            page.locator('#history-worker_id-runs').select_option('worker-1')
             page.locator('#history-query-runs').press('Enter')
             page.wait_for_function("atsHistoryViews.runs.query === 'rk3576'")
             matching = [query for _, path, query in calls if path.endswith('/runs') and query.get('query')]
@@ -94,15 +122,15 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             expect(page.locator('#history-outcome-runs')).to_have_value('failed')
             for _ in range(3):
                 with page.expect_response(lambda r: '/api/automation/runs?' in r.url and 'reports_only=true' in r.url):
-                    page.locator('[data-workflow="reports"]').click()
-                expect(page.locator('#automation-runs-report')).to_contain_text('用例失败')
-                expect(page.locator('#history-query-reports')).to_have_value('')
-                with page.expect_response(lambda r: '/api/automation/runs?' in r.url and 'query=rk3576' in r.url):
-                    page.locator('[data-workflow="runs"]').click()
+                    page.locator('#history-reports-only-runs').check()
+                expect(page.locator('#automation-runs')).to_contain_text('用例失败')
+                expect(page.locator('#history-query-runs')).to_have_value('rk3576')
+                with page.expect_response(lambda r: '/api/automation/runs?' in r.url and 'query=rk3576' in r.url and 'reports_only=true' not in r.url):
+                    page.locator('#history-reports-only-runs').uncheck()
             self.assertFalse([call for call in calls if call[0] != 'GET'])
             page.locator('#workflow-pane-runs [data-click="clearRunHistoryFilters"]').click()
             expect(page.locator('#history-query-runs')).to_have_value('')
-            page.locator('[data-status="testing"]').click()
+            page.locator('#history-status-runs').select_option('testing')
             page.wait_for_function("atsStatus === 'testing'")
         finally:
             page.close()
@@ -113,13 +141,15 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
         try:
             page.set_viewport_size({"width": 1440, "height": 900})
             self.open_history(page)
-            for name in ("runs", "reports"):
+            for name in ("runs",):
                 page.locator(f'[data-workflow="{name}"]').click()
                 pane = page.locator(f"#workflow-pane-{name}")
-                heading = pane.locator(".ui-panel-heading").first
+                toolbar = pane.locator(".ats-list-toolbar")
                 pager = pane.locator(".ui-pagination")
                 expect(pager).to_be_visible()
-                self.assertGreaterEqual(heading.bounding_box()["height"], 41)
+                expect(toolbar).to_be_visible()
+                self.assertEqual(pane.locator(".ui-panel-heading").count(), 0)
+                self.assertLessEqual(toolbar.bounding_box()["height"], 56)
                 for control in pager.locator("button, select").all():
                     self.assertAlmostEqual(control.bounding_box()["height"], 28, delta=1)
         finally:
@@ -161,7 +191,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             page.route('**/api/automation/runs?*', runs)
             page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
             page.wait_for_function("document.body.dataset.automationReady === 'true'")
-            cards = page.locator('#automation-runs .run-card')
+            cards = page.locator('#automation-runs .task-row')
             expect(cards).to_have_count(3)
             for run_id in ['peer-queued', 'peer-finished']:
                 card = cards.filter(has=page.locator(f'button[data-click="loadEvents"][data-a0="{run_id}"]'))

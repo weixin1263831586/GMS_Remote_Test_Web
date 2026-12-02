@@ -20,6 +20,7 @@
   },
   "external_services": {
     "crm_icon_url": "str",
+    "gms_assistant_allow_cleartext_key": "bool",
     "gms_assistant_api_key": "str",
     "gms_assistant_url": "str",
     "grafana_url": "str",

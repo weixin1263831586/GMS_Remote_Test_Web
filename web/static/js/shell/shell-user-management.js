@@ -308,9 +308,9 @@
             if (!isoString || isoString === '-') return '-';
 
             try {
-                const date = new Date(isoString);
-                const now = new Date();
-                const diff = now - date;
+                const stamp = parseTimestampMillis(isoString);
+                if (!Number.isFinite(stamp)) return '-';
+                const diff = Date.now() - stamp;
 
                 if (diff < 60000) { // 小于1分钟
                     return '刚刚';
@@ -321,12 +321,7 @@
                     const hours = Math.floor(diff / 3600000);
                     return `${hours}小时前`;
                 } else {
-                    return date.toLocaleString('zh-CN', {
-                        month: '2-digit',
-                        day: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit'
-                    });
+                    return formatLocalTimestamp(new Date(stamp), {precision: 'minute'}).slice(5);
                 }
             } catch (e) {
                 return '-';

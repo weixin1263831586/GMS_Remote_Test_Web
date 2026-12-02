@@ -402,8 +402,8 @@ async function agentAccessCopyEnrollmentCode() {
 
 function agentAccessTokenStatus(token) {
     if (token.revoked_at) return 'revoked';
-    const expiresAt = token.expires_at ? new Date(token.expires_at) : null;
-    if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt <= new Date()) return 'expired';
+    const expiresAt = parseTimestampMillis(token.expires_at, {legacyOffset: 'Z'});
+    if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) return 'expired';
     return 'active';
 }
 
@@ -510,22 +510,14 @@ function agentAccessCloseScopes() {
 }
 
 function agentAccessFormatShortDate(value, includeTime = false) {
-    if (!value) return '—';
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '—';
-    return date.toLocaleString('zh-CN', includeTime
-        ? {month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'}
-        : {year: '2-digit', month: '2-digit', day: '2-digit'});
+    const text = formatLocalTimestamp(value, {
+        precision: includeTime ? 'minute' : 'date', legacyOffset: 'Z', fallback: '',
+    });
+    return text ? text.slice(includeTime ? 5 : 2) : '—';
 }
 
 function agentAccessFormatDate(value) {
-    if (!value) return '—';
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return '—';
-    return date.toLocaleString('zh-CN', {
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit',
-    });
+    return formatLocalTimestamp(value, {precision: 'minute', legacyOffset: 'Z', fallback: '—'});
 }
 
 function agentAccessEscape(value) {

@@ -8,6 +8,62 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeWorkspacesTests(RuntimeUiHarness):
+    def test_knowledge_upload_opens_native_chooser_and_accepts_drop(self):
+        page = self.new_page()
+        uploads = []
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('notes', null)")
+            page.locator('#page-notes [data-click="kbOpenUpload"]').click()
+            zone = page.locator('#kb-upload-drop-zone')
+            expect(zone).to_be_visible()
+            # A native file chooser event proves the input's default action
+            # was not cancelled by the delegated click on its former parent.
+            for action in (
+                lambda: zone.locator("svg").click(),
+                lambda: zone.get_by_text("点击选择或拖拽文件到此处").click(),
+                lambda: zone.click(position={"x": 10, "y": 10}),
+                lambda: zone.press("Enter"),
+                lambda: zone.press("Space"),
+            ):
+                with page.expect_file_chooser() as chooser:
+                    action()
+                self.assertEqual(chooser.value.element.get_attribute("id"), "kb-upload-input")
+                self.assertTrue(chooser.value.is_multiple())
+
+            def capture_upload(route):
+                uploads.append(route.request.post_data or "")
+                route.fulfill(
+                    status=400, content_type="application/json",
+                    body=json.dumps({"error": f"UI upload fixture {len(uploads)}"}),
+                )
+
+            page.route("**/api/knowledge/upload", capture_upload)
+            with page.expect_file_chooser() as chooser:
+                zone.locator("svg").click()
+            chooser.value.set_files({
+                "name": "picker.txt", "mimeType": "text/plain", "buffer": b"picker",
+            })
+            status = page.locator("#kb-upload-status")
+            expect(status).to_have_text("UI upload fixture 1")
+            self.assertEqual(len(uploads), 1)
+            self.assertIn("picker.txt", uploads[0])
+
+            # Drag/drop reaches the same multipart upload flow without a chooser.
+            zone.evaluate("""el => {
+                const data = new DataTransfer();
+                data.items.add(new File(['drop'], 'dropped.txt', {type: 'text/plain'}));
+                el.dispatchEvent(new DragEvent('dragover', {bubbles: true,
+                    cancelable: true, dataTransfer: data}));
+                el.dispatchEvent(new DragEvent('drop', {bubbles: true,
+                    cancelable: true, dataTransfer: data}));
+            }""")
+            expect(status).to_have_text("UI upload fixture 2")
+            self.assertEqual(len(uploads), 2)
+            self.assertIn("dropped.txt", uploads[1])
+        finally:
+            page.close()
+
     def test_multi_host_switch_refreshes_only_selected_pane(self):
         page = self.new_page()
         try:
@@ -1338,7 +1394,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                       collected[name] = [
                         {group: 'toolbar', expectH: 28, expectBottom: pageEdge + 28,
                          boxes: collect('#page-devices .device-group-toolbar :is(button, select)')},
-                        {group: 'tabs', expectH: 28, expectBottom: pageEdge + 28,
+                        {group: 'tabs-capsule', expectH: 26, expectBottom: pageEdge + 27,
                          boxes: collect('#page-devices #devices-view-tabs > button')},
                       ];
                     } else if (name === 'users') {

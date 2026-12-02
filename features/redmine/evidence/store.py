@@ -33,16 +33,22 @@ from pathlib import Path
 from typing import Any
 
 from foundation.files import sha256_file
+from foundation.timestamps import (
+    as_utc,
+    legacy_host_time_key,
+    normalize_legacy_host_fields,
+    register_sqlite_time_functions,
+    utc_iso,
+    utc_now,
+)
 
 from .. import users as _users
-from ..users import _now
 
 
 logger = logging.getLogger(__name__)
 
 
-# 保留策略（evidence 快照是证据分析链里最大的持续磁盘开销：附件原样落盘，
-# 实测单工单可达 GB 级且历史上无任何清理）。仅终态且非进行中的快照可回收：
+# 仅终态且非进行中的证据快照可回收：
 #   - GMS_EVIDENCE_RETENTION_DAYS（默认 90）：按 created_at 年龄回收；
 #   - GMS_EVIDENCE_MAX_SNAPSHOTS_PER_ISSUE（默认 10）：同一工单只保留最新 N 份。
 # queued/fetching/downloading 属于进行中（或崩溃后由启动对账处理），永不回收。
@@ -96,6 +102,7 @@ class EvidenceStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
+        register_sqlite_time_functions(conn)
         return conn
 
     def _init_db(self) -> None:
@@ -269,17 +276,15 @@ class EvidenceStore:
         由 _sweep_orphan_snapshot_dirs 兜底，绝不出现 DB 行指向已删文件。
         """
         policy = _evidence_retention_config()
-        now = now or datetime.now()
-        cutoff = (now - timedelta(days=policy["max_age_days"])).isoformat(
-            timespec="seconds"
-        )
+        now = as_utc(now, naive_timezone=None) if now is not None else utc_now()
+        cutoff = (now - timedelta(days=policy["max_age_days"])).timestamp()
         with self._lock, contextlib.closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 f"""
                 SELECT snapshot_id, issue_id, created_at
                 FROM redmine_evidence_snapshots
                 WHERE status IN ({", ".join("?" for _ in TERMINAL_SNAPSHOT_STATUSES)})
-                ORDER BY issue_id, created_at DESC, rowid DESC
+                ORDER BY issue_id, instant_key(created_at) DESC, rowid DESC
                 """,
                 list(TERMINAL_SNAPSHOT_STATUSES),
             ).fetchall()
@@ -288,7 +293,8 @@ class EvidenceStore:
         for row in rows:
             issue_id = int(row["issue_id"])
             seen_per_issue[issue_id] = seen_per_issue.get(issue_id, 0) + 1
-            too_old = str(row["created_at"]) < cutoff
+            created = legacy_host_time_key(row["created_at"])
+            too_old = created is not None and created < cutoff
             beyond_limit = seen_per_issue[issue_id] > policy["keep_per_issue"]
             if too_old or beyond_limit:
                 victims.append((str(row["snapshot_id"]), issue_id))
@@ -369,7 +375,7 @@ class EvidenceStore:
         download_policy: str = "none",
     ) -> dict[str, Any]:
         snapshot_id = new_snapshot_id()
-        created = _now()
+        created = utc_iso()
         with self._lock, contextlib.closing(self._connect()) as conn, conn:
             conn.execute(
                 """
@@ -429,7 +435,7 @@ class EvidenceStore:
                 """
                 SELECT * FROM redmine_evidence_snapshots
                 WHERE issue_id = ?
-                ORDER BY created_at DESC, rowid DESC
+                ORDER BY instant_key(created_at) DESC, rowid DESC
                 LIMIT 1
                 """,
                 (int(issue_id),),
@@ -448,7 +454,7 @@ class EvidenceStore:
                 """
                 SELECT * FROM redmine_evidence_snapshots
                 WHERE issue_id = ?
-                ORDER BY created_at DESC, rowid DESC
+                ORDER BY instant_key(created_at) DESC, rowid DESC
                 LIMIT ?
                 """,
                 (int(issue_id), int(limit)),
@@ -473,7 +479,7 @@ class EvidenceStore:
 
     @staticmethod
     def _snapshot_from_row(row: sqlite3.Row) -> dict[str, Any]:
-        item = dict(row)
+        item = normalize_legacy_host_fields(dict(row), 'created_at', 'fetched_at')
         try:
             item["manifest"] = json.loads(item.pop("manifest_json") or "{}")
         except ValueError:
@@ -500,7 +506,7 @@ class EvidenceStore:
         declared_size: int = 0,
     ) -> dict[str, Any]:
         artifact_id = new_artifact_id()
-        created = _now()
+        created = utc_iso()
         with self._lock, contextlib.closing(self._connect()) as conn, conn:
             conn.execute(
                 """
@@ -579,7 +585,7 @@ class EvidenceStore:
                     """
                     SELECT * FROM redmine_evidence_artifacts
                     WHERE attachment_id = ? AND snapshot_id = ?
-                    ORDER BY created_at DESC, rowid DESC
+                    ORDER BY instant_key(created_at) DESC, rowid DESC
                     LIMIT 1
                     """,
                     (str(attachment_id or ""), str(snapshot_id)),
@@ -591,8 +597,8 @@ class EvidenceStore:
                     JOIN redmine_evidence_snapshots AS s
                       ON s.snapshot_id = a.snapshot_id
                     WHERE a.attachment_id = ?
-                    ORDER BY s.created_at DESC, s.rowid DESC,
-                             a.created_at DESC, a.rowid DESC
+                    ORDER BY instant_key(s.created_at) DESC, s.rowid DESC,
+                             instant_key(a.created_at) DESC, a.rowid DESC
                     LIMIT 1
                     """,
                     (str(attachment_id or ""),),
@@ -607,7 +613,7 @@ class EvidenceStore:
                 """
                 SELECT * FROM redmine_evidence_artifacts
                 WHERE snapshot_id = ?
-                ORDER BY created_at, artifact_id
+                ORDER BY instant_key(created_at), artifact_id
                 """,
                 (str(snapshot_id or ""),),
             ).fetchall()
@@ -615,7 +621,7 @@ class EvidenceStore:
 
     @staticmethod
     def _artifact_from_row(row: sqlite3.Row) -> dict[str, Any]:
-        item = dict(row)
+        item = normalize_legacy_host_fields(dict(row), 'created_at')
         item["text_available"] = bool(item.get("derived_text_path")) or (
             item.get("kind") in {"text", "log"} and item.get("status") in {"ready", "partial"}
         )

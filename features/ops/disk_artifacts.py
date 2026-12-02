@@ -1,8 +1,6 @@
 """Read-only, bounded runtime artifact inventory for the Security Audit page.
 
-Count every regular file under the Controller data root exactly once. A
-single traversal replaces the old shared 120k-entry budget that consistently
-stopped inside JADX output and hid the 3 GiB Redmine evidence directory.
+Count regular files under the Controller data root once in a bounded traversal.
 
 This module never reads file bodies, resolves/follows symlinks, or mutates the
 filesystem. Ages indicate only *mtime*, not eligibility for deletion.
@@ -17,12 +15,12 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from foundation.config import PROJECT_ROOT, settings
 from foundation.ops_port import ArtifactBreakdown, ArtifactCounters, ArtifactItem, DiskInventoryResult, FilesystemUsage
+from foundation.timestamps import utc_iso
 from foundation.uploads import upload_temp_root
 
 
@@ -504,7 +502,7 @@ def collect_disk_artifacts(
             )[:15]
         items.append(item)
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": utc_iso(zulu=False),
         "scope": "Controller 数据根及同主机可访问的固定目录",
         "readonly": True,
         "cache_hit": False,

@@ -96,8 +96,9 @@ def _mask_serial(serial: str) -> str:
     if not value:
         return ""
     if len(value) <= 6:
-        return f"{value[:2]}****"
-    return f"{value[:9]}****{value[-2:]}"
+        return f"{value[:min(2, len(value) - 1)]}****"
+    prefix_length = min(9, len(value) - 4)
+    return f"{value[:prefix_length]}****{value[-2:]}"
 
 
 def _job_monitor_response(job: dict) -> dict:
@@ -115,7 +116,7 @@ def _job_monitor_response(job: dict) -> dict:
         "updated_at": item.get("updated_at", ""),
         "leases": [
             {
-                "device_id": lease.get("device_id", ""),
+                "device_id": f"{lease.get('worker_id', '')}:{_mask_serial(str(lease.get('serial') or ''))}",
                 "worker_id": lease.get("worker_id", ""),
                 "serial": _mask_serial(str(lease.get("serial") or "")),
                 "status": lease.get("status", ""),
@@ -410,6 +411,11 @@ def delete_job(job_id: str, request: Request):
     if not job:
         raise HTTPException(404, "job not found")
     _require_job_access(request, job)
+    # History deletion is a mutation, not a jobs.read capability.
+    if get_authenticated_user(request) is not None:
+        from features.auth import require_agent_scope
+
+        require_agent_scope("tests.cancel")(request)
     if job["status"] not in {"completed", "failed", "cancelled"}:
         raise HTTPException(409, "only completed history can be deleted")
     if not service().repository.delete_job(job_id):

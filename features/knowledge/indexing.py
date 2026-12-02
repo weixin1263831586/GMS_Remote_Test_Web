@@ -24,11 +24,42 @@ def sync_approved_wiki(config):
              **wiki.reindex(approved_only=True)}]
 
 
+class PersonalUnderstandingJob:
+    """Reuse the authorized document understanding service in the shared scheduler."""
+
+    def __init__(self, store, owner):
+        from .service import KnowledgeService
+
+        self.service = KnowledgeService(store)
+        self.owner = owner
+
+    def status(self):
+        return self.service.document_understanding(self.owner)
+
+    def sync(self, *, batch_size):
+        return self.service.document_understanding(
+            self.owner, sync=True, batch_size=min(4, batch_size),
+        )
+
+
 def personal_index_jobs(owners, config):
     scope = "personal_knowledge"
     if (not owners or config.get("auto_index_owner_knowledge", True) is not True
-            or embedding_configuration_issue(scope) is not None or not DB_PATH.is_file()):
+            or not DB_PATH.is_file()):
+        return {}
+    embedding = embedding_configuration_issue(scope) is None
+    understanding = config.get("allow_local_personal_llm_understanding") is True
+    if not embedding and not understanding:
         return {}
     store = KnowledgeStore()
-    return dict(owner_index_job(scope, owner, partial(PersonalSemantic, store, owner))
-                for owner in owners.intersection(store.document_owners()))
+    jobs = {}
+    for owner in owners.intersection(store.document_owners()):
+        if embedding:
+            key, job = owner_index_job(scope, owner, partial(PersonalSemantic, store, owner))
+            jobs[key] = job
+        if understanding:
+            key, job = owner_index_job(
+                "personal_understanding", owner, partial(PersonalUnderstandingJob, store, owner),
+            )
+            jobs[key] = job
+    return jobs

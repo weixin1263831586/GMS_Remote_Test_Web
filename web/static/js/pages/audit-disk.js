@@ -268,7 +268,7 @@ async function loadDiskArtifactAudit(force = false) {
         setValue('audit-disk-visited',
             Number(summary.visited_entries || 0).toLocaleString('zh-CN') + ' 项');
         const localeTime = data.generated_at ?
-            new Date(data.generated_at).toLocaleString('zh-CN', {hour12: false}) : '未知时间';
+            formatLocalTimestamp(data.generated_at) : '未知时间';
         const prefix = data.cache_hit ? '缓存快照' : '实盘扫描';
         const partial = Number(summary.incomplete_categories || 0);
         setDiskAuditRefreshState(false, prefix + ' · ' + localeTime +

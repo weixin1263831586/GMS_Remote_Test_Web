@@ -8,7 +8,7 @@ import sqlite3
 KNOWLEDGE_REQUIRED_TABLES = frozenset({
     "knowledge_spaces", "knowledge_nodes", "knowledge_docs", "knowledge_tags",
     "knowledge_doc_tags", "knowledge_attachments", "knowledge_links",
-    "knowledge_fts", "knowledge_doc_versions",
+    "knowledge_fts", "knowledge_doc_versions", "knowledge_structure",
 })
 
 
@@ -82,6 +82,33 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             url TEXT DEFAULT '',
             created_at TEXT DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS knowledge_structure (
+            user_id TEXT NOT NULL,
+            doc_id TEXT NOT NULL,
+            revision TEXT NOT NULL,
+            layout TEXT NOT NULL,
+            spans TEXT NOT NULL,
+            PRIMARY KEY(user_id, doc_id)
+        );
+        CREATE TRIGGER IF NOT EXISTS knowledge_structure_delete
+            AFTER DELETE ON knowledge_docs
+            BEGIN
+                DELETE FROM knowledge_structure WHERE user_id=old.user_id AND doc_id=old.doc_id;
+            END;
+        CREATE TRIGGER IF NOT EXISTS knowledge_structure_update
+            AFTER UPDATE OF raw_content, content_md, summary, space_id ON knowledge_docs
+            WHEN old.raw_content IS NOT new.raw_content OR old.content_md IS NOT new.content_md
+              OR old.summary IS NOT new.summary OR old.space_id IS NOT new.space_id
+            BEGIN
+                DELETE FROM knowledge_structure WHERE user_id=old.user_id AND doc_id=old.doc_id;
+            END;
+        CREATE TRIGGER IF NOT EXISTS knowledge_structure_title_update
+            AFTER UPDATE OF title ON knowledge_nodes WHEN old.title IS NOT new.title
+            BEGIN
+                DELETE FROM knowledge_structure WHERE user_id=old.user_id AND doc_id IN (
+                    SELECT doc_id FROM knowledge_docs WHERE node_id=old.node_id
+                );
+            END;
         CREATE INDEX IF NOT EXISTS idx_knowledge_spaces_user
             ON knowledge_spaces(user_id, sort_order);
         CREATE INDEX IF NOT EXISTS idx_knowledge_nodes_tree

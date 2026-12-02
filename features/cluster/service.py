@@ -3,8 +3,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime, timezone
 from typing import Any
+
+from foundation.timestamps import parse_utc, utc_now
 
 from .admission import (
     min_disk_free_gb,
@@ -83,14 +84,14 @@ class ClusterService:
         return self.config.enabled
 
     def list_workers(self) -> list[dict[str, Any]]:
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         workers = self.repository.list_workers()
         tests_by_worker: dict[str, list[dict[str, Any]]] = {}
         for item in self.repository.list_worker_tests():
             tests_by_worker.setdefault(item["worker_id"], []).append(item)
         for worker in workers:
             try:
-                last = datetime.fromisoformat(worker["last_heartbeat_at"].replace("Z", "+00:00"))
+                last = parse_utc(worker["last_heartbeat_at"])
                 if (now - last).total_seconds() > self.offline_seconds:
                     was_offline = worker.get("status") == "offline"
                     worker["status"] = "offline"

@@ -2,6 +2,10 @@
 
 The Controller sets GMS_MCP_REPAIR_POLICY on the kkagent subprocess. A malformed
 nonempty policy fails closed; absence retains normal MCP tool availability.
+
+Modes: ``deny`` (no tool calls), ``targeted_exact`` (only approved source
+targets) and ``bounded`` (only the listed read-only evidence tools, plus
+approved source targets when given).
 """
 from __future__ import annotations
 
@@ -11,13 +15,23 @@ import os
 from typing import Any
 
 
+BOUNDED_READ_ONLY_TOOLS = frozenset({
+    "gms_rt_redmine_history_search", "gms_rt_redmine_references",
+    "gms_rt_sdk_sources", "gms_rt_sdk_search", "gms_rt_sdk_read",
+    "gms_rt_apk_resolve", "gms_rt_apk_analyze", "gms_rt_apk_search",
+    "gms_rt_apk_source_search", "gms_rt_apk_source_read", "gms_rt_apk_manifest",
+})
+
+
 def current_policy() -> dict[str, Any] | None:
     raw = os.environ.get("GMS_MCP_REPAIR_POLICY", "")
     if not raw:
         return None
     try:
         value = json.loads(raw)
-        if not isinstance(value, dict) or value.get("mode") not in ("deny", "targeted", "targeted_exact"):
+        if not isinstance(value, dict) or value.get("mode") not in (
+            "deny", "targeted", "targeted_exact", "bounded",
+        ):
             return {"mode": "deny", "targets": []}
         targets = value.get("targets", [])
         if not isinstance(targets, list) or len(targets) > 16:
@@ -31,6 +45,14 @@ def current_policy() -> dict[str, Any] | None:
                     } or
                     any(part in ("", ".", "..", ".git") for part in target.split("/"))):
                 return {"mode": "deny", "targets": []}
+        allowed = value.get("allowed_tools", [])
+        if not isinstance(allowed, list) or any(
+            not isinstance(tool, str) or tool not in BOUNDED_READ_ONLY_TOOLS
+            for tool in allowed
+        ):
+            return {"mode": "deny", "targets": []}
+        if value["mode"] == "bounded":
+            return {"mode": "bounded", "targets": targets, "allowed_tools": allowed}
         mode = "deny" if value["mode"] == "deny" else "targeted_exact"
         return {"mode": mode, "targets": targets}
     except (TypeError, ValueError):
@@ -40,6 +62,8 @@ def current_policy() -> dict[str, Any] | None:
 def tool_visible(name: str, policy: dict[str, Any] | None) -> bool:
     if policy is None:
         return True
+    if policy["mode"] == "bounded":
+        return name in policy["allowed_tools"] or name in {"gms_rt_sdk_search", "gms_rt_sdk_read"}
     return policy["mode"] == "targeted_exact" and name in {
         "gms_rt_sdk_search", "gms_rt_sdk_read",
     }
@@ -69,7 +93,12 @@ def authorize(
     if policy is None:
         return None
     targets = policy.get("targets", [])
-    if policy.get("mode") != "targeted_exact":
+    if policy.get("mode") == "bounded":
+        if name in policy.get("allowed_tools", []):
+            return None
+        if name not in {"gms_rt_sdk_search", "gms_rt_sdk_read"}:
+            return "tool is outside the Controller-approved repair policy"
+    elif policy.get("mode") != "targeted_exact":
         return "report-only evidence review does not allow MCP tool calls"
     if not isinstance(arguments, dict):
         return "tool arguments must be an object"

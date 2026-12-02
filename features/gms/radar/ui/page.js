@@ -4,7 +4,7 @@ const radar = {kind: 'daily', admin: false, access: 'checking', scanRunning: fal
 const $ = id => document.getElementById(id);
 const labels = {manual: '手动', schedule: '每日计划', weekly: '周报快照', monthly: '月报快照', running: '扫描中', completed: '完成', partial: '部分失败', failed: '失败', interrupted: '已中断', pending: '待发送', sending: '发送中', sent: '已发送', skipped: '按策略未发送', unconfigured: '收件人未设置', unknown: '发送状态未确认'};
 const label = key => labels[key] || key;
-const date = value => value ? new Date(value).toLocaleString('zh-CN', {timeZone: radar.timezone, hour12: false}) : '—';
+const date = value => formatLocalTimestamp(value, {fallback: '—'});
 function message(text, error = false) { $('message').textContent = text; $('message').dataset.error = String(error); }
 async function request(path, options = {}) {
     const response = await fetch('/api/gms-update-radar' + path, options);
@@ -112,7 +112,7 @@ async function refresh() {
     radar.timezone = status.timezone;
     document.querySelectorAll('[data-task]').forEach(chip => { const watched = status.tasks.includes(chip.dataset.task); chip.style.opacity = watched ? '1' : '.4'; chip.title = watched ? '正在监听' : '未监听'; });
     $('schedule-status').textContent = status.enabled
-        ? `每天 ${status.scan_time}（${status.timezone}）全量扫描 · 下次 ${date(status.next_run_at)}`
+        ? `每天 ${status.scan_time}（${status.timezone}）全量扫描 · 下次 ${formatLocalTimestamp(status.next_run_at, {timeZone: status.timezone, fallback: '—'})}`
         : `每日计划未开启 · 默认 ${status.scan_time}（${status.timezone}）`;
     $('schedule-status').textContent += ` · 监听 ${status.tasks.length} / 7 项${status.enabled ? ' · 周一生成上周快照 · 每月1日生成上月快照' : ''}`;
     radar.categories = history.categories;

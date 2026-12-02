@@ -129,6 +129,8 @@ class ToolTrace(_EngineToolTrace):
     search_artifact_ids: list[str] = field(default_factory=list)
     reference_lookup: dict[str, Any] = field(default_factory=dict)
     retrieval_evidence: dict[str, Any] = field(default_factory=dict)
+    # journals 调用返回的 journal id（报告以 `[journal:<id>]` 引用时绑定回该调用）。
+    journal_ids: list[str] = field(default_factory=list)
 
     def to_summary(self) -> dict[str, Any]:
         return {
@@ -139,6 +141,7 @@ class ToolTrace(_EngineToolTrace):
             "text_artifact_ids": self.text_artifact_ids,
             "all_artifact_ids": self.all_artifact_ids,
             "snapshot_ids": self.snapshot_ids,
+            "journal_ids": self.journal_ids,
             "source_reproducible": self.source_reproducible,
             "source_evidence_valid": self.source_evidence_valid,
             "source_result_count": self.source_result_count,
@@ -315,11 +318,14 @@ class KkAgentTrace(KkAgentStreamTrace):
         重试无济于事；把这类失败也视为已核验，避免证据门禁把模型锁死在
         无法成功的重试循环里（2026-09-24 晨报批次真实发生）。其它失败
         （如 ID 写错）不算读，模型纠正后重读仍然必要。
+
+        ``attachment_download`` 落盘的是原始字节，等同于（更完整地）读了
+        该 artifact；分析器下载后本地 grep，不再分窗读取。
         """
         unreadable_markers = ("没有可用文本", "artifact 文件缺失")
         checked: set[str] = set()
         for call in self.tool_calls:
-            if "artifact_read" not in call.tool_name:
+            if not any(name in call.tool_name for name in ("artifact_read", "attachment_download")):
                 continue
             artifact_id = str(call.tool_input.get("artifact_id") or "").strip()
             if not artifact_id:
@@ -329,6 +335,19 @@ class KkAgentTrace(KkAgentStreamTrace):
             ):
                 checked.add(artifact_id)
         return checked
+
+    def downloaded_artifact_ids(self) -> set[str]:
+        """已下载原始字节的 artifact。
+
+        下载即拿到全文，不应再被当作"只读了首窗"而要求补充搜索覆盖。
+        """
+        return {
+            artifact_id
+            for call in self.tool_calls
+            if "attachment_download" in call.tool_name and call.succeeded
+            for artifact_id in [str(call.tool_input.get("artifact_id") or "").strip()]
+            if artifact_id
+        }
 
     def search_covered_artifact_ids(self) -> set[str]:
         """搜索已覆盖全文的 artifact（coverage_complete=true 的成功搜索）。
@@ -407,6 +426,7 @@ class KkAgentTrace(KkAgentStreamTrace):
                 if value:
                     refs.update({f"#{value}", str(value)})
             refs.update(str(value) for value in call.snapshot_ids if value)
+            refs.update(f"journal:{value}" for value in call.journal_ids if value)
             refs.update(str(value) for value in call.reference_lookup.get("references", []) if value)
             path = str(call.tool_input.get("path") or call.tool_input.get("file") or "")
             task_id = str(call.tool_input.get("task_id") or "")
@@ -477,6 +497,8 @@ class KkAgentTrace(KkAgentStreamTrace):
             call.attachment_count = count
             call.text_artifact_ids = text_ids
             call.all_artifact_ids = all_ids
+        if "redmine_journals" in call.tool_name and call.succeeded:
+            call.journal_ids = _journal_ids(output)
         call.snapshot_ids = _collect_snapshot_ids(output)
         if "redmine_references" in call.tool_name and call.succeeded:
             from ...reference_recall import reference_check_summary
@@ -608,6 +630,21 @@ def _search_coverage(value: Any) -> tuple[bool, list[str]]:
         if isinstance(row, dict):
             walk(row.get("matches"))
     return bool(coverage), sorted(artifact_ids)[:100]
+
+
+_JOURNAL_ID_RE = re.compile(r"\[journal:(\d+)\]")
+
+
+def _journal_ids(value: Any) -> list[str]:
+    """从 journals 工具输出提取 `[journal:<id>]` 标记（CLI 渲染格式），最多 200 个。"""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    found: list[str] = []
+    for match in _JOURNAL_ID_RE.finditer(text):
+        if match.group(1) not in found:
+            found.append(match.group(1))
+        if len(found) >= 200:
+            break
+    return found
 
 
 def _collect_snapshot_ids(value: Any) -> list[str]:

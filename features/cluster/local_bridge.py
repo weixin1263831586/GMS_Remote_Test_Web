@@ -9,13 +9,13 @@ import socket
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
 from foundation.host_metrics import collect_host_metrics
 from foundation.process_inventory import discover_tradefed_processes
+from foundation.timestamps import parse_utc, utc_iso, utc_now
 from worker.device_actions import aoa_capabilities, probe_devices
 from worker.suite_actions import scan_suite_roots, tradefed_launcher_families
 
@@ -126,12 +126,10 @@ class LocalWorkerBridge:
         if str(worker.get("status") or "").lower() == "offline":
             return False
         try:
-            heartbeat = datetime.fromisoformat(
-                str(worker["last_heartbeat_at"]).replace("Z", "+00:00")
-            )
+            heartbeat = parse_utc(str(worker["last_heartbeat_at"]))
         except (KeyError, TypeError, ValueError):
             return False
-        return (datetime.now(timezone.utc) - heartbeat).total_seconds() <= 45
+        return (utc_now() - heartbeat).total_seconds() <= 45
 
     def _heartbeat(self) -> None:
         if self._real_agent_active():
@@ -177,7 +175,7 @@ class LocalWorkerBridge:
             "running_jobs": discover_tradefed_processes(),
             "devices": _probe_devices(),
             "adb_proxy": adb_proxy_status,
-            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "timestamp": utc_iso(),
         }
         if include_suites:
             payload["suites"] = self._suites

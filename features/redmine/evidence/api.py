@@ -36,6 +36,7 @@ from features.redmine.evidence.store import owner_evidence_store
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.timestamps import elapsed_seconds
 
 
 logger = logging.getLogger(__name__)
@@ -59,18 +60,8 @@ SNIPPET_CONTEXT_CHARS = 200
 
 def _snapshot_fresh(snapshot: dict[str, Any], ttl_seconds: int) -> bool:
     """快照 fetched_at 距今是否仍在 TTL 内（无法解析时视为不新鲜）。"""
-    from datetime import datetime, timedelta
-
-    fetched_at = str(snapshot.get("fetched_at") or "")
-    if not fetched_at:
-        return False
-    try:
-        fetched = datetime.fromisoformat(fetched_at)
-    except ValueError:
-        return False
-    # Accept both legacy naive timestamps and aware imported timestamps.
-    age = datetime.now(fetched.tzinfo) - fetched
-    return timedelta(0) <= age < timedelta(seconds=ttl_seconds)
+    age = elapsed_seconds(str(snapshot.get("fetched_at") or ""), naive_timezone=None)
+    return age is not None and 0 <= age < ttl_seconds
 
 
 def _owner(request: Request) -> str:

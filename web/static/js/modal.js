@@ -22,8 +22,7 @@ function showModalError(modal, message) {
     modal.querySelector('.modal-body').style.cssText = 'color: var(--danger-color); padding: 20px; text-align: center;';
 }
 
-function createAnalysisModal(type, title, loadingMessage) {
-    const modalId = `${type}-modal-${Date.now()}`;
+function buildAnalysisModal(modalId, title, loadingMessage) {
     const modal = document.createElement('div');
     modal.id = modalId;
     modal.className = 'modal';
@@ -60,9 +59,14 @@ function createAnalysisModal(type, title, loadingMessage) {
         }
     });
 
+    return modal;
+}
+
+function createAnalysisModal(type, title, loadingMessage) {
+    const modalId = `${type}-modal-${Date.now()}`;
+    const modal = buildAnalysisModal(modalId, title, loadingMessage);
     document.body.appendChild(modal);
     ModalManager.open(modalId);
-
     return { modal, modalId };
 }
 

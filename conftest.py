@@ -1,12 +1,14 @@
 """Repository-wide test isolation and cluster port registration."""
 
 import os
+from unittest.mock import patch
 
 import pytest
 
 
 # Isolate deployment settings before importing application modules.
 os.environ['GMS_SKIP_RUNTIME_ENV'] = '1'
+os.environ['GMS_ENV'] = 'development'
 os.environ['GMS_AUTH_REQUIRED'] = 'false'
 os.environ['GMS_ASSISTANT_KKAGENT_ENABLED'] = '0'
 
@@ -18,6 +20,13 @@ def _register_test_ports() -> None:
 
 
 _register_test_ports()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_deployment_environment():
+    """Restore process environment after every test; production cases opt in locally."""
+    with patch.dict(os.environ, {'GMS_ENV': 'development', 'GMS_AUTH_REQUIRED': 'false'}):
+        yield
 
 
 @pytest.fixture(autouse=True)

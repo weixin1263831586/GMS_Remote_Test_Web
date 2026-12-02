@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def run_restart(
     tmp_path, layout, service_case, *, legacy_unit=False, clean_cache=False,
     fresh_certificate=False, server_hostname=None, outdated_services=False,
+    proxy_installed=False,
 ):
     project = tmp_path / "project"
     project.mkdir()
@@ -24,13 +25,20 @@ def run_restart(
     for relative in (
         "bootstrap/env_loader.py", "foundation/config_paths.py",
         "foundation/runtime_settings.py", "foundation/private_config.py",
-        "scripts/deployment/update_systemd_tls.py",
+        "scripts/deployment/update_systemd_tls.py", "scripts/deployment/python_runtime.sh",
     ):
         target = project / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, target)
     for package in ("foundation", "bootstrap"):
         (project / package / "__init__.py").touch()
+    if proxy_installed:
+        (project / "proxy-config").touch()
+        (project / "scripts/deployment/install_vpn_proxy_control.sh").write_text(
+            'printf "install-proxy %s %s\\n" "$1" "$2" >> "$RESTART_CALLS"\n'
+            '[[ "$RESTART_CASE" != proxy_install_fails ]]\n',
+            encoding="utf-8",
+        )
     for relative in ("features/__pycache__/fixture.pyc", "features/loose.pyo",
                      "data/pycache/keep.pyc", ".venv/lib/keep.pyc", "tools/vendor/keep.pyc"):
         target = project / relative
@@ -95,6 +103,21 @@ systemctl() {
         'show gms-web-app.service --property=NeedDaemonReload --value')
             [[ "$RESTART_CASE" == reload_pending ]] && echo yes || echo no
             ;;
+        'show gms-web-app.service --property=ExecStart --value')
+            printf '{ path=%s ; argv[]=%s -m bootstrap.server ; }\n' "$RESTART_SERVICE_PYTHON" "$RESTART_SERVICE_PYTHON"
+            ;;
+        'show gms-web-app.service --property=User --value') id -un ;;
+        'show gms-web-app.service --property=WorkingDirectory --value') printf '%s\n' "$GMS_WEB_APP_DIR" ;;
+        'show gms-web-app.service --property=ActiveState,SubState,Result,NRestarts')
+            if [[ "$RESTART_CASE" == web_crash ]]; then
+                printf 'Result=exit-code\nActiveState=activating\nSubState=auto-restart\n'
+            else
+                printf 'Result=success\nActiveState=active\nSubState=running\n'
+            fi
+            if [[ "$RESTART_CASE" == web_restart_loop ]]; then
+                printf 'NRestarts=%s\n' "$(grep -c '^health-probe$' "$RESTART_CALLS")"
+            fi
+            ;;
         'show gms-redmine-daily-brief-worker.service --property=LoadState --value')
             [[ "$RESTART_CASE" == missing ]] && echo not-found || echo loaded
             ;;
@@ -115,7 +138,9 @@ fuser() { echo 'unexpected process termination' >&2; return 1; }
 sleep() { printf 'sleep %s\n' "$*" >> "$RESTART_CALLS"; SECONDS=$((SECONDS + 1)); }
 curl() {
     printf 'health-probe\n' >> "$RESTART_CALLS"
-    if [[ "$RESTART_CASE" == health_fails ]]; then return 1; fi
+    case "$RESTART_CASE" in
+        health_fails|web_crash|web_restart_loop) return 1 ;;
+    esac
     if [[ "$RESTART_CASE" == health_retry && "${HEALTH_PROBES:-0}" == 0 ]]; then
         HEALTH_PROBES=1
         return 1
@@ -127,7 +152,9 @@ nohup() { return 0; }
 script=$1
 layout=$2
 shift 2
-source <(sed 's|^SYSTEMD_UNIT_DIR=.*|SYSTEMD_UNIT_DIR="${GMS_WEB_APP_DIR}/systemd"|' "$script") "$@"
+source <(sed -e 's|^SYSTEMD_UNIT_DIR=.*|SYSTEMD_UNIT_DIR="${GMS_WEB_APP_DIR}/systemd"|' \
+    -e 's|^VPN_PROXY_CONFIG=.*|VPN_PROXY_CONFIG="${GMS_WEB_APP_DIR}/proxy-config"|' \
+    -e 's|^VPN_PROXY_RUNTIME_DIR=.*|VPN_PROXY_RUNTIME_DIR="${GMS_WEB_APP_DIR}/run"|' "$script") "$@"
 [[ "${RESTART_FIXTURE}" == loaded ]]
 if [[ "$layout" == structured ]]; then
     [[ "${RESTART_SECRET_FIXTURE}" == private-fixture ]]
@@ -142,6 +169,27 @@ fi
         "RESTART_CASE": service_case,
         "RESTART_CALLS": str(tmp_path / "service-calls"),
     }
+    if service_case == "dependency_missing":
+        venv = project / "service environment" / ".venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        service_python = venv / "bin" / "python"
+    elif service_case == "venv_missing":
+        service_python = project / "missing environment" / ".venv" / "bin" / "python"
+    elif service_case == "incorrect_interpreter":
+        service_python = Path("/usr/bin/true")
+    else:
+        service_python = project / "service environment" / "bin" / "python3"
+        service_python.parent.mkdir(parents=True)
+        service_python.write_text(
+            '#!/bin/bash\n[[ "$1" == - ]] || exit 1\n'
+            'printf "python-probe\\n" >> "$RESTART_CALLS"\n'
+            'printf "gms-controller-python-ok\\n"\n',
+            encoding="utf-8",
+        )
+        service_python.chmod(0o755)
+    environment["RESTART_SERVICE_PYTHON"] = str(service_python)
+    if service_case == "incorrect_management_interpreter":
+        environment["GMS_PYTHON_BIN"] = "/usr/bin/true"
     system_units = project / "systemd"
     system_units.mkdir()
     unit = system_units / "gms-web-app.service"
@@ -198,6 +246,20 @@ fi
     return result, calls, project
 
 
+@pytest.mark.parametrize("service_case", ["success", "proxy_install_fails"])
+def test_restart_provisions_existing_vpn_proxy_control_before_service_stop(tmp_path, service_case):
+    result, calls, _project = run_restart(tmp_path, "structured", service_case, proxy_installed=True)
+    install_call = next(i for i, call in enumerate(calls) if call.startswith("install-proxy "))
+    assert calls[install_call].endswith(" gms-web-app")
+    if service_case == "proxy_install_fails":
+        assert result.returncode != 0
+        assert "尚未停止任何服务" in result.stderr
+        assert not any(call.startswith("stop ") for call in calls)
+    else:
+        assert result.returncode == 0
+        assert install_call < calls.index("stop gms-web-app.service")
+
+
 @pytest.mark.parametrize("layout", ["structured", "process_only"])
 @pytest.mark.parametrize("service_case", ["success", "missing", "brief_stop_fails", "brief_restart_fails", "brief_inactive", "device_restart_fails", "web_restart_fails"])
 def test_restart_reports_actual_worker_outcome(tmp_path, layout, service_case):
@@ -218,6 +280,7 @@ def test_restart_reports_actual_worker_outcome(tmp_path, layout, service_case):
     assert "unbound variable" not in result.stderr
     assert "private-fixture" not in result.stdout + result.stderr
     if service_case == "success":
+        assert calls.index("python-probe") < calls.index("stop gms-redmine-daily-brief-worker.service")
         assert calls.index('stop gms-redmine-daily-brief-worker.service') < calls.index('stop gms-web-app.service')
         assert calls.index('restart gms-web-app.service') < calls.index('restart gms-redmine-daily-brief-worker.service')
         assert 'is-active --quiet gms-redmine-daily-brief-worker.service' in calls
@@ -252,6 +315,27 @@ def test_tls_update_failure_keeps_services_running(tmp_path, service_case):
     assert result.returncode != 0
     assert not any(call.startswith(("stop ", "restart ")) for call in calls)
     assert "服务管理完成" not in result.stdout
+
+
+@pytest.mark.parametrize(("service_case", "diagnostics"), [
+    ("dependency_missing", ("uvicorn: No module named", "fastapi: No module named", "-m pip install -r")),
+    ("venv_missing", ("Python 解释器不存在", "python3 -m venv", "-m pip install -r")),
+    ("incorrect_interpreter", ("不是受支持的 Python", "ExecStart")),
+])
+def test_invalid_systemd_python_keeps_services_running(tmp_path, service_case, diagnostics):
+    result, calls, _project = run_restart(tmp_path, "structured", service_case)
+    assert result.returncode != 0
+    assert "Web Python 启动检查失败" in result.stderr
+    for diagnostic in diagnostics:
+        assert diagnostic in result.stderr
+    assert not any(call.startswith(("stop ", "restart ")) for call in calls)
+
+
+def test_invalid_explicit_management_python_does_not_fall_back(tmp_path):
+    result, calls, _project = run_restart(tmp_path, "structured", "incorrect_management_interpreter")
+    assert result.returncode != 0
+    assert "管理脚本需要 Python 3.10+" in result.stderr
+    assert not calls
 
 
 def test_restart_updates_managed_entrypoints_before_stopping_services(tmp_path):
@@ -345,7 +429,26 @@ def test_restart_health_retry_sleeps_only_after_failure(tmp_path):
     result, calls, _project = run_restart(tmp_path, "structured", "health_retry")
     assert result.returncode == 0, result.stderr
     start = calls.index("health-probe")
-    assert calls[start:start + 3] == ["health-probe", "sleep 1", "health-probe"]
+    assert calls[start:start + 4] == [
+        "health-probe", "show gms-web-app.service --property=ActiveState,SubState,Result,NRestarts", "sleep 1", "health-probe",
+    ]
+
+
+def test_restart_exits_health_loop_after_web_process_crashes(tmp_path):
+    result, calls, _project = run_restart(tmp_path, "structured", "web_crash")
+    assert result.returncode != 0
+    assert "Web 启动进程已退出（activating/auto-restart，exit-code）" in result.stderr
+    assert "journalctl -u gms-web-app.service" in result.stderr
+    assert calls.count("health-probe") == 1
+    assert "sleep 1" not in calls
+
+
+def test_restart_exits_when_systemd_restarts_between_health_probes(tmp_path):
+    result, calls, _project = run_restart(tmp_path, "structured", "web_restart_loop")
+    assert result.returncode != 0
+    assert "Web 启动期间发生自动重启" in result.stderr
+    assert calls.count("health-probe") == 2
+    assert calls.count("sleep 1") == 1
 
 
 def test_restart_health_timeout_does_not_report_success(tmp_path):

@@ -9,7 +9,7 @@ Boundary (ADR 0030): only files the pipeline can recreate —
 - ``foundation.uploads.upload_temp_root()`` transient upload state whose
   session and nested files all stayed below the cutoff.
 
-Reports, cluster artifacts (owner retention owns them) and APK upload
+Reports, cluster artifacts and APK upload
 sessions (firmware owns their lifecycle) are never touched. A journal
 entry is emitted only when something was actually freed, so hourly sweeps
 stay quiet.

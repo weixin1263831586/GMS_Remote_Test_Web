@@ -16,15 +16,18 @@ from features.kkagent import model_catalog_fingerprint
 from features.retrieval import embedding_configuration_issue
 from features.users import owner_id_from_request
 from foundation.errors import handle_api_errors
+from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response, success_response
 from foundation.uploads import save_upload_to_path
 
-from .personal_semantic import PersonalSemantic
+from .evidence_bundle import retrieve_personal_bundle
+from .personal_semantic import PersonalSemantic, read_personal_reference, retrieve_personal_contexts
 from .policy_imports import (
     IMPORT_SUFFIXES,
     MAX_IMPORT_BYTES,
     approve_policy_import,
     is_policy_import,
+    policy_import_filter,
 )
 from .service import KnowledgeService
 from .storage import ATTACHMENT_DIR, DEFAULT_SPACES
@@ -351,8 +354,33 @@ async def search_docs(
     space_id: str = Query(""),
     tag: str = Query(""),
     limit: int = Query(50, ge=1, le=200),
+    model_context: bool = Query(False),
 ):
-    docs = _service.store.search(_user(request), q, space_id=space_id, tag=tag, limit=limit)
+    owner = _user(request)
+    if model_context:
+        if not q.strip():
+            return success_response(data={"items": [], "count": 0})
+        if q.startswith(("bundle:lookup:", "bundle:overview:")):
+            _, mode, question = q.split(":", 2)
+            result = await asyncio.to_thread(
+                retrieve_personal_bundle, _service.store, owner, question, mode=mode,
+                space_id=space_id, exclude_document=policy_import_filter(owner),
+            )
+            return success_response(data=redact_sensitive_data(result))
+        if q.startswith(("read:", "outline:")):
+            result = await asyncio.to_thread(
+                read_personal_reference, _service.store, owner, q, space_id=space_id,
+                exclude_document=policy_import_filter(owner),
+            )
+            return success_response(data=redact_sensitive_data(result))
+        contexts, status = await asyncio.to_thread(
+            retrieve_personal_contexts, _service.store, owner, q, space_id=space_id,
+            limit=max(1, min(int(limit), 10)), exclude_document=policy_import_filter(owner),
+        )
+        return success_response(data=redact_sensitive_data({
+            "items": contexts, "count": len(contexts), "retrieval": status,
+        }))
+    docs = _service.store.search(owner, q, space_id=space_id, tag=tag, limit=limit)
     return success_response(data={"items": [_preview(d) for d in docs], "count": len(docs)})
 
 

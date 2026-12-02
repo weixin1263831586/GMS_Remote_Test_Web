@@ -37,3 +37,13 @@ def test_production_source_never_calls_retired_api_or_imports_retired_module():
             if pattern.search(source):
                 offenders.append(str(path.relative_to(ROOT)))
     assert not offenders, offenders
+
+
+def test_shared_scan_controller_uses_same_asset_version_in_both_entries():
+    pattern = re.compile(r'/static/js/gms-scan-controller\.js\?v=([^"]+)')
+    shell = (ROOT / 'web/shell/components/head.html').read_text(encoding='utf-8')
+    center = (ROOT / 'features/gms/ui/page.html').read_text(encoding='utf-8')
+    shell_version = pattern.findall(shell)
+    center_version = pattern.findall(center)
+    assert len(shell_version) == len(center_version) == 1
+    assert shell_version == center_version

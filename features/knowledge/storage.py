@@ -9,11 +9,13 @@ import sqlite3
 import threading
 import uuid
 from contextlib import closing
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from features.retrieval import PASSAGE_SIZE, passage_match, split_document
 from foundation.config import settings
+from foundation.redaction import redact_sensitive_text
+from foundation.timestamps import normalize_legacy_host_fields, register_sqlite_time_functions, utc_iso
 
 from .schema import KNOWLEDGE_REQUIRED_TABLES, initialize_knowledge_schema
 from .versions import KnowledgeVersionMixin
@@ -29,10 +31,6 @@ DEFAULT_SPACES = [
     ("devices", "设备接入", "plug"),
     ("issues", "问题沉淀", "ticket"),
 ]
-def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
-
-
 def _id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
@@ -68,7 +66,8 @@ def _terms(query: str) -> list[str]:
 def _fts_query(query: str) -> str:
     parts = []
     for term in _terms(query)[:12]:
-        parts.append(f'"{term}"' if len(term) >= 2 else f'"{term}"*')
+        escaped = term.replace('"', '""')
+        parts.append(f'"{escaped}"' if len(term) >= 2 else f'"{escaped}"*')
     return " OR ".join(parts)
 
 
@@ -112,6 +111,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         self.attachment_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
+        register_sqlite_time_functions(conn)
         return conn
 
     def _connect(self) -> sqlite3.Connection:
@@ -150,7 +150,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 pass
             if user_id in self._ensured_users:
                 return
-        now = _now()
+        now = utc_iso()
         with self._connect() as conn:
             for idx, (sid, name, icon) in enumerate(DEFAULT_SPACES):
                 hashed_id = _user_default_space_id(user_id, sid)
@@ -187,7 +187,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             if row:
                 return row["space_id"]
             row = conn.execute(
-                "SELECT space_id FROM knowledge_spaces WHERE user_id = ? ORDER BY sort_order, updated_at DESC LIMIT 1",
+                "SELECT space_id FROM knowledge_spaces WHERE user_id = ? ORDER BY sort_order, instant_key(updated_at) DESC LIMIT 1",
                 (user_id,),
             ).fetchone()
             return row["space_id"] if row else base_id
@@ -200,13 +200,13 @@ class KnowledgeStore(KnowledgeVersionMixin):
                           (SELECT COUNT(*) FROM knowledge_docs d WHERE d.user_id=s.user_id AND d.space_id=s.space_id) AS doc_count
                    FROM knowledge_spaces s
                    WHERE s.user_id = ?
-                   ORDER BY s.sort_order, s.updated_at DESC""",
+                   ORDER BY s.sort_order, instant_key(s.updated_at) DESC""",
                 (user_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
 
     def create_space(self, user_id: str, name: str, icon: str = "") -> dict[str, Any]:
-        now = _now()
+        now = utc_iso()
         record = {
             "space_id": _id("sp"),
             "user_id": user_id,
@@ -240,13 +240,14 @@ class KnowledgeStore(KnowledgeVersionMixin):
                    FROM knowledge_nodes n
                    LEFT JOIN knowledge_docs d ON d.node_id = n.node_id
                    WHERE n.user_id = ? AND n.space_id = ? AND n.archived = 0
-                   ORDER BY n.parent_id, n.sort_order, n.updated_at DESC""",
+                   ORDER BY n.parent_id, n.sort_order, instant_key(n.updated_at) DESC""",
                 (user_id, space_id),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
 
     def create_folder(self, user_id: str, space_id: str, title: str, parent_id: str = "") -> dict[str, Any]:
-        return self._create_node(user_id, space_id, "folder", title, parent_id)
+        with self._connect() as conn:
+            return self._insert_node(conn, user_id, space_id, "folder", title, parent_id)
 
     def create_doc(
         self,
@@ -263,13 +264,11 @@ class KnowledgeStore(KnowledgeVersionMixin):
         source_file: str = "",
         links: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        now = _now()
-        node = self._create_node(user_id, space_id, "doc", title, parent_id, now=now)
+        now = utc_iso()
         record = {
             "doc_id": _id("doc"),
             "user_id": user_id,
             "space_id": space_id,
-            "node_id": node["node_id"],
             "content_md": content_md or "",
             "raw_content": raw_content or content_md or "",
             "summary": summary or "",
@@ -281,6 +280,8 @@ class KnowledgeStore(KnowledgeVersionMixin):
         }
         tag_names = _csv(tags)
         with self._connect() as conn:
+            node = self._insert_node(conn, user_id, space_id, "doc", title, parent_id, now=now)
+            record["node_id"] = node["node_id"]
             conn.execute(
                 """INSERT INTO knowledge_docs
                    (doc_id, user_id, space_id, node_id, content_md, raw_content, summary, source,
@@ -296,8 +297,9 @@ class KnowledgeStore(KnowledgeVersionMixin):
             conn.commit()
         return self.get_doc(user_id, record["doc_id"]) or {}
 
-    def _create_node(
+    def _insert_node(
         self,
+        conn: sqlite3.Connection,
         user_id: str,
         space_id: str,
         node_type: str,
@@ -306,7 +308,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         *,
         now: str | None = None,
     ) -> dict[str, Any]:
-        now = now or _now()
+        now = now or utc_iso()
         record = {
             "node_id": _id("node"),
             "user_id": user_id,
@@ -319,15 +321,13 @@ class KnowledgeStore(KnowledgeVersionMixin):
             "created_at": now,
             "updated_at": now,
         }
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO knowledge_nodes
-                   (node_id, user_id, space_id, parent_id, type, title, sort_order, archived, created_at, updated_at)
-                   VALUES (:node_id, :user_id, :space_id, :parent_id, :type, :title,
-                    :sort_order, :archived, :created_at, :updated_at)""",
-                record,
-            )
-            conn.commit()
+        conn.execute(
+            """INSERT INTO knowledge_nodes
+               (node_id, user_id, space_id, parent_id, type, title, sort_order, archived, created_at, updated_at)
+               VALUES (:node_id, :user_id, :space_id, :parent_id, :type, :title,
+                :sort_order, :archived, :created_at, :updated_at)""",
+            record,
+        )
         record.pop("user_id", None)
         return record
 
@@ -342,14 +342,14 @@ class KnowledgeStore(KnowledgeVersionMixin):
             ).fetchone()
             if not row:
                 return None
-            doc = dict(row)
+            doc = normalize_legacy_host_fields(dict(row), 'created_at', 'updated_at')
             doc["tags"] = self._doc_tags(conn, doc_id)
             doc["links"] = self._doc_links(conn, doc_id)
             doc["attachments"] = self._doc_attachments(conn, doc_id)
             return doc
 
     def update_doc(self, user_id: str, doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
-        now = _now()
+        now = utc_iso()
         allowed_doc = {"content_md", "raw_content", "summary", "source", "source_file", "favorite"}
         with self._connect() as conn:
             current = conn.execute(
@@ -409,7 +409,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 """UPDATE knowledge_nodes
                    SET parent_id=?, sort_order=COALESCE(?, sort_order), updated_at=?
                    WHERE user_id=? AND node_id=?""",
-                (parent_id, sort_order, _now(), user_id, node_id),
+                (parent_id, sort_order, utc_iso(), user_id, node_id),
             )
             conn.commit()
             return cur.rowcount > 0
@@ -471,7 +471,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 WHERE dt.doc_id=d.doc_id AND t.name=?
             )"""
             params.append(tag)
-        sql += " ORDER BY d.updated_at DESC, d.doc_id LIMIT ?"
+        sql += " ORDER BY instant_key(d.updated_at) DESC, d.doc_id LIMIT ?"
         params.append(max(1, min(limit, 32)))
         with self._connect() as conn:
             return [row[0] for row in conn.execute(sql, params)]
@@ -504,11 +504,11 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 WHERE dt.doc_id=d.doc_id AND t.name=?
             )"""
             params.append(tag)
-        sql += " ORDER BY d.updated_at DESC LIMIT ?"
+        sql += " ORDER BY instant_key(d.updated_at) DESC LIMIT ?"
         params.append(limit)
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-            docs = [dict(r) for r in rows]
+            docs = [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
             tags_by_doc = self._tags_for_docs(conn, [doc["doc_id"] for doc in docs])
             for doc in docs:
                 doc["tags"] = tags_by_doc.get(doc["doc_id"], [])
@@ -533,15 +533,35 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 WHERE dt.doc_id=d.doc_id AND t.name=?
             )"""
             params.append(tag)
-        sql += " ORDER BY rank, d.updated_at DESC LIMIT ?"
+        sql += " ORDER BY rank, instant_key(d.updated_at) DESC LIMIT ?"
         params.append(limit)
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-            docs = [dict(r) for r in rows]
+            docs = [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
             tags_by_doc = self._tags_for_docs(conn, [doc["doc_id"] for doc in docs])
             for doc in docs:
                 doc["tags"] = tags_by_doc.get(doc["doc_id"], [])
             return docs
+
+    def _substring_candidates(self, user_id, terms, *, space_id, limit):
+        """Supplement FTS for contiguous Chinese and technical identifiers."""
+        terms = sorted({term for term in terms if len(term) >= 2 and (re.search(r"[\u4e00-\u9fff]", term) or re.fullmatch(r"[a-z0-9_.:+-]+", term))},
+                       key=lambda term: (-len(term), term))[:4]
+        if not terms:
+            return []
+        sql = """SELECT d.doc_id FROM knowledge_docs d
+                 JOIN knowledge_nodes n ON n.node_id=d.node_id
+                 WHERE d.user_id=? AND n.archived=0"""
+        params = [user_id]
+        if space_id:
+            sql += " AND d.space_id=?"
+            params.append(space_id)
+        field = "lower(n.title || ' ' || coalesce(d.raw_content,'') || ' ' || coalesce(d.content_md,''))"
+        sql += " AND (" + " OR ".join(f"instr({field}, ?) > 0" for _ in terms) + ")"
+        sql += " ORDER BY instant_key(d.updated_at) DESC, d.doc_id LIMIT ?"
+        with self._connect() as conn:
+            ids = [row[0] for row in conn.execute(sql, [*params, *terms, limit])]
+        return [doc for key in ids if (doc := self.get_doc(user_id, key))]
 
     def retrieve_contexts(
         self,
@@ -550,44 +570,55 @@ class KnowledgeStore(KnowledgeVersionMixin):
         *,
         space_id: str = "",
         limit: int = 6,
-        window: int = 900,
+        window: int = PASSAGE_SIZE,
         exclude_document=None,
+        per_document: int = 3,
     ) -> list[dict[str, Any]]:
-        """Return ranked snippets from full documents for RAG answers."""
-        docs = self.search(user_id, query, space_id=space_id, limit=max(limit * 3, 12))
-        # 预先小写化分词，避免在内层循环里对每个文档重复 t.lower()。
-        terms_lower = [t.lower() for t in search_terms(query) if t]
-        contexts: list[dict[str, Any]] = []
-        for doc in docs:
+        """Rank actual redacted passages, retaining multiple sections per document."""
+        terms = search_terms(query)
+        if not terms or limit < 1:
+            return []
+        candidate_limit = max(12, min(limit * 4, 50))
+        docs = self.search(user_id, query, space_id=space_id, limit=candidate_limit)
+        extra = self._substring_candidates(user_id, terms, space_id=space_id, limit=candidate_limit)
+        unique = {}
+        for doc in [*docs, *extra]:
+            unique.setdefault(doc["doc_id"], doc)
+        docs = list(unique.values())
+        ranked = []
+        for doc_rank, doc in enumerate(docs):
             if exclude_document is not None and exclude_document(doc):
                 continue
-            full = str(doc.get("raw_content") or doc.get("content_md") or "")
-            if not full:
-                full = str(doc.get("summary") or "")
-            lower = full.lower()
-            positions = []
-            for t_lower in terms_lower:
-                idx = lower.find(t_lower)
-                if idx >= 0:
-                    positions.append(idx)
-            pos = min(positions) if positions else 0
-            start = max(0, pos - window // 3)
-            end = min(len(full), start + window)
-            snippet = full[start:end].strip()
-            matched = [t for t in terms_lower if t in lower]
-            contexts.append({
-                "doc_id": doc.get("doc_id"),
-                "title": doc.get("title"),
-                "space_id": doc.get("space_id"),
-                "summary": doc.get("summary") or "",
-                "snippet": snippet,
-                "matched_terms": matched,
-                "updated_at": doc.get("updated_at") or "",
-                "tags": doc.get("tags") or [],
-            })
-            if len(contexts) >= limit:
-                break
-        return contexts
+            if space_id and doc["space_id"] != space_id:
+                continue
+            full = redact_sensitive_text(str(doc.get("raw_content") or doc.get("content_md") or doc.get("summary") or ""))
+            title = redact_sensitive_text(str(doc.get("title") or ""))
+            title_score, _, title_exact = passage_match(title, "", query, terms)
+            candidates = []
+            for passage in split_document(full, size=window, overlap=min(200, window // 5)):
+                snippet = full[passage.start:passage.end]
+                score, matched, exact = passage_match(snippet, passage.heading, query, terms)
+                if score > 0:
+                    candidates.append((score, passage, matched, exact))
+                elif not candidates and passage.start == 0 and title_score:
+                    candidates.append((0.01, passage, [], False))
+            candidates.sort(key=lambda row: (-row[0], row[1].start))
+            for score, passage, matched, exact in candidates[:max(1, min(per_document, 12))]:
+                ranked.append((-(score + min(title_score, 2)), doc_rank, passage.start, {
+                    "doc_id": doc["doc_id"],
+                    "title": title,
+                    "space_id": doc["space_id"],
+                    "snippet": full[passage.start:passage.end],
+                    "heading_path": passage.heading,
+                    "matched_terms": matched,
+                    "exact_match": exact or title_exact,
+                    "start_char": passage.start,
+                    "end_char": passage.end,
+                    "offset_basis": "redacted_document",
+                    "updated_at": doc.get("updated_at") or "",
+                }))
+        ranked.sort(key=lambda row: row[:3])
+        return [row[3] for row in ranked[:limit]]
 
     def list_tags(self, user_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -600,7 +631,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                    ORDER BY count DESC, t.name""",
                 (user_id,),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
 
     def add_attachment(
         self,
@@ -630,7 +661,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             "mime": mime,
             "size": dest.stat().st_size,
             "extracted_text": extracted_text,
-            "created_at": _now(),
+            "created_at": utc_iso(),
         }
         with self._connect() as conn:
             conn.execute(
@@ -681,7 +712,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                     target_id[:200],
                     str(link.get("title") or "")[:200],
                     str(link.get("url") or "")[:500],
-                    _now(),
+                    utc_iso(),
                 ),
             )
 
@@ -760,17 +791,17 @@ class KnowledgeStore(KnowledgeVersionMixin):
 
     def _doc_links(self, conn: sqlite3.Connection, doc_id: str) -> list[dict[str, Any]]:
         return [
-            dict(r)
+            normalize_legacy_host_fields(dict(r), 'created_at')
             for r in conn.execute(
-                "SELECT link_id, target_type, target_id, title, url FROM knowledge_links WHERE doc_id=? ORDER BY created_at",
+                "SELECT link_id, target_type, target_id, title, url FROM knowledge_links WHERE doc_id=? ORDER BY instant_key(created_at)",
                 (doc_id,),
             ).fetchall()
         ]
     def _doc_attachments(self, conn: sqlite3.Connection, doc_id: str) -> list[dict[str, Any]]:
         return [
-            dict(r)
+            normalize_legacy_host_fields(dict(r), 'created_at')
             for r in conn.execute(
-                "SELECT attachment_id, original_name, mime, size, created_at FROM knowledge_attachments WHERE doc_id=? ORDER BY created_at",
+                "SELECT attachment_id, original_name, mime, size, created_at FROM knowledge_attachments WHERE doc_id=? ORDER BY instant_key(created_at)",
                 (doc_id,),
             ).fetchall()
         ]

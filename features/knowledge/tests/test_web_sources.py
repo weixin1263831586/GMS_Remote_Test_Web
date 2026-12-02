@@ -408,3 +408,69 @@ def test_read_condition_and_section_pages_are_current_and_version_bound(tmp_path
                         lambda *_args, **_kwargs: (body.replace(b'123 MB', b'789 MB'), '', ''))
     provider.sync(source)
     assert not provider.read_cdd_scope(token, mode='context')['results']
+
+
+
+def test_cdd_compound_ids_hierarchy_and_unique_anchors():
+    from features.knowledge.external.document_index import coverage_report
+
+    body = cdd(17).replace(
+        b'<h2 id="tts">3.11. Text-to-Speech</h2>',
+        b'<h2 id="devices">2. Device Types</h2><h3 id="tts">2.2. Handheld</h3>',
+    ).replace(
+        b'<li>[C-1-1] MUST support TTS framework APIs.</li>',
+        b'<li id="7.6.1/H-1-1">[<a href="#memory">7.6</a>.1/H-1-1] MUST support memory.</li>'
+        b'<li>[7.6.1/H-SR-1] is STRONGLY RECOMMENDED to support memory.</li>'
+        b'<li>[7.7.1/H] SHOULD support USB.</li>',
+    )
+    url = 'https://source.android.com/cdd'
+    rows = parse_document(body, url, 'cdd', 17)
+    hit = next(row for row in rows if row[1] == '7.6.1/H-1-1')
+    assert hit[0] == '2. Device Types / 2.2. Handheld'
+    assert hit[5] == url + '#7.6.1%2FH-1-1'
+    assert any(row[1] == '7.6.1/H-SR-1' for row in rows)
+    assert any(row[1] == '7.7.1/H' for row in rows)
+    assert not coverage_report(body, url, 'cdd', 17)['missing']
+
+
+def test_parser_layout_change_forces_refetch_and_rebuild(tmp_path, monkeypatch):
+    provider = WebKnowledgeProvider(tmp_path / 'web.sqlite3')
+    source = configure(provider, 17)
+    fetch = Mock(return_value=(cdd(17), 'etag', 'modified'))
+    monkeypatch.setattr(web_sources, 'fetch_html', fetch)
+    first = provider.sync(source)
+    with provider._db(write=True) as db:
+        db.execute("UPDATE web_index_layout SET layout='old' WHERE source_id=?", (source,))
+    second = provider.sync(source)
+    assert second['revision'] == first['revision']
+    assert fetch.call_args.kwargs == {'etag': '', 'modified': ''}
+    fetch.return_value = (None, 'etag', 'modified')
+    assert provider.sync(source)['unchanged']
+    assert fetch.call_args.kwargs == {'etag': 'etag', 'modified': 'modified'}
+
+
+
+def test_cdd_table_expands_merged_cells_and_multilevel_headers():
+    body = cdd(17).replace(
+        b'<h2 id="other">',
+        b'<table><thead><tr><th rowspan="2">Device</th><th colspan="2">Memory</th></tr>'
+        b'<tr><th>Minimum</th><th>Maximum</th></tr></thead><tbody>'
+        b'<tr><td rowspan="2">Handheld</td><td>4 GB</td><td>8 GB</td></tr>'
+        b'<tr><td>6 GB</td><td>12 GB</td></tr></tbody></table><h2 id="other">',
+    )
+    rows = parse_document(body, 'https://source.android.com/cdd', 'cdd', 17)
+    hit = next(row for row in rows if row[4] == 'Handheld | 6 GB | 12 GB')
+    assert 'Device | Memory / Minimum | Memory / Maximum' in hit[3]
+
+
+
+def test_cdd_retains_noncanonical_official_recommendation_ids():
+    from features.knowledge.external.document_index import coverage_report
+
+    ids = ("5.6/H-SR", "5.12/H-SR", "5.3.7/T-SR1", "7.3/A-SR1")
+    extra = "".join(f"<li>[{identity}] is STRONGLY RECOMMENDED.</li>" for identity in ids)
+    body = cdd(17).replace(b'<h2 id="other">', extra.encode() + b'<h2 id="other">')
+    url = "https://source.android.com/cdd"
+    rows = parse_document(body, url, "cdd", 17)
+    assert set(ids) <= {row[1] for row in rows}
+    assert not coverage_report(body, url, "cdd", 17)["missing"]

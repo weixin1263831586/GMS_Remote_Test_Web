@@ -95,6 +95,35 @@ def test_monitor_tracks_real_activity_and_preserves_attempt_phase():
     assert not active["current_tool"]
 
 
+@pytest.mark.parametrize("event", [
+    {"event_type": "session_started"},
+    {"event_type": "tool_started", "stage": "kkagent", "tool_name": "SDK 搜索"},
+    {"event_type": "tool_completed", "stage": "kkagent", "tool_name": "SDK 搜索"},
+    {"event_type": "tool_failed", "stage": "kkagent", "tool_name": "SDK 搜索"},
+])
+def test_monitor_advances_legacy_preflight_from_real_kkagent_events(event):
+    active = {}
+    analysis._activity_summary(active, [
+        {"event_type": "analysis_started", "attempt_no": 1},
+        {"event_type": "stage_changed", "summary": "正在执行 Controller 证据预采集（Redmine/设备快照）"},
+        {"event_type": "tool_started", "stage": "preflight", "tool_name": "读取工单"},
+    ])
+    assert "证据预采集" in analysis._activity_summary(active, [])
+    rendered = analysis._activity_summary(active, [event])
+    assert "第 1 次尝试 · 正在执行 AI 取证分析" in rendered
+    assert "证据预采集" not in rendered
+    analysis._activity_summary(active, [
+        {"event_type": "stage_changed", "summary": "正在复核结论与证据"},
+        {"event_type": "tool_started", "stage": "kkagent", "tool_name": "SDK 搜索"},
+    ])
+    assert "正在复核结论与证据" in analysis._activity_summary(active, [])
+    analysis._activity_summary(active, [
+        {"event_type": "analysis_started", "attempt_no": 2},
+        {"event_type": "stage_changed", "stage": "preflight", "summary": "正在执行 Controller 证据预采集"},
+    ])
+    assert "第 2 次尝试 · 正在执行 Controller 证据预采集" in analysis._activity_summary(active, [])
+
+
 def test_tools_describe_single_issue_analysis_and_required_attachment_url():
     tool = registry.get(analysis.START_TOOL)
     assert tool and not tool.is_readonly and not tool.requires_confirm
@@ -358,13 +387,16 @@ async def test_cancel_only_stops_tracking_and_retains_run_for_followup(environme
 
 
 @pytest.mark.asyncio
-async def test_failed_run_does_not_deliver_previous_report(environment):
+@pytest.mark.parametrize("failure_stage,label", [("timeout", "分析失败"), ("claim_review_failed", "报告结论复核未通过")])
+async def test_failed_run_does_not_deliver_previous_report(environment, failure_stage, label):
     _, read = environment
-    read.return_value = status("failed", report="旧结果", issue_state="failed", previous="历史报告")
+    payload = status("failed", report="旧结果", issue_state="failed", previous="历史报告")
+    payload["data"]["issues"][0]["ai_execution"] = {"failure_stage": failure_stage}
+    read.return_value = payload
     current = session()
     await analysis.start_analysis(current, request(), {"issue_ref": "661332"})
     await asyncio.wait_for(session_registry._agent_monitor_tasks[current["session_id"]], 2)
-    assert "分析失败" in current["messages"][-1]["content"]
+    assert label in current["messages"][-1]["content"]
     assert "旧结果" not in current["messages"][-1]["content"]
     assert current["steps"][-1]["status"] == "warning"
 
@@ -455,8 +487,8 @@ async def test_model_corrects_extra_redmine_parameters_before_dispatch(environme
 
 
 @pytest.mark.asyncio
-async def test_recovery_remains_running_until_backend_run_really_finishes(environment, monkeypatch):
-    from features.assistant.session_log import RECOVERY_STEP_TITLE, append_recovery_step
+async def test_recovery_clears_after_first_successful_read_without_finishing_run(environment, monkeypatch):
+    from features.assistant.session_log import RECOVERY_STEP_TITLE, begin_monitor_recovery
 
     _submit, read = environment
     monkeypatch.setattr(analysis, "POLL_SECONDS", 0.01)
@@ -472,13 +504,19 @@ async def test_recovery_remains_running_until_backend_run_really_finishes(enviro
     current, req = session(), request()
     await analysis.start_analysis(current, req, {"issue_ref": "661332"})
     active = current["active_run"]
-    append_recovery_step(current, active)
-    append_recovery_step(current, active)
+    original_id = active["redmine_step_id"]
+    original_start = current["steps"][-1]["started_at"]
+    begin_monitor_recovery(current, active)
+    begin_monitor_recovery(current, active)
+    assert active["monitor_recovering"] is True
+    assert active["monitor_step_id"] == original_id
+    assert len(current["steps"]) == 2
     await asyncio.wait_for(first_poll.wait(), 2)
     await asyncio.sleep(0.03)
-    recovered = [s for s in current["steps"] if s["title"] == RECOVERY_STEP_TITLE]
-    assert len(recovered) == 1 and recovered[0]["status"] == "running"
-    assert "duration_seconds" not in recovered[0]
+    assert "monitor_recovering" not in active
+    assert not any(s["title"] == RECOVERY_STEP_TITLE for s in current["steps"])
+    assert current["steps"][-1]["id"] == original_id
+    assert current["steps"][-1]["started_at"] == original_start
     assert any(s["title"] == "Redmine #661332 分析" and s["status"] == "running"
                for s in current["steps"])
     finish_backend.set()
@@ -492,7 +530,7 @@ async def test_recovery_remains_running_until_backend_run_really_finishes(enviro
 @pytest.mark.asyncio
 async def test_repeated_restarts_deduplicate_old_recovery_steps(environment, monkeypatch):
     from features.assistant import api
-    from features.assistant.session_log import RECOVERY_STEP_TITLE, append_recovery_step
+    from features.assistant.session_log import RECOVERY_STEP_TITLE, begin_monitor_recovery
 
     _submit, read = environment
     monkeypatch.setattr(analysis, "POLL_SECONDS", 0.01)
@@ -511,13 +549,14 @@ async def test_repeated_restarts_deduplicate_old_recovery_steps(environment, mon
     for _ in range(4):
         _append_step(current, "会话已恢复", "done", "已重新关联后台任务监控。")
     active.pop("recovery_step_id", None)  # Legacy code did not retain it.
-    append_recovery_step(current, active)
-    recovery = [s for s in current["steps"] if s["title"] in
-                {RECOVERY_STEP_TITLE, "会话已恢复"}]
-    assert len(recovery) == 1 and recovery[0]["status"] == "running"
-    assert "duration_seconds" not in recovery[0]
-    recovery_id = recovery[0]["id"]
-    assert session_store.load_anchors()[sid]["active_run"]["recovery_step_id"] == recovery_id
+    begin_monitor_recovery(current, active)
+    assert not any(s["title"] in {RECOVERY_STEP_TITLE, "会话已恢复"}
+                   for s in current["steps"])
+    original_id = active["redmine_step_id"]
+    assert active["monitor_step_id"] == original_id
+    anchor = session_store.load_anchors()[sid]["active_run"]
+    assert anchor["redmine_step_id"] == original_id
+    assert "monitor_recovering" not in anchor and "recovery_step_id" not in anchor
 
     for _ in range(2):
         task = session_registry._agent_monitor_tasks[sid]
@@ -527,11 +566,12 @@ async def test_repeated_restarts_deduplicate_old_recovery_steps(environment, mon
         session_registry._agent_sessions.pop(sid, None)
         await api.get_agent_session(sid, req)
         restored = session_registry._agent_sessions[sid]
-        recovery = [s for s in restored["steps"] if s["title"] in
-                    {RECOVERY_STEP_TITLE, "会话已恢复"}]
-        assert len(recovery) == 1
-        assert recovery[0]["id"] == recovery_id
-        assert recovery[0]["status"] == "running"
+        assert not any(s["title"] in {RECOVERY_STEP_TITLE, "会话已恢复"}
+                       for s in restored["steps"])
+        assert restored["active_run"]["monitor_step_id"] == original_id
+        assert restored["active_run"]["monitor_recovering"] is True
+        assert restored["steps"][-1]["id"] == original_id
+        assert restored["steps"][-1]["status"] == "running"
 
     finish_backend.set()
     await asyncio.wait_for(session_registry._agent_monitor_tasks[sid], 2)

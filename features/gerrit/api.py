@@ -39,6 +39,7 @@ from features.redmine import load_redmine_user_map_for_owner
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError
 from foundation.outbound import UnsafeOutboundURL
+from foundation.timestamps import utc_iso
 
 
 router = APIRouter(prefix="/api/gerrit-dashboard")
@@ -578,7 +579,7 @@ async def get_gerrit_personal_statistics(
         "source": result.get("source") or "",
         "error": result.get("error") or "",
         "rest_error": result.get("rest_error") or "",
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": utc_iso(),
         "cache_hit": False,
     }
     if not data.get("error"):
@@ -602,7 +603,7 @@ async def get_gerrit_department_statistics(
             "users": [],
             "profile": profile,
             "available_profiles": cfg.get("department_profiles") or [],
-            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "generated_at": utc_iso(),
             "cache_hit": False,
         }}
     list_limit = int(profile.get("list_limit") or cfg["defaults"]["list_limit"])
@@ -649,7 +650,7 @@ async def get_gerrit_department_statistics(
         **merged,
         "profile": profile,
         "available_profiles": cfg.get("department_profiles") or [],
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": utc_iso(),
         "cache_hit": False,
     }
     if not any(user.get("error") for user in users):

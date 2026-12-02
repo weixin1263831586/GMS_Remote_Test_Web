@@ -119,6 +119,30 @@ def install_guide_fixtures(page) -> None:
                 {'path': '/srv/android16', 'kind': 'repo', 'kind_label': 'Android repo'},
                 {'path': '/srv/android17', 'kind': 'repo', 'kind_label': 'Android repo'},
             ]}
+        elif path == '/api/knowledge/spaces':
+            payload['data'] = {'spaces': [{'space_id': 'guide-space', 'name': '测试经验（演示）', 'doc_count': 1}]}
+        elif path == '/api/knowledge/tree':
+            payload['data'] = {'nodes': [{'node_id': 'guide-node', 'doc_id': 'guide-doc',
+                                         'type': 'doc', 'title': 'CTS 排查记录（演示）'}]}
+        elif path in {'/api/knowledge/docs', '/api/knowledge/search'}:
+            payload['data'] = {'docs': [{'doc_id': 'guide-doc', 'title': 'CTS 排查记录（演示）',
+                                         'summary': '记录复现条件和验证结论。', 'tags': ['CTS']}]}
+        elif path == '/api/knowledge/docs/guide-doc':
+            payload['data'] = {'doc_id': 'guide-doc', 'node_id': 'guide-node', 'space_id': 'guide-space',
+                               'title': 'CTS 排查记录（演示）', 'content_md': '# 排查记录\n\n核对套件版本、设备状态和失败日志。',
+                               'tags': ['CTS'], 'attachments': []}
+        elif path == '/api/knowledge/external/web-sources':
+            payload['data'] = {'sources': [
+                {'id': 'guide-cdd', 'name': 'Android 17 Compatibility Definition（演示）',
+                 'url': 'https://source.android.com/docs/compatibility/17/android-17-cdd',
+                 'android_version': 17, 'enabled': True, 'revision': 'demo', 'indexed_count': 120},
+            ]}
+        elif path == '/api/gms-update-center/requirements/coverage':
+            payload['data'] = {'coverage': {'clause_candidates': 8, 'sections': 3, 'table_rows': 4},
+                               'index_consistent': True, 'latest_confirmed': True,
+                               'latest_scan': {'state': 'ready'}}
+        elif path == '/api/gms-update-center/scan/status':
+            payload['data'] = {'status': {'running': False, 'state': 'completed'}}
         elif path == '/api/auth/agent-tokens':
             payload['tokens'] = []
         elif path == '/api/users/list':
@@ -135,9 +159,9 @@ def install_guide_fixtures(page) -> None:
         elif path == '/api/agent/sessions':
             payload['data'] = {'sessions': [
                 {'session_id': 'guide-session', 'title': 'CTS 模块测试与失败分析（演示）',
-                 'status': 'planning', 'updated_at': '2026-11-14T10:31:01'},
+                 'status': 'planning', 'updated_at': '2026-11-14T02:31:01Z'},
                 {'session_id': 'guide-history', 'title': '设备与 SDK 版本查询（演示）',
-                 'status': 'completed', 'updated_at': '2026-11-14T09:00:00'},
+                 'status': 'completed', 'updated_at': '2026-11-14T01:00:00Z'},
             ]}
         elif path.startswith('/api/automation/'):
             payload['data'] = {'items': []}

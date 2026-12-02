@@ -34,7 +34,7 @@ while (($#)); do
     *) fail "unknown option: $1" ;;
   esac
 done
-[[ -z "$TAG" || "$TAG" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,90}$ ]] || fail "invalid release tag"
+[[ -z "$TAG" || "$TAG" =~ ^gms-v[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$ ]] || fail "invalid release tag"
 for tool in curl python3 gpg sha256sum tar; do
   command -v "$tool" >/dev/null 2>&1 || fail "missing prerequisite: $tool"
 done
@@ -56,7 +56,7 @@ curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -H 'Accept: application/vnd.gith
 
 # GitHub metadata is untrusted. Validate exact asset names, URLs and uniqueness
 # before passing any downloaded file to sha256sum, gpg, tar or sudo.
-python3 - "$work/release.json" "$REPOSITORY" "$work/assets.txt" <<'PY'
+python3 - "$work/release.json" "$REPOSITORY" "$work/assets.txt" "$TAG" <<'PY'
 import json
 import pathlib
 import re
@@ -66,13 +66,22 @@ from urllib.parse import urlparse
 data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 repo = sys.argv[2]
 assets = data.get("assets", [])
-if data.get("draft") or (data.get("prerelease") and not data.get("tag_name")):
-    raise SystemExit("release not published")
-archive = re.compile(r"^gms-web-app-[A-Za-z0-9._-]+-ubuntu22\.04-x86_64\.tar\.gz$")
+tag = data.get("tag_name")
+requested_tag = sys.argv[4]
+if not isinstance(tag, str) or not re.fullmatch(r"gms-v[A-Za-z0-9][A-Za-z0-9._-]{0,62}", tag):
+    raise SystemExit("invalid release tag in metadata")
+if data.get("draft") or (data.get("prerelease") and not requested_tag):
+    raise SystemExit("release not published as requested")
+if requested_tag and tag != requested_tag:
+    raise SystemExit("release tag does not match requested tag")
+archive = re.compile(r"^gms-web-app-[A-Za-z0-9][A-Za-z0-9._-]{0,62}-ubuntu22\.04-x86_64\.tar\.gz$")
 bundles = [item["name"] for item in assets if archive.fullmatch(item.get("name", ""))]
 if len(bundles) != 1:
     raise SystemExit("expected exactly one compiled Ubuntu 22.04 x86_64 archive")
 name = bundles[0]
+expected = f"gms-web-app-{tag.removeprefix('gms-v')}-ubuntu22.04-x86_64.tar.gz"
+if name != expected:
+    raise SystemExit("compiled archive version does not match release tag")
 required = (name, name + ".sha256", name + ".sig", "publisher.asc")
 urls = []
 for filename in required:
@@ -83,8 +92,8 @@ for filename in required:
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname != "github.com":
         raise SystemExit("release asset URL is not HTTPS github.com")
-    if not parsed.path.startswith("/" + repo + "/releases/download/"):
-        raise SystemExit("release asset belongs to another repository")
+    if parsed.path != f"/{repo}/releases/download/{tag}/{filename}":
+        raise SystemExit("release asset URL does not match the selected release and filename")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise SystemExit("unsafe release URL")
     urls.append((filename, url))
@@ -102,6 +111,18 @@ while IFS=$'\t' read -r filename url; do
     || fail "GitHub asset download failed: $filename"
 done < "$work/assets.txt"
 archive="$(cut -f 1 "$work/assets.txt" | head -1)"
+# The checksum sidecar is not authenticated yet. Restrict it to the selected
+# archive before allowing sha256sum to read any path.
+python3 - "$work/$archive.sha256" "$archive" <<'PY'
+import pathlib
+import re
+import sys
+
+data = pathlib.Path(sys.argv[1]).read_bytes()
+name = sys.argv[2].encode("ascii")
+if not re.fullmatch(rb"[0-9a-fA-F]{64} [ *]" + re.escape(name) + rb"\n?", data):
+    raise SystemExit("invalid release checksum file: expected exactly the selected archive")
+PY
 (cd "$work" && sha256sum -c "$archive.sha256") || fail "release checksum mismatch"
 
 export GNUPGHOME="$work/gnupg"
@@ -148,6 +169,18 @@ tar -xzf "$work/$archive" -C "$work" || fail "extraction failed"
   || fail "compiled release manifest missing"
 (cd "$work/gms-web-app" && sha256sum --quiet -c manifest.sha256) \
   || fail "release file manifest mismatch"
+python3 - "$work/gms-web-app/manifest.json" "$archive" <<'PY'
+import json
+import pathlib
+import re
+import sys
+manifest = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+version = manifest.get("version")
+if (manifest.get("format") != "gms-compiled-v1" or not isinstance(version, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", version)
+        or sys.argv[2] != f"gms-web-app-{version}-ubuntu22.04-x86_64.tar.gz"):
+    raise SystemExit("signed manifest version does not match compiled archive")
+PY
 
 if "$DOWNLOAD_ONLY"; then
   printf '%s\n' "Download, publisher signature, archive and manifest validation passed."

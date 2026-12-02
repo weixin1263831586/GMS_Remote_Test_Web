@@ -6,7 +6,6 @@ html[data-ui-type-root="shell"] .page-ui-rework .workbench-stat .page-stat-label
 html[data-ui-type-root="shell"] .page-ui-rework :is(.table-placeholder, .suite-empty) { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame, .vpn-btn-frame) .btn-xxs { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test.page-ui-rework .test-btn-frame #test-toggle-btn { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #page-test.page-ui-rework .log-tab-btn { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test.page-ui-rework .log-text { font: var(--ui-type-size-small)/1.65 var(--ui-type-font-mono); }
 html[data-ui-type-root="shell"] #page-desktop.page-ui-rework .host-workspace-title-state,
 html[data-ui-type-root="shell"] #page-terminal.page-ui-rework .host-workspace-title-state { font-size: var(--ui-type-size-small); }
@@ -259,7 +258,4 @@ html[data-ui-type-root="shell"] .audit-detail-field { font-size: var(--ui-type-s
 html[data-ui-type-root="shell"] .audit-detail-block-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .audit-detail-block-code { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
 
-/* Knowledge cards use semantic heading/body roles regardless of JS rendering. */
-html[data-ui-type-root="shell"] .kb-doc-title { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="shell"] .kb-doc-summary { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .agent-image-preview .agent-image-remove { font-size: var(--ui-type-size-section); }

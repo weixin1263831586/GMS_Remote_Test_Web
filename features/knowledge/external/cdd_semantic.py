@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 
-from features.retrieval import VectorIndex, local_embedding, semantic_coverage
+from features.retrieval import (
+    PASSAGE_LAYOUT,
+    PASSAGE_SIZE,
+    VectorIndex,
+    local_embedding,
+    semantic_coverage,
+    split_document,
+)
 
 
 MAX_CORPUS = 30000
@@ -48,14 +56,37 @@ class WebSemantic:
 
     def _manifest(self, source):
         with self.provider._db() as db:
-            rows = db.execute("""SELECT c.token FROM clauses c JOIN sources s
+            rows = db.execute("""SELECT c.token,c.section,c.requirement_id,c.condition,c.original
+                FROM clauses c JOIN sources s
                 ON c.source_id=s.id AND c.revision=s.revision
                 WHERE s.id=? AND s.enabled=1 AND s.kind=? AND s.revision=?
                 ORDER BY c.token LIMIT ?""", (source["id"], self.kind, source["revision"], MAX_CORPUS + 1)).fetchall()
-        tokens = [row[0] for row in rows]
-        if len(tokens) > MAX_CORPUS:
+        if len(rows) > MAX_CORPUS:
             raise ValueError("Web document corpus exceeds semantic index limit")
+        tokens = {}
+        occurrences = Counter()
+        for row in rows:
+            parent = row["token"]
+            text = row["original"]
+            spans = [(0, len(text))] if len(text) <= PASSAGE_SIZE else [
+                (part.start, part.end) for part in split_document(text)]
+            for start, end in spans:
+                # Reuse an unchanged embedding input across source revisions.
+                # The current manifest, not the cache key, owns citation identity.
+                content = self._embedding_text(row, start, end)
+                digest = hashlib.sha256((PASSAGE_LAYOUT + "\\0" + content).encode()).hexdigest()
+                ordinal = occurrences[digest]
+                occurrences[digest] += 1
+                key = f"content:{digest}:{ordinal}"
+                tokens[key] = (parent, start, end)
+                if len(tokens) > MAX_CORPUS:
+                    raise ValueError("Web passage corpus exceeds semantic index limit")
         return tokens
+
+    @staticmethod
+    def _embedding_text(row, start, end):
+        return "\n".join([row["section"], row["requirement_id"],
+                          row["condition"], row["original"][start:end]])
 
     def status(self, source_id=None):
         if self.embedder is None:
@@ -88,9 +119,13 @@ class WebSemantic:
         scope, model = self._scope(source), self.embedder.identity
         missing = self.index.pending_tokens(scope, model, tokens)[:max(1, min(batch_size, MAX_BATCH))]
         batch = {}
-        for row in self._rows(source, missing):
-            batch[row["token"]] = "\n".join(row[key] for key in
-                                          ("section", "requirement_id", "condition", "original"))
+        parents = list(dict.fromkeys(tokens[token][0] for token in missing))
+        rows = {row["token"]: row for row in self._rows(source, parents)}
+        for token in missing:
+            parent, start, end = tokens[token]
+            row = rows.get(parent)
+            if row is not None:
+                batch[token] = self._embedding_text(row, start, end)
         self.index.upsert(scope, model, batch, self.embedder)
         # Never purge a newer revision's derived data after a concurrent source update.
         current = self._sources(source_id)
@@ -114,13 +149,22 @@ class WebSemantic:
         query_vector = self.embedder.encode([query])[0]
         candidates = []
         for source, tokens in manifest:
-            candidates.extend(self.index.search(self._scope(source), self.embedder.identity, tokens,
-                                                query_vector, limit=limit))
-        ranked = sorted(candidates, key=lambda row: (-row[1], row[0]))[:limit]
+            candidates.extend((token, score, tokens[token]) for token, score in
+                              self.index.search(self._scope(source), self.embedder.identity, tokens,
+                                                query_vector, limit=min(100, max(limit * 4, limit))))
+        ranked = []
+        seen = set()
+        for _token, score, (parent, start, end) in sorted(candidates, key=lambda row: (-row[1], row[0])):
+            if parent in seen:
+                continue
+            seen.add(parent)
+            ranked.append((parent, score, start, end))
+            if len(ranked) >= limit:
+                break
         hits = []
         # Recheck source enablement and current revision after vector search.
         with self.provider._db() as db:
-            for token, score in ranked:
+            for token, score, start, end in ranked:
                 row = db.execute("""SELECT c.*,s.name,s.android_version,s.license,s.kind,s.synced_at,s.error
                     FROM clauses c JOIN sources s ON c.source_id=s.id AND c.revision=s.revision
                     WHERE c.token=? AND s.enabled=1 AND s.kind=?
@@ -128,7 +172,7 @@ class WebSemantic:
                     AND (?=0 OR s.error='')""",
                                  (token, self.kind, version, version, int(fresh_only))).fetchone()
                 if row:
-                    hits.append((dict(row), score))
+                    hits.append(({**dict(row), "match_start": start, "match_end": end}, score))
         current = [(source, self._manifest(source)) for source in self._sources(version=version, fresh_only=fresh_only)]
         if ([(source["id"], source["revision"], tokens) for source, tokens in current] !=
                 [(source["id"], source["revision"], tokens) for source, tokens in manifest]):

@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.responses import PlainTextResponse
 
@@ -106,24 +106,26 @@ class AgentRegressionTests(unittest.TestCase):
         service.ask.assert_called_once()
 
     def test_generic_agent_router_materializes_fastapi_query_defaults(self):
-        store = SimpleNamespace(
-            search=MagicMock(return_value=[]),
-        )
+        store = SimpleNamespace()
         service = SimpleNamespace(store=store)
-        with patch("features.knowledge.api._service", service):
+        with (patch("features.knowledge.api._service", service),
+              patch("features.knowledge.api.policy_import_filter", return_value=lambda _: False),
+              patch("features.knowledge.api.retrieve_personal_contexts", return_value=([], {"status": "disabled"})) as retrieve):
             result = asyncio.run(
                 ActionExecutor().execute(
                     {},
                     self._request(),
                     "knowledge_search",
-                    {"q": "CTS"},
+                    {"q": "CTS", "model_context": False},
                 )
             )
 
         self.assertTrue(result.success)
-        store.search.assert_called_once_with(
-            ANY, "CTS", space_id="", tag="", limit=50
-        )
+        retrieve.assert_called_once()
+        self.assertEqual(retrieve.call_args.args[0], store)
+        self.assertEqual(retrieve.call_args.args[2], "CTS")
+        self.assertEqual(retrieve.call_args.kwargs["space_id"], "")
+        self.assertEqual(retrieve.call_args.kwargs["limit"], 10)
 
     def test_agent_cannot_bypass_admin_dependency_for_user_listing(self):
         result = asyncio.run(

@@ -30,11 +30,21 @@ finish_stage() {
 }
 
 PROJECT_DIR="${GMS_WEB_APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-PYTHON_BIN="${GMS_PYTHON_BIN:-${PROJECT_DIR}/.venv/bin/python}"
-if [[ ! -x "${PYTHON_BIN}" ]]; then
-    PYTHON_BIN="$(command -v python3)"
-fi
 cd "$PROJECT_DIR"
+PROJECT_DIR="$PWD"
+source "${PROJECT_DIR}/scripts/deployment/python_runtime.sh"
+PYTHON_BIN="$(gms_project_python "${PROJECT_DIR}")" || {
+    printf '找不到 Python 解释器，请检查 GMS_PYTHON_BIN 或安装 python3。\n' >&2
+    exit 1
+}
+if [[ ! -x "$PYTHON_BIN" ]]; then
+    gms_check_controller_python "$PYTHON_BIN" "$(id -un)" "${PROJECT_DIR}"
+    exit 1
+fi
+if ! gms_is_supported_python "$PYTHON_BIN"; then
+    printf '管理脚本需要 Python 3.10+，请检查 GMS_PYTHON_BIN 或项目虚拟环境（%s）。\n' "$PYTHON_BIN" >&2
+    exit 1
+fi
 
 # Use the same environment precedence and placeholder expansion as app.py.
 # Check the producer's exit status before exporting anything or stopping
@@ -72,13 +82,15 @@ CONFIGURED_SERVER_HOSTNAME="$(
 )"
 SERVER_HOSTNAME="${GMS_SERVER_HOSTNAME:-${CONFIGURED_SERVER_HOSTNAME:-127.0.0.1}}"
 
-SYSTEMD_SERVICE="gms-web-app.service"
+SYSTEMD_SERVICE="${GMS_SERVICE_NAME:-gms-web-app}.service"
 WORKER_SERVICE="gms-worker-agent"
 DAILY_BRIEF_SERVICE="gms-redmine-daily-brief-worker.service"
 SYSTEMD_UNIT_DIR="/etc/systemd/system"
 SYSTEMD_UNIT_FILE="${SYSTEMD_UNIT_DIR}/${SYSTEMD_SERVICE}"
 LOCAL_WORKER_SERVICE="${SYSTEMD_SERVICE%.service}-local-worker.service"
 WORKER_UNIT_FILE="${HOME}/.config/systemd/user/${WORKER_SERVICE}.service"
+VPN_PROXY_CONFIG="/etc/rk-vpn-proxy/config.json"
+VPN_PROXY_RUNTIME_DIR="/run"
 
 fail_service_action() {
     echo -e "${RED}  ✗ $*${NC}" >&2
@@ -152,6 +164,48 @@ update_systemd_units() {
     if [[ "${user_units_changed}" == true ]]; then
         systemctl --user daemon-reload || fail_service_action "无法重新加载用户级 systemd 服务配置"
     fi
+}
+
+check_controller_python() {
+    local python="${PYTHON_BIN}" service_user="$(id -un)" project="${PROJECT_DIR}"
+    if [[ -f "${SYSTEMD_UNIT_FILE}" ]]; then
+        python="$(gms_systemd_executable "${SYSTEMD_SERVICE}")" \
+            || fail_service_action "无法读取 Web 服务启动命令"
+        if [[ "${python##*/}" == gms-runtime ]]; then
+            [[ -x "$python" ]] || fail_service_action "编译版 Web 启动文件不可执行（${python}），尚未停止任何服务"
+            return 0
+        fi
+        service_user="$(systemctl show "${SYSTEMD_SERVICE}" --property=User --value)" \
+            || fail_service_action "无法读取 Web 服务运行账号"
+        service_user="${service_user:-root}"
+        project="$(systemctl show "${SYSTEMD_SERVICE}" --property=WorkingDirectory --value)" \
+            || fail_service_action "无法读取 Web 服务工作目录"
+    fi
+    gms_check_controller_python "$python" "$service_user" "${project:-${PROJECT_DIR}}" \
+        || fail_service_action "Web Python 启动检查失败，尚未停止任何服务"
+}
+
+ensure_vpn_proxy_control() {
+    [[ -f "$VPN_PROXY_CONFIG" && -f "$SYSTEMD_UNIT_FILE" ]] || return 0
+
+    local service="${SYSTEMD_SERVICE%.service}" account
+    local control="${SYSTEMD_SERVICE%.service}-vpn-proxy-control"
+    local socket="${VPN_PROXY_RUNTIME_DIR}/${control}.sock"
+    account="$(systemctl show "$SYSTEMD_SERVICE" --property=User --value)" \
+        || fail_service_action "无法读取代理控制所需的 Web 服务运行账号"
+    account="${account:-root}"
+
+    if [[ -S "$socket" && "$(stat -c '%U:%a' "$socket" 2>/dev/null)" == "${account}:600" ]] \
+        && [[ "$(systemctl show "${control}.socket" --property=UnitFileState --value)" == enabled ]] \
+        && systemctl is-active --quiet "${control}.socket"; then
+        return 0
+    fi
+
+    local -a installer=(bash "${PROJECT_DIR}/scripts/deployment/install_vpn_proxy_control.sh" "$account" "$service")
+    if [[ "$EUID" -ne 0 ]]; then
+        installer=(sudo -- "${installer[@]}")
+    fi
+    "${installer[@]}" || fail_service_action "无法安装代理控制套接字，尚未停止任何服务"
 }
 
 restart_local_vnc() {
@@ -257,8 +311,10 @@ echo -e "${BLUE}========================================${NC}"
 echo ""
 
 # Prepare TLS and installed service paths before stopping a working service.
-ensure_https_cert
 update_systemd_units
+check_controller_python
+ensure_vpn_proxy_control
+ensure_https_cert
 echo -e "${BLUE}配置与证书准备耗时: $((SECONDS - RESTART_STARTED)) 秒${NC}"
 STAGE_STARTED=$SECONDS
 
@@ -344,9 +400,7 @@ if [[ "${USE_SYSTEMD}" == "true" ]]; then
         WEB_RESTART_OK=true
     fi
     [[ "${WEB_RESTART_OK}" == "true" ]] \
-        || fail_service_action "无法重启 Web (${SYSTEMD_SERVICE})"
-    systemctl is-active --quiet "${SYSTEMD_SERVICE}" \
-        || fail_service_action "Web 未进入 active 状态 (${SYSTEMD_SERVICE})"
+        || fail_service_action "无法重启 Web (${SYSTEMD_SERVICE})。查看: journalctl -u ${SYSTEMD_SERVICE} -n 30"
 else
     echo -e "${YELLOW}  systemd 服务未安装，使用 nohup 方式启动...${NC}"
 
@@ -358,7 +412,7 @@ else
     echo -e "  启动 FastAPI (${PORT})..."
     # APE_API_KEY 与 tools/GMS-Host-Tools/env.sh 统一从 GMS_SOFTWARE_ROOT
     # 解析，避免两处路径约定漂移导致静默取错凭据文件。
-    nohup setsid env \
+    nohup setsid --wait env \
         GMS_ENV="${GMS_ENV:-production}" \
         GMS_DATA_ROOT="${GMS_DATA_ROOT:-${PROJECT_DIR}/data}" \
         PYTHONPYCACHEPREFIX="${PYTHONPYCACHEPREFIX:-${PROJECT_DIR}/data/pycache}" \
@@ -369,8 +423,39 @@ else
         --timeout-keep-alive 120 --log-level info --access-log \
         --ssl-keyfile "${CERT_KEY}" --ssl-certfile "${CERT_CRT}" \
         >> fastapi.log 2>&1 < /dev/null &
-    echo $! > fastapi.pid
+    WEB_PID=$!
+    echo "$WEB_PID" > fastapi.pid
 fi
+
+check_web_startup() {
+    if [[ "${USE_SYSTEMD}" != true ]]; then
+        kill -0 "${WEB_PID}" 2>/dev/null \
+            || fail_service_action "Web 启动进程已退出。查看: tail -30 fastapi.log"
+        return
+    fi
+
+    local status key value active='' substate='' result='' restarts=''
+    status="$(systemctl show "${SYSTEMD_SERVICE}" --property=ActiveState,SubState,Result,NRestarts)" || return 0
+    while IFS='=' read -r key value; do
+        case "$key" in
+            ActiveState) active="$value" ;;
+            SubState) substate="$value" ;;
+            Result) result="$value" ;;
+            NRestarts) restarts="$value" ;;
+        esac
+    done <<< "$status"
+    case "$active/$substate" in
+        failed/*|inactive/*|*/auto-restart|*/auto-restart-queued)
+            fail_service_action "Web 启动进程已退出（${active}/${substate}，${result}）。查看: journalctl -u ${SYSTEMD_SERVICE} -n 30"
+            ;;
+    esac
+    if [[ "$restarts" =~ ^[0-9]+$ ]]; then
+        if [[ -n "$HEALTH_WEB_RESTARTS" ]] && (( restarts > HEALTH_WEB_RESTARTS )); then
+            fail_service_action "Web 启动期间发生自动重启。查看: journalctl -u ${SYSTEMD_SERVICE} -n 30"
+        fi
+        HEALTH_WEB_RESTARTS="$restarts"
+    fi
+}
 
 # 先探测再等待；使用总时限，连接和单次请求也各有超时。
 # 本机回环 + 自签证书场景：优先使用 GMS_CURL_CA_CERT 校验，仅在未配置时
@@ -382,14 +467,16 @@ else
 fi
 echo -e "${BLUE}  进行健康检查...${NC}"
 HEALTH_OK=false
+HEALTH_WEB_RESTARTS=''
 HEALTH_STARTED=$SECONDS
 HEALTH_DEADLINE=$((SECONDS + 60))
 attempt=0
 while (( SECONDS < HEALTH_DEADLINE )); do
-    if curl --connect-timeout 1 --max-time 2 -s -f "${CURL_TLS_ARGS[@]}" "https://localhost:${PORT}/api/system/health/live" >/dev/null 2>&1; then
+    if curl --noproxy '*' --connect-timeout 1 --max-time 2 -s -f "${CURL_TLS_ARGS[@]}" "https://localhost:${PORT}/api/system/health/live" >/dev/null 2>&1; then
         HEALTH_OK=true
         break
     fi
+    check_web_startup
     attempt=$((attempt + 1))
     if (( attempt == 1 || attempt % 5 == 0 )); then
         echo -e "${BLUE}  等待服务就绪... (已等待 $((SECONDS - HEALTH_STARTED)) 秒)${NC}"

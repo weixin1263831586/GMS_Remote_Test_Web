@@ -3,12 +3,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime
 from typing import Any
 
-
-def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+from foundation.timestamps import normalize_legacy_host_fields, utc_iso
 
 
 def _id() -> str:
@@ -54,7 +51,7 @@ class KnowledgeVersionMixin:
                    ORDER BY version_no DESC LIMIT ?""",
                 (user_id, doc_id, max(1, min(int(limit), 500))),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [normalize_legacy_host_fields(dict(row), 'created_at') for row in rows]
 
     def restore_version(self, user_id: str, doc_id: str, version_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
@@ -92,5 +89,5 @@ class KnowledgeVersionMixin:
             (_id(), user_id, doc_id, version_no, str(title or current["title"] or "无标题"),
              current["content_md"] or "", current["raw_content"] or "", current["summary"] or "",
              json.dumps(self._doc_tags(conn, doc_id), ensure_ascii=False),
-             json.dumps(self._doc_links(conn, doc_id), ensure_ascii=False), _now()),
+             json.dumps(self._doc_links(conn, doc_id), ensure_ascii=False), utc_iso()),
         )

@@ -315,10 +315,7 @@ function getAuditStatusLabel(statusCode) {
 }
 
 function formatAuditTime(timestamp) {
-    if (!timestamp) return '-';
-    const date = new Date(timestamp);
-    if (Number.isNaN(date.getTime())) return timestamp;
-    return date.toLocaleString('zh-CN', { hour12: false });
+    return timestamp ? formatLocalTimestamp(timestamp) : '-';
 }
 
 function renderSecurityAuditRows(records) {
@@ -591,10 +588,7 @@ function getAuditOutboxFilterParams(reset = false) {
 }
 
 function formatOutboxTime(iso) {
-    // 2026-11-09T07:36:14Z -> 2026-11-09 07:36:14（UTC 字面量，不换时区：
-    // 台账统一存 UTC，转本地时区会让同一行数据与 journalctl 时间对不上）。
-    const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(String(iso || ''));
-    return match ? `${match[1]} ${match[2]}` : String(iso || '');
+    return formatLocalTimestamp(iso);
 }
 
 function renderAuditOutboxRows(items, { append = false } = {}) {
@@ -628,7 +622,7 @@ function renderAuditOutboxRows(items, { append = false } = {}) {
             item.ref_type ? `关联: ${item.ref_type}:${item.ref_id}` : '',
         ].filter(Boolean).join('\n');
         return `<tr class="audit-mail-row" data-outbox-id="${escapeHtml(item.id || '')}">
-            <td class="audit-mail-time" title="${escapeJsAttr(formatOutboxTime(item.created_at))} (UTC)">${escapeHtml(formatOutboxTime(item.created_at))}</td>
+            <td class="audit-mail-time" title="${escapeJsAttr(item.created_at || '')}">${escapeHtml(formatOutboxTime(item.created_at))}</td>
             <td class="audit-mail-channel" title="${escapeJsAttr(((item.username || '系统')) + (item.ref_type ? ` ↳${item.ref_type}:${item.ref_id}` : ''))}">${channelLabel}${ref}</td>
             <td class="audit-mail-recipient" title="${escapeJsAttr(toText)}">${escapeHtml(toText)}</td>
             <td class="audit-mail-subject" title="${escapeJsAttr(hoverTitle)}">${escapeHtml(String(item.subject || ''))}</td>
@@ -717,7 +711,7 @@ async function showOutboxDetail(emailId) {
         body.innerHTML = `
             <div class="audit-detail-block">
                 ${renderOutboxDetailField('记录 ID', `<span style="user-select: all;">${escapeHtml(entry.id || '')}</span>`)}
-                ${renderOutboxDetailField('时间 (UTC)', escapeHtml(formatOutboxTime(entry.created_at)))}
+                ${renderOutboxDetailField('时间', escapeHtml(formatOutboxTime(entry.created_at)))}
                 ${renderOutboxDetailField('通道', escapeHtml(AUDIT_OUTBOX_CHANNEL_LABELS[entry.channel] || entry.channel || '-'))}
                 ${renderOutboxDetailField('发送者', escapeHtml(entry.username || '系统'))}
                 ${renderOutboxDetailField('发件人地址', escapeHtml(entry.from_addr || '-'))}
@@ -797,7 +791,7 @@ async function exportAuditOutbox() {
             const items = Array.isArray(data.items) ? data.items : [];
             for (const item of items) {
                 lines.push([
-                    formatOutboxTime(item.created_at),
+                    item.created_at || '',
                     AUDIT_OUTBOX_CHANNEL_LABELS[item.channel] || item.channel || '',
                     (item.to_addrs || []).join('; '),
                     item.subject || '',

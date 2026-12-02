@@ -1,0 +1,69 @@
+"""Literal citation and command validation for single-pass knowledge answers."""
+import json
+
+from features.retrieval import collect_answer_evidence, parse_grounded_answer
+
+
+def test_answer_rejects_fabricated_reference_and_command():
+    evidence = collect_answer_evidence([{
+        "doc_id": "d", "reference": "r", "source_revision": "v",
+        "snippet": "Query with getprop ro.build.version.security_patch.",
+    }])
+    raw = json.dumps({"claims": [
+        {"statement": "使用 `getprop ro.build.version.security_patch`",
+         "citations": [{"id": "E1", "quote": "getprop ro.build.version.security_patch"}]},
+        {"statement": "使用 `fastboot flashing lock`",
+         "citations": [{"id": "E1", "quote": "getprop ro.build.version.security_patch"}]},
+        {"statement": "另一条结论",
+         "citations": [{"id": "E9", "quote": "invented"}]},
+    ]})
+    claims, _ = parse_grounded_answer(raw, evidence)
+    assert len(claims) == 1
+    assert "getprop" in claims[0][0]
+
+
+def test_evidence_deduplicates_without_truncating_passages():
+    first = {"doc_id": "d", "reference": "r", "source_revision": "v", "snippet": "12345"}
+    second = {**first, "reference": "r2", "snippet": "abcdef"}
+    result = collect_answer_evidence([first, first, second], max_chars=8)
+    assert len(result) == 1 and result[0].text == "12345"
+
+
+def test_pipeline_gaps_and_personal_data_are_not_reported_to_the_reader():
+    evidence = collect_answer_evidence([{
+        "doc_id": "d", "reference": "r", "source_revision": "v",
+        "snippet": "FTP 密码不随文档分发，请向平台负责人索取。",
+    }])
+    raw = ('{"claims":[{"statement":"请向平台负责人索取密码。",'
+           '"citations":[{"id":"E1","quote":"FTP 密码不随文档分发，请向平台负责人索取。"}]}],'
+           '"unresolved":["FTP 账户密码未随上下文提供，需查阅授权原文",'
+           '"未提供本次 BTS 报告与最终固件的配对，无法判定注册范围",'
+           '"附录 A 的逐步操作原文未在证据中给出"]}')
+    claims, gaps = parse_grounded_answer(raw, evidence)
+    assert len(claims) == 1
+    # Every reported gap names pipeline internals or data the reader never gave.
+    assert gaps == []
+
+
+def test_one_concise_document_gap_is_still_reported():
+    evidence = collect_answer_evidence([{
+        "doc_id": "d", "reference": "r", "source_revision": "v",
+        "snippet": "补丁清单由发布说明页维护。",
+    }])
+    raw = ('{"claims":[{"statement":"补丁清单见发布说明页。",'
+           '"citations":[{"id":"E1","quote":"补丁清单由发布说明页维护。"}]}],'
+           '"unresolved":["文档未列出具体补丁文件名"]}')
+    _, gaps = parse_grounded_answer(raw, evidence)
+    assert gaps == ["文档未列出具体补丁文件名"]
+
+
+def test_long_gap_is_shortened_at_a_clause_boundary():
+    evidence = collect_answer_evidence([{
+        "doc_id": "d", "reference": "r", "source_revision": "v", "snippet": "原文片段",
+    }])
+    raw = ('{"claims":[{"statement":"结论。","citations":[{"id":"E1","quote":"原文片段"}]}],'
+           '"unresolved":["文档只给出发布说明页面地址，未列出具体补丁文件名或补丁文件直链，'
+           '因此无法给出可直接使用的下载链接；文档中的 Release Tracker 与附录 A 的 Google Drive '
+           '目录之间也没有说明是否包含同一批补丁，仍需另行核对发布说明与附录 A 的对应关系"]}')
+    _, gaps = parse_grounded_answer(raw, evidence)
+    assert len(gaps) == 1 and gaps[0].endswith("…") and len(gaps[0]) <= 121

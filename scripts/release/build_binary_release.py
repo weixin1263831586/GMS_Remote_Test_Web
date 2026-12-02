@@ -273,8 +273,8 @@ def build(args: argparse.Namespace) -> Path:
         raise RuntimeError("first supported compiled target is Linux x86_64 / Ubuntu 22.04")
     if not args.signing_key:
         raise RuntimeError("GMS_RELEASE_SIGNING_KEY required: unsigned release forbidden")
-    if not args.version or not all(ch.isalnum() or ch in ".-_" for ch in args.version):
-        raise RuntimeError("version must contain only letters, numbers, dots, '-' and '_'")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", args.version or ""):
+        raise RuntimeError("version must start with an ASCII letter or digit and contain at most 63 ASCII letters, digits, dots, '-' or '_'")
     dest = args.dist_dir.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gms-compiled-build-") as temp:
@@ -288,6 +288,7 @@ def build(args: argparse.Namespace) -> Path:
         write_compiled_worker_manifest(runtime)
         _stage_assets(runtime)
         shutil.copy2(ROOT / "scripts/release/install_compiled.sh", stage / "install.sh")
+        shutil.copy2(ROOT / "scripts/deployment/install_vpn_proxy_control.sh", stage)
         (stage / "install.sh").chmod(0o755)
         findings = inspect(stage)
         if findings:

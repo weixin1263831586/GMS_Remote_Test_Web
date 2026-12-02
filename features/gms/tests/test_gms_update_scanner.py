@@ -1,9 +1,11 @@
 """Unified source scanning, idempotence, partial coverage and lock tests."""
 import sys
+import threading
 from collections import Counter
 from contextlib import closing
 from dataclasses import replace
 
+import pytest
 import requests
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -11,13 +13,13 @@ from lxml import html
 
 from features.gms import cli, scanner, service
 from features.gms.api import router
-from features.gms.fetching import canonical_url
+from features.gms.fetching import BatchFetcher, canonical_url
 from features.gms.mainline_records import upsert_issues
 from features.gms.parsers.mainline import KnownIssue, ReleasePage
 from features.gms.repository import connect
-from features.gms.sources import SOURCES, sources_for_tasks
-from foundation.error_model import register_api_error_handler
-from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from features.gms.scan_locks import acquire_sources, busy_sources, release_sources
+from features.gms.sources import SOURCES, TASK_SOURCES, sources_for_tasks
+from foundation.error_model import ApiError, register_api_error_handler
 
 
 CTS=next(s.url for s in SOURCES if s.key=='cts_downloads')
@@ -81,6 +83,45 @@ def scan(db,pages,keys,mode='full'):
     return result,session
 
 
+def test_mainline_child_retries_temporary_404_and_empty_article(monkeypatch):
+    monkeypatch.setattr('features.gms.fetching.time.sleep', lambda _: None)
+
+    class RecoveringSession(Session):
+        def get(self, url, **kwargs):
+            response = super().get(url, **kwargs)
+            if self.calls[canonical_url(url)] == 1:
+                response.status_code = 404
+                response._content = b''
+            elif self.calls[canonical_url(url)] == 2:
+                response._content = b'<html><body>Temporary shell</body></html>'
+            return response
+
+    session = RecoveringSession({PAGE: (200, release())})
+    fetcher = BatchFetcher(session)
+    assert fetcher.get(PAGE).status_code == 200
+    assert fetcher.documents[canonical_url(PAGE)][2:] == ('ready', 3)
+    assert session.calls[canonical_url(PAGE)] == 3
+
+
+def test_mainline_child_does_not_retry_forbidden_or_login_redirect(monkeypatch):
+    monkeypatch.setattr('features.gms.fetching.time.sleep', lambda _: None)
+    session = Session({PAGE: (403, '')})
+    fetcher = BatchFetcher(session)
+    assert fetcher.get(PAGE).status_code == 403
+    assert fetcher.documents[canonical_url(PAGE)][2:] == ('failed', 1)
+
+    class RedirectSession(Session):
+        def get(self, url, **kwargs):
+            response = super().get(url, **kwargs)
+            response.url = 'https://accounts.google.com/ServiceLogin'
+            return response
+
+    session = RedirectSession({PAGE: (200, release())})
+    fetcher = BatchFetcher(session)
+    assert fetcher.get(PAGE).status_code == 200
+    assert fetcher.documents[canonical_url(PAGE)][2:] == ('failed', 1)
+
+
 def test_full_scan_uses_one_database_and_fetches_mainline_once(tmp_path):
     path=tmp_path/'gms_update.sqlite3'
     result,session=scan(path,{CTS:(200,cts()),INDEX:(200,index()),PAGE:(200,release())},['cts_downloads','mainline_preload'])
@@ -105,6 +146,8 @@ def test_partial_source_preserves_verified_records_and_other_sources_update(tmp_
     pages={CTS:(200,cts('cts-new.zip')),INDEX:(200,index(extra=True)),PAGE:(200,release()),OTHER:(404,'')}
     result,_=scan(path,pages,['cts_downloads','mainline_preload','vts_downloads'])
     assert result['state']=='partial' and set(result['errors'])=={'mainline_preload','vts_downloads'}
+    assert 'HTTP 404: 1' in result['errors']['mainline_preload']
+    assert f"/api/gms-update-center/scan/runs/{result['run_id']}" in result['errors']['mainline_preload']
     with closing(connect(path)) as conn:
         assert conn.execute('SELECT COUNT(*) FROM mainline_known_issues').fetchone()[0]==1
         assert conn.execute('SELECT COUNT(*) FROM mainline_security_patches').fetchone()[0]==2
@@ -129,6 +172,7 @@ def test_parse_failed_preload_does_not_publish_exemptions_or_cves(tmp_path):
     verified_pages[second_url] = (200, incomplete)
     partial, _ = scan(database, verified_pages, ['mainline_preload'])
     assert partial['state'] == 'partial'
+    assert 'missing PRELOAD partner zip: 1' in partial['errors']['mainline_preload']
 
     with closing(connect(database)) as conn:
         evidence = conn.execute(
@@ -167,24 +211,50 @@ def test_incremental_checks_hash_without_generating_changes(tmp_path):
     assert result['state']=='completed' and result['skipped']==1 and result['changes']==0
 
 
-def test_direct_scan_contends_with_web_and_inherited_lock_stays_held(tmp_path,monkeypatch):
-    path=tmp_path/'test.db'
-    lock=path.with_suffix('.sync.lock')
-    descriptor=try_acquire_sync_lock(lock)
+def test_source_locks_allow_independent_scans_and_reject_overlap(tmp_path, monkeypatch):
+    path = tmp_path / 'test.db'
+    first = acquire_sources(path, ['cts_downloads'])
+    second = acquire_sources(path, ['gms_requirements'])
     try:
-        calls=[]
-        def scan(*args,**kwargs):
-            calls.append(args[0])
-            return {'state':'completed'}
-        monkeypatch.setattr(cli,'run_scan',scan)
-        args=['scan','--db',str(path)]
-        monkeypatch.setattr(sys,'argv',args)
-        assert cli.main()==2 and not calls
-        monkeypatch.setattr(sys,'argv',[*args,'--sync-lock-fd',str(descriptor)])
-        assert cli.main()==0 and calls==[path]
-        assert try_acquire_sync_lock(lock) is None
+        assert first and second
+        assert acquire_sources(path, ['cts_downloads', 'gts_downloads']) is None
+        assert set(busy_sources(path)) == {'cts_downloads', 'gms_requirements'}
+        calls = []
+        monkeypatch.setattr(cli, 'run_scan', lambda db, *args, **kwargs: calls.append(db) or {'state': 'completed'})
+        args = ['scan', '--db', str(path), '--source', 'cts_downloads']
+        monkeypatch.setattr(sys, 'argv', args)
+        assert cli.main() == 2 and not calls
+        monkeypatch.setattr(sys, 'argv', [*args, '--sync-lock-fd', str(first['cts_downloads']), '--run-id', '1'])
+        assert cli.main() == 0 and calls == [path]
+        assert 'cts_downloads' in busy_sources(path)
     finally:
-        release_sync_lock(descriptor)
+        release_sources(first)
+        release_sources(second)
+    assert not busy_sources(path)
+
+
+def test_parallel_batches_do_not_interrupt_or_report_each_other(tmp_path, monkeypatch):
+    path = tmp_path / 'gms_update.sqlite3'
+    monkeypatch.setattr(service, 'DB_PATH', path)
+    first = acquire_sources(path, ['cts_downloads'])
+    second = acquire_sources(path, ['gms_requirements'])
+    try:
+        with closing(connect(path)) as conn:
+            first_id = scanner.begin_run(conn, 'full', [SOURCES[0]], 'manual')
+            second_id = scanner.begin_run(conn, 'incremental', [s for s in SOURCES if s.key == 'gms_requirements'], 'manual')
+        state = service.status()
+        assert {run['run_id'] for run in state['active_runs']} == {first_id, second_id}
+        assert service.start('full', ['cts_downloads'])['run_id'] == first_id
+        with pytest.raises(ApiError) as error:
+            service.start('full', ['gms_requirements'])
+        assert error.value.status_code == 409
+        with closing(connect(path)) as conn, conn:
+            scanner.interrupt_run(conn, first_id)
+        assert [run['run_id'] for run in service.status()['active_runs']] == [second_id]
+        assert service.get_run(second_id)['state'] == 'running'
+    finally:
+        release_sources(first)
+        release_sources(second)
 
 
 def test_read_only_audit_does_not_create_target_database(tmp_path,monkeypatch):
@@ -244,3 +314,100 @@ def test_mainline_fingerprint_keeps_previous_encoding():
     previous_payload = repr(('Notes Link Patch', ['/a'], [('h2', None, None), ('td', '2', None)]))
     assert mainline_doc_hash(document) == hashlib.sha256(previous_payload.encode('utf-8')).hexdigest()
     assert stable_doc_hash(document) != mainline_doc_hash(document)
+
+
+def test_manual_workers_run_all_disjoint_groups_concurrently(tmp_path, monkeypatch):
+    path = tmp_path / 'gms_update.sqlite3'
+    monkeypatch.setattr(service, 'DB_PATH', path)
+    groups = ['requirements', 'packages', 'mainline', 'artifacts', 'bulletins']
+    entered = threading.Barrier(len(groups) + 1)
+    finish = threading.Event()
+    finished = threading.Condition()
+    remaining = set()
+    from types import SimpleNamespace
+
+    def fake_command(argv, **kwargs):
+        run_id = int(argv[argv.index('--run-id') + 1])
+        entered.wait(timeout=15)
+        assert finish.wait(timeout=15)
+        with closing(connect(path)) as conn, conn:
+            conn.execute("UPDATE gms_update_source_results SET state='ready' WHERE run_id=?", (run_id,))
+            conn.execute("UPDATE gms_update_scan_runs SET state='completed',success=1 WHERE id=?", (run_id,))
+        return SimpleNamespace(ok=True, stderr='')
+
+    original_release = service.release_sources
+
+    def release(descriptors):
+        original_release(descriptors)
+        with finished:
+            remaining.difference_update(descriptors)
+            finished.notify_all()
+
+    monkeypatch.setattr(service, 'run_local_command', fake_command)
+    monkeypatch.setattr(service, 'release_sources', release)
+    runs = []
+    try:
+        for task in groups:
+            keys = sources_for_tasks([task])
+            remaining.update(keys)
+            runs.append(service.start('full', keys))
+        entered.wait(timeout=15)
+        assert len({run['run_id'] for run in runs}) == len(groups)
+        assert len(service.status()['active_runs']) == len(groups)
+        assert service.start('full', sources_for_tasks(['exemptions']))['run_id'] == runs[2]['run_id']
+    finally:
+        finish.set()
+        with finished:
+            assert finished.wait_for(lambda: not remaining, timeout=15)
+    assert not service.status()['running']
+    assert all(service.get_run(run['run_id'])['state'] == 'completed' for run in runs)
+
+
+def test_status_is_read_only_and_reports_storage_error(tmp_path, monkeypatch):
+    import sqlite3
+
+    path = tmp_path / 'gms_update.sqlite3'
+    monkeypatch.setattr(service, 'DB_PATH', path)
+    with closing(connect(path)) as conn:
+        scanner.begin_run(conn, 'full', [SOURCES[0]], 'manual')
+    monkeypatch.setattr(service, 'connect', lambda *_: (_ for _ in ()).throw(AssertionError('status must not initialize schema')))
+    app = FastAPI()
+    register_api_error_handler(app)
+    app.include_router(router)
+    with TestClient(app) as client:
+        result = client.get('/api/gms-update-center/scan/status')
+        assert result.status_code == 200
+        assert result.json()['data']['status']['state'] == 'interrupted'
+        assert result.json()['data']['status']['task_sources'] == {key: list(value) for key, value in TASK_SOURCES.items()}
+        assert not list(tmp_path.glob('*.sync.lock'))
+        def unavailable():
+            raise sqlite3.OperationalError('database is locked')
+        monkeypatch.setattr(service, '_read_connection', unavailable)
+        result = client.get('/api/gms-update-center/scan/status')
+        assert result.status_code == 503
+        assert result.json()['success'] is False
+
+
+def test_wal_status_reads_during_independent_source_write(tmp_path, monkeypatch):
+    import sqlite3
+
+    path = tmp_path / 'gms_update.sqlite3'
+    monkeypatch.setattr(service, 'DB_PATH', path)
+    descriptors = acquire_sources(path, ['cts_downloads'])
+    try:
+        with closing(connect(path)) as writer:
+            assert writer.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+            run_id = scanner.begin_run(writer, 'full', [SOURCES[0]], 'manual')
+            with closing(sqlite3.connect(path, timeout=0.1)) as reader:
+                reader.execute('BEGIN')
+                reader.execute('SELECT * FROM gms_update_scan_runs').fetchall()
+                writer.execute('BEGIN IMMEDIATE')
+                writer.execute("UPDATE gms_update_source_results SET state='running' WHERE run_id=?", (run_id,))
+                state = service.status()
+                assert state['busy_sources'] == ['cts_downloads']
+                assert state['active_runs'][0]['run_id'] == run_id
+                writer.commit()
+                reader.rollback()
+            assert service.get_run(run_id)['sources'][0]['state'] == 'running'
+    finally:
+        release_sources(descriptors)

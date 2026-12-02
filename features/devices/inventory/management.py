@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 from foundation.cluster_port import get_cluster_service
 from foundation.networking import is_local_host
+from foundation.timestamps import elapsed_seconds
 
 from .. import runtime
 
@@ -24,9 +23,8 @@ def local_management_inventory() -> tuple[list[str], dict, dict, str] | None:
         if not worker or worker.get('status') not in {'online', 'busy', 'draining'}:
             return None
         observed_at = worker.get('last_heartbeat_at') or ''
-        observed = datetime.fromisoformat(observed_at.replace('Z', '+00:00'))
-        age = (datetime.now(timezone.utc) - observed).total_seconds()
-        if not 0 <= age <= cluster.offline_seconds:
+        age = elapsed_seconds(observed_at)
+        if age is None or not 0 <= age <= cluster.offline_seconds:
             return None
         inventory = cluster.repository.list_devices(worker_id)
     except (RuntimeError, AttributeError, TypeError, ValueError):
@@ -47,9 +45,7 @@ def local_management_inventory() -> tuple[list[str], dict, dict, str] | None:
         if props.get('aoa_context'):
             properties[serial]['aoa_context'] = props['aoa_context']
         state = str(item.get('state') or '')
-        # unresponsive（adb 幽灵传输）必须显式透传：压平成 'adb' 会让
-        # 管理页/设备列表把它标成「ADB 已连接」，烧写后停 loader 的设备
-        # 就是这样误导选机的（实机 66df75a34ebde4a4 回归）。
+        # 保留 unresponsive 状态，避免将未响应设备误报为 ADB 已连接。
         protocols[serial] = state if state in {'fastboot', 'usb_only', 'unresponsive'} else 'adb'
     if not devices:
         return None

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from typing import Any
 
 from foundation import aoa_profile
@@ -15,6 +14,7 @@ from foundation.aoa_recovery_policy import (
     target_firmware_context,
 )
 from foundation.error_model import ApiError
+from foundation.timestamps import parse_utc, utc_now
 
 
 def freeze_recovery(plan: dict, owner_id: str) -> None:
@@ -166,10 +166,8 @@ class RecoveryExecutorMixin:
 
         state = json.loads(run.get("result_json") or "{}")
         if state.get("stage_started_at"):
-            started = datetime.fromisoformat(state["stage_started_at"].replace("Z", "+00:00"))
-            if started.tzinfo is None:
-                started = started.replace(tzinfo=timezone.utc)
-            if (datetime.now(timezone.utc) - started).total_seconds() > MAX_AOA_OPERATION_SECONDS:
+            started = parse_utc(state["stage_started_at"])
+            if (utc_now() - started).total_seconds() > MAX_AOA_OPERATION_SECONDS:
                 return {"success": False, "reconcile_required": True,
                         "error": "AOA recovery budget exceeded; inspect the operation before retrying"}
         plan = _run_test_plan(run)
@@ -218,10 +216,8 @@ class RecoveryExecutorMixin:
             if status in {"queued", "delivered", "accepted", "running"}:
                 stamp = command.get("created_at")
                 if stamp:
-                    created = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-                    if created.tzinfo is None:
-                        created = created.replace(tzinfo=timezone.utc)
-                    if (datetime.now(timezone.utc) - created).total_seconds() > MAX_AOA_OPERATION_SECONDS:
+                    created = parse_utc(str(stamp))
+                    if (utc_now() - created).total_seconds() > MAX_AOA_OPERATION_SECONDS:
                         return {"success": False, "reconcile_required": True,
                                 "error": "AOA operation exceeded its budget; inspect device before retrying",
                                 "command_id": command_id}
@@ -298,9 +294,7 @@ class RecoveryExecutorMixin:
             return checked
         budget = max(60, int(verify.get("retries") or 30) * int(verify.get("retry_delay") or 10))
         state = json.loads(run.get("result_json") or "{}")
-        started = datetime.fromisoformat(str(state.get("stage_started_at") or run["updated_at"]).replace("Z", "+00:00"))
-        if started.tzinfo is None:
-            started = started.replace(tzinfo=timezone.utc)
-        if (datetime.now(timezone.utc) - started).total_seconds() < budget:
+        started = parse_utc(str(state.get("stage_started_at") or run["updated_at"]))
+        if (utc_now() - started).total_seconds() < budget:
             return {**checked, "success": True, "running": True}
         return checked

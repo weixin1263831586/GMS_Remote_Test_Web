@@ -229,16 +229,21 @@
       const bottomHeight=bottom?bottom.getBoundingClientRect().height:0;
       const reserved=bottomHeight+(bottom?9:0)+19;
       const naturalHeight=Number(data[id].h)||canvas.offsetHeight;
-      const scale=Math.max(0.58,Math.min(1,(available-reserved)/naturalHeight));
+      const scroll=pane.querySelector('.arch-scene-scroll');
+      const room=scroll ? scroll.clientWidth-16 : 0;
+      const naturalWidth=canvas.offsetWidth;
+      const minScale=0.58;
+      // Fit both dimensions where the available width permits readable text.
+      // On narrower screens keep the minimum readable scale and internal scroll.
+      const widthScale=room>0 ? room/naturalWidth : 1;
+      const scale=Math.max(minScale,Math.min(1,(available-reserved)/naturalHeight,widthScale));
       // CSS zoom changes layout measurements (unlike transform:scale), so
       // the horizontal scrollbar, side cards and lower tables remain aligned.
       canvas.style.zoom=String(Math.round(scale*1000)/1000);
       // Use some of the spare widescreen width without increasing the
       // vertical footprint.  The cap keeps icons/text from becoming distorted
       // and the container retains its native horizontal scroll on small screens.
-      const scroll=pane.querySelector('.arch-scene-scroll');
-      const room=scroll ? scroll.clientWidth-16 : 0;
-      const stretch=Math.max(1,Math.min(1.17,room/(1120*scale)));
+      const stretch=Math.max(1,Math.min(1.17,room/(naturalWidth*scale)));
       canvas.style.transformOrigin='center top';
       canvas.style.transform='scaleX('+stretch.toFixed(3)+')';
     });

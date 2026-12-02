@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from features.auth import require_authenticated_user
 from foundation.execution_spec import suite_type_for_test
+from foundation.timestamps import parse_utc
 
 from .response import ToolResult
 from .route_invocation import call_router_function
@@ -88,7 +89,7 @@ def report_time(report):
             if match:
                 parts = [int(x) for x in match.groups()[:6]]
                 return int(datetime(*parts, microsecond=int(match.group(7) or 0) * 1000).timestamp() * 1000)
-            return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000)
+            return int(parse_utc(value, naive_timezone=None).timestamp() * 1000)
         except ValueError:
             # Do not replace an unparseable test time with a newer upload time.
             if key == "start_time":

@@ -85,3 +85,12 @@ def test_redmine_settings_has_dedicated_view(client):
     assert 'id="settingStaleDays"' in settings
     assert 'data-daily-brief-setting="model"' in settings
     assert 'assets/page.js' not in settings
+
+
+def test_analysis_view_uses_existing_assets_without_dashboard(client):
+    response = client.get("/redmine-agent?analysis_view=1&analysis_run_id=run&analysis_issue_id=1")
+    assert response.status_code == 200
+    assert 'id="redmine-analysis-loading"' in response.text
+    assert 'id="tab-daily-brief"' not in response.text
+    scripts = [name.split("?v=", 1)[0] for name in re.findall(r'<script src="/redmine-agent/assets/([^"]+)"', response.text)]
+    assert tuple(scripts) == PAGE_SCRIPTS

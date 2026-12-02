@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.timestamps import utc_iso
 
-from ..users import _now
 from .analysis_events import event_store_for_repository, mask_secrets
 from .owner_policy import is_daily_brief_owner_eligible
 from .repository import TERMINAL_RUN_STATUSES, DailyBriefRepository
@@ -231,7 +231,7 @@ async def run_claimed_job(
                 if run is not None and owns_run_terminal_state and run.status not in TERMINAL_RUN_STATUSES:
                     run.status = "failed"
                     run.error = mask_secrets(str(exc), 1000)
-                    run.finished_at = _now()
+                    run.finished_at = utc_iso()
                     repository.update_run(run)
             else:
                 logger.warning(

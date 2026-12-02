@@ -7,7 +7,6 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime, timezone
 
 from features.redmine import (
     analyze_issue_for_assistant,
@@ -16,6 +15,7 @@ from features.redmine import (
 )
 from foundation.error_model import ApiError
 from foundation.redaction import redact_sensitive_data
+from foundation.timestamps import elapsed_seconds
 
 from .response import ToolResult
 from .route_invocation import guarded_tool_call
@@ -24,8 +24,8 @@ from .session_log import (
     _append_step,
     _persist_transcript,
     _settle_step,
-    complete_recovery_step,
-    confirm_recovery_step,
+    clear_monitor_recovery,
+    confirm_monitor_recovery,
 )
 from .session_registry import (
     AgentRequestShim,
@@ -105,6 +105,8 @@ def _summary(payload, issue_id=None):
     label = {"pending": "排队中", "snapshotting": "正在同步工单证据", "analyzing": "正在分析",
              "running": "正在分析", "completed": "分析完成",
              "partial": "部分完成，请关注缺失证据", "failed": "分析失败", "cancelled": "已停止"}.get(status, "等待任务状态")
+    if status == "failed" and (issue.get("ai_execution") or {}).get("failure_stage") == "claim_review_failed":
+        label = "报告结论复核未通过"
     text = f"{title}：{label}。"
     if status in {"completed", "partial"}:
         report = _report(payload, issue_id)
@@ -203,7 +205,7 @@ def _update_step(session, active, status, detail):
     step = next((item for item in session.get("steps", []) if item["id"] == active.get("redmine_step_id")), None)
     if step is None:
         _append_step(session, f"Redmine #{active['redmine_issue_id']} 分析", status, detail,
-                     {"redmine_run_id": active["redmine_run_id"]})
+                     {"redmine_run_id": active["redmine_run_id"], "redmine_issue_id": active["redmine_issue_id"]})
         active["redmine_step_id"] = session["steps"][-1]["id"]
         save_session_anchor(session)
     elif (step.get("status"), step.get("detail")) != (status, detail):
@@ -218,20 +220,41 @@ def _activity_summary(active: dict, events: list[dict]) -> str:
     for event in events:
         kind = str(event.get("event_type") or "")
         stamp = str(event.get("created_at") or "")
+        stage_code = str(event.get("stage") or "")
         if kind == "analysis_started":
             active["attempt_no"] = max(1, int(event.get("attempt_no") or 1))
             active["analysis_stage"] = "正在取证"
+            active["analysis_stage_code"] = "attempt_start"
             active["current_tool"] = ""
             active["tool_started_at"] = ""
         elif kind == "stage_changed":
-            active["analysis_stage"] = str(event.get("summary") or "正在分析")[:100]
+            summary = str(event.get("summary") or "正在分析")[:100]
+            active["analysis_stage"] = summary
+            active["analysis_stage_code"] = stage_code or (
+                "preflight" if summary.startswith("正在执行 Controller 证据预采集") else "explicit"
+            )
         elif kind == "tool_started":
             active["current_tool"] = str(event.get("tool_name") or "工具调用")[:80]
             active["tool_started_at"] = stamp
         elif kind in {"tool_completed", "tool_failed", "analysis_completed", "analysis_failed"}:
             active["current_tool"] = ""
             active["tool_started_at"] = ""
-        if kind in {"analysis_started", "stage_changed", "tool_started",
+        # Older durable runs may lack an explicit transition out of preflight.
+        # A real kkagent session/tool event is authoritative; preserve more
+        # specific review/repair stages announced by stage_changed.
+        current_stage = active.get("analysis_stage_code") or (
+            "preflight" if str(active.get("analysis_stage") or "").startswith(
+                "正在执行 Controller 证据预采集"
+            ) else "attempt_start" if not active.get("analysis_stage") else "explicit"
+        )
+        if current_stage in {"preflight", "attempt_start", "resume"} and (
+            kind == "session_started" or (
+                stage_code == "kkagent" and kind in {"tool_started", "tool_completed", "tool_failed"}
+            )
+        ):
+            active["analysis_stage_code"] = "kkagent"
+            active["analysis_stage"] = "正在执行 AI 取证分析"
+        if kind in {"analysis_started", "stage_changed", "session_started", "tool_started",
                     "tool_completed", "tool_failed", "progress"} and stamp:
             active["last_analysis_activity"] = stamp
     no = max(1, int(active.get("attempt_no") or 1))
@@ -240,20 +263,10 @@ def _activity_summary(active: dict, events: list[dict]) -> str:
     tool = str(active.get("current_tool") or "")
     if tool:
         started = active.get("tool_started_at")
-        seconds = 0
-        try:
-            moment = datetime.fromisoformat(started)
-            now = datetime.now(moment.tzinfo) if moment.tzinfo else datetime.now()
-            seconds = max(0, int((now - moment).total_seconds()))
-        except (TypeError, ValueError):
-            pass
+        seconds = max(0, int(elapsed_seconds(started, naive_timezone=None) or 0))
         lines.append(f"当前工具：{tool} · 已等待 {seconds} 秒")
     last = str(active.get("last_analysis_activity") or "")
     if last:
-        try:
-            last = datetime.fromisoformat(last).strftime("%H:%M:%S")
-        except ValueError:
-            last = last[:19]
         lines.append(f"最近活动：{last}")
     else:
         lines.append("等待 Worker 实际分析事件")
@@ -266,18 +279,13 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
         return
     active = session["active_run"]
     run_id, issue_id = active["redmine_run_id"], active["redmine_issue_id"]
-    elapsed = 0
-    try:
-        started = datetime.fromisoformat(active["started_at"])
-        elapsed = max(0, (datetime.now(timezone.utc) - started).total_seconds())
-    except (KeyError, TypeError, ValueError):
-        pass
+    elapsed = max(0, elapsed_seconds(active.get("started_at", "")) or 0)
     deadline = time.monotonic() + max(0, MAX_TRACKING_SECONDS - elapsed)
     errors = 0
     try:
         while monitor_run_is_current(session, monitor_token):
             if time.monotonic() >= deadline:
-                complete_recovery_step(
+                clear_monitor_recovery(
                     session, active, status="warning", detail="会话重启恢复后等待超时。",
                 )
                 _update_step(session, active, "warning", "本会话等待超时，后台分析未被取消。")
@@ -290,7 +298,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
             if not outcome.success:
                 errors += 1
                 if errors >= 3 or 400 <= (outcome.data or {}).get("status_code", 500) < 500:
-                    complete_recovery_step(
+                    clear_monitor_recovery(
                         session, active, status="warning",
                         detail=f"恢复后跟踪失败：{outcome.error}"[:200],
                     )
@@ -301,7 +309,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
             else:
                 errors = 0
                 # A successful status poll is NOT a completed Redmine analysis.
-                confirm_recovery_step(session, active)
+                confirm_monitor_recovery(session, active)
                 payload = outcome.data
                 status = payload["run"].get("status")
                 if status in TERMINAL:
@@ -310,8 +318,8 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
                     finish_run_state(session, "idle")
                     _append_message(session, "assistant", _summary(payload, issue_id), data={
                         "redmine_run_id": run_id, "redmine_issue_id": issue_id,
-                        "quick_actions": [{"label": "查看 Redmine 每日晨报", "page": "redmine-agent",
-                                       "params": {"tab": "daily-brief"}}],
+                        "quick_actions": [{"label": "查看 Redmine 分析", "page": "redmine-agent",
+                                       "params": {"tab": "daily-brief", "analysis_run_id": run_id, "analysis_issue_id": issue_id}}],
                     })
                     return
                 if status == "pending":
@@ -329,7 +337,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
     except Exception:
         logger.exception("Redmine analysis monitor failed")
         if monitor_run_is_current(session, monitor_token):
-            complete_recovery_step(
+            clear_monitor_recovery(
                 session, active, status="warning", detail="会话恢复后监控异常。",
             )
             _update_step(session, active, "warning", "分析状态跟踪异常，请到 Redmine 单号分析查看。")

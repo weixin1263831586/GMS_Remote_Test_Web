@@ -22,6 +22,30 @@ class SystemApiConfigTests(unittest.TestCase):
         ):
             self.assertEqual(gms_assistant_proxy._gms_assistant_upstream(), "https://assistant.example")
 
+    def test_full_chat_url_keeps_origin_for_proxy(self):
+        config = {"external_services": {
+            "gms_assistant_url": "http://172.16.14.248:5173/public/agents/new/chat"
+        }}
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            gms_assistant_proxy.config_manager, "load_config", return_value=config
+        ):
+            self.assertEqual(gms_assistant_proxy._gms_assistant_upstream(),
+                             "http://172.16.14.248:5173")
+            response = asyncio.run(gms_assistant_proxy.gms_assistant_entry())
+            self.assertEqual(response.headers["location"],
+                             "/public/agents/new/chat")
+
+    def test_assistant_url_validation(self):
+        from foundation.gms_assistant_url import normalize_assistant_url
+        url = "http://172.16.14.248:5173/public/agents/new/chat"
+        self.assertEqual(normalize_assistant_url(url), url)
+        for invalid in ("http://example.org/chat", "http://169.254.169.254/chat",
+                        "https://user:secret@example.org/chat", "https://example.org:99999",
+                        "https://example.org/entry", "https://example.org/../api",
+                        "https://example.org/public/agents/%2e%2e/chat"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                normalize_assistant_url(invalid)
+
     def test_gms_assistant_api_key_prefers_environment(self):
         with patch.dict(
             os.environ, {"GMS_ASSISTANT_API_KEY": "env-secret"}, clear=True
@@ -56,6 +80,34 @@ class SystemApiConfigTests(unittest.TestCase):
         self.assertNotIn("fonts.googleapis.com", rewritten)
         self.assertNotIn("fonts.gstatic.com", rewritten)
         self.assertIn("<body>chat</body>", rewritten)
+
+    def test_assistant_vite_modules_and_preamble_keep_strict_csp(self):
+        html = """<script type="module">
+import RefreshRuntime from "/@react-refresh";
+RefreshRuntime.injectIntoGlobalHook(window);
+window.__vite_plugin_react_preamble_installed__ = true;
+</script>
+<script type="module" src="/@vite/client"></script>
+<script type="module" src="/src/main.tsx"></script>
+<link rel="icon" href="/favicon.svg">"""
+        rewritten = gms_assistant_proxy._rewrite_gms_assistant_content(
+            html, None, proxy_base="/gms-assistant", upstream="http://127.0.0.1:5173"
+        )
+        self.assertIn('src="/gms-assistant/__vite_react_preamble.js"', rewritten)
+        self.assertIn('src="/gms-assistant/@vite/client"', rewritten)
+        self.assertIn('src="/gms-assistant/src/main.tsx"', rewritten)
+        self.assertNotIn("injectIntoGlobalHook", rewritten)
+        js = """import App from "/src/App.tsx";
+import React from "/node_modules/.vite/deps/react.js";
+fetch(\x60/api/public/agents/demo/info\x60);
+const route = "/public/agents/:agentId/chat";"""
+        rewritten = gms_assistant_proxy._rewrite_gms_assistant_content(
+            js, None, proxy_base="/gms-assistant", upstream="http://127.0.0.1:5173"
+        )
+        self.assertIn('"/gms-assistant/src/App.tsx"', rewritten)
+        self.assertIn('"/gms-assistant/node_modules/.vite/deps/react.js"', rewritten)
+        self.assertIn("/gms-assistant/api/public/agents/demo/info", rewritten)
+        self.assertIn('"/public/agents/:agentId/chat"', rewritten)
 
     def test_architecture_replaces_configured_build_server_safely(self):
         page = ("<text>{{BUILD_SERVER_LABEL}} • 编译服务器</text>"

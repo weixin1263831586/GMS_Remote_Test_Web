@@ -132,6 +132,21 @@ class GmsAssistantBootShellTests(_IsolatedEnvTestCase):
         self.assertNotIn("assistant-boot", response.text)
         self.assertTrue(response.json()["boot_error"])
 
+    def test_scoped_chat_bookmark_redirects_to_native_router_path(self):
+        app = _load_app()
+        client = TestClient(app)
+        response = client.get(
+            "/gms-assistant/public/agents/demo/chat?preview=hello",
+            follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 307)
+        self.assertEqual(response.headers["location"],
+                         "/public/agents/demo/chat?preview=hello")
+        with mock.patch.dict(os.environ, {"GMS_ASSISTANT_DEV_PROXY": "1"}):
+            preamble = client.get("/gms-assistant/__vite_react_preamble.js")
+        self.assertEqual(preamble.status_code, 200)
+        self.assertIn("/gms-assistant/@react-refresh", preamble.text)
+
     def test_dev_proxy_routes_absent_by_default(self):
         from foundation.routing_introspection import flatten_app_routes
 
@@ -195,8 +210,9 @@ class _FakeUpstreamContent:
 
 
 class _FakeUpstreamResponse:
-    def __init__(self, body: bytes = b"", content_type: str = "text/html; charset=utf-8"):
-        self.status = 200
+    def __init__(self, body: bytes = b"", content_type: str = "text/html; charset=utf-8",
+                 status: int = 200):
+        self.status = status
         self.body = body
         self.charset = "utf-8"
         self.headers = {"content-type": content_type}
@@ -213,12 +229,13 @@ class GmsAssistantProxySecurityTests(_IsolatedEnvTestCase):
         request_headers=None,
         fake_body=b"ok",
         max_bytes=None,
+        upstream_status=200,
     ):
         import features.system.gms_assistant_proxy as assistant_proxy
 
         app = _load_app()
         captured = []
-        response = _FakeUpstreamResponse(body=fake_body)
+        response = _FakeUpstreamResponse(body=fake_body, status=upstream_status)
 
         class _FakeContext:
             def __init__(self, method, url, headers):
@@ -271,6 +288,35 @@ class GmsAssistantProxySecurityTests(_IsolatedEnvTestCase):
                 patch.stop()
         return resp, captured
 
+    def test_native_chat_document_rewrites_resources_to_scoped_proxy(self):
+        resp, captured = self._proxy_request(
+            "http://172.16.14.248:5173",
+            "/public/agents/demo/chat",
+            fake_body=b'<script type="module" src="/src/main.tsx"></script>',
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(captured[0]["url"],
+                         "http://172.16.14.248:5173/public/agents/demo/chat")
+        self.assertIn('src="/gms-assistant/src/main.tsx"', resp.text)
+        self.assertNotIn("deprecation", resp.headers)
+
+    def test_scoped_development_assets_require_opt_in(self):
+        with mock.patch.dict(os.environ, {"GMS_ASSISTANT_DEV_PROXY": "0"}):
+            for asset in ("@vite/client", "@fs/example", "src/main.tsx", "__vite_react_preamble.js"):
+                with self.subTest(asset=asset):
+                    resp, captured = self._proxy_request("https://assistant.example", f"/gms-assistant/{asset}")
+                    self.assertEqual(resp.status_code, 404)
+                    self.assertFalse(captured)
+
+    def test_key_authorization_uses_the_normalized_upstream_path(self):
+        with mock.patch.dict(os.environ, {"GMS_ASSISTANT_API_KEY": "secret"}):
+            resp, captured = self._proxy_request(
+                "https://assistant.example", "/gms-assistant/api/public/agents/%2e%2e/diagnostics",
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(captured[0]["url"], "https://assistant.example/api/public/diagnostics")
+        self.assertNotIn("x-api-key", {key.lower() for key in captured[0]["headers"]})
+
     def test_browser_session_credentials_never_reach_upstream(self):
         # 无效 Cookie 在 dev 模式解析为匿名；Authorization 用非 Bearer
         # 形式（Basic）——无效 Bearer 会被鉴权层在代理之前 fail-closed，
@@ -320,6 +366,60 @@ class GmsAssistantProxySecurityTests(_IsolatedEnvTestCase):
         self.assertEqual(len(captured), 1)
         sent = {key.lower(): value for key, value in captured[0]["headers"].items()}
         self.assertNotIn("cookie", sent)
+
+    def test_private_http_upstream_never_receives_server_api_key(self):
+        with mock.patch.dict(os.environ, {"GMS_ASSISTANT_API_KEY": "secret"}):
+            resp, captured = self._proxy_request(
+                "http://172.16.14.248:5173",
+                "/gms-assistant/api/public/agents/demo/chat",
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("x-api-key", {key.lower() for key in captured[0]["headers"]})
+
+    def test_private_http_upstream_receives_key_when_explicitly_allowed(self):
+        with mock.patch.dict(os.environ, {
+            "GMS_ASSISTANT_API_KEY": "secret",
+            "GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY": "1",
+        }):
+            resp, captured = self._proxy_request(
+                "http://172.16.14.248:5173",
+                "/gms-assistant/api/public/agents/demo/chat",
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            {key.lower(): value for key, value in captured[0]["headers"].items()}.get("x-api-key"),
+            "secret",
+        )
+
+    def test_upstream_401_withheld_key_becomes_one_actionable_error(self):
+        with mock.patch.dict(os.environ, {"GMS_ASSISTANT_API_KEY": "secret"}, clear=False):
+            os.environ.pop("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY", None)
+            resp, captured = self._proxy_request(
+                "http://172.16.14.248:5173",
+                "/gms-assistant/api/public/agents/demo/chat",
+                upstream_status=401,
+            )
+        self.assertEqual(len(captured), 1)
+        self.assertNotIn("x-api-key", {key.lower() for key in captured[0]["headers"]})
+        self.assertEqual(resp.status_code, 502)
+        payload = resp.json()
+        self.assertTrue(payload["boot_error"])
+        self.assertIn("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY", payload["error"])
+        self.assertTrue(payload["next_actions"])
+
+    def test_upstream_401_without_configured_key_names_the_setting(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GMS_ASSISTANT_API_KEY", None)
+            os.environ.pop("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY", None)
+            resp, _captured = self._proxy_request(
+                "https://assistant.example",
+                "/gms-assistant/api/public/agents/demo/chat",
+                upstream_status=401,
+            )
+        self.assertEqual(resp.status_code, 502)
+        payload = resp.json()
+        self.assertIn("GMS_ASSISTANT_API_KEY", payload["error"])
+        self.assertNotIn("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY", payload["error"])
 
     def test_upstream_response_over_cap_returns_502(self):
         resp, captured = self._proxy_request(

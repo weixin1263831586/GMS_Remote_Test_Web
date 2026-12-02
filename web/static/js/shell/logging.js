@@ -220,10 +220,11 @@ function switchLogTab(tabName) {
     state.currentLogTab = target;
     sessionStorage.setItem('gms_test_log_tab', target);
 
-    document.querySelectorAll('.log-tab-btn').forEach(btn => {
+    document.querySelectorAll('#page-test [data-log-tab][role="tab"]').forEach(btn => {
         const selected = btn.dataset.logTab === target;
         btn.classList.toggle('active', selected);
-        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.setAttribute('aria-selected', String(selected));
+        btn.tabIndex = selected ? 0 : -1;
     });
     document.querySelectorAll('.log-tab-content').forEach(panel => {
         panel.classList.toggle('active', panel.id === `log-tab-${target}`);

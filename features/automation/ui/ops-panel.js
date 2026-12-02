@@ -31,7 +31,7 @@ function renderBlockedRunsBanner() {
     }
     const alertCount = Number(data.open_alerts || 0);
     host.innerHTML = `
-        <div class="run-value" style="margin: 10px 16px 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 8px; background: rgba(255, 152, 0, 0.08);">
+        <div class="run-value ats-blocker-banner">
             <strong>⚠ 新运行受阻：${esc(reasons.join('；'))}</strong>
             <span class="muted">排队 / 等待设备 / 烧写前的运行将保持等待，直到恢复推进。</span>
             <button type="button" class="primary" data-click="switchWorkflowPane" data-a0="ops">前往运维${alertCount > 0 ? `（${alertCount} 条未确认告警）` : ''}</button>
@@ -91,9 +91,9 @@ function renderOpsStatus(data) {
         const paused = Boolean(data.advancement_paused);
         const alerts = Number(data.open_alerts || 0);
         dot.className = `worker-dot ${paused || alerts > 0 ? 'down' : 'up'}`;
-        dot.textContent = paused ? '已暂停' : `运维${alerts > 0 ? `(${alerts})` : ''}`;
+        dot.textContent = paused ? '运行暂停' : `运行告警${alerts > 0 ? `(${alerts})` : ''}`;
         dot.title = paused
-            ? `自动化推进已暂停（${data.flag?.updated_by || '-'}，${data.flag?.updated_at || '-'}）`
+            ? `自动化推进已暂停（${data.flag?.updated_by || '-'}，${compactTime(data.flag?.updated_at)}）`
             : `运维正常：Worker ${data.worker?.running ? '运行中' : '未运行'}，磁盘剩余 ${data.disk?.available_gb ?? '-'} GB，未确认告警 ${alerts} 条`;
     }
     const pane = qs('ops-status-strip');
@@ -108,7 +108,7 @@ function renderOpsStatus(data) {
             <span class="muted">Worker：${alive ? '运行中' : '未运行/停滞'}</span>
             <span class="muted">磁盘剩余：${data.disk?.available_gb ?? '-'} GB</span>
             <span class="muted">未确认告警：${Number(data.open_alerts || 0)} 条</span>
-            ${paused && data.flag?.updated_at ? `<span class="muted">暂停于 ${esc(data.flag.updated_at)}（${esc(data.flag.updated_by || '-')}）</span>` : ''}`;
+            ${paused && data.flag?.updated_at ? `<span class="muted">暂停于 ${esc(compactTime(data.flag.updated_at))}（${esc(data.flag.updated_by || '-')}）</span>` : ''}`;
     }
     const button = qs('ops-kill-switch');
     if (button) {
@@ -152,7 +152,7 @@ function renderOpsEvents() {
         <article class="run-card"><div class="run-main">
         <div class="run-title"><span class="badge ui-status ${event.severity === 'critical' ? 'failed is-danger' : (event.severity === 'warning' ? 'cancelled is-warning' : 'completed is-success')}">${esc(event.severity)}</span><strong>${esc(event.kind)}</strong>${event.subject ? `<span class="test-outcome unknown">${esc(event.subject)}</span>` : ''}</div>
         <div class="run-value">${esc(event.message)}</div>
-        <div class="muted">${esc(event.created_at)} · ${event.status === 'open' ? '未确认' : `已确认 ${esc(event.acknowledged_by || '')}`}</div>
+        <div class="muted">${esc(compactTime(event.created_at))} · ${event.status === 'open' ? '未确认' : `已确认 ${esc(event.acknowledged_by || '')}`}</div>
         </div>
         <div class="run-actions">${event.status === 'open' ? `<button type="button" data-click="ackOpsEvent" data-a0="${esc(event.id)}">确认</button>` : ''}</div>
         </article>`).join('') : '<div class="empty-state">暂无运维事件</div>';

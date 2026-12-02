@@ -40,6 +40,30 @@ class AgentIntentTests(unittest.TestCase):
         guide_devices_index = guide_entries.index("设备管理")
         self.assertEqual(guide_entries[guide_devices_index + 1], "设备串口")
 
+    def test_context_reference_follows_recent_or_explicit_category(self):
+        from features.assistant.context import resolve_reference, update_context
+
+        session = {}
+        update_context(session, category="device", entities={"devices": ["device-a", "device-b"]})
+        update_context(session, category="report", entities={"reports": ["report-a"]})
+        self.assertEqual(resolve_reference(session, "第一个")["entities"], {"reports": ["report-a"]})
+        self.assertEqual(resolve_reference(session, "它的详情")["entities"], {"reports": ["report-a"]})
+        self.assertEqual(resolve_reference(session, "第二台设备")["entities"], {"devices": ["device-b"]})
+        self.assertFalse(resolve_reference(session, "第二个")["resolved"])
+        self.assertFalse(resolve_reference(session, "那个APK任务")["resolved"])
+
+    def test_context_apk_ordinal_passes_required_task_id(self):
+        from features.assistant.context import update_context
+        from features.assistant.intent import resolve
+
+        session = {}
+        update_context(session, category="device", entities={"devices": ["device-a", "device-b"]})
+        update_context(session, category="apk", entities={"tasks": ["task-a", "task-b"]})
+        intent = resolve("第二个", session)
+        self.assertEqual(intent.stage, "context")
+        self.assertEqual(intent.tool_name, "apk_status")
+        self.assertEqual(intent.params, {"task_id": "task-b"})
+
     def test_agent_can_navigate_to_automation_page(self):
         from features.assistant.intent import resolve
 

@@ -319,6 +319,38 @@ class AnalyzerE2ETests(unittest.TestCase):
         self.assertFalse(outcome.ok)
         self.assertEqual(outcome.error_type, "timeout")
 
+    def test_in_flight_tool_extends_idle_window(self):
+        """在途 MCP 慢工具（wait=true）不得被 provider 空闲判定误杀。"""
+        from features.redmine.analysis.kkagent import analyzer as analyzer_module
+
+        analyzer = self._analyzer("slow-tool", timeout_seconds=1)
+        with patch.object(analyzer_module, "_TOOL_IN_FLIGHT_IDLE_TIMEOUT_SECONDS", 10):
+            outcome = asyncio.run(analyzer.analyze(ENTRY))
+        self.assertTrue(outcome.ok, outcome.error)
+        self.assertEqual(outcome.session_id, "sess-slow-tool")
+
+    def test_idle_timeout_names_the_running_tool(self):
+        from features.redmine.analysis.kkagent import analyzer as analyzer_module
+
+        analyzer = self._analyzer("hang-tool", timeout_seconds=1)
+        with patch.object(analyzer_module, "_TOOL_IN_FLIGHT_IDLE_TIMEOUT_SECONDS", 2):
+            outcome = asyncio.run(analyzer.analyze(ENTRY))
+        self.assertFalse(outcome.ok)
+        self.assertEqual(outcome.error_type, "timeout")
+        self.assertIn("gms_rt_redmine_issue_fetch", outcome.error)
+
+    def test_prompt_defines_journal_citation_format(self):
+        prompt = KkAgentRedmineAnalyzer().build_prompt(ENTRY)
+        self.assertIn("`[journal:<id>]`", prompt)
+        self.assertIn("gms_rt_redmine_journals", prompt)
+
+    def test_bare_tool_name_strips_mcp_prefix(self):
+        from features.redmine.analysis.kkagent.analyzer import bare_tool_name
+
+        call = ToolTrace(tool_name="mcp__gms__gms_rt_sdk_search")
+        self.assertEqual(bare_tool_name(call), "gms_rt_sdk_search")
+        self.assertEqual(bare_tool_name(ToolTrace(tool_name="gms_rt_sdk_read")), "gms_rt_sdk_read")
+
     def test_missing_binary(self):
         analyzer = KkAgentRedmineAnalyzer(binary=str(self.dir / "no-such-kkagent"))
         provider_started = Mock()
@@ -346,7 +378,7 @@ class AnalyzerE2ETests(unittest.TestCase):
 
     def test_prompt_version_is_pinned(self):
         # 提示词版本变更必须同步更新此断言。
-        self.assertEqual(PROMPT_VERSION, "redmine_daily_triage_v32")
+        self.assertEqual(PROMPT_VERSION, "redmine_daily_triage_v33")
 
     def test_diagnostic_prompt_has_no_journal_timeline_section(self):
         """诊断报告区分失败类与咨询类工单，不重复完整 journal 时间线。

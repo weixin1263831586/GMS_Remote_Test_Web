@@ -32,6 +32,7 @@ from features.test_execution import (
 from foundation.config import config_manager
 from foundation.error_model import record_internal_error
 from foundation.responses import error_response, success_response
+from foundation.timestamps import utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -657,7 +658,7 @@ async def get_weekly_report(
         "android17": android17,
         "gms_test": gms_test,
         "themes": member["themes"],
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": utc_iso(),
     }
     return success_response(data=data, message="周报已生成")
 
@@ -842,7 +843,7 @@ async def get_weekly_report_department(
         },
         "member": member,
         "members": members,  # 便于前端切换成员时无需再请求一次
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": utc_iso(),
     }
     return success_response(data=data, message="部门成员周报已生成")
 

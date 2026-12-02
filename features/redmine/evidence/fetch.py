@@ -1,11 +1,4 @@
-"""Evidence fetch engine: ``EvidenceFetcher`` for issue/attachment download.
-
-Split from ``evidence.py`` to keep both modules within the file size budget
-(``tests/architecture/test_file_size_rules.py``). All shared limits, errors,
-credentials helpers and the
-owner evidence store stay in ``evidence.py``; this module accesses them via
-``evidence.`` attributes where tests rely on runtime patching.
-"""
+"""Fetch issue and attachment evidence using the owner-scoped service contracts."""
 
 from __future__ import annotations
 
@@ -23,6 +16,7 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 
 from foundation.private_config import write_atomic_bytes
+from foundation.timestamps import utc_iso
 
 from ..users import sanitize_owner_id
 from . import service as _evidence
@@ -183,7 +177,7 @@ class EvidenceFetcher:
             snapshot_id,
             status="downloading",
             source_updated_on=str(issue.get("updated_on") or ""),
-            fetched_at=_evidence._now_iso(),
+            fetched_at=utc_iso(),
             raw_json_path=issue_rel_path,
             content_sha256=hashlib.sha256(raw_bytes).hexdigest(),
             manifest_json=manifest,

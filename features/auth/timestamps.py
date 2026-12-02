@@ -2,22 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+from foundation.timestamps import parse_utc as from_utc_iso
+from foundation.timestamps import utc_iso
+from foundation.timestamps import utc_now as utc_now
 
 
 def to_utc_iso(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat()
-
-
-def from_utc_iso(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+    return utc_iso(value, timespec="auto", zulu=False, naive_timezone=None)
 
 
 def seen_recently(last_seen_at: str | None, now: datetime) -> bool:

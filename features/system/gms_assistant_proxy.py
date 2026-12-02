@@ -21,10 +21,17 @@ from fastapi import APIRouter, Request
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
+    RedirectResponse,
     Response,
 )
+from yarl import URL
 
 from foundation.config import config_manager
+from foundation.gms_assistant_url import (
+    assistant_is_loopback,
+    assistant_transport_allowed,
+    assistant_url_parts,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -44,8 +51,8 @@ _GMS_ASSISTANT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # hold even when the upstream later grows attachment support.
 _GMS_ASSISTANT_MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
-# Plaintext HTTP upstreams are only tolerated on loopback (dev servers).
-_GMS_ASSISTANT_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_DEFAULT_ASSISTANT_CHAT_PATH = "/public/agents/7f43a8ef-400b-4578-ab64-60607673e3e8/chat"
+_DEV_PATH_SEGMENTS = frozenset({"@vite", "@react-refresh", "@id", "@fs", "src", "node_modules"})
 
 
 class _UpstreamResponseTooLargeError(Exception):
@@ -74,8 +81,8 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GMS助手</title>
-<link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency">
-<link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency">
+<link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/typography.css?v=20261201-compact-table-cells">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
       }
@@ -176,8 +183,8 @@ def _gms_assistant_boot_shell() -> str:
     return _ASSISTANT_BOOT_SHELL.replace("__GMS_BOOT_MARKER__", _ASSISTANT_UPSTREAM_BOOT_QUERY)
 
 
-def _gms_assistant_upstream() -> str:
-    """Resolve the optional upstream from environment or product config."""
+def _gms_assistant_entry_url() -> str:
+    """Resolve the full entry URL from environment or product config."""
     env_url = str(os.getenv("GMS_ASSISTANT_URL") or "").strip()
     if env_url:
         return env_url.rstrip("/")
@@ -186,28 +193,78 @@ def _gms_assistant_upstream() -> str:
     return str(external.get("gms_assistant_url") or "").strip().rstrip("/")
 
 
+def _gms_assistant_upstream() -> str:
+    """Use only the origin for asset and API proxy requests."""
+    try:
+        parsed = assistant_url_parts(_gms_assistant_entry_url())
+        return f"{parsed.scheme}://{parsed.netloc}"
+    except ValueError:
+        return ""
+
+
+@router.get("/gms-assistant/entry", include_in_schema=False)
+async def gms_assistant_entry():
+    """Keep the upstream BrowserRouter pathname on every navigation."""
+    try:
+        path = assistant_url_parts(_gms_assistant_entry_url()).path
+    except ValueError:
+        path = ""
+    # Old origin-only configurations retain their original chat entry.
+    entry_path = path.rstrip("/") or _DEFAULT_ASSISTANT_CHAT_PATH
+    return RedirectResponse(
+        entry_path,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _gms_assistant_api_key() -> str:
     """Return the server-side API key used by the Assistant upstream."""
     env_key = str(os.getenv("GMS_ASSISTANT_API_KEY") or "").strip()
     if env_key:
         return env_key
-    external = config_manager.load_config().get("external_services", {})
+    external = config_manager.load_config().get("external_services") or {}
     return str(external.get("gms_assistant_api_key") or "").strip()
 
 
-def _gms_assistant_upstream_allowed(upstream: str) -> bool:
-    """Require HTTPS upstreams; allow plaintext HTTP on loopback only.
+def _cleartext_assistant_key_allowed() -> bool:
+    """Opt-in forwarding of the Assistant key to a plain-HTTP LAN upstream.
 
-    The proxied hop carries the server-side assistant API key, so a remote
-    plaintext hop would leak it; loopback HTTP stays available for local
-    development servers.
+    Off by default: anyone able to read that segment can replay the key
+    against the Assistant. HTTPS and loopback upstreams never need this.
     """
-    parsed = urlparse(upstream)
-    if parsed.scheme == "https":
-        return True
-    return parsed.scheme == "http" and (
-        parsed.hostname or ""
-    ) in _GMS_ASSISTANT_LOOPBACK_HOSTS
+    env_value = str(os.getenv("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY") or "").strip().lower()
+    if env_value:
+        return env_value in {"1", "true", "yes", "on"}
+    external = config_manager.load_config().get("external_services") or {}
+    return external.get("gms_assistant_allow_cleartext_key") is True
+
+
+def _assistant_key_required_error(upstream: str, request: Request, *, key_configured: bool) -> JSONResponse:
+    """One actionable failure instead of a page of repeated upstream 401s."""
+    if key_configured:
+        message = (
+            "GMS 助手接口需要 X-API-Key。上游使用明文 HTTP，按安全策略不会发送密钥。"
+            "请将上游改为 HTTPS，"
+            "或显式设置 GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY=1 允许内网明文转发。"
+        )
+        actions = [
+            "把 GMS 助手上游换成 HTTPS 地址（推荐）",
+            "或设置 GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY=1 后重启服务",
+        ]
+    else:
+        message = (
+            "GMS 助手接口需要 X-API-Key，但服务端尚未配置访问密钥："
+            "请在 configs/secrets/environment.json 设置 GMS_ASSISTANT_API_KEY，"
+            "或写入 external_services.gms_assistant_api_key。"
+        )
+        actions = ["设置 GMS_ASSISTANT_API_KEY 后重启服务"]
+    logger.warning("[GMS_ASSISTANT_PROXY] 上游要求密钥但无法发送: %s", upstream)
+    return _assistant_boot_error(message, request, 502, next_actions=actions)
+
+
+def _gms_assistant_upstream_allowed(upstream: str) -> bool:
+    """Enforce the shared transport policy on every proxied request."""
+    return assistant_transport_allowed(upstream)
 
 
 def _rewrite_gms_assistant_content(
@@ -232,17 +289,49 @@ def _rewrite_gms_assistant_content(
     for old, new in replacements.items():
         text = text.replace(old, new)
 
-    root_prefixes = ("/assets/", "/api/")
+    # Vite development HTML and transformed imports use absolute module paths.
+    # Route these through the existing scoped proxy, never the Controller root.
+    root_prefixes = (
+        "/assets/", "/api/", "/src/", "/@vite/", "/@id/", "/@fs/",
+        "/node_modules/", "/@react-refresh", "/favicon.ico", "/favicon.svg",
+        "/v1/",
+    )
     for prefix in root_prefixes:
         text = text.replace(f'"{prefix}', f'"{base}{prefix}')
         text = text.replace(f"'{prefix}", f"'{base}{prefix}")
         text = text.replace(f"`{prefix}", f"`{base}{prefix}")
+    if base and _gms_assistant_dev_proxy_enabled() and "<script" in text and "@react-refresh" in text:
+        # React's Vite preamble is normally inline, which strict Controller CSP
+        # rejects. Replace only that preamble with a known same-origin module;
+        # never enable unsafe-inline for arbitrary upstream scripts.
+        text = _VITE_REACT_PREAMBLE_RE.sub(
+            lambda _match: f'<script type="module" src="{base}/__vite_react_preamble.js"></script>',
+            text,
+        )
     return text
 
 
-def _assistant_boot_error(message: str, request: Request, status_code: int) -> JSONResponse:
+_VITE_REACT_PREAMBLE_RE = re.compile(
+    r'<script\b(?=[^>]*\btype\s*=\s*["\x27]module["\x27])[^>]*>'
+    r'(?:(?!</script>).)*?@react-refresh'
+    r'(?:(?!</script>).)*?__vite_plugin_react_preamble_installed__'
+    r'(?:(?!</script>).)*?</script\s*>',
+    re.IGNORECASE | re.DOTALL,
+)
+_VITE_REACT_PREAMBLE = """import RefreshRuntime from "/gms-assistant/@react-refresh";
+RefreshRuntime.injectIntoGlobalHook(window);
+window.$RefreshReg$ = () => {};
+window.$RefreshSig$ = () => (type) => type;
+window.__vite_plugin_react_preamble_installed__ = true;
+"""
+
+
+def _assistant_boot_error(
+    message: str, request: Request, status_code: int, next_actions: list[str] | None = None,
+) -> JSONResponse:
     return JSONResponse(
         content={"success": False, "boot_error": True, "error": message,
+                 **({"next_actions": next_actions} if next_actions else {}),
                  "request_id": getattr(request.state, "request_id", None)},
         status_code=status_code,
     )
@@ -253,7 +342,7 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
     upstream = _gms_assistant_upstream()
     if upstream and not _gms_assistant_upstream_allowed(upstream):
         logger.warning(
-            "[GMS_ASSISTANT_PROXY] 上游必须为 HTTPS（仅回环地址允许 HTTP），忽略: %s",
+            "[GMS_ASSISTANT_PROXY] 上游必须为 HTTPS（仅回环或内网 IPv4 地址允许 HTTP），忽略: %s",
             upstream,
         )
         upstream = ""
@@ -261,19 +350,26 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
         if path.startswith("public/agents/") and path.endswith("/chat"):
             return HTMLResponse(
                 """<!doctype html><html lang='zh-CN' data-ui-type-root='assistant-unconfigured'><meta charset='utf-8'>
-<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261130-ui-consistency"><link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency"><style>
+<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/typography.css?v=20261201-compact-table-cells"><style>
 body{margin:0;color:var(--text-primary);background:var(--page-background)}
 main{max-width:640px;margin:8vh auto;padding:28px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px}
 code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
 </style><body class="ui-page-edge"><main><h2>GMS助手暂未配置</h2>
-<p>请在服务器配置中设置 <code>external_services.gms_assistant_url</code>，然后刷新此页面。</p>
+<p>请点击 GMS 助手页面右上角的配置按钮，填写服务地址并保存。</p>
 </main>""",
                 status_code=200,
             )
         return _assistant_boot_error(
             "GMS助手未配置，请设置 external_services.gms_assistant_url", request, 503
         )
-    upstream_url = f"{upstream}/{path}"
+    # Use the transport's normalized path for authorization as well as routing.
+    try:
+        target = URL(upstream).with_path("/" + path)
+    except ValueError:
+        return _assistant_boot_error("GMS 助手上游地址无效", request, 502)
+    if target.path.lstrip("/").partition("/")[0] in _DEV_PATH_SEGMENTS and not _gms_assistant_dev_proxy_enabled():
+        return _assistant_boot_error("GMS 助手开发资源未启用", request, 404)
+    upstream_url = str(target)
     if request.url.query:
         upstream_url = f"{upstream_url}?{request.url.query}"
 
@@ -293,10 +389,18 @@ code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
         for key, value in request.headers.items()
         if key.lower() in forwarded_request_headers
     }
-    if path.startswith("api/public/agents/"):
+    key_path = target.path.startswith("/api/public/agents/")
+    assistant_api_key = ""
+    key_delivered = False
+    if key_path:
         assistant_api_key = _gms_assistant_api_key()
-        if assistant_api_key:
+        if assistant_api_key and (
+            urlparse(upstream).scheme == "https"
+            or assistant_is_loopback(upstream)
+            or _cleartext_assistant_key_allowed()
+        ):
             request_headers["X-API-Key"] = assistant_api_key
+            key_delivered = True
     request_headers["Host"] = urlparse(upstream).netloc
 
     # 响应头黑名单：除跳板/缓存类头外，必须剥离会话写入与服务器指纹。
@@ -360,6 +464,11 @@ code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
                 chunks.append(chunk)
             body = b"".join(chunks)
             content_type = upstream_response.headers.get("content-type", "")
+            # A key-gated public API answered 401 while this proxy could not
+            # attach the key: surface one actionable message instead of letting
+            # the upstream page retry into the same failure forever.
+            if upstream_response.status == 401 and key_path and not key_delivered:
+                return _assistant_key_required_error(upstream, request, key_configured=bool(assistant_api_key))
             response_headers = {
                 key: value
                 for key, value in upstream_response.headers.items()
@@ -408,6 +517,23 @@ code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
     include_in_schema=False,
 )
 async def proxy_gms_assistant(path: str, request: Request):
+    if path == "__vite_react_preamble.js" and request.method == "GET":
+        if not _gms_assistant_dev_proxy_enabled():
+            return _assistant_boot_error("GMS 助手开发资源未启用", request, 404)
+        return Response(
+            _VITE_REACT_PREAMBLE,
+            media_type="text/javascript",
+            headers={"Cache-Control": "no-store"},
+        )
+    if (
+        request.method == "GET"
+        and re.fullmatch(r"public/agents/[A-Za-z0-9_-]+/chat/?", path)
+    ):
+        # Existing bookmarks used the scoped pathname, which React cannot match.
+        target = "/" + path.rstrip("/")
+        if request.url.query:
+            target += "?" + request.url.query
+        return RedirectResponse(target, headers={"Cache-Control": "no-store"})
     # The bare document must never await the upstream — return the local
     # boot shell immediately and let it load the upstream asynchronously
     # (marker query opts back into proxying, no recursion).
@@ -427,11 +553,9 @@ async def gms_assistant_root():
 
 
 # --- root-level compatibility routes (DEPRECATED) --------------------------
-# Content rewriting already points every upstream asset at
-# /gms-assistant/...; these root-level aliases only exist for older
-# bookmarked/registered URLs. They keep working (proxying is unchanged) but
-# advertise their removal via Deprecation/Sunset; drop them once the
-# successor scoped routes are confirmed as the only seen traffic.
+# The public chat document retains the upstream BrowserRouter pathname.
+# All of its API/module resources are rewritten under /gms-assistant/.
+# Other root aliases remain deprecated for old bookmarks.
 _ASSISTANT_ROOT_SHIM_SUNSET = "Wed, 31 Dec 2025 23:59:59 GMT"
 # 到期跟进：Sunset 已过期/临近时，先确认线上无根级路径流量
 # （前端已核实无引用，仅存历史书签），再删除整个 root-level shim 段落。
@@ -451,6 +575,10 @@ def _deprecation_headers() -> dict[str, str]:
     include_in_schema=False,
 )
 async def proxy_gms_assistant_public(path: str, request: Request):
+    if re.fullmatch(r"agents/[A-Za-z0-9_-]+/chat/?", path):
+        return await _proxy_gms_assistant_path(
+            f"public/{path}", request, proxy_base="/gms-assistant"
+        )
     response = await _proxy_gms_assistant_path(f"public/{path}", request)
     response.headers.update(_deprecation_headers())
     return response

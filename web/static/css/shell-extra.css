@@ -82,3 +82,113 @@
             background: var(--border-color);
             color: #fff;
         }
+
+/* Policy answers use the Shell typography, spacing, and surface tokens. */
+.agent-message-body:has(> .agent-policy-evidence > .gms-policy-answer) {
+    display: flex;
+    flex-direction: column;
+    white-space: normal;
+}
+
+.agent-message-body:has(> .agent-policy-evidence > .gms-policy-answer) > .agent-actions {
+    order: 1;
+}
+
+.gms-policy-answer {
+    max-inline-size: 76rem;
+    line-height: 1.5;
+    white-space: normal;
+}
+
+.gms-policy-answer > header {
+    margin-block-end: var(--ui-spacing-md);
+    padding: var(--ui-spacing-lg);
+    border: 1px solid var(--border-color);
+    border-inline-start: var(--ui-spacing-xs) solid var(--success-color);
+    border-radius: var(--ui-radius-card);
+    background: var(--card-bg);
+}
+
+.gms-policy-answer h3 {
+    margin: 0 0 var(--ui-spacing-xs);
+}
+
+.gms-policy-answer code {
+    overflow-wrap: anywhere;
+}
+
+.gms-policy-threshold {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--ui-spacing-xs) var(--ui-spacing-md);
+    margin: var(--ui-spacing-sm) 0 0;
+    color: var(--text-secondary);
+}
+
+.gms-policy-threshold strong {
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.gms-policy-scopes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: var(--ui-spacing-md);
+    align-items: start;
+}
+
+.gms-policy-scopes > section {
+    min-inline-size: 0;
+    padding: var(--ui-spacing-md);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-card);
+    background: var(--card-bg);
+}
+
+.gms-policy-scopes header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--ui-spacing-xs) var(--ui-spacing-sm);
+}
+
+.gms-policy-scopes h4 {
+    margin: 0;
+}
+
+.gms-policy-scopes dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--ui-spacing-xs) var(--ui-spacing-md);
+    margin: var(--ui-spacing-sm) 0 0;
+}
+
+.gms-policy-scopes dt,
+.gms-policy-source {
+    color: var(--text-secondary);
+}
+
+.gms-policy-scopes dd {
+    margin: 0;
+}
+
+.gms-policy-answer details {
+    margin-block-start: var(--ui-spacing-sm);
+}
+
+.gms-policy-answer details[open] {
+    padding-block-start: var(--ui-spacing-sm);
+    border-block-start: 1px solid var(--border-color);
+}
+
+.gms-policy-answer summary {
+    width: fit-content;
+    color: var(--primary-light);
+    cursor: pointer;
+}
+
+.gms-policy-answer details p {
+    margin: var(--ui-spacing-sm) 0;
+    overflow-wrap: anywhere;
+}

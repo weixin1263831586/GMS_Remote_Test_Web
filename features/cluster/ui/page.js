@@ -8,6 +8,8 @@ document.addEventListener('click',event=>{
  else if(action==='redeploy-worker')redeployWorker(workerId,button.dataset.sshHost||'');
  else if(action==='delete-worker')deleteWorker(workerId);
  else if(action==='deploy-archive')deployArchive(button.dataset.archiveKey||'');
+ else if(action==='fingerprint-archive')fingerprintArchive(button.dataset.archiveKey||'');
+ else if(action==='warm-archive')warmArchive(button.dataset.archiveKey||'');
  else if(action==='show-job')showJob(jobId);
  else if(action==='cancel-job')cancelJob(jobId);
  else if(action==='delete-job')deleteJob(jobId);

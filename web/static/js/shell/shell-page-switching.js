@@ -747,9 +747,9 @@
             if (pageName === 'security-audit') {
                 if (!securityAuditState.loaded) await loadSecurityAudit(true);
                 const savedAuditView = sessionStorage.getItem('gms_audit_view');
-                if (['outbox', 'disk'].includes(savedAuditView)
-                        && typeof switchSecurityAuditView === 'function'
-                        && state.elevated) {
+                if (savedAuditView === 'retention') sessionStorage.removeItem('gms_audit_view');
+                if (typeof switchSecurityAuditView === 'function'
+                        && (['outbox', 'disk'].includes(savedAuditView) && state.elevated)) {
                     // F5 恢复「历史邮件 / 磁盘审计」视图；未提权时保留日志授权提示。
                     await switchSecurityAuditView(savedAuditView);
                 }

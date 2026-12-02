@@ -155,7 +155,7 @@ def automation_ui_asset(ui_asset: str):
         'page.js', 'state.js', 'devices.js',
         'build-config.js', 'build-jobs.js', 'events.js', 'runs.js',
         'run-launch.js', 'trace.js',
-        'patch-utils.js', 'view-restore.js', 'plans.js', 'resources.js',
+        'patch-utils.js', 'view-restore.js', 'plans.js',
         'ops-panel.js',
     }:
         # 与 redmine/gerrit 资产路由同语义（foundation.error_model 统一

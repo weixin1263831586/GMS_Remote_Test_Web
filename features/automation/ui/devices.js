@@ -40,7 +40,7 @@ async function loadDevices(forceRefresh = false) {
                         : '');
                 const label = `${id}${transportLabel}${unavailable ? `（${statusLabel(deviceState)}）` : ''}`;
                 const flashUnsupported = currentFlashMode() !== 'skip' && transport === 'adb_proxy';
-                return `<label class="checkbox-item${unavailable || flashUnsupported ? ' muted' : ''}"><input type="checkbox" value="${esc(id)}" data-transport="${esc(transport)}" data-base-disabled="${unavailable ? 'true' : 'false'}"${unavailable || flashUnsupported ? ' disabled' : ''} data-change="handleDeviceSelection" data-r0="el"> <span>${esc(label)}</span></label>`;
+                return `<label class="checkbox-item${unavailable || flashUnsupported ? ' muted' : ''}"><input type="checkbox" value="${esc(id)}" data-transport="${esc(transport)}" data-base-disabled="${unavailable ? 'true' : 'false'}"${unavailable || flashUnsupported ? ' disabled' : ''} data-change="handleDeviceSelection" data-r0="el"> <span title="${esc(label)}">${esc(label)}</span></label>`;
             }).join('')
             : '<div class="muted">未发现设备</div>';
         await applyAutomationWorkspaceContext(atsWorkspaceContext);

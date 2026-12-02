@@ -1,161 +1,187 @@
 """Shared execution boundary for Web requests, scheduled radar and CLI."""
 import os
+import sqlite3
 import sys
 import threading
 from contextlib import closing
 
 from foundation.config import settings
 from foundation.error_model import ApiError
-from foundation.process_sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
 from foundation.processes import run_local_command
 from foundation.redaction import redact_sensitive_text
 
-from .parsing import utc_now
 from .repository import DB_PATH, connect
-from .scanner import recover_interrupted
-from .sources import select_sources
+from .scan_locks import acquire_sources, busy_sources, release_sources
+from .scanner import begin_run, interrupt_run
+from .sources import TASK_SOURCES, select_sources
 
 
 _guard = threading.Lock()
-_descriptor = None
-_pending = None
-_worker = None
-_failure = None
+_radar_descriptors = None
 
 
-def reserve():
-    global _descriptor, _failure
+def reserve(keys=None):
+    """Reserve the radar configuration snapshot until its change projection is committed."""
+    global _radar_descriptors
     with _guard:
-        if _descriptor is not None:
-            raise ApiError.conflict('GMS 更新扫描正在运行')
-        fd = try_acquire_sync_lock(DB_PATH.with_suffix('.sync.lock'))
-        if fd is None:
-            raise ApiError.conflict('GMS 更新扫描正在运行')
-        _descriptor = fd
-        _failure = None
+        if _radar_descriptors is not None:
+            raise ApiError.conflict('更新雷达扫描正在运行')
+        descriptors = acquire_sources(DB_PATH, keys)
+        if descriptors is None:
+            raise ApiError.conflict('雷达所需数据源正在扫描')
+        _radar_descriptors = descriptors
 
 
 def release():
-    global _descriptor, _pending
+    global _radar_descriptors
     with _guard:
-        if _descriptor is not None:
-            release_sync_lock(_descriptor)
-            _descriptor = None
-        _pending = None
+        if _radar_descriptors is not None:
+            release_sources(_radar_descriptors)
+            _radar_descriptors = None
+
+
+def _read_connection():
+    conn = sqlite3.connect(DB_PATH.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _with_sources(conn, row):
+    result = dict(row)
+    result['sources'] = [dict(r) for r in conn.execute(
+        'SELECT * FROM gms_update_source_results WHERE run_id=? ORDER BY source_key', (row['id'],))]
+    return result
 
 
 def get_run(run_id=None):
     if not DB_PATH.exists():
         return None
-    with closing(connect(DB_PATH)) as conn:
+    with closing(_read_connection()) as conn:
         if run_id is None:
-            row=conn.execute('SELECT * FROM gms_update_scan_runs ORDER BY id DESC LIMIT 1').fetchone()
+            row = conn.execute('SELECT * FROM gms_update_scan_runs ORDER BY id DESC LIMIT 1').fetchone()
         else:
-            row=conn.execute('SELECT * FROM gms_update_scan_runs WHERE id=?',(run_id,)).fetchone()
-        if not row:
-            return None
-        result=dict(row)
-        result['sources']=[dict(r) for r in conn.execute(
-            'SELECT * FROM gms_update_source_results WHERE run_id=? ORDER BY source_key',(row['id'],))]
-        return result
+            row = conn.execute('SELECT * FROM gms_update_scan_runs WHERE id=?', (run_id,)).fetchone()
+        return _with_sources(conn, row) if row else None
+
+
+def _public_status(run, busy):
+    keys = run['source_filter'].split(',')
+    running = run['state'] == 'running' and all(key in busy for key in keys)
+    state = 'interrupted' if run['state'] == 'running' and not running else run['state']
+    return {'run_id': run['id'], 'running': running, 'state': state, 'mode': run['mode'],
+            'source': keys, 'started_at': run['started_at'],
+            'finished_at': None if running else run['finished_at'],
+            'returncode': None if running else int(state != 'completed'),
+            'error': None if running or state == 'completed' else
+                ('扫描中断' if state == 'interrupted' else run['error'] or '扫描未完整完成'),
+            'db_exists': True, 'sources': run['sources'], 'changes_total': run['changes_total']}
 
 
 def status():
-    run=get_run()
-    busy=sync_lock_held(DB_PATH.with_suffix('.sync.lock'))
-    with _guard:
-        pending=dict(_pending) if _pending else None
-        failure=dict(_failure) if _failure else None
-    if busy and pending and (not run or run['id']<=pending['previous_id']):
-        return {**pending,'running':True,'state':'pending','db_exists':DB_PATH.exists(),
-                'returncode':None,'error':None,'sources':[]}
-    if not busy and failure and (not run or run['id']<=failure['previous_id'] or run['state']=='completed'):
-        return {**failure,'running':False,'state':'failed','returncode':1,
-                'db_exists':DB_PATH.exists(),'sources':[]}
-    if not run:
-        return {'running':busy,'state':'pending' if busy else 'idle','db_exists':DB_PATH.exists(),
-                'returncode':None,'error':None,'sources':[]}
-    state=run['state']
-    if not busy and state=='running':
-        state='interrupted'
-    return {'run_id':run['id'],'running':busy,'state':state,'mode':run['mode'],
-            'source':run['source_filter'].split(','),'started_at':run['started_at'],
-            'finished_at':run['finished_at'] if state!='running' else None,
-            'returncode':None if busy else int(state!='completed'),
-            'error':None if busy or state=='completed' else
-                ('扫描中断' if state=='interrupted' else run['error'] or '扫描未完整完成'),
-            'db_exists':True,'sources':run['sources'],'changes_total':run['changes_total']}
+    """All active runs and per-source ownership; never infer ownership from the newest batch."""
+    runs = []
+    if DB_PATH.exists():
+        with closing(_read_connection()) as conn:
+            conn.execute('BEGIN')
+            rows = conn.execute("""SELECT * FROM gms_update_scan_runs WHERE state='running'
+                OR id IN (SELECT MAX(run_id) FROM gms_update_source_results GROUP BY source_key)
+                ORDER BY id DESC""").fetchall()
+            runs = [_with_sources(conn, row) for row in rows]
+    busy = busy_sources(DB_PATH)
+    # A batch may finish between the database snapshot and lock observation.
+    runs = [get_run(run['id']) if run['state'] == 'running' and not all(
+        key in busy for key in run['source_filter'].split(',')) else run for run in runs]
+    states = [_public_status(run, busy) for run in runs if run]
+    active = [run for run in states if run['running']]
+    latest = active[0] if active else states[0] if states else {
+        'state': 'idle', 'db_exists': DB_PATH.exists(), 'returncode': None, 'error': None, 'sources': []}
+    return {**latest, 'running': bool(busy), 'busy_sources': busy, 'active_runs': active, 'runs': states,
+            'task_sources': TASK_SOURCES}
 
 
-def execute_reserved(mode, keys, *, trigger='manual', cancel_event=None):
-    global _pending
-    sources=[s.key for s in select_sources(keys)]
-    previous=get_run()
-    previous_id=previous['id'] if previous else 0
-    with _guard:
-        if _descriptor is None:
-            raise RuntimeError('scanner reservation required')
-        fd=_descriptor
-        _pending={'previous_id':previous_id,'mode':mode,'source':sources,'started_at':utc_now()}
-    argv=[sys.executable,'-m','features.gms.cli','--db',str(DB_PATH),
-          '--mode',mode,'--trigger',trigger,'--sync-lock-fd',str(fd)]
-    for source in sources:
-        argv.extend(['--source',source])
-    command=run_local_command(argv,timeout=3600,cwd=str(settings.project_root),
-        env={**os.environ,'GMS_PARTNER_ANDROID_AUTO_LOGIN':'0'},
-        cancel_event=cancel_event,pass_fds=(fd,))
-    run=get_run()
-    if run and run['id']>previous_id and run['state']=='running':
-        with closing(connect(DB_PATH)) as conn, conn:
-            recover_interrupted(conn)
-        run=get_run()
-    if not run or run['id']<=previous_id:
-        raise RuntimeError(redact_sensitive_text(command.stderr or '扫描进程未创建批次')[:1000])
-    if not command.ok and run['state']=='completed':
-        with closing(connect(DB_PATH)) as conn, conn:
-            conn.execute("UPDATE gms_update_scan_runs SET state='failed',success=0,error=? WHERE id=?",
-                         ('扫描进程异常退出',run['id']))
-        raise RuntimeError('扫描进程异常退出')
-    if command.ok and run['state']!='completed':
-        raise RuntimeError('扫描进程返回状态与批次状态不一致')
-    return run
-
-
-def _manual_worker(mode,keys):
-    global _failure
-    try:
-        execute_reserved(mode,keys)
-    except Exception as exc:
+def execute_reserved(mode, keys, *, trigger='manual', cancel_event=None, descriptors=None, run_id=None):
+    sources = select_sources(keys)
+    if descriptors is None:
         with _guard:
-            _failure={**(_pending or {'previous_id':0,'mode':mode,'source':keys}),
-                      'error':redact_sensitive_text(str(exc))[:1000],'finished_at':utc_now()}
+            descriptors = dict(_radar_descriptors or {})
+    if not all(source.key in descriptors for source in sources):
+        raise RuntimeError('scanner reservation required')
+    if run_id is None:
+        with closing(connect(DB_PATH)) as conn:
+            run_id = begin_run(conn, mode, sources, trigger)
+    fds = [descriptors[source.key] for source in sources]
+    argv = [sys.executable, '-m', 'features.gms.cli', '--db', str(DB_PATH),
+            '--mode', mode, '--trigger', trigger, '--run-id', str(run_id)]
+    for source, fd in zip(sources, fds):
+        argv.extend(['--source', source.key, '--sync-lock-fd', str(fd)])
+    try:
+        command = run_local_command(argv, timeout=3600, cwd=str(settings.project_root),
+            env={**os.environ, 'GMS_PARTNER_ANDROID_AUTO_LOGIN': '0'},
+            cancel_event=cancel_event, pass_fds=tuple(fds))
+        run = get_run(run_id)
+        if run['state'] == 'running':
+            with closing(connect(DB_PATH)) as conn, conn:
+                interrupt_run(conn, run_id, redact_sensitive_text(command.stderr or '扫描进程异常退出')[:1000])
+            run = get_run(run_id)
+        if not command.ok and run['state'] == 'completed':
+            with closing(connect(DB_PATH)) as conn, conn:
+                conn.execute("UPDATE gms_update_scan_runs SET state='failed',success=0,error=? WHERE id=?",
+                             ('扫描进程异常退出', run_id))
+            run = get_run(run_id)
+        if command.ok and run['state'] != 'completed':
+            raise RuntimeError('扫描进程返回状态与批次状态不一致')
+        return run
+    except Exception as exc:
+        with closing(connect(DB_PATH)) as conn, conn:
+            interrupt_run(conn, run_id, redact_sensitive_text(str(exc))[:1000])
+        raise
+
+
+def _manual_worker(mode, keys, descriptors, run_id):
+    try:
+        execute_reserved(mode, keys, descriptors=descriptors, run_id=run_id)
+    except Exception as exc:
+        with closing(connect(DB_PATH)) as conn, conn:
+            interrupt_run(conn, run_id, redact_sensitive_text(str(exc))[:1000])
     finally:
-        release()
+        release_sources(descriptors)
 
 
 def start(mode, keys):
-    global _worker, _pending
-    sources=[s.key for s in select_sources(keys)]
-    reserve()
+    sources = select_sources(keys)
+    keys = [source.key for source in sources]
+    descriptors = acquire_sources(DB_PATH, keys)
+    if descriptors is None:
+        state = status()
+        # Joining preserves both the source selection and the requested scan mode.
+        for run in state['active_runs']:
+            if run['mode'] == mode and set(keys) <= set(run['source']):
+                return {**run, 'joined': True}
+        raise ApiError.conflict('当前分类所需数据源正在扫描')
+    run_id = None
     try:
-        previous=get_run()
-        with _guard:
-            _pending={'previous_id':previous['id'] if previous else 0,'mode':mode,
-                      'source':sources,'started_at':utc_now()}
-        _worker=threading.Thread(target=_manual_worker,args=(mode,sources),
-                                 name='gms-update-scan',daemon=True)
-        _worker.start()
-    except Exception:
-        release()
+        with closing(connect(DB_PATH)) as conn:
+            run_id = begin_run(conn, mode, sources, 'manual')
+        worker = threading.Thread(target=_manual_worker, args=(mode, keys, descriptors, run_id),
+                                  name=f'gms-update-scan-{run_id}', daemon=True)
+        worker.start()
+    except Exception as exc:
+        try:
+            if run_id is not None:
+                with closing(connect(DB_PATH)) as conn, conn:
+                    interrupt_run(conn, run_id, redact_sensitive_text(str(exc))[:1000])
+        finally:
+            release_sources(descriptors)
         raise
-    return status()
+    return _public_status(get_run(run_id), busy_sources(DB_PATH))
 
 
 def documents(run_id, limit, offset):
     run=get_run(run_id)
     if run is None:
         return None
-    with closing(connect(DB_PATH)) as conn:
+    with closing(_read_connection()) as conn:
+        conn.execute('BEGIN')
         total=conn.execute('SELECT COUNT(*) FROM gms_update_documents WHERE run_id=?',(run_id,)).fetchone()[0]
         items=[dict(r) for r in conn.execute("""SELECT source_key,url,status_code,content_hash,state,attempts
             FROM gms_update_documents WHERE run_id=? ORDER BY source_key,url LIMIT ? OFFSET ?""",

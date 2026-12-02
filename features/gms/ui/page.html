@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GMS 更新中心</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency">
-  <link rel="stylesheet" href="/static/css/form-controls.css?v=20261130-ui-consistency">
-  <link rel="stylesheet" href="/static/css/data-table-page.css?v=20261130-ui-consistency">
-  <link rel="stylesheet" href="/static/css/modal.css?v=20261130-ui-consistency">
-  <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261130-ui-consistency">
-  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261130-ui-consistency">
-  <script src="/static/js/dialog-frame.js?v=20261130-ui-consistency" defer></script>
-  <script src="/static/js/utils.js?v=20261130-ui-consistency"></script>
-  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
+  <link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
+  <link rel="stylesheet" href="/static/css/data-table-page.css?v=20261201-compact-table-cells">
+  <link rel="stylesheet" href="/static/css/modal.css?v=20261201-compact-table-cells">
+  <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
+  <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261201-compact-table-cells">
+  <script src="/static/js/dialog-frame.js?v=20261130-functional-review" defer></script>
+  <script src="/static/js/utils.js?v=20261130-functional-review"></script>
+  <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261201-compact-table-cells">
   <style>
     :root { color-scheme: dark; --border:var(--border-color); --muted:var(--text-secondary); --bg:var(--dark-bg); --text:var(--text-primary); --head:var(--light-bg); --card:var(--card-bg); --primary:var(--primary-color); }
     /* All eight tabs share one left-aligned navigation and right-aligned action bar. */
@@ -78,17 +78,19 @@
     #critical-legacy-toggle:disabled { opacity: .55; cursor: default; }
     .toast { position:fixed; left:50%; bottom:46px; transform:translateX(-50%); max-width:min(720px, calc(100vw - 32px)); background:var(--lighter-bg); color:#fff; border:1px solid var(--border); border-radius:var(--ui-radius-control); padding:9px 12px; box-shadow:0 8px 24px rgba(0,0,0,.35);  z-index:9999; display:none; }
     .toast.error { background:#3b1118; border-color:#7f1d1d; }
-  </style>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261130-ui-consistency">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency">
+      .tabs [data-tab].scan-active { position: relative; }
+    .tabs [data-tab].scan-active::after { content: ""; position: absolute; right: 2px; top: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--primary-light); }
+</style>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261201-compact-table-cells">
 </head>
 <body class="ui-data-table-controls">
   <header class="ui-page-edge">
     <h1>GMS 更新中心</h1>
     <div id="summary" class="summary">加载中…</div>
     <div class="actions">
-      <button data-busy-size="plain" data-click="startSync" data-a0="incremental">增量扫描</button>
-      <button data-busy-size="plain" data-click="startSync" data-a0="full" class="secondary">全量扫描</button>
+      <button data-busy-size="plain" data-click="startSync" data-a0="incremental" disabled>增量扫描</button>
+      <button data-busy-size="plain" data-click="startSync" data-a0="full" class="secondary" disabled>全量扫描</button>
       <button id="gms-refresh-btn" data-busy-size="short" data-click="loadAll" class="secondary">刷新</button>
     </div>
 
@@ -101,8 +103,8 @@
         <button data-tab="packages" data-click="setTab" data-a0="packages">GMS包更新</button>
         <button data-tab="mainline" data-click="setTab" data-a0="mainline">Mainline包更新</button>
         <button data-tab="artifacts" data-click="setTab" data-a0="artifacts">测试套件更新</button>
-        <button data-tab="exemptions" data-click="setTab" data-a0="exemptions">豁免条目</button>
-        <button data-tab="patch" data-click="setTab" data-a0="patch">安全补丁 (CVE)</button>
+        <button data-tab="exemptions" data-click="setTab" data-a0="exemptions">Mainline包豁免项</button>
+        <button data-tab="patch" data-click="setTab" data-a0="patch">Mainline包安全补丁</button>
         <button data-tab="critical" data-click="setTab" data-a0="critical">Critical_Patch</button>
       </div>
       <div class="filters ui-toolbar-actions">
@@ -159,7 +161,8 @@
       <div class="modal-footer"><button type="button" class="secondary" id="critical-detail-copy" hidden>复制详情</button><button type="button" class="secondary" id="critical-detail-done">关闭</button></div>
     </div>
   </dialog>
-  <script src="/static/js/shell/act-bridge.js?v=20261130-ui-consistency" defer></script>
-  <script src="/gms-update-center/page.js?v=20261128-component-audit"></script>
+  <script src="/static/js/shell/act-bridge.js?v=20261130-functional-review" defer></script>
+  <script src="/static/js/gms-scan-controller.js?v=20261201-elevation"></script>
+  <script src="/gms-update-center/page.js?v=20261201-wal"></script>
 </body>
 </html>

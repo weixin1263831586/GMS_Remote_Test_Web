@@ -15,6 +15,11 @@ from foundation.processes import run_local_command
 
 
 _workspace: tempfile.TemporaryDirectory | None = None
+# kkagent loads plugins, skills and permission overrides from HOME/XDG dirs.
+# Inheriting the service account's home would advertise unrelated native
+# tools to a turn that must only emit one JSON decision.
+_HOME_ENV_KEYS = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")
+_sandbox_home: tempfile.TemporaryDirectory | None = None
 
 
 def _empty_workspace() -> str:
@@ -27,23 +32,42 @@ def _empty_workspace() -> str:
     return _workspace.name
 
 
+def _private_home() -> str:
+    # Stable for the same reason as the workspace: ``--resume`` resolves the
+    # session from this home's store, so a per-call directory would lose it.
+    global _sandbox_home
+    if _sandbox_home is None:
+        _sandbox_home = tempfile.TemporaryDirectory(prefix="gms-agent-home-")
+    return _sandbox_home.name
+
+
 @asynccontextmanager
 async def restricted_runtime(binary: str, env: dict[str, str]):
     with model_config("", env) as (config, config_env):
         env.update(config_env)
-        directory = str(config.parent)
-        # Use the installed CLI's own schema writer; never modify host config.
-        settings = {
-            "default_permission_mode": '"manual"',
-            "permission.rules": '[{decision="deny", pattern="*", scope="user"}]',
-            "mcp_servers": "{}", "hooks": "[]",
-        }
-        for key, value in settings.items():
-            result = await asyncio.to_thread(
-                run_local_command,
-                [binary, "--config", str(config), "config", "set", key, value],
-                timeout=10, env=env, cwd=directory,
-            )
-            if not result.ok:
-                raise RuntimeError("kkagent 无法应用隔离工具策略，已停止模型调用")
-        yield config, _empty_workspace()
+        home = _private_home()
+        previous = {key: env.get(key) for key in _HOME_ENV_KEYS}
+        env.update({key: home for key in _HOME_ENV_KEYS})
+        try:
+            directory = str(config.parent)
+            # Use the installed CLI's own schema writer; never modify host config.
+            settings = {
+                "default_permission_mode": '"manual"',
+                "permission.rules": '[{decision="deny", pattern="*", scope="user"}]',
+                "mcp_servers": "{}", "hooks": "[]",
+            }
+            for key, value in settings.items():
+                result = await asyncio.to_thread(
+                    run_local_command,
+                    [binary, "--config", str(config), "config", "set", key, value],
+                    timeout=10, env=env, cwd=directory,
+                )
+                if not result.ok:
+                    raise RuntimeError("kkagent 无法应用隔离工具策略，已停止模型调用")
+            yield config, _empty_workspace()
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    env.pop(key, None)
+                else:
+                    env[key] = value

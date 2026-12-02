@@ -108,6 +108,28 @@ class AgentBearerAuthTests(unittest.TestCase):
         # anonymous/dev mode. Accept 401/403 but never 200.
         self.assertIn(resp.status_code, (401, 403))
 
+    def test_bearer_scheme_is_case_insensitive_and_never_inherits_cookie(self):
+        record = self._create_token(["devices.read"])
+        for scheme in ("bearer", "BEARER", "bEaReR"):
+            with self.subTest(scheme=scheme):
+                headers = {"Authorization": f"{scheme} {record['token']}"}
+                status = self.client.get("/api/auth/status", headers=headers)
+                self.assertEqual(status.status_code, 200, status.text)
+                self.assertEqual(status.json()["user"]["role"], "agent_service")
+                self.assertFalse(status.json()["elevated"])
+                self.assertEqual(
+                    self.client.get("/api/auth/roles", headers=headers).status_code, 403,
+                )
+
+    def test_empty_or_invalid_bearer_never_falls_back_to_admin_cookie(self):
+        for authorization in ("Bearer", "bearer", "BEARER invalid", "bearer invalid", "Bearer\tinvalid"):
+            with self.subTest(authorization=authorization):
+                response = self.client.get(
+                    "/api/auth/roles", headers={"Authorization": authorization},
+                )
+                self.assertEqual(response.status_code, 401, response.text)
+        self.assertEqual(self.client.get("/api/auth/roles").status_code, 200)
+
     def test_agent_token_cannot_mint_approvals(self):
         record = self._create_token(["devices.read", "tests.execute", "devices.use_leased"])
         headers = {"Authorization": f"Bearer {record['token']}"}

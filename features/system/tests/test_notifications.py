@@ -1,7 +1,7 @@
 import asyncio
 import shutil
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
 from features.system import notifications
 from features.system.notifications import NotificationStore
@@ -60,19 +60,13 @@ def test_duplicate_message_within_window_merges_to_single_record(tmp_path):
     import features.system.notifications as notifications_module
 
     store = NotificationStore(tmp_path / "notifications.sqlite3")
-    fake_now = datetime(2026, 9, 1, 14, 40, 30)
-    original_datetime = notifications_module.datetime
-
-    class _FrozenDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return fake_now
-
-    notifications_module.datetime = _FrozenDatetime
+    fake_now = datetime(2026, 9, 1, 14, 40, 30, tzinfo=timezone.utc)
+    original_clock = notifications_module.utc_now
+    notifications_module.utc_now = lambda: fake_now
     try:
         backend_record = store.upsert("alice", {
             "id": "backend-1",
-            "timestamp": "2026-09-01T14:40:25",
+            "timestamp": "2026-09-01T14:40:25Z",
             "title": "USB/IP Fastboot firmware burn failed",
             "message": "烧写失败原因详情",
             "level": "error",
@@ -82,7 +76,7 @@ def test_duplicate_message_within_window_merges_to_single_record(tmp_path):
         })
         frontend_record = store.upsert("alice", {
             "id": "frontend-1",
-            "timestamp": "2026-09-01T14:40:26",
+            "timestamp": "2026-09-01T14:40:26Z",
             "title": "固件烧写失败",
             "message": "烧写失败原因详情",
             "level": "error",
@@ -91,7 +85,7 @@ def test_duplicate_message_within_window_merges_to_single_record(tmp_path):
             "data": {},
         })
     finally:
-        notifications_module.datetime = original_datetime
+        notifications_module.utc_now = original_clock
 
     records = store.list("alice", 100)["records"]
     assert len(records) == 1
@@ -105,22 +99,12 @@ def test_duplicate_message_outside_window_stays_separate(tmp_path):
     import features.system.notifications as notifications_module
 
     store = NotificationStore(tmp_path / "notifications.sqlite3")
-    original_datetime = notifications_module.datetime
-
-    class _StepDatetime(datetime):
-        counter = 0
-
-        @classmethod
-        def now(cls, tz=None):
-            cls.counter += 1
-            # 每次调用跨 1 小时，远超去重窗口。
-            return datetime(2026, 9, 1, 10 + cls.counter, 0, 0)
-
-    notifications_module.datetime = _StepDatetime
+    original_clock = notifications_module.utc_now
+    notifications_module.utc_now = lambda: datetime(2026, 9, 1, 12, tzinfo=timezone.utc)
     try:
         store.upsert("alice", {
             "id": "first",
-            "timestamp": "2026-09-01T10:00:00",
+            "timestamp": "2026-09-01T10:00:00Z",
             "title": "USB设备断开",
             "message": "断开：serial-1",
             "level": "warning",
@@ -130,7 +114,7 @@ def test_duplicate_message_outside_window_stays_separate(tmp_path):
         })
         store.upsert("alice", {
             "id": "second",
-            "timestamp": "2026-09-01T12:00:00",
+            "timestamp": "2026-09-01T12:00:00Z",
             "title": "USB设备断开",
             "message": "断开：serial-1",
             "level": "warning",
@@ -139,7 +123,7 @@ def test_duplicate_message_outside_window_stays_separate(tmp_path):
             "data": {},
         })
     finally:
-        notifications_module.datetime = original_datetime
+        notifications_module.utc_now = original_clock
 
     records = store.list("alice", 100)["records"]
     assert {record["id"] for record in records} == {"first", "second"}
@@ -150,7 +134,7 @@ def test_duplicate_check_is_owner_scoped_and_ignores_empty_messages(tmp_path):
 
     store.upsert("alice", {
         "id": "alice-1",
-        "timestamp": "2026-09-01T10:00:00",
+        "timestamp": "2026-09-01T10:00:00Z",
         "title": "事件A",
         "message": "共享消息",
         "level": "info",

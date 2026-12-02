@@ -1,19 +1,19 @@
 <div class="container page-content" id="page-devices">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📱</span> 设备管理{% include 'components/page-header-actions.html' %}
-                <div id="devices-view-tabs" role="tablist" aria-label="设备管理视图">
-                    <div class="device-group-toolbar" id="device-group-toolbar">
-                        <button class="btn-xxs" data-click="openCreateGroupModal" title="新建分组"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg> 新建分组</button>
-                        <select class="btn-xxs" data-change="autoGroupAndReset" data-r0="value" title="按属性自动分组">
-                            <option value="">⊞ 自动分组…</option>
-                            <option value="worker" data-cluster-mode-only>按主机分组</option>
-                            <option value="model">按设备型号</option>
-                            <option value="android_version">按Android版本</option>
-                            <option value="soc">按SOC系列</option>
-                        </select>
-                        <select class="btn-xxs" id="device-group-filter" data-change="onGroupFilterChange" title="按组筛选">
-                            <option value="">全部设备</option>
-                        </select>
-                    </div>
+                <div class="device-group-toolbar" id="device-group-toolbar">
+                    <button class="btn-xxs" data-click="openCreateGroupModal" title="新建分组"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg> 新建分组</button>
+                    <select class="btn-xxs" data-change="autoGroupAndReset" data-r0="value" title="按属性自动分组">
+                        <option value="">⊞ 自动分组…</option>
+                        <option value="worker" data-cluster-mode-only>按主机分组</option>
+                        <option value="model">按设备型号</option>
+                        <option value="android_version">按Android版本</option>
+                        <option value="soc">按SOC系列</option>
+                    </select>
+                    <select class="btn-xxs" id="device-group-filter" data-change="onGroupFilterChange" title="按组筛选">
+                        <option value="">全部设备</option>
+                    </select>
+                </div>
+                <div class="ui-segmented" id="devices-view-tabs" role="tablist" aria-label="设备管理视图">
                     <button id="devices-list-tab" class="btn-xs active" type="button" role="tab" aria-selected="true" data-click="aoaViewToggle" data-a0="false">设备列表</button>
                     <button id="aoa-tab" class="btn-xs" type="button" role="tab" aria-selected="false" data-click="aoaViewToggle" data-a0="true">AOA工作台</button>
                 </div>

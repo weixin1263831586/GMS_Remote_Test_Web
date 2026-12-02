@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 from features.email import normalize_email_addresses
+from foundation.timestamps import utc_now as utc_now
 
 
 UTC = timezone.utc
@@ -14,12 +15,8 @@ CATEGORIES = {
     'requirements': 'GMS要求', 'packages': 'GMS包更新',
     'mainline': 'Mainline包更新', 'artifacts': '测试套件更新',
     'bulletins': 'Critical_Patch', 'exemptions': 'Mainline包豁免项',
-    'security_patches': '安全补丁（CVE）',
+    'security_patches': 'Mainline包安全补丁',
 }
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 class RadarConfig(BaseModel):

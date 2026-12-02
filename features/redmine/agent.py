@@ -26,6 +26,7 @@ from features.redmine.repository import (
 )
 from features.redmine.utils import detect_android_version, detect_soc_platform, to_iso8601
 from foundation.config import settings
+from foundation.timestamps import as_utc, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -55,10 +56,6 @@ SYNC_PRESERVE_FIELDS = {
     "solution",
     "patch_direction",
 }
-
-
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
 
 
 def _iso(value: Any) -> str:
@@ -193,7 +190,7 @@ class RedmineAgent:
         )
         assigned_to = resolved_assignee_name or current_user_name
 
-        self.db.create_run(run_id, "sync", _now_iso(), _now_iso(), max_analyze)
+        self.db.create_run(run_id, "sync", utc_iso(), utc_iso(), max_analyze)
         self.db.update_run(run_id, assigned_to=assigned_to)
 
         try:
@@ -331,7 +328,7 @@ class RedmineAgent:
             self.db.update_run(
                 run_id,
                 status="done",
-                finished_at=_now_iso(),
+                finished_at=utc_iso(),
                 issue_count=len(all_issues),
                 processed_count=processed,
                 failed_count=failed,
@@ -341,7 +338,7 @@ class RedmineAgent:
 
         except Exception as exc:
             logger.error("[RedmineAgent] sync failed: %s", exc, exc_info=True)
-            self.db.update_run(run_id, status="failed", finished_at=_now_iso(), error=str(exc))
+            self.db.update_run(run_id, status="failed", finished_at=utc_iso(), error=str(exc))
             return {"run_id": run_id, "status": "failed", "error": str(exc)}
         finally:
             await client.close()
@@ -388,7 +385,8 @@ class RedmineAgent:
         window_start_dt = window_end_dt - timedelta(hours=max(1, int(hours or 24)))
         created_from = window_start_dt.strftime("%Y-%m-%d")
         created_to = window_end_dt.strftime("%Y-%m-%d")
-        self.db.create_run(run_id, mode, window_start_dt.isoformat(timespec="seconds"), window_end_dt.isoformat(timespec="seconds"), max_issues)
+        self.db.create_run(run_id, mode, utc_iso(window_start_dt, naive_timezone=None),
+                           utc_iso(window_end_dt, naive_timezone=None), max_issues)
 
         client: RedmineClient | None = None
         try:
@@ -434,7 +432,7 @@ class RedmineAgent:
             self.db.update_run(
                 run_id,
                 status="done",
-                finished_at=_now_iso(),
+                finished_at=utc_iso(),
                 processed_count=processed,
                 failed_count=failed,
                 report_path=report_path,
@@ -443,7 +441,7 @@ class RedmineAgent:
             return {"run_id": run_id, "status": "done", **summary}
         except Exception as exc:
             logger.error("[RedmineAgent] run failed: %s", exc, exc_info=True)
-            self.db.update_run(run_id, status="failed", finished_at=_now_iso(), error=str(exc))
+            self.db.update_run(run_id, status="failed", finished_at=utc_iso(), error=str(exc))
             return {"run_id": run_id, "status": "failed", "error": str(exc)}
         finally:
             if client is not None:
@@ -612,8 +610,5 @@ class RedmineAgent:
     def _issue_created_in_window(issue: Any, start: datetime, end: datetime) -> bool:
         created = getattr(issue, "created_on", None)
         if isinstance(created, datetime):
-            if created.tzinfo is not None:
-                # Redmine 的 created_on 带时区偏移,换算到本地时区再去掉 tzinfo。
-                created = created.astimezone().replace(tzinfo=None)
-            return start <= created <= end
+            return as_utc(start, naive_timezone=None) <= as_utc(created, naive_timezone=None) <= as_utc(end, naive_timezone=None)
         return True

@@ -116,7 +116,7 @@ bootstrap/           →  foundation/ / features/
   启动装配、前端交互与稳定性/耐久测试。
 - **Agent 包与生成树分开跑**：`agent/gms-remote-test/tests`（源码）与
   `plugins/gms-remote-test/tests`（生成载荷）必须在**独立 pytest 进程**中分别
-  运行，随后跑秘密扫描与 `tools/scripts/agent/release.py --check`。参考
+  运行，随后执行 `tools/scripts/agent/release.py --check` 与秘密扫描。参考
   `agent/gms-remote-test/skill/references/project-map.md` 的测试路由表。
 
 `conftest.py` 在应用导入前设置测试环境（`GMS_SKIP_RUNTIME_ENV=1`、
@@ -140,7 +140,7 @@ node --check web/static/js/<file>.js
 python -m pytest tests/test_frontend_integrity.py -q
 
 # Agent 包一键自检与发布（Makefile）
-make agent-check              # 双向 pytest + secrets 扫描 + release --check
+make agent-check              # 源码与生成树 pytest + release --check + secrets 扫描
 make agent-release V=X.Y.Z    # 改版本号（内部自动 sync）→ 复跑完整自检
 make agent-sync-check         # 校验 sync_package 幂等（plugins/ 无漂移）
 
@@ -148,8 +148,9 @@ make agent-sync-check         # 校验 sync_package 幂等（plugins/ 无漂移�
 python tools/scripts/agent/sync_package.py .
 ```
 
-`make agent-check` 的四步顺序（两个独立 pytest 进程 → 秘密扫描 →
-`tools/scripts/agent/release.py --check`）是硬性要求，勿合并为单进程。
+`make agent-check` 先通过 `agent-test` 执行两个独立 pytest 进程及
+`tools/scripts/agent/release.py --check`，再执行 `scripts/security/check_source_secrets.py .`。
+两个测试入口不得合并为单进程。
 
 ## 项目操作指导与架构图
 
@@ -162,20 +163,24 @@ python tools/scripts/agent/sync_package.py .
 页面，不连接真实测试主机或模型、不执行测试或烧写。网页截图区域为
 1912 × 914，编号放在控件外侧。底部附加 144 像素高的编号说明，成品 PNG
 统一为 1912 × 1058。步骤文案取自图库按钮的 `data-guide-steps`。
-全部生成且与指南引用清单一致后才替换目标文件。
-编号标记对应当前截图可见的控件。需滚动后操作的步骤会在图注中说明。
+全部生成且与指南引用清单一致后才替换目标文件。`audit/**` 分支的应用入口、运行时配置、Feature、Foundation、Worker、Web、依赖及截图生成工具变更触发 `Operation guide screenshot refresh` 工作流，也可手动运行。仅指导图 PNG 变更不触发重新生成。专用 Runner 使用隔离实例生成完整图库；发布前验证图片清单、尺寸和分支输入一致性，只向原审计分支正常推送指导图。若生成期间运行时代码发生变化，拒绝发布过期图片；不修改 main 或生产服务。
+编号标记对应当前截图可见的控件，编号必须为唯一正整数且对应图注步骤。未显示编号的步骤必须说明滚动后的操作位置，或明确位于同一节。
+截图通过演示接口及隔离页面验证展示效果，不代表实际 Worker、设备、模型或外部服务的端到端业务验收通过。
 不要把真实配对码、Token、密码或业务日志放进截图。
 
 只修订个别截图时可追加 `--only agent-routing.png cluster-refresh.png`；脚本
 只替换指定图片，全量生成时仍校验画廊引用与实际捕获完全一致。模型状态
 通过真实页面的加载函数读取演示接口，保存前验证可用状态，避免异步覆盖。
 
-架构拓扑的节点与连线以 `docs/architecture/*-topology.mmd` 为准，展示布局在
-`features/system/topology_view.py`；节点统一 14 px，连线标签统一 12 px，
-标签沿连线排列，反向斜线保持文字可读。SVG 按原始尺寸显示，窄视口在图内
-滚动，避免四个视图因缩放比例不同导致字号不一致。修改后运行拓扑契约测试
-与 `tests/runtime_ui/test_architecture_views.py`，检查边方向、文字边界、标签
-重叠以及重复切换后的显示。
+六个架构视图的规范角色与连线以 `docs/architecture/*-topology.mmd` 为准。
+独立 SVG 由 `features/system/topology_view.py` 渲染，节点统一 14 px，
+连线标签统一 12 px；这些尺寸仅适用于独立 SVG，不是 Web 交互视图的 CSS 字号。Web 默认交互视图由
+`web/static/js/pages/architecture-scene-data.js` 提供场景数据，
+`architecture-scenes.js` 绘制，`architecture-scenes.css` 控制布局及字号。
+桌面视图适配可用宽度，窄视口在图内滚动。修改拓扑时同时核对规范源、
+场景数据及业务调用链，并运行拓扑契约测试与
+`tests/runtime_ui/test_architecture_views.py`，检查边方向、文字边界、
+标签重叠及 Tab 切换后的显示。
 
 ## 文档政策
 

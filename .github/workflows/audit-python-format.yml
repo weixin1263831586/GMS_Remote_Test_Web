@@ -1,0 +1,186 @@
+name: Audit Python formatting convergence
+
+on:
+  push:
+    branches: ['audit/main-functional-review-20261130']
+    # Revalidate if the branch advances during the candidate run.
+    paths:
+      - '**'
+      - '!web/static/images/guide/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-python-format-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/audit/main-functional-review-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.10"
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          python -m pip install --disable-pip-version-check -r requirements-dev.txt
+      - name: Generate formatter-only candidate
+        run: |
+          set -euo pipefail
+          # Versioned Agent payload changes require the package release and sync flow.
+          package_paths='agent/gms-remote-test,plugins/gms-remote-test'
+          # Format tracked Python sources only; Ruff can also format Markdown code fences.
+          git ls-files -z -- '*.py' '*.pyi' | xargs -0 -r ruff format --force-exclude --extend-exclude "$package_paths"
+          git diff --exit-code -- agent/gms-remote-test/ plugins/gms-remote-test/
+          git diff --binary > "$RUNNER_TEMP/python-format.patch"
+          git diff --stat
+          git diff --check
+          python - <<'PY'
+          import ast
+          import inspect
+          import subprocess
+          from pathlib import Path
+
+          def normalized_ast(source):
+              tree = ast.parse(source, type_comments=True)
+              # Ruff may reindent docstrings without changing their cleaned text.
+              # Keep all other string literals and executable nodes unchanged.
+              nodes = list(ast.walk(tree))
+              for node in nodes:
+                  if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                      continue
+                  if ast.get_docstring(node, clean=False) is not None:
+                      value = inspect.cleandoc(node.body[0].value.value)
+                      node.body[0].value.value = "\n".join(line.rstrip() for line in value.splitlines()).strip("\n")
+              # TypeIgnore.lineno is an AST field, not a source-location attribute.
+              # Compare its statement/keyword/import owner and tag, not its physical line.
+              for ignore in tree.type_ignores:
+                  owners = [
+                      (index, node) for index, node in enumerate(nodes)
+                      if isinstance(node, (ast.stmt, ast.keyword, ast.alias))
+                      and node.lineno <= ignore.lineno <= node.end_lineno
+                  ]
+                  if not owners:
+                      raise ValueError(f"type ignore on line {ignore.lineno} has no statement owner")
+                  index, _ = min(owners, key=lambda item: (item[1].end_lineno - item[1].lineno, -item[0]))
+                  ignore.lineno = index
+              return tree
+
+          def difference(left, right, path="root"):
+              if type(left) is not type(right):
+                  return f"{path}: node type changed"
+              if isinstance(left, ast.AST):
+                  for field in left._fields:
+                      result = difference(getattr(left, field), getattr(right, field), f"{path}.{field}")
+                      if result:
+                          return result
+              elif isinstance(left, list):
+                  if len(left) != len(right):
+                      return f"{path}: list length changed"
+                  for index, (a, b) in enumerate(zip(left, right)):
+                      result = difference(a, b, f"{path}[{index}]")
+                      if result:
+                          return result
+              elif left != right:
+                  return f"{path}: value changed"
+              return None
+
+          # Exercise the normalization boundary before checking the candidate.
+          examples = [
+              ('def f():\n    """text\n    """\n    x = 1 # type: ignore\n',
+               'def f():\n    """text"""\n\n    x = 1 # type: ignore\n', True),
+              ('x = 1 # type: ignore\ny = 2\n', 'x = 1\ny = 2 # type: ignore\n', False),
+              ('x = f(a=1, # type: ignore[arg-type]\n b=2)\n',
+               'x = f(a=1,\n b=2 # type: ignore[arg-type]\n)\n', False),
+              ('x = 1 # type: ignore[a]\n', 'x = 1 # type: ignore[b]\n', False),
+              ('x = "text "\n', 'x = "text"\n', False),
+          ]
+          for before, after, equivalent in examples:
+              assert (difference(normalized_ast(before), normalized_ast(after)) is None) == equivalent
+
+          changed = subprocess.check_output(["git", "diff", "--name-only", "-z"]).split(b"\0")
+          mismatches = []
+          for raw in filter(None, changed):
+              name = raw.decode("utf-8")
+              path = Path(name)
+              if path.suffix not in {".py", ".pyi"} or path.is_symlink():
+                  raise SystemExit(f"Unexpected formatter change: {name}")
+              before = subprocess.check_output(["git", "show", f"HEAD:{name}"])
+              after = path.read_bytes()
+              result = difference(normalized_ast(before), normalized_ast(after))
+              if result:
+                  mismatches.append(f"{name}: {result}")
+          if mismatches:
+              print("\n".join(f"Python AST changed: {item}" for item in mismatches))
+              raise SystemExit(f"{len(mismatches)} files have non-equivalent ASTs; refusing publication")
+          PY
+          git ls-files -z -- '*.py' '*.pyi' | xargs -0 -r ruff format --check --force-exclude --extend-exclude "$package_paths"
+          ruff check .
+      - name: Upload candidate patch for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: python-format-candidate
+          path: ${{ runner.temp }}/python-format.patch
+          if-no-files-found: warn
+      - name: Verify candidate against repository and package contracts
+        env:
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/format-test-home"
+          export HOME="$RUNNER_TEMP/format-test-home"
+          unset GMS_DATA_ROOT
+          make repository-test PY=python
+          make agent-check PY=python
+          make agent-sync-check PY=python
+          make codesearch-check PY=python
+          git diff --binary | cmp - "$RUNNER_TEMP/python-format.patch"
+
+  publish:
+    if: github.ref == 'refs/heads/audit/main-functional-review-20261130'
+    needs: candidate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: python-format-candidate
+          path: ${{ runner.temp }}/format-candidate
+      - name: Publish verified formatter-only change to the audit branch
+        run: |
+          set -euo pipefail
+          branch="audit/main-functional-review-20261130"
+          test "$GITHUB_REF" = "refs/heads/$branch"
+          git fetch --no-tags origin "refs/heads/$branch"
+          latest="$(git rev-parse FETCH_HEAD)"
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            # Guide-only bot commits do not change Python validation inputs.
+            git merge-base --is-ancestor "$GITHUB_SHA" "$latest"
+            git diff --quiet "$GITHUB_SHA" "$latest" -- . ':!web/static/images/guide/**'
+            git checkout --detach "$latest"
+          fi
+          patch="$RUNNER_TEMP/format-candidate/python-format.patch"
+          if [[ ! -s "$patch" ]]; then exit 0; fi
+          git apply --index --binary "$patch"
+          git diff --cached --check
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'style: converge tracked Python formatting'
+          git push origin "HEAD:refs/heads/$branch"

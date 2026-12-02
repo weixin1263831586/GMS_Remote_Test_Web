@@ -108,6 +108,9 @@ def build_call_kwargs(
     from features.assistant.session_registry import AgentRequestShim
 
     model_by_tool = get_model_by_tool()
+    if tool.name == "knowledge_search":
+        # The model must receive only ordinary owner-scoped evidence, never raw policy imports.
+        params = {**params, "model_context": True}
 
     query_params = query_params_for_tool(tool, params)
     body_params = body_params_for_tool(tool, params)

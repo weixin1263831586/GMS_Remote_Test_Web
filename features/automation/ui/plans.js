@@ -8,11 +8,11 @@ function syncTestPlanSchedule() {
 
 function renderTestPlanDraft() {
     qs('test-plan-draft').innerHTML = atsPlanDraft.map((step, index) => `
-        <li><span>${esc([step.test_plan?.test_type, step.test_plan?.test_module || '完整套件', step.test_plan?.worker_id].filter(Boolean).join(' · '))}</span>
-        <span class="plan-step-actions"><button type="button" aria-label="上移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="-1" ${index === 0 ? 'disabled' : ''}>上移</button><button type="button" aria-label="下移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="1" ${index === atsPlanDraft.length - 1 ? 'disabled' : ''}>下移</button><button type="button" data-click="removeTestPlanStep" data-a0="${index}">移除</button></span></li>`).join('');
+        <li><div><span>${esc([step.test_plan?.test_type, step.test_plan?.test_module || '完整套件', step.test_plan?.worker_id].filter(Boolean).join(' · '))}</span>
+        <span class="plan-step-actions"><button type="button" aria-label="上移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="-1" ${index === 0 ? 'disabled' : ''}>上移</button><button type="button" aria-label="下移步骤 ${index + 1}" data-click="moveTestPlanStep" data-a0="${index}" data-a1="1" ${index === atsPlanDraft.length - 1 ? 'disabled' : ''}>下移</button><button type="button" data-click="removeTestPlanStep" data-a0="${index}">移除</button></span></div></li>`).join('');
     qs('test-plan-draft-description').textContent = atsEditingPlan && !atsPlanDraft.length
         ? `正在编辑「${atsEditingPlan.name}」的调度；保留已保存的 ${atsEditingPlan.step_count} 个步骤。添加草稿步骤后保存会替换完整步骤列表。`
-        : `草稿共 ${atsPlanDraft.length} 步，按顺序执行。草稿仅保存在当前页面，刷新会清空。`;
+        : atsPlanDraft.length ? `草稿共 ${atsPlanDraft.length} 步，按顺序执行。刷新会清空未保存草稿。` : '尚未添加测试步骤。点击“添加测试步骤”配置测试。';
 }
 
 async function addCurrentRunToPlan() {
@@ -23,6 +23,7 @@ async function addCurrentRunToPlan() {
         atsPlanDraft.push(payload);
         renderTestPlanDraft();
         switchWorkflowPane('plans');
+        openPlanEditor();
         toast(`已加入第 ${atsPlanDraft.length} 步；尚未保存或启动`);
     } catch (error) { toast(error.message); }
 }
@@ -51,6 +52,7 @@ function editTestPlanSettings(planId) {
     const plan = atsTestPlans.find(item => item.id === planId);
     if (!plan) return;
     atsEditingPlan = plan;
+    openPlanEditor();
     atsPlanDraft = [];
     qs('test-plan-name').value = plan.name;
     qs('test-plan-labels').value = (plan.labels || []).join(', ');
@@ -76,24 +78,75 @@ function testPlanScheduleLabel(schedule) {
 }
 
 function testPlanLocalTime(value, zone) {
-    if (!value) return '-';
-    try { return new Date(value).toLocaleString('zh-CN', {timeZone: zone, hour12: false}); }
-    catch (_) { return compactTime(value) + ' UTC'; }
+    return formatLocalTimestamp(value, {timeZone: zone, fallback: '-'});
+}
+
+const selectedPlanIds = new Set();
+let planPage = 0;
+let visiblePlanIds = [];
+
+function syncPlanSelection() {
+    qs('plan-selection-count').textContent = `已选 ${selectedPlanIds.size} 项`;
+    qs('plan-bulk-pause').disabled = !selectedPlanIds.size;
+    qs('plan-bulk-edit').disabled = !selectedPlanIds.size;
+    qs('plan-export-selected').disabled = selectedPlanIds.size !== 1;
+    const all = qs('plan-select-page');
+    all.disabled = !visiblePlanIds.length;
+    all.checked = visiblePlanIds.length > 0 && visiblePlanIds.every(id => selectedPlanIds.has(id));
+    all.indeterminate = !all.checked && visiblePlanIds.some(id => selectedPlanIds.has(id));
+}
+function selectVisiblePlans() {
+    const checked = qs('plan-select-page').checked;
+    for (const id of visiblePlanIds) checked ? selectedPlanIds.add(id) : selectedPlanIds.delete(id);
+    renderPlanTable();
+}
+function selectPlan(id) {
+    if (selectedPlanIds.has(id)) selectedPlanIds.delete(id);
+    else selectedPlanIds.add(id);
+    syncPlanSelection();
+}
+function applyPlanFilters() { planPage = 0; selectedPlanIds.clear(); renderPlanTable(); }
+function resetPlanFilters() {
+    qs('test-plan-label-filter').value = '';
+    qs('test-plan-status-filter').value = '';
+    applyPlanFilters();
+}
+function changePlanPage(delta) { planPage += Number(delta); renderPlanTable(); }
+function renderPlanTable() {
+    const query = qs('test-plan-label-filter').value.trim().toLocaleLowerCase();
+    const status = qs('test-plan-status-filter').value;
+    const matches = atsTestPlans.filter(plan => (!query || [plan.name, ...(plan.labels || [])].some(value => String(value).toLocaleLowerCase().includes(query)))
+        && (!status || Boolean(plan.enabled) === (status === 'enabled')));
+    const limit = Number(qs('plan-page-limit').value) || 25;
+    planPage = Math.min(Math.max(0, planPage), Math.max(0, Math.ceil(matches.length / limit) - 1));
+    const page = matches.slice(planPage * limit, (planPage + 1) * limit);
+    visiblePlanIds = page.map(plan => plan.id);
+    qs('test-plan-list').innerHTML = page.map(plan => `
+        <tr><td><input type="checkbox" class="test-plan-selection" value="${esc(plan.id)}" aria-label="选择计划 ${esc(plan.name)}" data-change="selectPlan" data-a0="${esc(plan.id)}" ${selectedPlanIds.has(plan.id) ? 'checked' : ''}></td>
+        <td title="${esc([plan.name, ...(plan.labels || [])].join(' · '))}"><strong>${esc(plan.name)}</strong> <span class="muted">${esc((plan.labels || []).join('、'))}</span></td>
+        <td title="${plan.stop_on_failure ? '失败停止' : '失败继续'}">${esc(plan.step_count)} 步</td>
+        <td title="${esc(testPlanScheduleLabel(plan.schedule))}">${esc(testPlanScheduleLabel(plan.schedule))}</td>
+        <td>${esc(testPlanLocalTime(plan.next_run_at, plan.schedule.timezone))}</td>
+        <td title="${esc(plan.last_error || '')}">${esc(testPlanLocalTime(plan.last_run_at, plan.schedule.timezone))}${plan.last_error ? ' · 异常' : ''}</td>
+        <td><span class="badge ui-status ${plan.enabled ? 'completed is-success' : 'cancelled'}">${plan.enabled ? '已启用' : '已暂停'}</span>${plan.active_batch_id ? ' · 执行中' : ''}</td>
+        <td><div class="ui-table-actions"><button type="button" class="btn-xs" data-click="editTestPlanSettings" data-a0="${esc(plan.id)}">编辑调度</button><button type="button" class="btn-xs" data-click="toggleTestPlan" data-a0="${esc(plan.id)}">${plan.enabled ? '暂停调度' : '启用调度'}</button><button type="button" class="btn-xs" data-click="runTestPlan" data-a0="${esc(plan.id)}" ${plan.active_batch_id ? 'disabled' : ''}>执行一次</button><button type="button" class="btn-xs" data-click="showTestPlanBatches" data-a0="${esc(plan.id)}">执行历史</button>${plan.active_batch_id ? `<button type="button" class="btn-xs" data-click="stopTestPlanBatch" data-a0="${esc(plan.id)}" title="停止当前批次后续步骤和自动重试；不取消已运行测试">停止后续</button>` : ''}</div></td></tr>`).join('');
+    const empty = qs('plan-list-empty');
+    empty.hidden = page.length > 0;
+    qs('plan-list-empty-message').textContent = query || status ? '没有匹配的计划，可调整筛选条件。' : '暂无定时计划';
+    qs('plan-empty-create').hidden = Boolean(query || status || page.length);
+    qs('plan-page-label').textContent = `共 ${matches.length} 项 · 第 ${planPage + 1} 页`;
+    qs('plan-page-prev').disabled = !planPage;
+    qs('plan-page-next').disabled = (planPage + 1) * limit >= matches.length;
+    syncPlanSelection();
 }
 
 async function loadTestPlans() {
     const request = ++atsPlanRequest;
-    const label = qs('test-plan-label-filter')?.value.trim() || '';
-    const data = await api('/api/automation/plans' + (label ? `?label=${encodeURIComponent(label)}` : ''));
+    const data = await api('/api/automation/plans');
     if (request !== atsPlanRequest) return;
     atsTestPlans = data.items || [];
-    qs('test-plan-list').innerHTML = atsTestPlans.length ? atsTestPlans.map(plan => `
-        <article class="run-card"><div class="run-main"><div class="run-title"><input type="checkbox" class="test-plan-selection" value="${esc(plan.id)}" aria-label="选择计划 ${esc(plan.name)}"><strong>${esc(plan.name)}</strong><span class="badge ui-status ${plan.enabled ? 'completed is-success' : 'cancelled'}">${plan.enabled ? '已启用' : '已暂停'}</span>${(plan.labels || []).map(label => `<span class="test-outcome unknown">${esc(label)}</span>`).join('')}</div>
-        <div class="run-value">${esc(testPlanScheduleLabel(plan.schedule))} · ${esc(plan.step_count)} 步 · ${plan.stop_on_failure ? '失败停止' : '失败继续'}</div>
-        <div class="muted">下次：${esc(testPlanLocalTime(plan.next_run_at, plan.schedule.timezone))} · 上次：${esc(testPlanLocalTime(plan.last_run_at, plan.schedule.timezone))} (${esc(plan.schedule.timezone)})</div>
-        ${plan.active_batch_id ? `<div class="muted">当前批次：${esc(plan.active_batch_id)}</div>` : ''}
-        ${plan.last_error ? `<div class="error">${esc(plan.last_error)}</div>` : ''}</div>
-        <div class="run-actions"><button type="button" data-click="editTestPlanSettings" data-a0="${esc(plan.id)}">编辑调度</button><button type="button" data-click="exportTestPlan" data-a0="${esc(plan.id)}">导出模板</button><button type="button" data-click="toggleTestPlan" data-a0="${esc(plan.id)}">${plan.enabled ? '暂停调度' : '启用调度'}</button><button type="button" data-click="runTestPlan" data-a0="${esc(plan.id)}" ${plan.active_batch_id ? 'disabled' : ''}>执行一次</button><button type="button" data-click="showTestPlanBatches" data-a0="${esc(plan.id)}">执行历史</button>${plan.active_batch_id ? `<button type="button" data-click="stopTestPlanBatch" data-a0="${esc(plan.id)}" title="停止当前批次后续步骤和自动重试；不取消已运行测试">停止后续</button>` : ''}</div></article>`).join('') : '<div class="empty-state">暂无测试计划。先在“创建运行”中添加测试步骤。</div>';
+    for (const id of selectedPlanIds) if (!atsTestPlans.some(plan => plan.id === id)) selectedPlanIds.delete(id);
+    renderPlanTable();
 }
 
 async function confirmTestPlanAction(title, message) {
@@ -102,6 +155,7 @@ async function confirmTestPlanAction(title, message) {
 }
 
 async function saveTestPlan() {
+    if (!qs('plan-apply-bulk').hidden) return;
     const button = qs('test-plan-save');
     if (button.disabled) return;
     button.disabled = true;
@@ -122,6 +176,7 @@ async function saveTestPlan() {
         const suffix = atsEditingPlan ? `/${encodeURIComponent(atsEditingPlan.id)}${body.runs ? '' : '/settings'}` : '';
         await api('/api/automation/plans' + suffix, {method: atsEditingPlan ? 'PUT' : 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
         clearTestPlanDraft();
+        closePlanEditor();
         await loadTestPlans();
         toast('测试计划已保存');
     } catch (error) { toast(error.message); }
@@ -158,8 +213,15 @@ async function stopTestPlanBatch(planId) {
 async function showTestPlanBatches(planId) {
     try {
         const data = await api(`/api/automation/plans/${encodeURIComponent(planId)}/batches`);
+        setAtsDialog('plan-history');
         qs('test-plan-batches').innerHTML = (data.items || []).map(batch => `<article class="run-card"><div class="run-main"><strong>${esc(batch.id)}</strong><div class="muted">${esc(statusLabel(batch.status))} · 已派发 ${esc(batch.next_step)} / ${esc(batch.step_count)} 步 · ${esc(compactTime(batch.created_at))}</div></div><button type="button" data-click="loadEvents" data-a0="${esc(batch.last_run_id)}">最近运行日志</button></article>`).join('') || '<div class="empty-state">暂无执行历史</div>';
     } catch (error) { toast(error.message); }
+}
+
+async function exportSelectedPlan() {
+    if (selectedPlanIds.size !== 1) return;
+    document.querySelector('.ats-more-menu').open = false;
+    await exportTestPlan([...selectedPlanIds][0]);
 }
 
 async function exportTestPlan(planId) {
@@ -175,6 +237,7 @@ async function importTestPlan() {
         const body = JSON.parse(qs('test-plan-import').value);
         await api('/api/automation/plans/import', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
         qs('test-plan-import').value = '';
+        setAtsDialog('');
         await loadTestPlans();
         toast('已导入为暂停的新计划，请核对资源和调度后启用');
     } catch (error) { toast(error.message); }
@@ -182,12 +245,16 @@ async function importTestPlan() {
 
 async function bulkTestPlanChanges(changes) {
     try {
-        const selected = new Set(Array.from(document.querySelectorAll('.test-plan-selection:checked')).map(input => input.value));
+        const selected = selectedPlanIds;
         const selections = atsTestPlans.filter(plan => selected.has(plan.id)).map(plan => ({id: plan.id, version: plan.version}));
         if (!selections.length) throw new Error('请先选择计划');
         if (!await confirmTestPlanAction('批量修改计划', `将修改选中的 ${selections.length} 个计划。启用的计划会按修改后的调度执行，当前批次保留原配置。是否继续？`)) return;
         await api('/api/automation/plans/bulk-settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({selections, changes})});
         await loadTestPlans();
+        selectedPlanIds.clear();
+        renderPlanTable();
+        if (qs('workflow-pane-plan-editor').classList.contains('show')) closePlanEditor();
+        document.querySelector('.ats-more-menu').open = false;
         toast('批量修改已完成');
     } catch (error) { toast(error.message); }
 }

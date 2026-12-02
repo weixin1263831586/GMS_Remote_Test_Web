@@ -39,16 +39,52 @@ _START = re.compile(r'^Start of (?:(?:requirements (added|changed|removed) in An
 _END = re.compile(r'^End of (?:added|changed|removed|Android|requirements)', re.I)
 _DEFINITION = re.compile(r'^\s*\[([A-Z]+(?:-[A-Z]+)?-[0-9][A-Z0-9_.-]*)\]')
 _SCOPE = re.compile(r'^(?:chipset|device|product|software|build)(?:[-_]\d+)?$', re.I)
+_LEGACY_VERSION_WRAPPERS = frozenset(('old-version-section', 'new-version-section'))
 
 
 def _json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
+def _selector_heading(panel):
+    parent = panel.getparent()
+    if panel.tag == 'section' and parent is not None and parent.tag == 'devsite-selector':
+        return next((child for child in panel if isinstance(child.tag, str) and _policy_heading_level(child)), None)
+    return None
+
+
+def _legacy_marker_owner(node):
+    """Legacy version markers end at their HTML container or tab boundary."""
+    parent = node.getparent()
+    if parent is None:
+        return None
+    classes = set(node.get('class', '').split())
+    if classes & {'change-header', 'new-version-section'}:
+        if _LEGACY_VERSION_WRAPPERS.intersection(parent.get('class', '').split()) or _selector_heading(parent) is not None:
+            return parent
+    return None
+
+
+def _selector_group(panel):
+    selector = panel.getparent()
+    for container in (selector, selector.getparent()):
+        if container is None:
+            continue
+        previous = container.getprevious()
+        if previous is not None and previous.tag in ('p', 'h3', 'h4', 'h5'):
+            title = text_content(previous)
+            if title.casefold() in {'gms requirements', 'vsr requirements'}:
+                return title
+    return ''
+
+
 def _scope(node):
     values = []
     for parent in reversed([node, *node.iterancestors()]):
         identity = parent.get('id', '')
+        heading = _selector_heading(parent)
+        if heading is not None:
+            values.extend(filter(None, (_selector_group(parent), text_content(heading))))
         if parent.get('role') == 'tabpanel' or _SCOPE.fullmatch(identity):
             values.append(identity or parent.get('aria-labelledby', '') or 'tabpanel')
         for name in ('data-tab', 'data-tab-id', 'data-tab-label'):
@@ -108,11 +144,33 @@ def _local_links(node):
                               if href.startswith('#') and len(href) > 1))
 
 
+def _table_footnotes(table, targets, scope, base):
+    notes = {}
+    for link in table.xpath('.//sup/a[@href] | .//a[@role="doc-noteref"][@href]'):
+        href = link.get('href')
+        anchor = unquote(href[1:]) if href.startswith('#') else ''
+        target = targets.get(anchor)
+        if target is None or _scope(target) != scope:
+            continue
+        notes[anchor] = {
+            'anchor': anchor, 'label': text_content(link), 'text': text_content(target),
+            'source_url': base + '#' + quote(anchor, safe='-_.:'),
+        }
+    return list(notes.values())
+
+
+def _note_owner(node):
+    """Locate explicit footnote containers even when their text is nested."""
+    for candidate in (node, *node.iterancestors()):
+        identity = candidate.get('id', '')
+        if (candidate.get('role') == 'doc-footnote'
+                or re.match(r'^(?:fn|footnote)[-_]?\d', identity, re.I)):
+            return candidate
+    return None
+
+
 def _note_kind(node, value):
-    identity = node.get('id', '')
-    if (node.get('role') == 'doc-footnote'
-            or re.match(r'^(?:fn|footnote)[-_]?\d', identity, re.I)
-            or re.match(r'^Footnotes?\s*[:.]', value, re.I)):
+    if _note_owner(node) is not None or re.match(r'^Footnotes?\s*[:.]', value, re.I):
         return 'footnote'
     if re.match(r'^Notes?\s*:', value, re.I):
         return 'note'
@@ -132,6 +190,12 @@ def _events(node):
     if node.tag == 'img':
         yield 'image', node, ''
         return
+    tab_heading = _selector_heading(node)
+    version_wrapper = node.tag == 'div' and _LEGACY_VERSION_WRAPPERS.intersection(node.get('class', '').split())
+    if tab_heading is not None:
+        yield 'panel_start', tab_heading, text_content(tab_heading)
+    if version_wrapper:
+        yield 'version_start', node, ''
     pieces = [node.text or '']
 
     def flush():
@@ -139,6 +203,9 @@ def _events(node):
 
     for child in node:
         if not isinstance(child.tag, str):
+            pieces.append(child.tail or '')
+            continue
+        if child is tab_heading:
             pieces.append(child.tail or '')
             continue
         structural = child.tag in _BLOCKS or _policy_heading_level(child) or child.tag == 'img'
@@ -163,6 +230,10 @@ def _events(node):
     value = flush()
     if value:
         yield 'text', node, value
+    if version_wrapper:
+        yield 'version_end', node, ''
+    if tab_heading is not None:
+        yield 'panel_end', node, ''
 
 
 def section_key_from_heading(heading: html.HtmlElement, path: str) -> tuple[str, str, str]:
@@ -181,6 +252,8 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
     base = fetched.final_url.split('#', 1)[0]
     anchor_counts = Counter(article.xpath('.//@id') + article.xpath('.//a/@name'))
     anchors = {key for key, count in anchor_counts.items() if count == 1}
+    footnote_targets = {node.get('id'): node for node in article.xpath('.//li[@id] | .//*[@id and @role="doc-footnote"]')
+                        if node.get('id') in anchors}
     table_ids = set()
     table_definition_candidates = set()
     headings = {}
@@ -195,6 +268,10 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
     references = Counter()
     marker_counts = Counter()
     markers = []
+    panel_stack = []
+    version_stack = []
+    panel_index = {}
+    open_panel_markers = 0
     orphan_ends = 0
     tables = 0
     current = None
@@ -231,14 +308,43 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
         )
 
     for event, node, value in _events(article):
+        if event == 'panel_start':
+            panel = node.getparent()
+            group = _selector_group(panel)
+            level = max(headings, default=1) + 1
+            panel_stack.append((current, headings.copy(), context.copy(), clause_owner.copy(),
+                                table_owner.copy(), markers[:], level))
+            scope = _scope(node)
+            shared_intro = context.get(tuple(_scope(panel.getparent())), '')
+            select_section(node, level, ' / '.join(filter(None, (group, value))))
+            panel_index[current] = {'label': value, 'group': group, 'scope': scope}
+            if shared_intro.endswith(':'):
+                context[tuple(scope)] = shared_intro
+            continue
+        if event == 'panel_end':
+            current, headings, context, clause_owner, table_owner, saved_markers, _ = panel_stack.pop()
+            open_panel_markers += sum(marker[3] is None for marker in markers[len(saved_markers):])
+            markers = saved_markers
+            continue
+        if event == 'version_start':
+            version_stack.append((current, headings.copy(), context.copy(), clause_owner.copy(), table_owner.copy()))
+            continue
+        if event == 'version_end':
+            current, headings, context, clause_owner, table_owner = version_stack.pop()
+            markers = [marker for marker in markers if marker[3] is not node]
+            continue
         if event == 'heading':
             level = _policy_heading_level(node)
             if level >= 2 and meaningful_requirement_heading(value, level):
+                if panel_stack:
+                    level = max(level, panel_stack[-1][-1] + 1)
                 select_section(node, level, value)
+                if not (_START.match(value) and _legacy_marker_owner(node) is not None):
+                    continue
+            elif level == 1:
                 continue
-            if level == 1:
-                continue
-            event = 'text'
+            else:
+                event = 'text'
         if current is None:
             # Preserve front matter without inventing a numbered chapter.
             current = normalize_key('document front matter')
@@ -265,9 +371,12 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
                     table_definition_candidates.add(definition.group(1))
             media.extend({**item, 'section_key': current} for item in _media(node, base))
             headers, parsed_rows = table_rows(node, base, complete_headers=True)
-            links['tables'].append({'table_index': tables, 'clause_key': clause_owner.get(scope_key, ''),
-                                    'scope': scope, 'local_links': _local_links(node),
-                                    'association': 'adjacent_candidate'})
+            evidence = {'table_index': tables, 'clause_key': clause_owner.get(scope_key, ''),
+                        'scope': scope, 'local_links': _local_links(node),
+                        'association': 'adjacent_candidate'}
+            if footnotes := _table_footnotes(node, footnote_targets, scope, base):
+                evidence['footnotes'] = footnotes
+            links['tables'].append(evidence)
             table_owner[scope_key] = tables
             for row in parsed_rows:
                 values = row['values']
@@ -284,16 +393,21 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
                 ))
             continue
         offset = section.get('text_length', len(' '.join(section['parts']))) + bool(section['parts'])
-        section['parts'].append(value)
-        section['text_length'] = offset + len(value)
+        if event != 'heading':
+            section['parts'].append(value)
+            section['text_length'] = offset + len(value)
         note_kind = _note_kind(node, value)
         if note_kind:
-            anchor = node.get('id', '')
+            note_owner = _note_owner(node)
+            anchor = (note_owner if note_owner is not None else node).get('id', '')
+            # A note reached through a table's own footnote link is owned by that
+            # table even when the id repeats elsewhere in the page (site chrome).
+            linked = anchor and any(anchor in table['local_links'] for table in links['tables'])
             links['notes'].append({'kind': note_kind, 'start': offset, 'end': offset + len(value),
-                                   'anchor': anchor if anchor in anchors else '', 'scope': scope,
+                                   'anchor': anchor if linked or anchor in anchors else '', 'scope': scope,
                                    'clause_key': clause_owner.get(scope_key, ''),
                                    'table_index': table_owner.get(scope_key),
-                                   'association': 'adjacent_candidate'})
+                                   'association': 'explicit_anchor' if linked else 'adjacent_candidate'})
         section['links'].extend(filter(None, (_safe_url(base, href) for href in node.xpath('.//a/@href'))))
         ids = requirement_ids(value)
         references.update(ids)
@@ -301,21 +415,24 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
         if start:
             kind = (start.group(1) or 'added').lower()
             version = 'Android ' + ' '.join((start.group(2) or start.group(3)).upper().split())
-            markers.append((version, kind, scope_key))
+            owner = _legacy_marker_owner(node) if start.group(3) else None
+            markers.append((version, kind, scope_key, owner))
+            context.pop(scope_key, None)
             clause_owner.pop(scope_key, None)
             table_owner.pop(scope_key, None)
             marker_counts[(version, kind)] += 1
             add_tag(version, kind, ids, value, path, current)
             continue
         if _END.match(value):
+            context.pop(scope_key, None)
             clause_owner.pop(scope_key, None)
             table_owner.pop(scope_key, None)
-            if markers and markers[-1][2] == scope_key:
+            if markers and markers[-1][2] == scope_key and markers[-1][3] is None:
                 markers.pop()
             else:
                 orphan_ends += 1
             continue
-        active = next(((v, k) for v, k, s in reversed(markers) if s == scope_key), ('', ''))
+        active = next(((v, k) for v, k, s, _ in reversed(markers) if scope_key[:len(s)] == s), ('', ''))
         mentions = list(dict.fromkeys(v for v, _ in classify_requirement_versions(value)))
         definition = _DEFINITION.match(value)
         if definition and node.tag != 'table' and next(node.iterancestors('table'), None) is None:
@@ -372,6 +489,8 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
         'removed_revision_nodes': removed_revision_nodes,
         'section_anchors': {key: value['anchor'] for key, value in sections.items()
                             if value['anchor'] in anchors},
+        'selector_panels_observed': len(article.xpath('.//devsite-selector/section')),
+        'selector_panels': panel_index,
         'source_scope': 'fetched_html_only',
         'coverage_complete': False,
         'sections': len(section_records), 'tables': tables, 'table_rows': len(rows),
@@ -388,7 +507,7 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
         'applicability_verified': False,
         'original_document_verified': False,
         'marker_counts': {f'{version}/{kind}': count for (version, kind), count in marker_counts.items()},
-        'unclosed_markers': len(markers), 'orphan_end_markers': orphan_ends,
+        'unclosed_markers': len(markers) + open_panel_markers, 'orphan_end_markers': orphan_ends,
         'media': media, 'unresolved_media': sum(not item['available'] for item in media),
         'limitation': ('Fetched DOM candidates only; table definitions, remote tabs, media content, '
                        'applicability and PDF equivalence require independent verification.'),

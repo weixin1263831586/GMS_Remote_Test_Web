@@ -48,8 +48,11 @@ _AUTHORIZATION_VALUE_PATTERN = re.compile(
     r'(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+\-/=]+'
 )
 _OPENAI_STYLE_SECRET_PATTERN = re.compile(r'\bsk-[A-Za-z0-9_-]+\b')
-_URL_CREDENTIAL_PATTERN = re.compile(r'(?i)(https?://)[^/@\s]+@')
-_PLAIN_LOG_TAG_PATTERN = re.compile(r'\[[\w -]+\]')
+_URL_CREDENTIAL_PATTERN = re.compile(r'(?i)((?:https?|ftps?|sftp)://)[^/@\s]+@')
+# Bracketed requirement citations (``[7.1.4.2/H-2-1]``, ``[GMS-10.0-001]``) are
+# ordinary log tags, not JSON containers: masking them would strip the exact
+# citation an answer has to quote back.
+_PLAIN_LOG_TAG_PATTERN = re.compile(r'\[[A-Za-z0-9][\w .:/+-]{0,63}\]')
 _MAX_REDACTION_DEPTH = 32
 _MAX_JSON_FRAGMENT_CHARS = 64 * 1024
 _MAX_JSON_TOTAL_CHARS = 256 * 1024
@@ -194,12 +197,60 @@ def _redact_assignments(value: str) -> str:
     return ''.join(pieces)
 
 
+_MARKDOWN_CELL_SEPARATOR = re.compile(r'(?<!\\)\|')
+_MARKDOWN_TABLE_DIVIDER = re.compile(r':?-{3,}:?')
+_MARKDOWN_SECRET_HEADER = re.compile(
+    r'(?:密码|口令|访问令牌|密钥|password|passwd|pswd|passphrase|access[ _-]?token|api[ _-]?key|secret)',
+    re.IGNORECASE,
+)
+
+
+def _redact_markdown_credentials(value: str) -> str:
+    """Mask credential columns before document text is split into passages."""
+    if '|' not in value:
+        return value
+    lines = value.splitlines(keepends=True)
+
+    def cells(line):
+        return _MARKDOWN_CELL_SEPARATOR.split(line.rstrip('\r\n'))
+
+    def positions(parts):
+        return range(int(not parts[0].strip()), len(parts) - int(not parts[-1].strip()))
+
+    index = 0
+    while index + 1 < len(lines):
+        header = cells(lines[index])
+        divider = cells(lines[index + 1])
+        if (len(header) < 2 or len(header) != len(divider)
+                or not all(_MARKDOWN_TABLE_DIVIDER.fullmatch(divider[i].strip())
+                           for i in positions(divider))):
+            index += 1
+            continue
+        secret_columns = [i for i in positions(header)
+                          if _MARKDOWN_SECRET_HEADER.fullmatch(header[i].strip().strip('*_ '))]
+        if not secret_columns:
+            index += 1
+            continue
+        index += 2
+        while index < len(lines):
+            parts = cells(lines[index])
+            if len(parts) != len(header):
+                break
+            ending = lines[index][len(lines[index].rstrip('\r\n')):]
+            for i in secret_columns:
+                if parts[i].strip():
+                    parts[i] = ' ***REDACTED*** '
+            lines[index] = '|'.join(parts) + ending
+            index += 1
+    return ''.join(lines)
+
+
 def redact_sensitive_text(value: object) -> str:
     """Hide common credentials without changing the surrounding error text."""
 
     redacted = _URL_CREDENTIAL_PATTERN.sub(
         r'\1***REDACTED***@',
-        str(value or ''),
+        _redact_markdown_credentials(str(value or '')),
     )
     redacted = _AUTHORIZATION_VALUE_PATTERN.sub(
         lambda match: f'{match.group(1)} ***REDACTED***',

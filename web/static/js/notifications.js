@@ -18,10 +18,7 @@ function normalizeNotification(notification) {
 }
 
 function formatNotificationTime(timestamp) {
-    if (!timestamp) return '';
-    const date = new Date(timestamp);
-    if (Number.isNaN(date.getTime())) return timestamp;
-    return date.toLocaleString('zh-CN', { hour12: false });
+    return formatLocalTimestamp(timestamp);
 }
 
 function updateNotificationBadge() {
@@ -121,8 +118,12 @@ function handleRealtimeNotification(notification, options = {}) {
 }
 
 function notifyOperationResult(title, message, level = 'info', category = 'system', data = {}) {
+    const runId = data.gms_scan_run_id;
+    const id = Number.isSafeInteger(runId) && runId > 0
+        ? `gms-scan-${runId}-${data.gms_scan_started_at || ''}` : undefined;
+    if (id && state.notifications.some(item => item.id === id)) return;
     handleRealtimeNotification(
-        { title, message, level, category, data },
+        { id, title, message, level, category, data },
         { toast: false, browser: true, forceBrowser: true }
     );
 }

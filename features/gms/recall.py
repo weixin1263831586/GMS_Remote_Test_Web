@@ -6,10 +6,10 @@ import hashlib
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
 from pathlib import Path
 
 from foundation.config import settings
+from foundation.timestamps import utc_iso
 
 from .mainline_records import escape_like, query_security_patches_by_cve
 from .parsing import matched_excerpt, reference_term_matches
@@ -114,7 +114,7 @@ def recall_mainline_references(identifiers, *, data_root=None, limit=20):
             critical_terms.extend(["A-" + number, "P-" + number])
     security_terms = [*cves, *(term for term in terms if re.fullmatch(r"(?:A-|P-|ag/|b/)\d{5,}", term, re.I))]
     return {
-        "queried_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "queried_at": utc_iso(zulu=False),
         "identifiers": terms,
         "sources": {
             "security_patches": _lookup(mainline, "mainline_security_patches", ("cve_id", "version_note"), security_terms,

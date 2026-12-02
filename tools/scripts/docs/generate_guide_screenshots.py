@@ -33,6 +33,7 @@ OUTPUT = ROOT / "web/static/images/guide"
 VIEWPORT = {"width": 1912, "height": 914}
 CAPTION_HEIGHT = 144
 CAPTURED: set[str] = set()
+ANNOTATED_STEPS: set[int] = set()
 
 
 def free_port() -> int:
@@ -135,6 +136,8 @@ ANNOTATION_SCRIPT = """
     const rect = target.getBoundingClientRect();
     if (!rect.width || !rect.height || getComputedStyle(target).visibility === 'hidden')
       throw new Error(`Hidden guide control: ${item.selector}`);
+    if (rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth)
+      throw new Error(`Guide control is outside the viewport: ${item.selector}`);
     const modalBody = target.closest('.modal-body')?.getBoundingClientRect();
     if (modalBody && (rect.top < modalBody.top || rect.bottom > modalBody.bottom))
       throw new Error(`Guide control is outside the visible dialog area: ${item.selector}`);
@@ -173,6 +176,11 @@ ANNOTATION_SCRIPT = """
 
 
 def annotate(page_or_frame, items: list[tuple[str, str]]) -> None:
+    numbers = [number for number, _ in items]
+    if not numbers or any(not re.fullmatch(r'[1-9][0-9]*', number) for number in numbers):
+        raise ValueError('Guide annotations require positive step numbers')
+    if len(set(numbers)) != len(numbers):
+        raise ValueError('Guide annotations require unique step numbers')
     payload = [{"selector": selector, "number": number} for number, selector in items]
     page_or_frame.evaluate(ANNOTATION_SCRIPT, payload)
     # Several views finish an async status render after their first visible
@@ -180,9 +188,12 @@ def annotate(page_or_frame, items: list[tuple[str, str]]) -> None:
     # to their highlighted controls in the captured guide image.
     page_or_frame.wait_for_timeout(300)
     page_or_frame.evaluate(ANNOTATION_SCRIPT, payload)
+    ANNOTATED_STEPS.clear()
+    ANNOTATED_STEPS.update(map(int, numbers))
 
 
 def clear_annotations(page_or_frame) -> None:
+    ANNOTATED_STEPS.clear()
     page_or_frame.evaluate("""
         () => {
           document.querySelectorAll('[data-guide-annotation]').forEach(node => node.remove());
@@ -203,13 +214,24 @@ def close_elevation(page) -> None:
     """)
 
 
+def validate_guide_steps(numbers: set[int], notes: list[str]) -> None:
+    """Match screenshot labels to captions; off-screen steps must explain their location."""
+    expected = set(range(1, len(notes) + 1))
+    if not numbers or not numbers.issubset(expected):
+        raise ValueError('Guide annotation has no corresponding caption step')
+    for number in sorted(expected - numbers):
+        if not any(hint in notes[number - 1] for hint in ('滚动', '同一节')):
+            raise ValueError(f'Guide step {number} has no visible annotation or location instruction')
+
+
 def write_guide_image(page, screenshot: bytes, destination: Path) -> None:
     button = page.locator(f'.project-guide-image-button:has(img[src^="/static/images/guide/{destination.name}"])')
     title = button.get_attribute('data-guide-title')
-    notes = (button.get_attribute('data-guide-steps') or '').strip().splitlines()
+    notes = [note.strip() for note in (button.get_attribute('data-guide-steps') or '').splitlines() if note.strip()]
+    validate_guide_steps(ANNOTATED_STEPS, notes)
     steps = ''.join(
-        f'<li><b>{index}</b>{html.escape(note.strip())}</li>'
-        for index, note in enumerate(filter(str.strip, notes), 1)
+        f'<li><b>{index}</b>{html.escape(note)}</li>'
+        for index, note in enumerate(notes, 1)
     )
     if not title or not steps:
         raise RuntimeError(f'Missing guide caption for {destination.name}')
@@ -254,8 +276,11 @@ def capture(page, filename: str, *, modal_id: str | None = None) -> None:
     page.evaluate("document.fonts.ready")
     if modal_id and (page.locator('.modal.show').count() != 1 or not page.locator(f'#{modal_id}.show').is_visible()):
         raise RuntimeError(f'{filename} must show only the {modal_id} dialog')
+    if filename in CAPTURED:
+        raise RuntimeError(f'Duplicate guide capture: {filename}')
     write_guide_image(page, page.screenshot(caret='hide', scale='css'), OUTPUT / filename)
     CAPTURED.add(filename)
+    ANNOTATED_STEPS.clear()
     print(f"Captured {filename}", flush=True)
 
 
@@ -326,8 +351,8 @@ def capture_agent(page) -> None:
             title: 'CTS 模块测试与失败分析（演示）',
             agent_backend: {mode: 'kkagent', state: 'ready', detail: '按项目工具注册表规划，Controller 校验权限并执行。'},
             messages: [
-              {id:'u1', role:'user', created_at:'2026-11-14T10:31:00', content:'在 Controller Worker 上运行 CtsWifiTestCases，失败后 retry 2 次并分析报告。'},
-              {id:'a1', role:'assistant', kind:'plan', created_at:'2026-11-14T10:31:01', content:`已查询可用资源并完成预检，请核对后确认。
+              {id:'u1', role:'user', created_at:'2026-11-14T02:31:00Z', content:'在 Controller Worker 上运行 CtsWifiTestCases，失败后 retry 2 次并分析报告。'},
+              {id:'a1', role:'assistant', kind:'plan', created_at:'2026-11-14T02:31:01Z', content:`已查询可用资源并完成预检，请核对后确认。
 - Worker: Controller
 - 套件: CTS 16_r2
 - 模块: CtsWifiTestCases
@@ -349,6 +374,82 @@ def capture_agent(page) -> None:
     if model.get_attribute('data-state') != 'available' or 'demo-analyzer' not in (model.get_attribute('title') or ''):
         raise RuntimeError(f'Guide analysis model is not ready: {model.text_content()}')
     capture(page, "agent-routing.png")
+
+
+def capture_knowledge(page) -> None:
+    clear_annotations(page)
+    page.evaluate("switchPage('notes', null)")
+    page.locator('#page-notes [data-kb-view="personal"]').click()
+    page.locator('#kb-tree [data-click="kbOpenDoc"][data-a0="guide-doc"]').wait_for()
+    page.locator('#kb-tree [data-click="kbOpenDoc"][data-a0="guide-doc"]').click()
+    page.wait_for_function("document.querySelector('#kb-doc-title').value.includes('CTS')")
+    annotate(page, [
+        ('1', '#kb-space-list'), ('2', '#kb-search-input'),
+        ('3', '#kb-editor'), ('4', '#page-notes [data-click="kbAsk"]'),
+    ])
+    capture(page, 'knowledge-space.png')
+    clear_annotations(page)
+    page.locator('#page-notes [data-kb-view="external"]').click()
+    page.locator('[data-kb-source="gms_requirements"]').wait_for()
+    annotate(page, [
+        ('1', '#page-notes [data-kb-view="external"]'), ('2', '[data-kb-source-form]'),
+        ('3', '.kb-source-table'), ('4', '[data-kb-source="gms_requirements"]'),
+    ])
+    capture(page, 'external-knowledge.png')
+    clear_annotations(page)
+
+
+def capture_redmine_tracking(page) -> None:
+    clear_annotations(page)
+    run_id = 'guide-redmine-run'
+    issue_id = 664457
+
+    def redmine(route):
+        url = route.request.url
+        data = {}
+        if url.endswith('/runs/' + run_id):
+            data = {'run': {'run_id': run_id, 'status': 'analyzing'},
+                    'issues': [{'issue_id': issue_id, 'subject': 'CTS 认证失败（演示）',
+                                'status': 'analyzing'}]}
+        elif '/events?' in url:
+            data = {'events': [{'sequence': 1, 'event_type': 'progress',
+                                'summary': '实时取证（演示）', 'created_at': '2026-11-30T08:00:00Z'}],
+                    'next_sequence': 1, 'run_status': 'analyzing', 'terminal': False}
+        elif url.endswith('/daily-brief/latest'):
+            data = {'run': {}, 'issues': []}
+        json_response(route, {'success': True, 'data': data})
+
+    page.route('**/api/redmine-agent/**', redmine)
+    page.evaluate("switchPage('agent', null)")
+    page.evaluate("""({runId, issueId}) => renderAgentSession({
+        session_id: 'guide-redmine', status: 'monitoring',
+        title: 'Redmine 工单分析（演示）',
+        active_run: {redmine_run_id: runId, redmine_step_id: 'analysis'},
+        messages: [{id:'u1', role:'user', created_at:'2026-11-30T08:00:00Z',
+                    content:'请分析 Redmine #' + issueId + ' 的 CTS 认证失败原因。'}],
+        steps: [{id:'analysis', title:'Redmine #' + issueId + ' 分析', status:'running',
+                 detail:'正在取证（演示）', data:{redmine_run_id:runId, redmine_issue_id:issueId}}]
+    })""", {'runId': run_id, 'issueId': issue_id})
+    step = page.locator('#agent-steps').get_by_role('button', name=f'查看 Redmine #{issue_id} 分析')
+    step.wait_for()
+    annotate(page, [
+        ('1', '#agent-chat-messages'), ('2', '#agent-steps'),
+        ('3', f'#agent-steps [aria-label="查看 Redmine #{issue_id} 分析"]'),
+    ])
+    capture(page, 'assistant-redmine.png')
+    clear_annotations(page)
+    step.click()
+    iframe = page.locator('#agent-redmine-analysis-frame')
+    iframe.wait_for(state='visible')
+    child = iframe.element_handle().content_frame()
+    child.locator('.daily-brief-analysis-overlay .tech-frame[data-frame-ready="true"]').wait_for()
+    annotate(child, [
+        ('1', '.daily-brief-analysis-overlay .modal-header'),
+        ('2', '.daily-brief-analysis-overlay .modal-body'),
+        ('3', '.daily-brief-analysis-overlay .modal-buttons'),
+    ])
+    capture(page, 'redmine-analysis.png', modal_id='agent-redmine-analysis-modal')
+    page.evaluate("ModalManager.close('agent-redmine-analysis-modal')")
 
 
 def capture_cluster(page) -> None:
@@ -470,6 +571,8 @@ def capture_ats(page) -> None:
     frame = page.frame_locator('#automation-frame')
     frame.locator('body[data-automation-ready="true"]').wait_for()
     frame.locator('[data-workflow="create"]').click()
+    frame.locator('#automation-flash-mode').select_option('build')
+    frame.locator('#task-wizard-next').click()
     child = page.locator('#automation-frame').element_handle().content_frame()
     child.evaluate("""() => {
       const demoOption = (id, label, value) => {
@@ -487,11 +590,12 @@ def capture_ats(page) -> None:
       demoOption('automation-test-suite', 'CTS 16_r2（演示）', 'cts-16-r2');
     }""")
     annotate(child, [
-        ('1', '#automation-profile'), ('2', '#build-workspace'),
+        ('1', '.task-wizard-steps'), ('2', '#build-workspace'),
         ('3', '#build-lunch-target'), ('4', '#automation-worker'),
         ('5', '#automation-test-suite'),
     ])
     capture(page, 'ats-create-run.png')
+    frame.locator('#workflow-pane-create .modal-close').click()
 
 
 def capture_access(page) -> None:
@@ -530,7 +634,10 @@ def capture_access(page) -> None:
 def main() -> None:
     global OUTPUT
     gallery = (ROOT / 'web/shell/dialogs/sidebar-visibility.html').read_text(encoding='utf-8')
-    expected = set(re.findall(r'/static/images/guide/([^"?]+\.png)', gallery))
+    references = re.findall(r'/static/images/guide/([^"?]+\.png)', gallery)
+    expected = set(references)
+    if not references or len(references) != len(expected):
+        raise RuntimeError('Guide gallery must contain unique image references')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--only', nargs='+', choices=sorted(expected), help='Only replace these guide images.')
     args = parser.parse_args()
@@ -541,6 +648,7 @@ def main() -> None:
     OUTPUT = Path(runtime.name) / 'screenshots'
     OUTPUT.mkdir()
     CAPTURED.clear()
+    ANNOTATED_STEPS.clear()
     env = os.environ.copy()
     env.update({
         "GMS_PORT": str(port),
@@ -553,7 +661,7 @@ def main() -> None:
         "GMS_SECURE_COOKIES": "false",
     })
     server = subprocess.Popen(
-        ["python", "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+        [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=ROOT,
         env=env,
         stdout=subprocess.PIPE,
@@ -616,6 +724,8 @@ def main() -> None:
                 (capture_ats, {'ats-create-run.png'}),
                 (capture_agent, {'agent-routing.png'}),
                 (capture_cluster, {'cluster-refresh.png'}),
+                (capture_knowledge, {'knowledge-space.png', 'external-knowledge.png'}),
+                (capture_redmine_tracking, {'assistant-redmine.png', 'redmine-analysis.png'}),
                 (capture_access, {'sdk-config.png', 'agent-enrollment.png'}),
             ]
             for capture_group, filenames in groups:

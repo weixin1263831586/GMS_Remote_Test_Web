@@ -1,5 +1,50 @@
 // Shared browser utilities used by page-level scripts.
 
+function normalizeTimestampInput(value) {
+    return String(value ?? '').trim().replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T')
+        .replace(/(\.\d{3})\d+/, '$1');
+}
+
+function parseTimestampMillis(value, {legacyOffset} = {}) {
+    if (value == null || value === '') return NaN;
+    if (value instanceof Date) return value.getTime();
+    let normalized = normalizeTimestampInput(value);
+    if (legacyOffset && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(normalized)) {
+        normalized += legacyOffset;
+    }
+    return Date.parse(normalized);
+}
+
+// Offset-aware instants use browser time unless a schedule zone is specified.
+// Offset-free wall times retain their meaning unless the source offset is known.
+function formatLocalTimestamp(value, {precision = 'second', timeZone, legacyOffset, fallback} = {}) {
+    if (value == null || value === '') return fallback ?? '';
+    const raw = String(value).trim();
+    const invalid = () => fallback ?? raw;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return precision === 'time' ? invalid() : raw;
+    const normalized = normalizeTimestampInput(raw);
+    const naive = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(normalized);
+    if (naive && !legacyOffset) {
+        const clock = naive[2] + (precision === 'minute' ? '' : ':' + (naive[3] || '00'));
+        if (precision === 'date') return naive[1];
+        return precision === 'time' ? clock : naive[1] + ' ' + clock;
+    }
+    const date = new Date(parseTimestampMillis(value, {legacyOffset}));
+    if (!Number.isFinite(date.getTime())) return invalid();
+    const options = {year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'};
+    if (timeZone) options.timeZone = timeZone;
+    let parts;
+    try {
+        parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', options)
+            .formatToParts(date).map(part => [part.type, part.value]));
+    } catch (_) { return invalid(); }
+    const day = parts.year + '-' + parts.month + '-' + parts.day;
+    const clock = parts.hour + ':' + parts.minute + (precision === 'minute' ? '' : ':' + parts.second);
+    if (precision === 'date') return day;
+    return precision === 'time' ? clock : day + ' ' + clock;
+}
+
 function debounce(func, wait) {
     let timer = null;
     return function(...args) {

@@ -61,7 +61,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                     }""")
                     self.assertEqual(geometry["list"], [8] * 4, geometry)
                     self.assertEqual(geometry["card"], [8] * 4, geometry)
-                    self.assertEqual(geometry["header"], [4, 8, 4, 8], geometry)
+                    self.assertEqual(geometry["header"], [3, 8, 3, 8], geometry)
                     self.assertEqual(geometry["radius"], 6, geometry)
                     for key in ("gap", "markerGap", "firstInset", "bottomInset", "leftInset", "rightInset"):
                         self.assertAlmostEqual(geometry[key], 8, delta=1)
@@ -136,7 +136,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                 if panel == "#sdk-config-panel":
                     page.evaluate("usersViewSwitch('sdk')")
                     expect(page.locator(tbody)).to_contain_text("sdk-geometry-2")
-                for width in (1920, 1440, 1024):
+                for width in (1920, 1792, 1440, 1024):
                     page.set_viewport_size({"width": width, "height": 900})
                     for count in (2, 1, 0, 2):
                         with self.subTest(panel=panel, width=width, records=count):
@@ -157,7 +157,10 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                 const range = document.createRange();
                                 range.selectNodeContents(heading);
                                 const h = heading.getBoundingClientRect(), label = range.getBoundingClientRect();
-                                return {blank:wrap.clientHeight - el.getBoundingClientRect().height,
+                                const widths = [...el.tHead.rows[0].cells].map(cell => cell.getBoundingClientRect().width);
+                                return {widths, tableWidth:el.getBoundingClientRect().width,
+                                        wrapWidth:wrap.clientWidth, wrapScrollWidth:wrap.scrollWidth,
+                                        blank:wrap.clientHeight - el.getBoundingClientRect().height,
                                         lastRowBottomDelta:el.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom,
                                         headingCenterDelta:Math.abs((h.left + h.right - label.left - label.right) / 2),
                                         empty:last.querySelector('td[colspan]')?.textContent.trim() || ''};
@@ -165,6 +168,20 @@ class RuntimeAgentTests(RuntimeUiHarness):
                             self.assertLessEqual(metrics["blank"], 2, metrics)
                             self.assertLessEqual(metrics["lastRowBottomDelta"], 2, metrics)
                             self.assertLessEqual(metrics["headingCenterDelta"], 1, metrics)
+                            if panel == "#agent-access-panel":
+                                widths = metrics["widths"]
+                                self.assertAlmostEqual(widths[4], 340, delta=1, msg=str(metrics))
+                                self.assertGreaterEqual(widths[1], 179, metrics)
+                                self.assertGreaterEqual(widths[7], 149, metrics)
+                                if width >= 1792:
+                                    self.assertGreater(widths[0], 120, metrics)
+                                    self.assertGreater(widths[5], 110, metrics)
+                                    self.assertGreater(widths[7], 150, metrics)
+                                self.assertLessEqual(widths[2], 77, metrics)
+                                self.assertLessEqual(widths[3], 89, metrics)
+                                self.assertAlmostEqual(widths[10], 94, delta=1, msg=str(metrics))
+                                if width >= 1792:
+                                    self.assertLessEqual(metrics["wrapScrollWidth"], metrics["wrapWidth"] + 1, metrics)
                             if count == 0:
                                 self.assertTrue(metrics["empty"], metrics)
                             else:
@@ -202,6 +219,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                             refresh:rect('#agent-sdk-sources-refresh')};
                 }""")
             before = geometry()
+            row_height = panel.evaluate("root => parseFloat(getComputedStyle(root).getPropertyValue('--ui-table-row-height'))")
             self.assertGreaterEqual(before["stats"]["height"], 95)
             expect(panel.locator("#agent-sdk-sources-refresh")).to_be_disabled()
             expect(panel.locator("#agent-sdk-sources-refresh")).to_have_text("刷新中")
@@ -221,7 +239,11 @@ class RuntimeAgentTests(RuntimeUiHarness):
             after = geometry()
             for part in before:
                 for prop in before[part]:
-                    self.assertAlmostEqual(before[part][prop], after[part][prop], delta=1,
+                    # Intrinsic tables grow with actual rows, not reserved blank rows.
+                    expected = before[part][prop]
+                    if part == "table" and prop == "height":
+                        expected += (len(sources) - 1) * row_height
+                    self.assertAlmostEqual(expected, after[part][prop], delta=1,
                                            msg=f"{part}/{prop}: {before} -> {after}")
         finally:
             page.close()
@@ -843,6 +865,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                 const title = container.querySelector('.section-title');
                                 const titleRect = title ? title.getBoundingClientRect() : null;
                                 const firstChild = container.firstElementChild;
+                                const headerRect = firstChild && firstChild.getBoundingClientRect();
                                 const content = firstChild && firstChild.nextElementSibling;
                                 const contentRect = content ? content.getBoundingClientRect() : null;
                                 const containerStyle = getComputedStyle(container);
@@ -854,9 +877,11 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                     pageHeight: pageRect.height,
                                     titleLeft: titleRect && titleRect.left,
                                     titleTop: titleRect && titleRect.top,
+                                    headerTop: headerRect && headerRect.top,
+                                    titleCenterDelta: titleRect && headerRect && Math.abs((titleRect.top + titleRect.bottom - headerRect.top - headerRect.bottom) / 2),
                                     contentLeft: contentRect && contentRect.left,
                                     contentTop: contentRect && contentRect.top,
-                                    titleToContent: titleRect && contentRect && contentRect.top - titleRect.bottom,
+                                    titleToContent: headerRect && contentRect && contentRect.top - headerRect.bottom,
                                     frameTop: parseFloat(frame.top),
                                     frameRight: parseFloat(frame.right),
                                     frameBottom: parseFloat(frame.bottom),
@@ -882,10 +907,11 @@ class RuntimeAgentTests(RuntimeUiHarness):
                             delta=0.5,
                         )
                         self.assertAlmostEqual(
-                            page_geometry["titleTop"] - page_geometry["pageTop"],
+                            page_geometry["headerTop"] - page_geometry["pageTop"],
                             page_edge,
                             delta=0.5,
                         )
+                        self.assertAlmostEqual(page_geometry["titleCenterDelta"], 0, delta=1)
                         self.assertAlmostEqual(
                             page_geometry["contentLeft"],
                             page_geometry["titleLeft"],
@@ -969,7 +995,11 @@ class RuntimeAgentTests(RuntimeUiHarness):
                                     expected_analysis_upload_frame,
                                 )
                             self.assertAlmostEqual(upload_geometry["left"], page_edge, delta=0.5)
-                            self.assertAlmostEqual(upload_geometry["top"], page_edge + 25, delta=0.5)
+                            self.assertAlmostEqual(
+                                upload_geometry["top"],
+                                page_geometry["contentTop"] - page_geometry["pageTop"],
+                                delta=0.5,
+                            )
                             self.assertAlmostEqual(
                                 upload_geometry["height"],
                                 page.evaluate("Math.min(290, Math.max(200, window.innerHeight * 0.32))"),

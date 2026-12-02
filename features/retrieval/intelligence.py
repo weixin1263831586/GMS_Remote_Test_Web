@@ -38,6 +38,7 @@ class IntelligentSource:
     inventory: Callable[[], list[RetrievalHit]] | None = None
     manifest: Callable[[], tuple[dict[str, RetrievalHit], bool]] | None = None
     resolve: Callable[[str, str], RetrievalHit | None] | None = None
+    entities: Callable[[RetrievalHit], list[str]] | None = None
 
 
 def _object(value):
@@ -122,14 +123,21 @@ class IntelligentRAG:
                     or not hit.reference or not hit.revision or not hit.text
                     or not source.current(hit)):
                 continue
-            if any(old.identity == hit.identity for old in self.hits.values()):
+            existing = next(((key, old) for key, old in self.hits.items()
+                             if old.identity == hit.identity), None)
+            text = hit.text[:MAX_TEXT]
+            if existing and (len(text) <= len(existing[1].text) or not text.startswith(existing[1].text)):
                 continue
             cap = min(self.limit, 8) if self.initial else MAX_EVIDENCE
             chars = sum(len(old.text) + len(str(old.metadata)) for old in self.hits.values())
-            if len(self.hits) >= cap or chars + len(hit.text[:MAX_TEXT]) + len(str(hit.metadata)) > MAX_EVIDENCE_CHARS:
+            if existing:
+                chars -= len(existing[1].text) + len(str(existing[1].metadata))
+            if ((not existing and len(self.hits) >= cap)
+                    or chars + len(text) + len(str(hit.metadata)) > MAX_EVIDENCE_CHARS):
                 break
-            self.hits[f"E{len(self.hits) + 1}"] = RetrievalHit(
-                hit.source, hit.reference, hit.revision, hit.text[:MAX_TEXT],
+            key = existing[0] if existing else f"E{len(self.hits) + 1}"
+            self.hits[key] = RetrievalHit(
+                hit.source, hit.reference, hit.revision, text,
                 hit.evidence_level, hit.metadata,
             )
             count += 1
@@ -153,6 +161,36 @@ class IntelligentRAG:
         except Exception as exc:
             self.events.append({"stage": "search", "source": source_id,
                                 "status": "error", "detail": type(exc).__name__})
+
+    def _expand_related(self):
+        """Bounded cross-source follow-up using only current grounded entities."""
+        if len(self.sources) < 2:
+            return
+        queries = []
+        for hit in list(self.hits.values()):
+            source = self.sources[hit.source]
+            if source.entities is None or not source.current(hit):
+                continue
+            try:
+                names = source.entities(hit)
+            except Exception:
+                continue
+            for name in names[:4]:
+                if not isinstance(name, str) or not 3 <= len(name) <= 80 or name.casefold() not in hit.text.casefold():
+                    continue
+                for target in self.sources:
+                    if target != source.source_id:
+                        key = (target, name)
+                        if key not in queries:
+                            queries.append(key)
+        # Preserve search budget for explicit model-planned follow-up.
+        for target, name in queries[:2]:
+            if len(self.seen_queries) >= MAX_QUERIES - 2:
+                break
+            before = len(self.seen_queries)
+            self._search(target, name)
+            if len(self.seen_queries) != before:
+                self.events.append({"stage": "related_search", "source": target, "status": "attempted"})
 
     def _actions(self, plan):
         opens = plan.get("open")
@@ -220,6 +258,39 @@ class IntelligentRAG:
                 claims.append({"id": f"C{len(claims) + 1}", "statement": statement, "citations": checked})
         return claims
 
+    def _conflicts(self, review):
+        """Retain only review-reported differences with two distinct raw citations."""
+        rows = review.get("conflicts")
+        if not isinstance(rows, list):
+            return []
+        result = []
+        seen = set()
+        for row in rows[:8]:
+            if not isinstance(row, dict) or row.get("kind") not in {"possible_conflict", "scope_difference"}:
+                continue
+            description = row.get("description")
+            citations = row.get("citations")
+            if not isinstance(description, str) or not description.strip() or not isinstance(citations, list) or len(citations) != 2:
+                continue
+            checked = []
+            for cite in citations:
+                if not isinstance(cite, dict) or not isinstance(cite.get("id"), str):
+                    break
+                hit = self.hits.get(cite["id"])
+                quote = cite.get("quote")
+                if not hit or not isinstance(quote, str) or not 4 <= len(quote) <= 800 or quote not in hit.text:
+                    break
+                checked.append({"id": cite["id"], "quote": quote})
+            if len(checked) != 2 or self.hits[checked[0]["id"]].identity == self.hits[checked[1]["id"]].identity:
+                continue
+            identity = tuple(sorted(cite["id"] for cite in checked))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            result.append({"kind": row["kind"], "description": description.strip()[:400],
+                           "citations": checked, "independently_verified": False})
+        return result
+
     def run(self, question, *, recall_only=False):
         question = str(question or "").strip()[:4000]
         if not question:
@@ -227,6 +298,7 @@ class IntelligentRAG:
         sources = [{"id": source.source_id, "description": source.description,
                     "readable": source.read is not None} for source in self.sources.values()]
         claims = []
+        conflicts = []
         selected = []
         unresolved = []
         status = "insufficient_evidence"
@@ -241,12 +313,13 @@ class IntelligentRAG:
                 self._search(source_id, question)
             self._actions(plan)
             self.initial = False
+            self._expand_related()
             for _ in range(1 if recall_only else 2):
                 review = self._model("inspect",
                     '阅读证据，判断是否缺少定义、条件、例外、版本或关联章节。'
                     '返回 {"searches":[{"source":"来源ID","query":"改写查询"}],'
                     '"reads":[{"id":"已取得的证据ID","page":0}],"open":["D1"],"selected":["E1"]}。证据充分时前三个数组为空，selected 按相关性排序。'
-                    '读取只能指定现有证据ID和页序号，不能虚构ID。个人文档 page=0 读取开头，正负页读取命中前后；网页只接受非负章节页。',
+                    '读取只能指定现有证据ID和页序号，不能虚构ID。个人文档 page=0 扩展当前命中，正负页读取命中前后；网页只接受非负章节页。',
                     {"question": question, "sources": sources, "documents": [], "evidence": self._rows()})
                 if isinstance(review.get("selected"), list):
                     selected = [key for key in review["selected"][:MAX_EVIDENCE]
@@ -270,15 +343,23 @@ class IntelligentRAG:
                 if candidates:
                     verdict = self._model("review",
                         '独立检查每条陈述是否得到引用原文支持，检查条件、否定、单位、例外、'
-                        '版本、冲突及问题遗漏。返回 {"verdicts":[{"id":"C1","supported":true}],"unresolved":["缺少证据的子问题"]}。'
-                        '只有完整支持的陈述为 true；无法确定、部分支持或冲突均为 false。',
+                        '版本、冲突及问题遗漏。返回 {"verdicts":[{"id":"C1","supported":true}],"unresolved":["缺少证据的子问题"],'
+                        '"conflicts":[{"kind":"possible_conflict|scope_difference","description":"具体差异及适用条件",'
+                        '"citations":[{"id":"E1","quote":"逐字原文"},{"id":"E2","quote":"逐字原文"}]}]}。'
+                        '不同 Android 版本、设备类别、适用条件不自动构成冲突，应标记 scope_difference。'
+                        '仅同范围矛盾或范围未明的冲突候选标记 possible_conflict。只有完整支持的陈述为 true；'
+                        '无法确定、部分支持或未解决冲突均为 false。',
                         {"question": question, "claims": candidates, "evidence": self._rows()})
                     rows = verdict.get("verdicts")
                     accepted = {r["id"] for r in rows if isinstance(r, dict)
                                 and isinstance(r.get("id"), str) and r.get("supported") is True} if isinstance(rows, list) else set()
                     rejected = {r["id"] for r in rows if isinstance(r, dict)
                                 and isinstance(r.get("id"), str) and r.get("supported") is not True} if isinstance(rows, list) else set()
-                    claims = [claim for claim in candidates if claim["id"] in accepted - rejected]
+                    conflicts = self._conflicts(verdict)
+                    disputed = {cite["id"] for item in conflicts if item["kind"] == "possible_conflict"
+                                for cite in item["citations"]}
+                    claims = [claim for claim in candidates if claim["id"] in accepted - rejected
+                              and not any(cite["id"] in disputed for cite in claim["citations"])]
                     if isinstance(verdict.get("unresolved"), list):
                         unresolved.extend(item.strip()[:200] for item in verdict["unresolved"][:8]
                                           if isinstance(item, str) and item.strip())
@@ -305,6 +386,7 @@ class IntelligentRAG:
             ranks = {key: index for index, key in enumerate(dict.fromkeys(selected))}
             rows.sort(key=lambda row: ranks.get(row["id"], len(ranks)))
         return {"status": status, "claims": claims, "evidence": rows,
+                "conflicts": conflicts if status != "authorization_changed" else [],
                 "unresolved": list(dict.fromkeys(unresolved))[:8] if status != "authorization_changed" else [],
                 "steps": self.events, "model_calls": self.calls,
                 "coverage_complete": False, "independent_verification": False}
@@ -324,7 +406,8 @@ def understand_passages(passages, model):
                    system_prompt=_SYSTEM +
                    '为每段提取定义、要求、条件、例外、关联与中英文语义检索词。'
                    '返回 {"items":[{"id":"原始ID","facts":[{"kind":"definition|requirement|condition|exception|relation",'
-                   '"statement":"陈述","quote":"逐字原文"}],"terms":["中英文检索词"]}]}。'
+                   '"statement":"陈述","quote":"逐字原文"}],"terms":["中英文检索词"],'
+                   '"relations":[{"subject":"原文实体","predicate":"关系","object":"原文实体","quote":"含两实体的逐字原文"}]}]}。'
                    '只提取有逐字原文依据的事实，不能添加外部知识。', max_tokens=2400)
     if not isinstance(result, dict) or result.get("success") is not True:
         raise RuntimeError("Local understanding model unavailable")
@@ -350,15 +433,42 @@ def understand_passages(passages, model):
                 kind = fact.get("kind")
                 if (kind in ("definition", "requirement", "condition", "exception", "relation")
                         and isinstance(quote, str) and 4 <= len(quote) <= 800
-                        and (quote in row["text"] or quote in row["context"])
+                        and quote in row["text"]
                         and isinstance(statement, str) and statement.strip()):
-                    facts.append({"kind": kind, "statement": statement.strip()[:400], "quote": quote})
+                    start = row["text"].find(quote)
+                    facts.append({"kind": kind, "statement": statement.strip()[:400], "quote": quote,
+                                  "start": start, "end": start + len(quote)})
         terms = item.get("terms")
         terms = list(dict.fromkeys(term.strip()[:100] for term in terms[:20]
                      if isinstance(term, str) and term.strip())) if isinstance(terms, list) else []
-        if facts:
-            output[identity] = {"facts": facts, "terms": terms,
-                                "search_text": " ".join([*terms, *(fact["statement"] for fact in facts)])[:3500]}
+        relations = []
+        supplied_relations = item.get("relations")
+        if isinstance(supplied_relations, list):
+            for relation in supplied_relations[:12]:
+                if not isinstance(relation, dict):
+                    continue
+                subject, predicate, obj, quote = (
+                    relation.get(key) for key in ("subject", "predicate", "object", "quote"))
+                if not all(isinstance(value, str) and value.strip()
+                           for value in (subject, predicate, obj, quote)):
+                    continue
+                subject, predicate, obj = subject.strip(), predicate.strip(), obj.strip()
+                if (not 2 <= len(subject) <= 100 or not 2 <= len(obj) <= 100
+                        or len(predicate) > 100 or subject.casefold() == obj.casefold()
+                        or not 4 <= len(quote) <= 800 or quote not in row["text"]
+                        or subject.casefold() not in quote.casefold()
+                        or obj.casefold() not in quote.casefold()):
+                    continue
+                start = row["text"].find(quote)
+                edge = {"subject": subject, "predicate": predicate, "object": obj,
+                        "quote": quote, "start": start, "end": start + len(quote)}
+                if edge not in relations:
+                    relations.append(edge)
+        if facts or relations:
+            output[identity] = {"facts": facts, "terms": terms, "relations": relations,
+                                "search_text": " ".join([*terms, *(fact["statement"] for fact in facts),
+                                    *(edge[key] for edge in relations
+                                      for key in ("subject", "object"))])[:3500]}
         elif supplied == []:
             # Explicit absence is different from omitted or malformed model output.
             output[identity] = {"facts": [], "terms": [], "search_text": ""}

@@ -321,6 +321,9 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertEqual(disk.count("ui-toolbar-select--regular"), 6)
         self.assertEqual(disk.count("ui-toolbar-search--grow"), 3)
         self.assertEqual(disk.count("ui-workspace-stack"), 3)
+        for panel_id in ("audit-main-view", "audit-outbox-panel", "audit-disk-panel"):
+            self.assertRegex(disk, rf'id="{panel_id}" class="[^"]*ui-workspace-stack[^"]*"')
+        self.assertNotIn('id="audit-retention-panel"', disk)
 
     def test_device_inventory_inherits_stack_spacing(self):
         markup = (ROOT / "web/shell/pages/devices.html").read_text(encoding="utf-8")
@@ -358,6 +361,19 @@ class UiSizingContractTests(unittest.TestCase):
         for filename in ("users.html", "security-audit.html", "notes.html"):
             markup = (ROOT / "web/shell/pages" / filename).read_text(encoding="utf-8")
             self.assertRegex(markup, r'<div class="users-view-tabs ui-segmented"[^>]*role="tablist"', filename)
+        devices = (ROOT / "web/shell/pages/devices.html").read_text(encoding="utf-8")
+        self.assertRegex(devices, r'<div class="ui-segmented" id="devices-view-tabs" role="tablist"')
+        self.assertRegex(devices, r'</div>\s*<div class="ui-segmented" id="devices-view-tabs"')
+        for filename in ("common.css", "typography/shell-layout.css"):
+            self.assertNotIn("#devices-view-tabs", (CSS / filename).read_text(encoding="utf-8"))
+
+    def test_test_log_switcher_uses_public_segmented_role(self):
+        markup = (ROOT / "web/shell/pages/test.html").read_text(encoding="utf-8")
+        self.assertIn('<div class="ui-segmented" role="tablist" aria-label="日志类型">', markup)
+        self.assertNotIn("log-tab-btn", markup)
+        for filename in ("common.css", "other-workspaces.css", "typography/shell-layout.css",
+                         "typography/shell-workspaces.css"):
+            self.assertNotIn(".log-tab-btn", (CSS / filename).read_text(encoding="utf-8"))
 
     def test_workspace_sidebar_roles(self):
         for filename, selector in (
@@ -683,7 +699,7 @@ class UiSizingContractTests(unittest.TestCase):
             "features/redmine/ui/core.js": ("claim-badge ui-status",),
             "features/gms/ui/page.js": ("gerritStatusTone", "gerrit-badge ui-status"),
             "web/static/js/shell/tools-render.js": ("tool-card ui-card", "ui-action-group"),
-            "web/static/js/shell/shell-personal-knowledge.js": ("kb-doc-card ui-card", "kb-nav-button"),
+            "web/static/js/shell/shell-personal-knowledge.js": ("kb-nav-label", "kb-nav-button"),
             "web/shell/pages/apk-analysis.html": ("ui-file-preview",),
             "web/static/js/pages/sdk-config.js": ("ui-empty-state--compact",),
         }.items():
@@ -781,7 +797,7 @@ class UiSizingContractTests(unittest.TestCase):
         gms_style = (CSS / "data-table-page.css").read_text(encoding="utf-8")
         self.assertNotRegex(gms_style, r"(?m)^button\s*\{")
         self.assertNotRegex(gms_style, r"(?m)^input, select\s*\{")
-        for page in ("users.html", "security-audit.html", "desktop.html", "terminal.html"):
+        for page in ("users.html", "security-audit.html", "desktop.html", "terminal.html", "devices.html"):
             self.assertIn("ui-segmented", (ROOT / "web/shell/pages" / page).read_text(encoding="utf-8"))
         apk = (ROOT / "web/shell/pages/apk-analysis.html").read_text(encoding="utf-8")
         self.assertIn("workspace-header--content", apk)

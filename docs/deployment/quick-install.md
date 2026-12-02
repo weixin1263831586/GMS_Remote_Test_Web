@@ -122,6 +122,7 @@ HTTPS 端口: 5001
 - 写入本地 Worker 配置
 - 设置私密文件权限
 - 安装并管理 systemd 服务
+- 同机已安装代理和防火墙时，配置 [vpn-proxy 的 Web 启停授权](vpn-proxy-management.md#2-授权受限的服务启停)
 - 配置 noVNC / Worker 所需运行环境
 
 > `install.sh` 需要完整的项目目录（含 `app.py` 和 `requirements.txt`）。它不再提供在线直装式打包；跨机分发请使用 `package` 子命令生成签名安装包，详见[生产部署](production.md)。

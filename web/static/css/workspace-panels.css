@@ -38,6 +38,12 @@
 .agent-answer code { background: var(--darker-bg); border-radius: var(--ui-radius-control); }
 .agent-answer :not(pre) > code { padding: 0.12em 0.3em; box-decoration-break: clone; }
 .agent-answer pre { overflow-x: auto; white-space: pre; padding: var(--ui-spacing-sm); background: var(--darker-bg); border: 1px solid var(--border-light); border-radius: var(--ui-radius-card); }
+.agent-answer-table { max-width: 100%; overflow-x: auto; }
+.agent-answer-table .list-table { width: 100%; }
+.agent-knowledge-sources { margin-top: var(--ui-spacing-sm); color: var(--text-secondary); }
+.agent-knowledge-sources summary { cursor: pointer; }
+.agent-source-row { display: flex; align-items: center; gap: var(--ui-spacing-sm); margin-top: var(--ui-spacing-sm); }
+.agent-source-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-policy-evidence .list-table :is(th, td) { text-align: center; }
 .agent-message.plan { border-color: color-mix(in srgb, var(--primary-color) 45%, var(--border-color)); }
 .agent-composer { display: flex; gap: var(--ui-spacing-sm); align-items: stretch; padding: var(--ui-spacing-sm); border-top: 1px solid var(--border-color); background: var(--card-bg); }
@@ -48,7 +54,7 @@
 .agent-send-actions :is(.btn-primary, .btn-xs) { width: var(--ui-action-width-plain); min-width: var(--ui-action-width-plain); min-height: var(--ui-control-height); padding: 6px 12px; white-space: nowrap; }
 .agent-execute-action { border-color: color-mix(in srgb, var(--success-color) 55%, transparent); color: var(--success-color); }
 /* The execution timeline shares the workspace's compact spacing. */
-.agent-run-header { background: var(--card-bg); padding-block: var(--ui-spacing-xs); }
+.agent-run-header { background: var(--card-bg); }
 #agent-steps { display: flex; flex-direction: column; padding: var(--ui-spacing-sm); gap: var(--ui-spacing-sm); }
 .agent-step {
     --step-color: var(--text-secondary);

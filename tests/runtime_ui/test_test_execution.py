@@ -1,13 +1,87 @@
 """Test execution controls, logs and suite selection."""
 
 import json
+import os
 import re
 import time
+from pathlib import Path
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeTestExecutionTests(RuntimeUiHarness):
+    def test_log_segments_share_geometry_and_arrow_navigation(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            group = page.locator('#page-test .log-frame-header .ui-segmented')
+            system = group.get_by_role('tab', name='系统日志')
+            module = group.get_by_role('tab', name='测试日志')
+            system.click()
+            expect(system).to_have_attribute('tabindex', '0')
+            expect(module).to_have_attribute('tabindex', '-1')
+            page.keyboard.press('ArrowRight')
+            expect(module).to_be_focused()
+            expect(module).to_have_attribute('aria-selected', 'true')
+            expect(module).to_have_attribute('tabindex', '0')
+            expect(page.locator('#log-tab-module')).to_be_visible()
+            expect(page.locator('#log-tab-system')).to_be_hidden()
+            page.keyboard.press('ArrowRight')
+            expect(system).to_be_focused()
+            expect(system).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('ArrowLeft')
+            expect(module).to_be_focused()
+            expect(module).to_have_attribute('aria-selected', 'true')
+            field = page.locator('#test-module')
+            field.fill('CtsWifiTestCases')
+            field.press('ArrowLeft')
+            expect(module).to_have_attribute('aria-selected', 'true')
+            expect(field).to_be_focused()
+            page.locator('#page-test').evaluate("root => { root.tabIndex = -1; root.focus(); }")
+            page.keyboard.press('ArrowLeft')
+            expect(system).to_have_attribute('aria-selected', 'true')
+            for width, height in ((1792, 856), (1440, 900), (390, 844)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    measured = group.evaluate("""el => {
+                        const style = getComputedStyle(el);
+                        const rect = el.getBoundingClientRect();
+                        const buttons = [...el.querySelectorAll('button')];
+                        return {
+                            height: rect.height, radius: style.borderRadius,
+                            border: style.borderTopWidth, gap: style.gap,
+                            inner: buttons.map(btn => ({
+                                height: btn.getBoundingClientRect().height,
+                                size: getComputedStyle(btn).fontSize,
+                                radius: getComputedStyle(btn).borderRadius,
+                                nowrap: getComputedStyle(btn).whiteSpace,
+                            })),
+                            fits: buttons.every(btn => {
+                                const box = btn.getBoundingClientRect();
+                                return box.left >= rect.left && box.right <= rect.right
+                                    && box.top >= rect.top && box.bottom <= rect.bottom;
+                            }),
+                            active: getComputedStyle(buttons[0]).backgroundImage,
+                        };
+                    }""")
+                    self.assertAlmostEqual(measured['height'], 28, delta=1)
+                    self.assertEqual(measured['radius'], '6px')
+                    self.assertEqual(measured['border'], '1px')
+                    self.assertEqual(measured['gap'], '0px')
+                    self.assertTrue(measured['fits'], measured)
+                    self.assertEqual(measured['active'], 'none')
+                    for item in measured['inner']:
+                        self.assertAlmostEqual(item['height'], 26, delta=1)
+                        self.assertEqual(item['size'], '12px')
+                        self.assertEqual(item['radius'], '0px')
+                    target = os.getenv('GMS_UI_PREVIEW_DIR')
+                    if target:
+                        out = Path(target)
+                        out.mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(out / f'test-log-segments-{width}.png'))
+        finally:
+            page.close()
+
     def test_test_log_tab_survives_shell_refresh(self):
         page = self.new_page()
         try:
@@ -43,16 +117,16 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.wait_for_function("typeof switchLogTab === 'function'")
             page.evaluate("switchLogTab('module')")
-            expect(page.locator('.log-tab-btn[data-log-tab="module"]')).to_have_class(
+            expect(page.locator('[data-log-tab="module"]')).to_have_class(
                 re.compile(r"\bactive\b")
             )
 
             page.evaluate("document.querySelector('#btn-device-info').click()")
 
-            expect(page.locator('.log-tab-btn[data-log-tab="system"]')).to_have_class(
+            expect(page.locator('[data-log-tab="system"]')).to_have_class(
                 re.compile(r"\bactive\b")
             )
-            expect(page.locator('.log-tab-btn[data-log-tab="module"]')).not_to_have_class(
+            expect(page.locator('[data-log-tab="module"]')).not_to_have_class(
                 re.compile(r"\bactive\b")
             )
             self.assert_no_page_errors(page_errors)
@@ -74,7 +148,7 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.wait_for_function("typeof switchLogTab === 'function'")
             page.evaluate("switchLogTab('module')")
-            expect(page.locator('.log-tab-btn[data-log-tab="module"]')).to_have_class(
+            expect(page.locator('[data-log-tab="module"]')).to_have_class(
                 re.compile(r"\bactive\b")
             )
 
@@ -88,10 +162,10 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
                 }"""
             )
 
-            expect(page.locator('.log-tab-btn[data-log-tab="system"]')).to_have_class(
+            expect(page.locator('[data-log-tab="system"]')).to_have_class(
                 re.compile(r"\bactive\b")
             )
-            expect(page.locator('.log-tab-btn[data-log-tab="module"]')).not_to_have_class(
+            expect(page.locator('[data-log-tab="module"]')).not_to_have_class(
                 re.compile(r"\bactive\b")
             )
             self.assert_no_page_errors(page_errors)
@@ -627,5 +701,66 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
             self.assertEqual(result["afterValue"], "ats-worker-controller")
             self.assertEqual(result["afterLabel"], expected_label)
             self.assertTrue(result["sameOptionNode"])
+        finally:
+            page.close()
+
+    def test_status_polling_survives_controller_restart_without_error_noise(self):
+        """A Controller restart makes fetch fail with no HTTP status.
+
+        That is an expected transient state: polling must back off, tell the
+        user once, keep console.error for real failures, and resume by itself
+        when the Controller returns.
+        """
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate(
+                """() => {
+                    window.__pollErrors = [];
+                    const original = console.error;
+                    console.error = (...args) => {
+                        window.__pollErrors.push(String(args[0]));
+                        original.apply(console, args);
+                    };
+                }"""
+            )
+            # Two aborted connections reproduce the restart window, then the
+            # Controller answers normally again.
+            page.route(
+                "**/api/test/status**",
+                lambda route: route.abort("connectionrefused"),
+            )
+            page.evaluate("() => startStatusPolling()")
+            page.wait_for_timeout(1200)
+            during = page.evaluate(
+                """() => ({
+                    errors: window.__pollErrors.filter(item => item.includes('Status polling')),
+                    log: document.querySelector('#system-log-output').textContent,
+                })"""
+            )
+            self.assertEqual(during["errors"], [], during)
+            self.assertIn("无法连接到服务端", during["log"], during)
+
+            page.unroute("**/api/test/status**")
+            page.route(
+                "**/api/test/status**",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({
+                        "running": False, "logs": [], "log_count": 0,
+                        "active_jobs": [], "client_id": "hcq@127.0.0.1",
+                    }),
+                ),
+            )
+            page.evaluate("() => wakeTestStatusPolling()")
+            page.wait_for_timeout(900)
+            after = page.evaluate(
+                """() => ({
+                    errors: window.__pollErrors.filter(item => item.includes('Status polling')),
+                    interval: typeof state !== 'undefined' ? state.testing : null,
+                })"""
+            )
+            self.assertEqual(after["errors"], [], after)
         finally:
             page.close()

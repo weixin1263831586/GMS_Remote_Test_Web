@@ -1,9 +1,11 @@
 """Compiled release hardening: never regress back to shipping Python sources."""
 from __future__ import annotations
 
+import argparse
 import ast
 import base64
 import io
+import json
 import subprocess
 import tarfile
 import tempfile
@@ -68,7 +70,8 @@ class CompiledReleaseContracts(unittest.TestCase):
                 compiled_worker_members(root)
 
     def test_installer_shell_syntax(self):
-        for name in ("scripts/release/install_compiled.sh", "scripts/deployment/worker/deploy_worker.sh",
+        for name in ("scripts/release/install_compiled.sh", "scripts/deployment/install_vpn_proxy_control.sh",
+                     "scripts/deployment/worker/deploy_worker.sh",
                      "scripts/deployment/worker/configure_worker_software.sh", "scripts/deployment/worker/install_cluster_worker.sh",
                      "scripts/deployment/worker/install_adb_proxy_source_worker.sh", "scripts/execution/fastboot_common.sh"):
             subprocess.run(["bash", "-n", str(ROOT / name)],
@@ -237,9 +240,54 @@ class CompiledReleaseContracts(unittest.TestCase):
         self.assertLess(consent, source.index("apt-get update"))
         self.assertLess(consent, source.index("useradd --system"))
 
+    def test_installer_lock_uses_privileged_runtime_directory(self):
+        source = (ROOT / "scripts/release/install_compiled.sh").read_text(encoding="utf-8")
+        lock = "exec 8>>/run/gms-compiled-installer.lock"
+        self.assertIn(lock, source)
+        self.assertNotIn("/tmp/gms-compiled-installer.lock", source)
+        self.assertLess(source.index("umask 077"), source.index(lock))
+        self.assertLess(source.index('[[ "$(id -u)" -eq 0 ]]'), source.index(lock))
+        self.assertLess(source.index(lock), source.index("flock -n 8"))
+
+    def test_builder_rejects_invalid_release_version_before_building(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory) / "dist"
+            for version in ("", ".", "..", "-preview", "版本", "v" * 64, "1/2"):
+                with self.subTest(version=version), patch.object(release_builder.platform, "system", return_value="Linux"), patch.object(release_builder.platform, "machine", return_value="x86_64"):
+                    with self.assertRaisesRegex(RuntimeError, "version must start"):
+                        release_builder.build(argparse.Namespace(
+                            version=version, signing_key="test-key", dist_dir=dest,
+                        ))
+                    self.assertFalse(dest.exists())
+
+    def test_compiled_installer_manifest_version_is_a_safe_path_component(self):
+        source = (ROOT / "scripts/release/install_compiled.sh").read_text(encoding="utf-8")
+        parser = source.split('VERSION="$(python3 - "$PKG/manifest.json" <<\'PY\'\n', 1)[1].split("\nPY\n", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            for version in ("1.0.0", "2026.12-rc_1", ".", "..", "版本", "-preview", 123, "v" * 64):
+                with self.subTest(version=version):
+                    manifest.write_text(
+                        json.dumps({"format": "gms-compiled-v1", "version": version}),
+                        encoding="utf-8",
+                    )
+                    result = subprocess.run(
+                        ["python3", "-c", parser, str(manifest)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode == 0, version in ("1.0.0", "2026.12-rc_1"))
+
     def test_builder_has_real_nuitka_requirement_and_source_gate(self):
         source = (ROOT / "scripts/release/build_binary_release.py").read_text(encoding="utf-8")
-        self.assertIn('"-m", "nuitka"', source)
+        tree = ast.parse(source)
+        self.assertTrue(any(
+            isinstance(node, (ast.List, ast.Tuple)) and any(
+                isinstance(left, ast.Constant) and left.value == "-m"
+                and isinstance(right, ast.Constant) and right.value == "nuitka"
+                for left, right in zip(node.elts, node.elts[1:])
+            )
+            for node in ast.walk(tree)
+        ))
         self.assertIn("findings = inspect(stage)", source)
         self.assertIn("GMS_RELEASE_SIGNING_KEY", source)
         self.assertNotIn("--include-package=features", source)

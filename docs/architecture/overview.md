@@ -38,16 +38,18 @@ flowchart TB
 
 ## 业务流程与双平面说明
 
-Web「系统架构」另提供两个独立的流程图：
+Web「系统架构」除平台总览外提供五个专项拓扑。设备连接、烧写及 AOA 回放分别展示各自的执行所有权；以下为测试和诊断闭环：
 
 - [测试执行闭环](test-flow-topology.mmd)：Web / Agent 意图 → Controller 鉴权、设备 Claim 与套件预检 → ATS / Cluster Job → Worker Poll、Tradefed / ADB → 原生日志 / 登记报告 → 可选 AI 诊断。**原生套件目录与已登记报告不是同一个存储**。
 - [Agent 工单诊断](agent-analysis-topology.mmd)：Agent 工具规划 → Controller 校验入队 → 分析 Worker 取证预检（工单证据、版本匹配、Mainline / Critical Fix / 安全补丁正文及规范召回）→ 模型分析、Evidence Gate 与 Claim Review → 状态和报告落库。Agent 按 run_id 查询并回送原会话；后台任务与 Agent 跟踪生命周期分开。此分析 Worker 是 Redmine 后台服务，不是设备执行 Worker。
 
 USB/IP 数据面中设备**物理连接在 Source 主机**，Worker 使用 `vhci_hcd` 虚拟 USB 总线访问设备；[USB/IP 拓扑](usbip-topology.mmd) 不应画成设备重新物理连接 Worker。本地 USB 烧写与 Windows Source-side Flash 是两条不同的路径，见 [固件烧写拓扑](firmware-topology.mmd) 和 ADR 0005；Linux Source 的整包固件烧写尚未实现，拒绝而不是跨 USB/IP 勉强继续。
 
+[AOA 回放拓扑](aoa-topology.mmd) 展示 Web 配置 Profile、Controller 存储与调度、Worker 通过 AOAv2 Accessory/HID 注入输入并回报事件和 ACK，以及开机向导完成后的 ADB 连通性校验。AOA 输入注入和 ADB 状态检测是不同环节。
+
 USB/IP 的 Source 端 bind 经受审计 SSH（ADR 0004）；远端 Worker 的 attach 经认证命令队列（ADR 0001），命令随 Poll 响应返回。测试与烧写图同时展示下发和 ACK / 状态回报，原生测试结果仍保留来源边界。
 
-Web「系统架构」的六个默认视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。窄屏保持图内滚动；桌面缩放优先可读性，不强制裁掉节点内容。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
+Web「系统架构」的六个默认视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。桌面按可用宽度和高度等比缩放，宽屏可有限横向扩展；窄屏保留最小可读比例和图内滚动。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
 
 ## 四个主要角色
 
@@ -59,6 +61,8 @@ Web「系统架构 → 平台总览」的「模块职责与依赖」按接入、
 私人助理 默认由 kkagent 根据项目工具注册表规划，Controller 继续负责
 鉴权、资源预检和执行；需确认的计划在预检通过后由用户确认。对话引擎与
 报告分析模型分别展示状态，失败可显式重试，见 [ADR 0031](adr/0031-conversation-project-agent.md)。
+Redmine 分析按 `run_id` 跟踪原任务，私人助理通过当前页内分析阅读器查看执行过程与报告。
+恢复监控是原业务步骤的临时连接状态，首次成功查询即恢复正常进度；查询完成不等于分析完成。
 工单分析使用匹配版本的 APK / SDK 证据，发布前逐段复核候选结论；复核不
 代表根因已经由设备复现，见 [ADR 0036](adr/0036-analysis-claim-review.md)。
 
@@ -102,6 +106,24 @@ Infrastructure
 - `worker/`：Worker 侧执行与 Controller 通信。
 - `web/`：浏览器 Shell 与静态前端。
 
+## 时间契约
+
+- 新的跨主机事件和任务时间采用带偏移量的 ISO 8601 UTC；公共生成、
+  解析和比较能力由 `foundation/timestamps.py` 提供。存储精度及原有
+  UTC 序列化形式保持兼容，禁止通过简单字符串截取转换时区。
+- 普通页面使用 `web/static/js/utils.js` 中的 `formatLocalTimestamp`
+  按浏览器时区展示；用户配置的调度时区只用于业务计划及其执行时刻。
+- 原始日志、签名审计证据、报告标识、日期型统计区间和原始 UTC 导出
+  保持来源语义。邮件台账界面显示本地时间，悬停和 CSV 保留原始 UTC。
+- 无时区历史数据必须依据来源解释；已知旧私人助理会话使用 UTC+08:00，
+  Redmine 旧快照按 Controller 本地时间比较。未知来源的历史墙上时间
+  不假定为 UTC、不批量改写；新的记录应显式携带时区。
+- 时长、有效期和跨主机先后关系按绝对时间或单调时钟计算；不得使用
+  格式化后的展示字符串参与计算。
+- 知识空间、晨报和证据库的混合历史时间通过公共 SQLite `instant_key`
+  按真实时刻排序和比较。明确由 Controller 生成的旧无偏移时间按其本地
+  时区解释；原历史记录不执行批量改写。跨时区迁移旧数据库须保留来源时区。
+
 ## 相关决策记录
 
 完整索引（ID / Title / Status / Supersedes / Superseded by）见
@@ -117,8 +139,8 @@ Infrastructure
 - [ADR-0013 Daily Brief 统一诊断流水线](adr/0013-daily-brief-batch-matches-single-issue-diagnosis.md)
 - [ADR-0014 外部知识联邦（background only）](adr/0014-external-knowledge-federation.md)
 - [ADR-0019 私人助理 会话持久化与崩溃恢复](adr/0019-agent-session-persistence-recovery.md)
-  （`data/assistant/agent_sessions.json` 恢复锚点：0600 + 原子替换 +
-  跨进程 flock；监控连续性是 Controller 进程内语义，任务权威状态仍在
-  Cluster Job 与报告）
+  （配置的数据目录下 `assistant/agent_sessions.json` 恢复锚点及独立脱敏对话记录；
+  0600 + 原子替换，锚点更新使用跨进程 flock；任务权威状态仍在对应的
+  Cluster Job、ATS、Redmine 持久状态机与报告）
 - [AI 执行治理与诊断质量层](ai-governance.md)（execution receipt 账本、
   golden corpus、failure identity、section 级知识检索与全部门禁图）

@@ -73,8 +73,7 @@ function issueSessionPrettyValue(value) {
 }
 
 function issueSessionTime(value) {
-  var text = String(value || '');
-  return text.replace('T', ' ').replace(/\.\d+(?:Z)?$/, '').replace(/Z$/, '');
+  return formatRedmineAnalysisTime(value);
 }
 
 function issueSessionToolHint(value) {

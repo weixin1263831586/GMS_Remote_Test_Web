@@ -32,12 +32,6 @@ from .service import ClusterService
 from .worker_auth import authenticate_worker, worker_tokens
 
 
-def run_artifact_retention() -> None:
-    from .artifact_retention import run_enabled_retention
-
-    return run_enabled_retention(get_cluster_service().repository)
-
-
 async def run_worker_command(
     worker_id: str, command_type: str, payload: dict[str, Any], timeout: float = 10,
 ) -> dict[str, Any]:
@@ -163,7 +157,6 @@ __all__ = [
     "require_cluster_enabled",
     "require_worker_session",
     "router",
-    "run_artifact_retention",
     "run_local_firmware_recovery",
     "run_worker_command",
     "start_local_bridge",

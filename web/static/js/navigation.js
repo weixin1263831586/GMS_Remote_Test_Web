@@ -682,7 +682,12 @@ function initDragDrop() {
     const dropZoneText = document.getElementById('drop-zone-text');
     const dropZoneFilename = document.getElementById('drop-zone-filename');
 
-    dropZone.addEventListener('click', () => {
+    dropZone.addEventListener('click', (event) => {
+        if (event.target !== fileInput) fileInput.click();
+    });
+    dropZone.addEventListener('keydown', (event) => {
+        if (event.target !== dropZone || !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
         fileInput.click();
     });
 

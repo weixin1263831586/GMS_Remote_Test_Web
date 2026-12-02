@@ -20,8 +20,11 @@ from features.assistant.failure_analysis import (
 from features.assistant.session_log import (
     _append_message,
     _append_step,
-    complete_recovery_step,
-    confirm_recovery_step,
+    _persist_transcript,
+    _settle_step,
+    active_monitor_step,
+    clear_monitor_recovery,
+    confirm_monitor_recovery,
 )
 from features.assistant.session_log import jsonable as _jsonable
 from features.assistant.session_registry import (
@@ -198,7 +201,7 @@ async def _monitor_agent_run(
                 job = repository.get_job(cluster_job_id)
                 if job:
                     # Presence of the background job proves tracking, not completion.
-                    confirm_recovery_step(session, session.get("active_run") or {})
+                    confirm_monitor_recovery(session, session.get("active_run") or {})
                 while job and job.get("status") in ACTIVE_JOB_STATUSES:
                     await asyncio.sleep(3)
                     job = repository.get_job(cluster_job_id)
@@ -207,7 +210,7 @@ async def _monitor_agent_run(
                     return
                 if not job:
                     if _monitor_run_is_current(session, monitor_token):
-                        complete_recovery_step(
+                        clear_monitor_recovery(
                             session, session.get("active_run") or {},
                             status="warning", detail="恢复后读取集群任务失败。",
                         )
@@ -233,6 +236,13 @@ async def _monitor_agent_run(
                 latest_report_timestamp = report.get("timestamp") if report else None
                 job_failed = job.get("status") != "completed"
                 failed = job_failed or _report_failed(report)
+                step = active_monitor_step(session, active_run)
+                if step and step.get("status") == "running":
+                    step["status"] = ("warning" if job.get("status") == "cancelled"
+                                      else "error" if job_failed else "done")
+                    step["detail"] = f"{cluster_job_id} / {job.get('status')}"
+                    _settle_step(step)
+                    _persist_transcript(session)
                 _append_step(
                     session,
                     "读取集群测试结果",

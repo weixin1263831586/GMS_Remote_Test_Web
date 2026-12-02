@@ -71,6 +71,38 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         self.assertEqual(replay.status_code, 409)
         self.assertIn("deleted", replay.json()["error"])
 
+    def test_read_only_agent_cannot_delete_own_job_history(self):
+        payload = self._idempotent_job_payload()
+        payload["worker_id"] = "worker-246"
+        created = self.client.post("/api/cluster/jobs", json=payload, headers={
+            "X-Test-User": "alice", "X-Test-Role": "user",
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        job_id = created.json()["job"]["id"]
+        self.repo.transition_job(job_id, "failed", source="controller")
+        url = f"/api/cluster/jobs/{job_id}"
+        headers = {"X-Test-User": "alice", "X-Test-Agent-Workers": "*",
+                   "X-Test-Agent-Scopes": "jobs.read"}
+        self.assertEqual(self.client.get(url, headers=headers).status_code, 200)
+        denied = self.client.delete(url, headers=headers)
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertIsNotNone(self.repo.get_job(job_id))
+        authorized = self.client.delete(url, headers={
+            **headers, "X-Test-Agent-Scopes": "jobs.read,tests.cancel",
+        })
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        self.assertIsNone(self.repo.get_job(job_id))
+
+    def test_monitor_serial_mask_never_preserves_every_character(self):
+        from features.cluster.jobs.api import _mask_serial
+
+        for size in range(1, 17):
+            with self.subTest(size=size):
+                serial = "0123456789ABCDEF"[:size]
+                masked = _mask_serial(serial)
+                self.assertIn("****", masked)
+                self.assertLess(len(masked.replace("****", "")), len(serial))
+
     def test_concurrent_submission_has_one_job_and_one_dispatch(self):
         import threading
         from concurrent.futures import ThreadPoolExecutor
@@ -482,7 +514,7 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
                 request.state.current_user = CurrentUser(
                     id="agent:test", username=username, role="agent_service",
                     resource_owner_id=f"{username}-id",
-                    extra_permissions=frozenset({"tests.execute"}),
+                    extra_permissions=frozenset(request.headers.get("X-Test-Agent-Scopes", "tests.execute").split(",")),
                 )
                 request.state.auth_method = "agent_token"
                 request.state.agent_token_record = {
@@ -583,6 +615,8 @@ class ClusterJobApiHardeningTests(unittest.TestCase):
         for lease in monitor_job["leases"]:
             self.assertNotEqual(lease["serial"], "ABC")
             self.assertIn("****", lease["serial"])
+            self.assertNotIn("ABC", lease["device_id"])
+            self.assertEqual(lease["device_id"], f"worker-246:{lease['serial']}")
 
         admin_view = self.client.get("/api/cluster/jobs?include_active=true")
         self.assertEqual(admin_view.status_code, 200)

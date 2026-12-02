@@ -123,7 +123,8 @@ class KnowledgeService:
             user_id,
             space_id=space_id,
             parent_id=parent_id,
-            title=_title_from_text(text, Path(filename).stem or filename),
+            title=(Path(filename).stem or filename) if parsed.get("source") == "pdf"
+                  else _title_from_text(text, Path(filename).stem or filename),
             content_md=text,
             raw_content=text,
             summary=_summary(text),

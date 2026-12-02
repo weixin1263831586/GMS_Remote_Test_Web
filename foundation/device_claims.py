@@ -5,21 +5,16 @@ from __future__ import annotations
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from foundation.database import ensure_schema
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+from foundation.timestamps import utc_iso, utc_now
 
 
 def _expires(ttl_seconds: int) -> str:
-    return (
-        datetime.now(timezone.utc) + timedelta(seconds=max(30, int(ttl_seconds)))
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_iso(utc_now() + timedelta(seconds=max(30, int(ttl_seconds))))
 
 
 class DeviceClaimRegistry:
@@ -152,7 +147,7 @@ class DeviceClaimRegistry:
         source_id = str(source_id or "").strip()
         if not owner_id or not source_id:
             raise ValueError("device claim owner and source are required")
-        now = _now()
+        now = utc_iso()
         expires_at = _expires(ttl_seconds)
         with self._lock:
             conn = self._connect()
@@ -252,7 +247,7 @@ class DeviceClaimRegistry:
                 self._close(conn)
 
     def active_claim(self, device_key: str) -> dict[str, Any] | None:
-        now = _now()
+        now = utc_iso()
         with self._lock:
             conn = self._connect()
             try:
@@ -272,7 +267,7 @@ class DeviceClaimRegistry:
         worker_id: str | None = None,
         owner_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        now = _now()
+        now = utc_iso()
         clauses = ["status='active'"]
         values: list[str] = []
         if worker_id:
@@ -296,7 +291,7 @@ class DeviceClaimRegistry:
 
     def list_by_source(self, source_id: str) -> list[dict[str, Any]]:
         """Active claims currently held under one source_id."""
-        now = _now()
+        now = utc_iso()
         with self._lock:
             conn = self._connect()
             try:
@@ -317,7 +312,7 @@ class DeviceClaimRegistry:
         *,
         device_keys: list[str] | None = None,
     ) -> int:
-        now = _now()
+        now = utc_iso()
         clauses = ["source_id=?", "status='active'"]
         values: list[Any] = [source_id]
         if device_keys:
@@ -348,7 +343,7 @@ class DeviceClaimRegistry:
         owner_id: str | None = None,
         device_keys: list[str] | None = None,
     ) -> int:
-        now = _now()
+        now = utc_iso()
         with self._lock:
             conn = self._connect()
             try:
@@ -399,7 +394,7 @@ class DeviceClaimRegistry:
             placeholders = ",".join("?" for _ in device_keys)
             clauses.append(f"device_key IN ({placeholders})")
             values.extend(device_keys)
-        now = _now()
+        now = utc_iso()
         with self._lock:
             conn = self._connect()
             try:
@@ -416,7 +411,7 @@ class DeviceClaimRegistry:
     def release_operation_if_current(self, device_key: str, lease_id: str,
                                      generation: int, source_id: str) -> bool:
         """Revoke an exact operation and its aliases without touching a successor."""
-        now = _now()
+        now = utc_iso()
         with self._lock:
             conn = self._connect()
             try:
@@ -448,7 +443,7 @@ class DeviceClaimRegistry:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                now = _now()
+                now = utc_iso()
                 self._expire(conn, now)
                 row = conn.execute(
                     "SELECT * FROM device_claims WHERE device_key=? AND status='active'",

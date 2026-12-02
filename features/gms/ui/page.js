@@ -104,9 +104,7 @@
     const displayValue = value => value == null || value === '' ? '—' :
       typeof value === 'object' ? JSON.stringify(value,null,2) : String(value);
     function compactTime(value) {
-      const date = new Date(value);
-      if (!value || Number.isNaN(date.getTime())) return value || '—';
-      return new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(date);
+      return value ? formatLocalTimestamp(value) : '—';
     }
     function changeFields(item) {
       const before=item.before || {}, after=item.after || {};
@@ -322,14 +320,14 @@
       const data = await fetchJson('/api/gms-update-center/exemptions/summary');
       const parts = [`总数 ${data.total}`];
       for (const row of (data.by_type || [])) parts.push(`${row.issue_type}/${row.product_section}: ${row.count}`);
-      if (data.patch_total) parts.push(`安全补丁(CVE): ${data.patch_total}`);
+      if (data.patch_total) parts.push(`Mainline包安全补丁: ${data.patch_total}`);
       if (data.year_range) {
         const yr = data.year_range;
         parts.push(`数据覆盖: ${yr.min_year === yr.max_year ? yr.min_year : yr.min_year + '-' + yr.max_year}`);
       }
       if (data.last_sync) {
         const ls = data.last_sync;
-        const syncTime = ls.finished_at ? new Date(ls.finished_at).toLocaleString('zh-CN') : '未知';
+        const syncTime = formatLocalTimestamp(ls.finished_at, {fallback: '未知'});
         const found = ` ${ls.issues_found || 0}条${ls.patches_found ? ', CVE补丁 ' + ls.patches_found : ''}`;
         parts.push(`最近同步: ${syncTime}, ${ls.mode === 'full' ? '全量' : '增量'}${ls.pages_scanned ? ', ' + ls.pages_scanned + '页' : ''},${found}`);
       }
@@ -339,7 +337,7 @@
       const data = await fetchJson('/api/gms-update-center/summary');
       const d = data.data;
       const parts = [];
-      if (d.last_run) parts.push(`最近扫描: ${new Date(d.last_run.finished_at).toLocaleString('zh-CN')}，变更 ${d.last_run.changes_total}`);
+      if (d.last_run) parts.push(`最近扫描: ${formatLocalTimestamp(d.last_run.finished_at, {fallback: '未知'})}，变更 ${d.last_run.changes_total}`);
       const suiteTotal = (d.sources || []).reduce((sum, s) => sum + (s.source_key === 'gms_requirements' ? 0 : (s.artifacts || 0) + (s.packages || 0)), 0);
       const reqTotal = (d.sources || []).reduce((sum, s) => sum + (s.source_key === 'gms_requirements' ? (s.requirement_sections || 0) : 0), 0);
       if (suiteTotal) parts.push(`测试/GMS包: ${suiteTotal}`);
@@ -354,12 +352,11 @@
     let summaryGeneration = 0;
     async function loadSummary() {
       const generation = ++summaryGeneration;
-      const el = document.getElementById('summary');
       try {
         const value = await (issueTabs.includes(tab) && tab !== 'critical' ? issueSummary() : monitorSummary());
-        if (generation === summaryGeneration) { el.textContent = value; el.title = value; }
+        if (generation === summaryGeneration) { summaryText = value; renderScanState(); }
       } catch (err) {
-        if (generation === summaryGeneration) el.textContent = '扫描摘要暂不可用';
+        if (generation === summaryGeneration) { summaryText = '扫描摘要暂不可用'; renderScanState(); }
       }
     }
     function rememberTab() {
@@ -387,6 +384,7 @@
       window.history.replaceState({}, '', url.toString());
       document.querySelectorAll('.tabs button').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === tab));
       syncFilterVisibility();
+      renderScanState();
       loadAll(true);
     }
     function syncFilterVisibility() {
@@ -723,17 +721,17 @@
     }
     const GLOBAL_SEARCH_SOURCES = [
       ...MONITOR_SEARCH_SOURCES,
-      {key: 'exemptions', label: '豁免条目', endpoint: '/api/gms-update-center/exemptions'},
-      {key: 'patch', label: '安全补丁 (CVE)', endpoint: '/api/gms-update-center/security-patches'},
+      {key: 'exemptions', label: 'Mainline包豁免项', endpoint: '/api/gms-update-center/exemptions'},
+      {key: 'patch', label: 'Mainline包安全补丁', endpoint: '/api/gms-update-center/security-patches'},
       {key: 'critical', label: 'Critical_Patch 补丁', endpoint: '/api/gms-update-center/critical-patches'},
     ];
     function globalRow(kind, x) {
       if (monitorTabs.includes(kind)) return monitorGlobalRow(kind, x);
       if (kind === 'exemptions') {
-        return `<tr><td>豁免条目</td><td>${esc(x.issue_type)} · ${esc(x.product_section)} · <code>${esc(x.exemption_id)}</code></td><td class="wrap"><code>${esc(x.test_module)}</code> / <code>${esc(x.test_case)}</code> · ${esc(x.category)} · ${esc(x.android_versions)}</td><td>${releaseCell({...x, release_month: x.release_month || releaseMonthOf(x.source_url)})}</td><td>${link(x.source_url)}</td></tr>`;
+        return `<tr><td>Mainline包豁免项</td><td>${esc(x.issue_type)} · ${esc(x.product_section)} · <code>${esc(x.exemption_id)}</code></td><td class="wrap"><code>${esc(x.test_module)}</code> / <code>${esc(x.test_case)}</code> · ${esc(x.category)} · ${esc(x.android_versions)}</td><td>${releaseCell({...x, release_month: x.release_month || releaseMonthOf(x.source_url)})}</td><td>${link(x.source_url)}</td></tr>`;
       }
       if (kind === 'patch') {
-        return `<tr><td>安全补丁 (CVE)</td><td><code>${esc(x.cve_id)}</code></td><td class="wrap">${esc(x.mainline_module)} · ${esc(x.version_note)}</td><td>${releaseCell({...x, release_month: x.release_month || releaseMonthOf(x.source_url)})}</td><td>${link(x.source_url)}</td></tr>`;
+        return `<tr><td>Mainline包安全补丁</td><td><code>${esc(x.cve_id)}</code></td><td class="wrap">${esc(x.mainline_module)} · ${esc(x.version_note)}</td><td>${releaseCell({...x, release_month: x.release_month || releaseMonthOf(x.source_url)})}</td><td>${link(x.source_url)}</td></tr>`;
       }
       return `<tr><td>Critical_Patch</td><td><code>${esc(x.patch_id)}</code> · ${esc(x.patch_kind)} · ${esc(criticalAndroidVersions(x.android_versions))}</td><td class="wrap">${criticalDescription(x)}${x.deadline ? '（期限 ' + esc(x.deadline) + '）' : ''}</td><td>${esc(x.release_month || x.bulletin_month || '')}</td><td>${link(x.bulletin_url)}</td></tr>`;
     }
@@ -915,11 +913,11 @@
       clearTimeout(showToast._timer);
       showToast._timer = setTimeout(() => { el.style.display = 'none'; }, 3600);
     }
-    function notifyUser(title, message, level) {
+    function notifyUser(title, message, level, data = {}) {
       level = level || 'info';
       try {
         if (window.parent && window.parent !== window) {
-          window.parent.postMessage({type:'gms-update-monitor-notification', title:title, message:message, level:level}, window.location.origin);
+          window.parent.postMessage({type:'gms-update-monitor-notification', title:title, message:message, level:level, data}, window.location.origin);
         }
       } catch (_) {}
       showToast(title + (message ? ': ' + message : ''), level);
@@ -939,11 +937,6 @@
       showToast('已开始下载套件');
       notifyUser('GMS套件下载已开始', '浏览器已开始下载套件', 'info');
     }
-    const SCAN_SOURCES = {
-      requirements:['gms_requirements'], packages:['gms_downloads'],
-      mainline:['mainline_preload'], exemptions:['mainline_preload'], patch:['mainline_preload'], artifacts:['cts_downloads','vts_downloads','gts_downloads','gms_downloads'],
-      critical:['gms_bulletins'],
-    };
     function showQueryError(err) {
       const area = document.getElementById('tables-area');
       if (!area.querySelector('table')) area.textContent = err.message || '查询失败';
@@ -954,52 +947,52 @@
         await Promise.all([loadSummary(), reload(reset)]);
       }).catch(showQueryError);
     }
-    let syncInProgress = false;
-    function setSyncBusy(busy) {
-      syncInProgress = busy;
-      document.querySelectorAll('header [data-click="startSync"]').forEach(b=>b.disabled=busy);
-    }
-    async function startSync(mode) {
-      if (syncInProgress) return;
-      const scanTab = tab;
-      const endpoint = '/api/gms-update-center';
-      const params = new URLSearchParams({mode});
-      (SCAN_SOURCES[scanTab] || []).forEach(source=>params.append('source',source));
-      const label = document.querySelector('[data-tab="'+scanTab+'"]').textContent;
-      setSyncBusy(true);
-      try {
-        const response = await fetch(endpoint+'/scan?'+params.toString(),{method:'POST'});
-        const data = await response.json();
-        if (!response.ok || !data.success) throw new Error(data.error || '启动失败');
-        await pollSync(endpoint,label);
-      } catch (err) {
-        notifyUser(label+'扫描失败',err.message,'error');
-        setSyncBusy(false);
-      }
-    }
-    async function pollSync(endpoint,label) {
-      try {
-        const data = await fetchJson(endpoint+'/scan/status');
-        const status = data.data?.status || data.status;
-        if (!status) throw new Error('扫描状态不可用');
-        if (status.running) {
-          document.getElementById('summary').textContent = label+'扫描中：'+(status.mode || '')+' · '+(status.sources||[]).filter(s=>['ready','unchanged','failed','partial','interrupted'].includes(s.state)).length+'/'+(status.source||[]).length;
-          setTimeout(()=>pollSync(endpoint,label),3000);
-          return;
+    let summaryText = '';
+    const scanTask = key => GmsScanController.taskForTab(key);
+    const scanController = GmsScanController.create({
+      onChange: renderScanState,
+      onError: (error, title) => notifyUser(title+'扫描启动失败',error.message,'error'),
+      onFinish: (run, task) => {
+        if (task.initiated) {
+          const label = task.title || task.keys.map(key=>SOURCE_LABELS[key]||key).join(' / ');
+          if (run.state==='completed') notifyUser(label+'扫描完成',formatLocalTimestamp(run.finished_at)||'扫描已完成','success',{gms_scan_run_id:run.run_id, gms_scan_started_at:run.started_at});
+          else notifyUser(label+'扫描未完整完成',run.error||'请查看扫描记录','error',{gms_scan_run_id:run.run_id, gms_scan_started_at:run.started_at});
         }
-        if (status.state !== 'completed' || status.error || status.returncode !== 0) {
-          const detail = String(status.stderr || '').split(/\r?\n/).map(v=>v.trim()).filter(Boolean).pop();
-          notifyUser(label+'扫描失败',[status.error || '扫描未成功',detail].filter(Boolean).join('：'),'error');
-        } else {
-          notifyUser(label+'扫描完成',status.finished_at || '扫描已完成','success');
-        }
-        setSyncBusy(false);
-        loadAll(true);
-      } catch (err) {
-        setSyncBusy(false);
-        notifyUser(label+'扫描状态查询失败',err.message,'error');
-      }
+        if (task.keys.some(key=>scanController.keysFor(scanTask(tab)).includes(key))) loadAll(true);
+      },
+    });
+
+    function renderScanState() {
+      const task = scanTask(tab);
+      const running = scanController.isBusy(task);
+      document.querySelectorAll('header [data-click="startSync"]').forEach(btn=>{
+        btn.disabled = !scanController.canStart(task);
+        btn.textContent = running ? '扫描中' : scanController.unavailable ? '确认中' : btn.dataset.a0 === 'full' ? '全量扫描' : '增量扫描';
+        btn.setAttribute('aria-busy', String(running));
+      });
+      document.querySelectorAll('.tabs [data-tab]').forEach(btn=>{
+        const scanning = scanController.isBusy(scanTask(btn.dataset.tab));
+        btn.classList.toggle('scan-active', scanning);
+        btn.title = scanning ? '扫描进行中' : '';
+        btn.setAttribute('aria-label', btn.textContent.trim() + (scanning ? '，扫描中' : ''));
+      });
+      const relevant = scanController.keysFor(task);
+      const runs = (scanController.status?.active_runs || []).filter(run=>(run.source||[]).some(key=>relevant.includes(key)));
+      const progress = runs.map(run=>{
+        const done = (run.sources||[]).filter(s=>['ready','unchanged','failed','partial','interrupted'].includes(s.state)).length;
+        return (run.mode==='full'?'全量':'增量')+'扫描 '+done+'/'+(run.source||[]).length;
+      });
+      const text = scanController.unavailable ? '扫描状态确认中…' : running ? (progress.join(' · ') || '正在启动扫描…') : summaryText;
+      const summary = document.getElementById('summary');
+      summary.textContent = text;
+      summary.title = text;
     }
+
+    function startSync(mode) {
+      const label = document.querySelector('[data-tab="'+tab+'"]').textContent;
+      return scanController.start(scanTask(tab), mode, label);
+    }
+
     function updatePager() {
       document.getElementById('pageinfo').textContent=total ? (offset+1)+'-'+Math.min(offset+limit,total)+' / '+total : '0 / 0';
       document.querySelector('.pager [data-a0="-1"]').disabled=offset<=0;
@@ -1039,4 +1032,5 @@
     syncFilterVisibility();
     rememberTab();
     loadAll(true);
-    fetchJson('/api/gms-update-center/scan/status').then(data=>{ if(data.data?.status?.running && !syncInProgress){setSyncBusy(true);pollSync('/api/gms-update-center','GMS 更新');} }).catch(()=>{});
+    renderScanState();
+    scanController.refresh();

@@ -6,7 +6,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from features.build.models import BuildServerConfig, BuildTemplateConfig, utc_now_iso
+from features.build.models import BuildServerConfig, BuildTemplateConfig
+from foundation.timestamps import utc_iso as utc_now_iso
 
 
 JOB_COLUMNS = [
@@ -117,15 +118,38 @@ class BuildStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def update_job(self, job_id: str, **updates: Any) -> dict[str, Any]:
+    def list_queued_jobs(self) -> list[dict[str, Any]]:
+        """Return all queued job identities in FIFO order for scheduling."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, server_id FROM build_jobs WHERE status = 'queued'"
+                " ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def count_running_jobs(self, server_id: str) -> int:
+        """Count every running job on the selected server."""
+        with self._connect() as conn:
+            return int(conn.execute(
+                "SELECT COUNT(*) FROM build_jobs WHERE server_id = ? AND status = 'running'",
+                (server_id,),
+            ).fetchone()[0])
+
+    def update_job(self, job_id: str, *, expected_status: str | None = None, **updates: Any) -> dict[str, Any]:
+        """Update a job, optionally only while its observed status still holds."""
         allowed = set(JOB_COLUMNS) - {"id", "created_at"}
         clean = {key: str(value) for key, value in updates.items() if key in allowed}
         clean["updated_at"] = utc_now_iso()
         assignments = ", ".join(f"{key} = ?" for key in clean)
         with self._connect() as conn:
+            condition = "id = ?"
+            params = [*clean.values(), job_id]
+            if expected_status is not None:
+                condition += " AND status = ?"
+                params.append(expected_status)
             conn.execute(
-                f"UPDATE build_jobs SET {assignments} WHERE id = ?",
-                [*clean.values(), job_id],
+                f"UPDATE build_jobs SET {assignments} WHERE {condition}",
+                params,
             )
         return self.get_job(job_id)
 
@@ -140,6 +164,7 @@ class BuildStore:
         *,
         server_id: str,
         max_concurrent: int,
+        remote_workspace: str | None = None,
     ) -> dict[str, Any] | None:
         """Atomically claim a queued job for one worker.
 
@@ -164,10 +189,11 @@ class BuildStore:
             cursor = conn.execute(
                 """
                 UPDATE build_jobs
-                SET status = 'running', started_at = ?, updated_at = ?
+                SET status = 'running', started_at = ?, updated_at = ?,
+                    remote_workspace = COALESCE(?, remote_workspace)
                 WHERE id = ? AND status = 'queued'
                 """,
-                (now, now, job_id),
+                (now, now, remote_workspace, job_id),
             )
             if cursor.rowcount != 1:
                 return None

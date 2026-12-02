@@ -9,7 +9,6 @@ import subprocess
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -21,6 +20,7 @@ from features.auth import (
     require_elevated_admin_when_auth_required,
 )
 from foundation.error_model import record_internal_error
+from foundation.gms_assistant_url import normalize_assistant_url
 from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
 from foundation.static_routes import apply_static_routes
@@ -192,20 +192,13 @@ async def update_external_services_config(
         require_elevated_admin_when_auth_required
     ),
 ):
-    """Save the GMS Assistant upstream address in runtime configuration.
-
-    The assistant app is reached same-origin via the /public, /assets, ...
-    proxy routes, which prepend this value as the upstream origin. Storing a
-    full page URL (e.g. .../public/agents/<id>/chat) makes the proxy fetch
-    <origin>/<page-path>/assets/... and 404, so any path/query/fragment is
-    stripped down to the scheme://netloc origin.
-    """
-    url = str(req.get("gms_assistant_url") or "").strip().rstrip("/")
-    if url:
-        parsed = urlparse(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            return error_response("GMS助手地址必须是完整的 http(s) URL", status_code=400)
-        url = f"{parsed.scheme}://{parsed.netloc}"
+    """Save the full GMS Assistant entry URL in runtime configuration."""
+    try:
+        url = normalize_assistant_url(str(req.get("gms_assistant_url") or "").strip())
+    except ValueError as exc:
+        return error_response(str(exc), status_code=400)
+    if os.getenv("GMS_ASSISTANT_URL", "").strip():
+        return error_response("GMS_ASSISTANT_URL 环境变量已覆盖运行时配置", status_code=409)
     external = dict(config_manager.load_config().get("external_services") or {})
     external["gms_assistant_url"] = url
     if not config_manager.update_runtime_config({"external_services": external}):

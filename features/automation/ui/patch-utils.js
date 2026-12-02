@@ -117,6 +117,6 @@ async function loadClusterWorkers() {
     } catch (_) {
         select.innerHTML = `<option value="${esc(atsLocalWorkerId)}">Controller / Local Worker</option>`;
         select.disabled = true;
-    }
+    } finally { refreshHistoryFilterOptions(); }
 }
 

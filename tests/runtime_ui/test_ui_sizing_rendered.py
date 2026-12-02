@@ -75,6 +75,49 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_sidebar_account_footer_uses_compact_shared_spacing(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1792, 856), (1440, 900), (960, 720), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                geometry = page.evaluate("""() => {
+                    const panel = document.querySelector('.client-info-panel');
+                    const sidebar = panel.closest('.sidebar');
+                    const style = getComputedStyle(panel);
+                    const rect = node => node.getBoundingClientRect();
+                    const box = rect(panel);
+                    const header = rect(panel.querySelector('.client-info-header'));
+                    const identity = rect(panel.querySelector('.client-identity-line'));
+                    const button = rect(panel.querySelector('.client-account-switch-trigger'));
+                    const bell = rect(panel.querySelector('.notification-toggle'));
+                    return {
+                        top: parseFloat(style.paddingTop),
+                        bottom: parseFloat(style.paddingBottom),
+                        height: box.height,
+                        gap: identity.height ? identity.top - header.bottom : 0,
+                        bottomOffset: rect(sidebar).bottom - box.bottom,
+                        bellWidth: bell.width,
+                        bellHeight: bell.height,
+                        controlsInside: button.width > 0 && button.left >= box.left - .5 &&
+                            button.right <= bell.left + .5 && bell.right <= box.right + .5,
+                        identityVisible: identity.height > 0,
+                    };
+                }""")
+                with self.subTest(width=width):
+                    self.assertEqual(geometry["top"], 8, geometry)
+                    self.assertEqual(geometry["bottom"], 8, geometry)
+                    self.assertAlmostEqual(geometry["bottomOffset"], 0, delta=1)
+                    self.assertAlmostEqual(geometry["bellWidth"], 24, delta=.5)
+                    self.assertAlmostEqual(geometry["bellHeight"], 24, delta=.5)
+                    self.assertTrue(geometry["controlsInside"], geometry)
+                    self.assertEqual(geometry["identityVisible"], width > 600, geometry)
+                    self.assertLessEqual(geometry["height"], 64 if width > 600 else 44, geometry)
+                    if width > 600:
+                        self.assertAlmostEqual(geometry["gap"], 2, delta=.5)
+        finally:
+            page.close()
+
     def test_test_config_spacing_is_compact_on_desktop(self):
         """Keep the configuration rows aligned and leave more space for logs."""
         page = self.new_page()
@@ -100,15 +143,30 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         gaps: columns.map(col => parseFloat(getComputedStyle(col).rowGap)),
                         rows: columns.map(col => [...col.querySelectorAll('.form-row')]
                           .map(row => row.getBoundingClientRect().top)),
+                        rowHeights: [...config.querySelectorAll('.form-row')]
+                          .map(row => row.getBoundingClientRect().height),
+                        controls: [...config.querySelectorAll('input,select,button')]
+                          .map(el => ({
+                            id: el.id || el.textContent.trim(),
+                            height: el.getBoundingClientRect().height,
+                            fontSize: parseFloat(getComputedStyle(el).fontSize),
+                          })),
+                        panelHeight: config.getBoundingClientRect().height,
                         logHeight: root.querySelector('.log-frame').getBoundingClientRect().height,
                       };
                     }"""
                 )
                 with self.subTest(width=width):
-                    self.assertEqual(geometry["top"], 6, geometry)
-                    self.assertEqual(geometry["bottom"], 6, geometry)
+                    self.assertEqual(geometry["top"], 4, geometry)
+                    self.assertEqual(geometry["bottom"], 4, geometry)
                     self.assertEqual(geometry["margin"], 6, geometry)
                     self.assertEqual(geometry["gaps"], [4, 4, 4], geometry)
+                    self.assertEqual(geometry["rowHeights"], [28] * 9, geometry)
+                    self.assertEqual(len(geometry["controls"]), 11, geometry)
+                    for control in geometry["controls"]:
+                        self.assertAlmostEqual(control["height"], 28, delta=.5, msg=str(control))
+                        self.assertEqual(control["fontSize"], 12, control)
+                    self.assertAlmostEqual(geometry["panelHeight"], 102, delta=1, msg=str(geometry))
                     for column in geometry["rows"]:
                         self.assertEqual(len(column), 3, geometry)
                         for actual, expected in zip(column, geometry["rows"][0]):
@@ -301,20 +359,20 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             await document.fonts.ready;
                             const details = document.getElementById('kb-side-info');
                             details.hidden = !expanded;
-                            details.textContent = expanded ? '关联与附件详情 '.repeat(100) : '';
+                            details.querySelector('[data-kb-doc-info]').textContent = expanded ? '关联与附件详情 '.repeat(100) : '';
                             const footers = [...document.querySelectorAll('#page-notes .kb-layout .ui-workspace-footer')];
                             const rects = footers.map(node => node.getBoundingClientRect());
                             return {
                                 heights: rects.map(r => r.height),
                                 tops: rects.map(r => r.top),
                                 bottoms: rects.map(r => r.bottom),
-                                buttons: footers.flatMap(node => [...node.querySelectorAll('button')])
+                                buttons: footers.flatMap(node => [...node.querySelectorAll('button')].filter(button => button.getClientRects().length))
                                     .map(node => node.getBoundingClientRect().height),
                                 detailsVisible: details.getBoundingClientRect().height > 0,
                                 detailsBottom: details.getBoundingClientRect().bottom,
                             };
                         }""", expanded)
-                        self.assertEqual(len(geometry["heights"]), 3, geometry)
+                        self.assertEqual(len(geometry["heights"]), 2, geometry)
                         for height in geometry["heights"]:
                             self.assertAlmostEqual(height, 36, delta=.5)
                         for key in ("tops", "bottoms"):
@@ -323,11 +381,54 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             self.assertAlmostEqual(height, 28, delta=.5)
                         self.assertEqual(geometry["detailsVisible"], expanded, geometry)
                         if expanded:
-                            self.assertAlmostEqual(geometry["detailsBottom"], geometry["tops"][2], delta=1)
+                            self.assertAlmostEqual(geometry["detailsBottom"], geometry["tops"][1], delta=1)
             page.evaluate("switchPage('test-suites', null)")
             footer = page.locator('#page-test-suites .suite-sidebar-footer.ui-workspace-footer')
             footer.wait_for(state="visible")
             self.assertAlmostEqual(footer.bounding_box()["height"], 36, delta=.5)
+        finally:
+            page.close()
+
+    def test_knowledge_two_panes_and_long_directory_names(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('notes', null)")
+            page.locator('#page-notes [data-kb-view="personal"]').click()
+            root = page.locator("#page-notes .kb-layout")
+            self.assertEqual(root.locator(":scope > .ui-workspace-panel").count(), 2)
+            page.route("**/api/knowledge/tree?*", lambda route: route.fulfill(json={
+                "success": True, "data": {"nodes": [{"node_id": "node-long", "doc_id": "doc-long",
+                    "type": "doc", "title": "Rockchip Android VBA " + "区域化配置使用说明" * 8}]},
+            }))
+            page.evaluate("kbLoadTree()")
+            node = page.locator("#kb-tree .kb-nav-node")
+            node.wait_for(state="visible")
+            geometry = node.evaluate("""node => {
+                const label = node.querySelector('.kb-nav-label');
+                const box = node.getBoundingClientRect();
+                const tree = node.closest('#kb-tree');
+                return {overflow: label.scrollWidth > label.clientWidth,
+                        ellipsis: getComputedStyle(label).textOverflow,
+                        contained: box.right <= tree.getBoundingClientRect().right,
+                        horizontal: tree.scrollWidth - tree.clientWidth};
+            }""")
+            self.assertTrue(geometry["overflow"], geometry)
+            self.assertEqual(geometry["ellipsis"], "ellipsis")
+            self.assertTrue(geometry["contained"], geometry)
+            self.assertLessEqual(geometry["horizontal"], 1, geometry)
+            page.route("**/api/knowledge/search?*", lambda route: route.fulfill(json={
+                "success": True, "data": {"items": [{"doc_id": "doc-long", "title": "VBA 文档"}]},
+            }))
+            search = page.locator("#kb-search-input")
+            search.fill("VBA")
+            search.press("Enter")
+            page.locator("#kb-doc-list .kb-nav-node").wait_for(state="visible")
+            self.assertFalse(page.locator("#kb-tree").is_visible())
+            search.fill("")
+            search.press("Enter")
+            page.locator("#kb-tree").wait_for(state="visible")
+            self.assertFalse(page.locator("#kb-doc-list").is_visible())
         finally:
             page.close()
 
@@ -851,7 +952,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             result = page.evaluate("""() => {
                 const row = values => ({table_index: 0, headers: ['版本', '要求'], values});
                 const render = values => renderGmsPolicyEvidence({
-                    sections: [{title: '测试证据', table_rows: values.map(row)}],
+                    sections: [{title: '测试证据', table_rows: values.map(row), clauses: [{
+                        requirement_id: 'VSR-1-001', context_text: '适用于支持 Vulkan 的芯片',
+                        original_text: '必须声明能力',
+                    }]}],
                 });
                 const host = document.createElement('div');
                 document.body.append(host);
@@ -864,6 +968,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     ]) {
                         host.replaceChildren(render(values));
                         counts.push({tables: host.querySelectorAll('table').length,
+                            condition: [...host.children[0].querySelectorAll(':scope > p')]
+                                .some(node => node.textContent.includes('适用于支持 Vulkan 的芯片')),
                             rows: [...host.querySelectorAll('tbody tr')].map(tr =>
                                 [...tr.cells].map(td => td.textContent))});
                     }
@@ -871,9 +977,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 } finally { host.remove(); }
             }""")
             self.assertEqual(result, [
-                {"tables": 1, "rows": [["16", "3 GB"], ["17", ""], ["0", "false"]]},
-                {"tables": 0, "rows": []},
-                {"tables": 1, "rows": [["16", "3 GB"]]},
+                {"condition": True, "tables": 1, "rows": [["16", "3 GB"], ["17", ""], ["0", "false"]]},
+                {"condition": True, "tables": 0, "rows": []},
+                {"condition": True, "tables": 1, "rows": [["16", "3 GB"]]},
             ])
         finally:
             page.close()
@@ -969,6 +1075,113 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual([item["action"] for item in result["actions"]],
                              ["analyze", "retry", "results", "logs", "download", "delete"])
             self.assertFalse(any(item["inline"] for item in result["actions"]))
+        finally:
+            page.close()
+
+    def test_report_identity_columns_fit_and_narrow_view_scrolls_inside_table(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('reports', null)")
+            page.wait_for_function(
+                "document.getElementById('page-reports').classList.contains('active')"
+            )
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (390, 844)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    geometry = page.evaluate("""async () => {
+                        await document.fonts.ready;
+                        displayTestReports([{
+                            timestamp:'2026.12.01_17.26.59',
+                            report_name:'2026.11.26_15.38.54.930_5361',
+                            display_client_id:'hcq@172.16.14.233',
+                            test_type:'GTS-INTERACTIVE',
+                            suite_path:'/suite/android-gts-17_r12-build123/android-gts/tools',
+                            worker_id:'ats-worker-controller',
+                            pass:12345678,fail:23456789,total:35802467
+                        }, {
+                            timestamp:'long-suite', test_type:'VTS',
+                            suite_path:'/suite/android-vts-' + 'long-version-'.repeat(5) + '/tools'
+                        }]);
+                        const root = document.querySelector('#page-reports');
+                        const wrap = root.querySelector('.list-table-wrap');
+                        const table = root.querySelector('.list-table');
+                        const headers = [...table.tHead.rows[0].cells];
+                        const cells = [...table.tBodies[0].rows[0].cells];
+                        const bounds = node => node.getBoundingClientRect();
+                        const actions = [...cells[9].querySelectorAll('button')];
+                        const overflow = table.tBodies[0].rows[1].cells[2];
+                        return {
+                            widths: headers.map(n => bounds(n).width),
+                            aligned: cells.every((n,i) =>
+                                Math.abs(bounds(n).left - bounds(headers[i]).left) < 1 &&
+                                Math.abs(bounds(n).width - bounds(headers[i]).width) < 1),
+                            fits: cells.slice(0,9).every(n => n.scrollWidth <= n.clientWidth + 1),
+                            cellOverflow: cells.slice(0,9).map(n => ({text:n.textContent.trim(), width:n.clientWidth, scroll:n.scrollWidth})),
+                            identityAndCounts: cells.slice(4,8).map(n => {
+                                const range = document.createRange();
+                                range.selectNodeContents(n);
+                                const textRect = range.getBoundingClientRect();
+                                const cellRect = bounds(n);
+                                const css = getComputedStyle(n);
+                                return {
+                                    value: n.textContent.trim(),
+                                    fontSize: css.fontSize,
+                                    lineCount: range.getClientRects().length,
+                                    fits: textRect.left >= cellRect.left + parseFloat(css.paddingLeft) - 1 &&
+                                          textRect.right <= cellRect.right - parseFloat(css.paddingRight) + 1
+                                };
+                            }),
+                            rowHeight: bounds(cells[0]).height,
+                            headerHeight: bounds(headers[0]).height,
+                            actionTops: actions.map(n => bounds(n).top),
+                            actionCount: actions.length,
+                            actionLeftGap: bounds(actions[0]).left - bounds(cells[9]).left,
+                            actionRightGap: bounds(cells[9]).right - bounds(actions.at(-1)).right,
+                            actionFits: actions.every(n => bounds(n).right <= bounds(cells[9]).right),
+                            longSuiteTitle: overflow.title,
+                            longSuiteEllipsis: getComputedStyle(overflow).textOverflow,
+                            longSuiteOverflow: overflow.scrollWidth > overflow.clientWidth,
+                            tableWidth: bounds(table).width,
+                            wrapWidth: wrap.clientWidth,
+                            wrapScrollWidth: wrap.scrollWidth,
+                            rootWidth: root.clientWidth,
+                            rootScrollWidth: root.scrollWidth
+                        };
+                    }""")
+                    self.assertGreaterEqual(geometry["widths"][1], 129, geometry)
+                    self.assertAlmostEqual(geometry["widths"][2], 216, delta=1, msg=str(geometry))
+                    self.assertGreaterEqual(geometry["widths"][3], 175, geometry)
+                    self.assertGreaterEqual(geometry["widths"][4], 219, geometry)
+                    for column_width in geometry["widths"][5:8]:
+                        self.assertGreaterEqual(column_width, 99 if width == 1920 else 83, geometry)
+                    self.assertEqual(
+                        [cell["value"] for cell in geometry["identityAndCounts"]],
+                        ["2026.11.26_15.38.54.930_5361", "12345678", "23456789", "35802467"],
+                    )
+                    for count in geometry["identityAndCounts"]:
+                        self.assertTrue(count["fits"], geometry)
+                        self.assertEqual(count["lineCount"], 1, geometry)
+                        self.assertEqual(count["fontSize"], "12px", geometry)
+                    self.assertTrue(geometry["aligned"], geometry)
+                    self.assertTrue(geometry["fits"], geometry)
+                    self.assertAlmostEqual(geometry["rowHeight"], 36, delta=1, msg=str(geometry))
+                    self.assertAlmostEqual(geometry["headerHeight"], 36, delta=1, msg=str(geometry))
+                    self.assertEqual(geometry["actionCount"], 6, geometry)
+                    self.assertAlmostEqual(geometry["widths"][9], 420, delta=1, msg=str(geometry))
+                    for gap in (geometry["actionLeftGap"], geometry["actionRightGap"]):
+                        self.assertGreaterEqual(gap, 9, geometry)
+                        self.assertLessEqual(gap, 32, geometry)
+                    self.assertTrue(geometry["actionFits"], geometry)
+                    self.assertLess(max(geometry["actionTops"]) - min(geometry["actionTops"]), 1, geometry)
+                    self.assertTrue(geometry["longSuiteOverflow"], geometry)
+                    self.assertEqual(geometry["longSuiteEllipsis"], "ellipsis", geometry)
+                    self.assertIn("long-version-", geometry["longSuiteTitle"], geometry)
+                    self.assertLessEqual(geometry["rootScrollWidth"], geometry["rootWidth"] + 1, geometry)
+                    if width >= 1792:
+                        self.assertLessEqual(geometry["wrapScrollWidth"], geometry["wrapWidth"] + 1, geometry)
+                    else:
+                        self.assertGreater(geometry["wrapScrollWidth"], geometry["wrapWidth"], geometry)
         finally:
             page.close()
 

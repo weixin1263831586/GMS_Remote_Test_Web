@@ -199,3 +199,17 @@ def test_index_integrity_and_truncation_survive_context_budget():
                                     [{"evidence": {"coverage_complete": True}}] * 9)
     assert "incomplete_evidence_index" in context["unresolved_gaps"]
     assert context["has_unresolved_scope"]
+
+
+def test_optional_dense_index_gap_does_not_force_replanning_with_lexical_evidence():
+    result = summarize_evidence("knowledge_search", {"data": {
+        "items": [{"reference": "r", "source_revision": "v", "snippet": "Exact command",
+                   "retrieval_channels": ["lexical"]}],
+        "retrieval": {"status": "partial", "coverage_complete": False,
+                      "lexical_scope": "bounded_document_candidates"},
+    }})
+    assert result["lexical_evidence_available"]
+    assert "semantic:knowledge_search:partial" in result["gaps"]
+    assert not evidence_followup_required([{"evidence": result}])
+    result["gaps"].append("bounded_or_unconfirmed")
+    assert evidence_followup_required([{"evidence": result}])

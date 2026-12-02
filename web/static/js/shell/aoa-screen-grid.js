@@ -62,13 +62,14 @@
             top: rect.top - stageRect.top + (rect.height - h) / 2, w, h};
     }
 
-    function label(ctx, text, x, y) {
-        const width = ctx.measureText(text).width;
+    function label(ctx, text, x, y, maxWidth = Infinity) {
+        const width = Math.min(ctx.measureText(text).width, maxWidth);
         ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-        const left = ctx.textAlign === 'right' ? x - width : x - width / 2;
+        const left = ctx.textAlign === 'right' ? x - width : ctx.textAlign === 'left' ? x : x - width / 2;
         ctx.fillRect(left - 1, y - 1, width + 3, 12);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.fillText(text, x, y);
+        if (Number.isFinite(maxWidth)) ctx.fillText(text, x, y, maxWidth);
+        else ctx.fillText(text, x, y);
     }
 
     function draw() {
@@ -110,7 +111,7 @@
 
     function drawGridLines(ctx, box, width, height) {
         const MARGIN = 14;
-        const Y_LABEL_MIN_BAR = Math.ceil(ctx.measureText(String(GRID_MAX_Y)).width) + 8;
+        const Y_LABEL_MIN_BAR = 20;
         const stepX = maxStep(GRID_MAX_X);
         const stepY = maxStep(GRID_MAX_Y);
         // 黑边余量：某侧有足够黑边时刻度画在外面，贴边时回退到画面内
@@ -139,18 +140,22 @@
             ctx.stroke();
             if (leftBar >= Y_LABEL_MIN_BAR) {
                 ctx.textAlign = 'right';
-                label(ctx, String(y), box.left - 6, py - 4);
+                label(ctx, String(y), box.left - 2, py - 4, leftBar - 3);
                 ctx.textAlign = 'center';
             } else {
+                ctx.textAlign = 'left';
                 label(ctx, String(y), box.left + 2, py - 4);
+                ctx.textAlign = 'center';
             }
         }
         if (leftBar >= Y_LABEL_MIN_BAR) {
             ctx.textAlign = 'right';
-            label(ctx, '0,0', box.left - 6, topBar >= MARGIN - 2 ? box.top - 12 : box.top + 2);
+            label(ctx, '0,0', box.left - 2, topBar >= MARGIN - 2 ? box.top - 12 : box.top + 2, leftBar - 3);
             ctx.textAlign = 'center';
         } else {
+            ctx.textAlign = 'left';
             label(ctx, '0,0', box.left + 2, topBar >= MARGIN - 2 ? box.top - 12 : box.top + 2);
+            ctx.textAlign = 'center';
         }
         // 终点标注：有底部黑边画在下方，贴边时收进画面右下角。
         const maxX = box.left + box.w;

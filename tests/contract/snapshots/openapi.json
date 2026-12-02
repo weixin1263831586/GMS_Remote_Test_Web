@@ -2392,19 +2392,6 @@
         "title": "PartnerGrantRequest",
         "type": "object"
       },
-      "PinRequest": {
-        "properties": {
-          "pinned": {
-            "title": "Pinned",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "pinned"
-        ],
-        "title": "PinRequest",
-        "type": "object"
-      },
       "PlanBulkRequest": {
         "properties": {
           "changes": {
@@ -2756,76 +2743,6 @@
         "title": "ReportDiagnosisRequest",
         "type": "object"
       },
-      "RetentionApplyRequest": {
-        "properties": {
-          "selections": {
-            "items": {
-              "$ref": "#/components/schemas/RetentionSelection"
-            },
-            "maxItems": 25,
-            "minItems": 1,
-            "title": "Selections",
-            "type": "array"
-          }
-        },
-        "required": [
-          "selections"
-        ],
-        "title": "RetentionApplyRequest",
-        "type": "object"
-      },
-      "RetentionPolicyRequest": {
-        "properties": {
-          "archive_days": {
-            "default": 7,
-            "maximum": 3650,
-            "minimum": 1,
-            "title": "Archive Days",
-            "type": "integer"
-          },
-          "delete_days": {
-            "default": 30,
-            "maximum": 3650,
-            "minimum": 0,
-            "title": "Delete Days",
-            "type": "integer"
-          },
-          "enabled": {
-            "default": false,
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "title": "RetentionPolicyRequest",
-        "type": "object"
-      },
-      "RetentionSelection": {
-        "properties": {
-          "id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Id",
-            "type": "string"
-          },
-          "operation": {
-            "pattern": "^(archive|delete)$",
-            "title": "Operation",
-            "type": "string"
-          },
-          "sha256": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Sha256",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "sha256",
-          "operation"
-        ],
-        "title": "RetentionSelection",
-        "type": "object"
-      },
       "RunningWorkerJob": {
         "properties": {
           "attempt_id": {
@@ -3024,8 +2941,8 @@
             "type": "array"
           },
           "issue_id": {
+            "exclusiveMaximum": 9223372036854775808,
             "exclusiveMinimum": 0,
-            "maximum": 9223372036854775808,
             "title": "Issue Id",
             "type": "integer"
           }
@@ -9314,149 +9231,6 @@
         ]
       }
     },
-    "/api/cluster/retention/apply": {
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RetentionApplyRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Apply Retention",
-        "tags": [
-          "cluster"
-        ]
-      }
-    },
-    "/api/cluster/retention/artifacts/{artifact_id}/pin": {
-      "post": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PinRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Pin Artifact",
-        "tags": [
-          "cluster"
-        ]
-      }
-    },
-    "/api/cluster/retention/policy": {
-      "put": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RetentionPolicyRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Retention Policy",
-        "tags": [
-          "cluster"
-        ]
-      }
-    },
-    "/api/cluster/retention/preview": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Preview Retention",
-        "tags": [
-          "cluster"
-        ]
-      }
-    },
     "/api/cluster/status": {
       "get": {
         "responses": {
@@ -12863,7 +12637,7 @@
         "summary": "Get External Services Config"
       },
       "post": {
-        "description": "Save the GMS Assistant upstream address in runtime configuration.\n\nThe assistant app is reached same-origin via the /public, /assets, ...\nproxy routes, which prepend this value as the upstream origin. Storing a\nfull page URL (e.g. .../public/agents/<id>/chat) makes the proxy fetch\n<origin>/<page-path>/assets/... and 404, so any path/query/fragment is\nstripped down to the scheme://netloc origin.",
+        "description": "Save the full GMS Assistant entry URL in runtime configuration.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -16985,7 +16759,7 @@
     },
     "/api/gms-update-center/critical-patches": {
       "get": {
-        "description": "Critical Fix Supplementary Bulletins 补丁（数据源：GMS Update Monitor 库）。\n\npatch_id 形如 ``A-568181732``，数字段与 Mainline 豁免表的\nexemption_id 同属 Google bug ID 空间；命中豁免时附带\n``exemptions``（issue_type / test_module / test_case），供分析\n「补丁修复 ↔ 豁免条目」关联。库不存在时优雅降级为空集。",
+        "description": "Critical Fix Supplementary Bulletins 补丁（数据源：GMS 更新统一数据库）。\n\npatch_id 形如 ``A-568181732``，数字段与 Mainline 豁免表的\nexemption_id 同属 Google bug ID 空间；命中豁免时附带\n``exemptions``（issue_type / test_module / test_case），供分析\n「补丁修复 ↔ Mainline包豁免项」关联。库不存在时返回空集。",
         "parameters": [
           {
             "description": "Patch id, description, Android version, month, or deadline keyword",
@@ -19352,6 +19126,16 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_context",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Model Context",
+              "type": "boolean"
             }
           }
         ],

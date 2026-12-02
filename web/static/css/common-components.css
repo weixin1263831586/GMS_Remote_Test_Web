@@ -21,6 +21,10 @@
     padding: 0;
 }
 
+/* Opt-in compact form rows align labels with the shared dense controls. */
+.ui-form--dense .form-row { min-height: var(--ui-control-height-dense); }
+.ui-form--dense .form-row label { line-height: var(--ui-control-height-dense); }
+
 .entry-field {
     flex: 1;
     padding: 6px 4px;

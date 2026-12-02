@@ -385,7 +385,15 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hi
 #tab-management .worker-card-loading .cluster-skeleton-line{height:9px;margin:0}
 @media(max-width:560px){#tab-management .worker-card{height:144px}#tab-management .worker-card .worker-actions button{height:30px;min-height:30px}}
 @media(prefers-reduced-motion:reduce){#tab-management .worker-card{transition:none}}
-/* 任务监控表（#jobs）固定布局：七列收进 .table-wrap，长单元格省略，
-   不横向撑宽面板（表格固定布局后不再出现水平滚动条）。 */
-#tab-management .cluster-pnl:has(#jobs) .ui-table{table-layout:fixed;width:100%}
+/* Job monitoring: reserve compact widths for bounded fields and leave
+   the remaining width to Worker. Keep long identities available on hover.
+   Narrow panels scroll locally rather than clipping action buttons. */
+#tab-management .cluster-pnl:has(#jobs) .ui-table{table-layout:fixed;width:100%;min-width:760px}
 #tab-management .cluster-pnl:has(#jobs) .ui-table :is(th,td){overflow:hidden;text-overflow:ellipsis}
+#tab-management .cluster-pnl:has(#jobs) th:nth-child(1){width:96px}
+#tab-management .cluster-pnl:has(#jobs) th:nth-child(2){width:134px}
+#tab-management .cluster-pnl:has(#jobs) th:nth-child(4){width:68px}
+#tab-management .cluster-pnl:has(#jobs) th:nth-child(5){width:104px}
+#tab-management .cluster-pnl:has(#jobs) th:nth-child(6){width:148px}
+#tab-management .cluster-pnl:has(#jobs) th:nth-child(7){width:120px}
+#tab-management .cluster-pnl:has(#jobs) .ui-table :is(th,td):is(:nth-child(4),:nth-child(7)){text-align:center}

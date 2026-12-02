@@ -96,7 +96,9 @@ cp -n configs/examples/automation_profiles.example.json configs/local/automation
 
 ## 外部服务与结果下载
 
-`external_services.gms_assistant_url` 配置助手服务；
+`external_services.gms_assistant_url` 配置助手服务，支持完整聊天页 URL。GMS 助手页右上角「配置」直达系统配置中的外部服务项，保存后重新加载助手。HTTPS 为推荐方式。HTTP 仅允许回环和内网 IPv4。向内网 HTTP 上游发送服务端 API Key 需要显式设置 `GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY=1` 或 `external_services.gms_assistant_allow_cleartext_key=true`，该链路上的密钥仍以明文传输。
+
+连接 Vite 开发服务器时，设置 `GMS_ASSISTANT_DEV_PROXY=1` 以启用开发模块和 React 刷新入口。正式部署使用已构建的助手静态资源。
 `POST /api/config/external-services` 将变更写入运行时配置。SSH、套件、Redmine、
 Gerrit、AI Provider 等使用相应配置段，真实凭据不写入示例。
 
@@ -131,3 +133,5 @@ SIGKILL 或主机中断留下的目录会在后续目录下载时按年龄回收
 
 `.gitignore` 不清除已经跟踪的文件或 Git 历史；历史凭据泄露需在所属系统撤销或轮换。
 提交配置变更时只纳入已审核模板和说明。
+
+GMS 助手聊天页保留 `/public/agents/<id>/chat` 原生前端路由，避免 React Router 无法匹配；Vite 模块、静态资源和 API 经 `/gms-assistant/` 转发，React refresh 初始化使用同源外置脚本，不放宽 Controller 的严格 CSP。生产环境建议使用受信任的 HTTPS 构建产物，而非 Vite 开发服务。

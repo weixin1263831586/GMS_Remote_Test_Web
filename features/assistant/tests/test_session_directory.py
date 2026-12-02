@@ -51,6 +51,28 @@ def _seed(session_id: str, client_id: str, *, status="idle", title=""):
     return session
 
 
+@pytest.mark.parametrize("auth_method", ["agent_token", "machine_authority"])
+@pytest.mark.parametrize("handler,args", [
+    (api.list_agent_sessions, ()),
+    (api.get_agent_session, ("s-private",)),
+    (api.cancel_agent_session, ("s-private",)),
+])
+def test_machine_principals_cannot_access_private_assistant_sessions(auth_method, handler, args):
+    from fastapi import HTTPException
+
+    from features.auth import CurrentUser
+
+    request = _bare_request()
+    request.state.current_user = CurrentUser(
+        id="agent:test", username="machine", role="agent_service",
+        resource_owner_id="owner-a",
+    )
+    request.state.auth_method = auth_method
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(handler(*args, request))
+    assert denied.value.status_code == 403
+
+
 def test_directory_lists_only_own_sessions():
     saved = dict(api._agent_sessions)
     api._agent_sessions.clear()

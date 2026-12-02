@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import Any
 
 from features.redmine.analysis import MAX_FAILURE_LINES, _truncate
+from foundation.timestamps import utc_iso
 
 
 _ERROR_LINE_PATTERNS = [
@@ -47,10 +47,6 @@ def _doc_line(value: Any) -> str:
     if isinstance(value, list):
         return "\n".join(_doc_line(v) for v in value)
     return str(value or "")
-
-
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
 
 
 class IssueReporting:
@@ -195,7 +191,7 @@ class IssueReporting:
         lines = [
             f"# RedmineAgent 日报 {run_id}",
             "",
-            f"- 生成时间: {_now_iso()}",
+            f"- 生成时间: {utc_iso()}",
             f"- 处理问题数: {len(issues)}",
             "",
             "## 概览",

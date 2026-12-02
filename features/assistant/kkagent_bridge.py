@@ -14,9 +14,11 @@ Redmine 模块已验证的 headless stream-json 子进程方式（不引入 ACP 
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import signal
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +31,8 @@ logger = logging.getLogger(__name__)
 _BRIDGE_PROMPT_PREFIX = (
     "你是 GMS 远程测试平台的规划助手。只做意图澄清、规划建议与只读诊断，"
     "不得直接执行烧写、AOA 或测试启动；实际执行由平台状态机完成。"
+    "本回合没有可调用的工具：不要调用任何内置工具、子代理或技能，"
+    "所需的设备、报告与知识数据全部由下方上下文或平台提供。"
     "回答保持简洁中文。\n\n"
 )
 
@@ -43,6 +47,8 @@ class BridgeTurnResult:
     error: str = ""
     tools_used: list[str] = field(default_factory=list)
     error_code: str = ""
+    elapsed_ms: int = 0
+    first_text_event_ms: int | None = None
 
 
 # 最近一回合的模型可用性（installed ≠ 模型可用：配置损坏 / Provider
@@ -52,12 +58,12 @@ _last_turn_state: dict[str, str] = {"state": "unknown", "detail": "", "at": ""}
 
 
 def _record_turn_state(ok: bool, detail: str = "", error_code: str = "") -> None:
-    from datetime import datetime, timezone
+    from foundation.timestamps import utc_iso
 
     _last_turn_state.update({
         "state": "ready" if ok else "failed",
         "detail": "" if ok else (detail or error_code or "turn failed"),
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "at": utc_iso(zulu=False),
     })
 
 
@@ -99,6 +105,9 @@ async def run_turn(
     session_id: str = "",
     context: str = "",
     timeout_seconds: int = TURN_TIMEOUT_SECONDS,
+    # One decision per call. The margin lets the engine recover from a rejected
+    # native tool attempt without spending the planning loop's own round.
+    max_turns: int = 4,
 ) -> BridgeTurnResult:
     """执行一次 kkagent 桥接回合（headless、只读、有界超时）。
 
@@ -113,18 +122,50 @@ async def run_turn(
         prompt += f"上下文：{context}\n\n"
     prompt += message
 
+    started = time.monotonic()
+    first_text_event_ms = None
+
+    def observe(line: str):
+        nonlocal first_text_event_ms
+        if first_text_event_ms is not None:
+            return
+        try:
+            event = json.loads(line)
+        except (ValueError, TypeError):
+            return
+        if not isinstance(event, dict):
+            return
+        if event.get("type") == "message" and event.get("role") == "assistant":
+            content = event.get("content")
+        elif event.get("type") == "assistant":
+            message = event.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+        else:
+            return
+        if (isinstance(content, str) and content) or (
+            isinstance(content, list) and any(
+                isinstance(block, dict) and block.get("type") == "text" and block.get("text")
+                for block in content
+            )
+        ):
+            first_text_event_ms = round((time.monotonic() - started) * 1000)
+
     result = await run_headless_turn(
         prompt,
         env=_engine_child_env({}),
         session_id=session_id,
         timeout_seconds=timeout_seconds,
+        max_turns=max_turns,
+        on_line=observe,
     )
+    elapsed_ms = round((time.monotonic() - started) * 1000)
 
     if result.ok:
         _record_turn_state(True)
         return BridgeTurnResult(
             ok=True, text=result.text, session_id=result.session_id,
-            tools_used=result.tools_used,
+            tools_used=result.tools_used, elapsed_ms=elapsed_ms,
+            first_text_event_ms=first_text_event_ms,
         )
 
     error_messages = {
@@ -153,5 +194,6 @@ async def run_turn(
     return BridgeTurnResult(
         ok=False, session_id=result.session_id or session_id,
         error=message, tools_used=result.tools_used,
-        error_code=error_code,
+        error_code=error_code, elapsed_ms=elapsed_ms,
+        first_text_event_ms=first_text_event_ms,
     )

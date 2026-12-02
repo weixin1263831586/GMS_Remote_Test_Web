@@ -8,7 +8,6 @@ import logging
 import sqlite3
 import threading
 import uuid
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +25,7 @@ from foundation.config import (
 from foundation.errors import handle_api_errors
 from foundation.events import event_bus
 from foundation.responses import ApiResponse
+from foundation.timestamps import parse_utc, utc_iso, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -123,10 +123,10 @@ class NotificationStore:
         if row is None:
             return None
         try:
-            seen_at = datetime.fromisoformat(str(row["timestamp"]))
+            seen_at = parse_utc(str(row["timestamp"]), naive_timezone=None)
         except ValueError:
             return None
-        if (datetime.now() - seen_at).total_seconds() > _DUPLICATE_WINDOW_SECONDS:
+        if not 0 <= (utc_now() - seen_at).total_seconds() <= _DUPLICATE_WINDOW_SECONDS:
             return None
         return str(row["notification_id"])
 
@@ -355,7 +355,7 @@ def store_notification(
 
     record = {
         'id': str(synced_id) if synced_id else str(uuid.uuid4()),
-        'timestamp': datetime.now().isoformat(timespec='seconds'),
+        'timestamp': utc_iso(),
         'title': str(title or '通知')[:120],
         'message': str(message or '')[:600],
         'level': normalized_level,

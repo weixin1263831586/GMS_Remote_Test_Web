@@ -393,9 +393,10 @@ class RuntimeAgentQuestionTests(RuntimeUiHarness):
             expect(evidence).to_contain_text('Android 17：政策表格对应要求')
             expect(evidence).to_contain_text('必须声明 Low RAM：Example A')
             expect(evidence).to_contain_text('不符合 GMS 资格：Example C')
-            expect(evidence).to_contain_text('Go / 非 Go 设备 RAM 要求解读')
-            expect(evidence).to_contain_text('非 Low RAM 设备参考容量（非 Go 认证仍需核实）：Example B')
-            expect(evidence).to_contain_text('不是独立的非 Go 认证最低 RAM 条款')
+            expect(evidence).to_contain_text('Go / 非 Go 设备 RAM 要求')
+            expect(evidence).to_contain_text('非 Low RAM 设备：表中“可选声明 Low RAM”为 Example B')
+            expect(evidence).to_contain_text('Low RAM 声明不等同于 Android Go 产品认证')
+            expect(evidence).not_to_contain_text('证据有限')
             expect(evidence.locator('table tbody tr')).to_have_count(1)
             expect(evidence.locator('table')).not_to_contain_text('Historical A')
             alignment = evidence.locator('table').evaluate("""table => {
@@ -424,6 +425,163 @@ class RuntimeAgentQuestionTests(RuntimeUiHarness):
             page.close()
 
 
+    def test_gms_policy_feature_summary_preserves_independent_scopes(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            flag = 'android.software.graphics.example'
+            source = 'https://docs.partner.android.com/gms/policies/domains/reqs'
+            sections = []
+            for label, requirement_id, condition in (
+                ('CHIPSET-17', 'VSR-1-002',
+                 'CHIPSETs that set ro.board.first_api_level or ro.board.api_level to 202604 and support Vulkan:'),
+                ('DEVICE', 'GMS-VSR-1-001',
+                 'DEVICEs running Android 17 or higher and with CHIPSETs that set '
+                 'ro.board.first_api_level or ro.board.api_level to 202604 or higher:'),
+            ):
+                sections.append({'title': 'Graphics / ' + label, 'selector_panel': {'label': label}, 'clauses': [{
+                    'requirement_id': requirement_id, 'change_version': 'Android 17', 'change_kind': 'added',
+                    'context_text': condition, 'source_url': source + '#' + requirement_id,
+                    'original_text': f'[{requirement_id}] MUST provide the {flag} feature flag, with version 5 '
+                                     '(0x5, corresponding to YYYY-MM-DD date 2026-01-01) or higher.',
+                }]})
+            data = {'status': 'matched', 'requested_feature': flag, 'requested_android_version': 17,
+                    'index_consistent': True, 'latest_scan_confirmed': True, 'feature_marked_matches': 2,
+                    'revision_text_scope': 'active_markup_only', 'sections': sections}
+            page.route('**/api/gms-update-center/requirements/clauses?*', lambda route: route.fulfill(
+                status=200, content_type='application/json',
+                body=json.dumps({'success': True, 'data': data})))
+            page.evaluate("""query => {
+                window.requestElevatedAccess = async () => true;
+                renderAgentSession({session_id: 'policy-feature', status: 'idle', messages: [{
+                    id: 'policy', role: 'assistant', content: '正在读取 GMS Requirements',
+                    data: {gms_policy_lookup: query}
+                }]});
+            }""", 'section:feature:' + flag + ';android=17')
+            page.get_by_role('button', name='读取 GMS 政策原文', exact=True).click()
+            evidence = page.locator('.agent-policy-evidence')
+            threshold = evidence.locator('.gms-policy-threshold strong')
+            expect(threshold).to_have_text('≥ 5')
+            expect(threshold).to_have_css('font-size', '24px')
+            expect(page.get_by_role('button', name='重新读取 GMS 政策')).to_be_enabled()
+            expect(page.locator('#agent-chat-messages')).not_to_contain_text('正在读取 GMS Requirements')
+            cards = evidence.locator('.gms-policy-scopes > section')
+            self.assertEqual(cards.locator('h4').all_inner_texts(), ['DEVICE', 'CHIPSET-17'])
+            expect(cards.first).to_contain_text('运行版本')
+            expect(cards.first.get_by_text('≥ 202604', exact=True)).to_be_visible()
+            expect(cards.first.get_by_text('支持 Vulkan', exact=True)).to_have_count(0)
+            expect(cards.last.get_by_text('= 202604', exact=True)).to_be_visible()
+            expect(cards.last.get_by_text('支持 Vulkan', exact=True)).to_be_visible()
+            expect(evidence.get_by_text('Graphics / CHIPSET-17')).to_be_hidden()
+            evidence.locator('summary[aria-label="查看 VSR-1-002 原文"]').click()
+            expect(evidence.get_by_text('Graphics / CHIPSET-17')).to_be_visible()
+            expect(evidence.get_by_role('link', name='在 Google Partner 查看 VSR-1-002')).to_have_attribute(
+                'href', source + '#VSR-1-002')
+            evidence.locator('summary[aria-label="查看 GMS-VSR-1-001 原文"]').click()
+            expect(evidence.locator('details[open]')).to_have_count(1)
+            expect(evidence.get_by_text('Graphics / CHIPSET-17')).to_be_hidden()
+            expect(evidence.get_by_text('Graphics / DEVICE')).to_be_visible()
+
+            sections[1]['clauses'][0]['original_text'] = sections[1]['clauses'][0]['original_text'].replace(
+                'version 5 (0x5', 'version 6 (0x6')
+            page.get_by_role('button', name='重新读取 GMS 政策').click()
+            expect(evidence.get_by_text('with version 6', exact=False)).to_be_visible()
+            expect(threshold).to_have_count(0)
+        finally:
+            page.close()
+
+    def test_agent_policy_topic_poll_reads_and_renders_the_indexed_table(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            source = 'https://docs.partner.android.com/gms/policies/domains/reqs'
+            headers = ['OS version (API level)', 'Window / New device', 'Window / New build',
+                       'Expiration / Standard', 'Expiration / Go']
+            row = {'headers': headers, 'values': ['17 (37)', 'Date A', 'Future launch', 'Date B', 'Date C'],
+                   'table_index': 1, 'version_column': 0, 'android_version': '17'}
+            evidence = {'status': 'matched', 'lookup_scope': 'policy_topic', 'topic_title': 'Approval windows',
+                        'index_consistent': True, 'requested_policy_versions': ['17'],
+                        'sections': [{'title': 'Policy / Approval windows', 'source_url': source + '#windows',
+                                      'table_rows': [row], 'version_rows': [row],
+                                      'structured_evidence': {'tables': [{'table_index': 1, 'footnotes': [
+                                          {'anchor': 'footnote', 'label': '1', 'text': 'Policy footnote',
+                                           'source_url': source + '#footnote'},
+                                      ]}]}}]}
+            topic_session = {'session_id': 'policy-topic', 'status': 'idle', 'messages': [{
+                'id': 'topic-answer', 'role': 'assistant', 'content': '读取官方章节',
+                'data': {'gms_policy_lookup': 'section:topic:Approval windows;android=17'},
+            }]}
+            page.route('**/api/agent/sessions/policy-topic', lambda route: route.fulfill(
+                json={'success': True, 'data': {'session': topic_session}}))
+            page.route('**/api/gms-update-center/requirements/clauses?*', lambda route: route.fulfill(
+                json={'success': True, 'data': evidence}))
+            page.evaluate("""async () => {
+                window.requestElevatedAccess = async () => true;
+                renderAgentSession({session_id: 'policy-topic', status: 'thinking', messages: []});
+                await fetchAgentSession();
+            }""")
+            answer = page.locator('.gms-policy-answer')
+            expect(answer.get_by_text('Future launch', exact=True)).to_be_visible()
+            expect(answer.get_by_text('Date B', exact=True)).to_be_hidden()
+            answer.get_by_text('Expiration', exact=True).click()
+            expect(answer.get_by_text('Date B', exact=True)).to_be_visible()
+            answer.get_by_text('表格脚注', exact=True).click()
+            expect(answer.get_by_text('[1] Policy footnote', exact=True)).to_be_visible()
+            expect(answer.get_by_role('link', name='查看脚注 1 原文')).to_have_attribute('href', source + '#footnote')
+        finally:
+            page.close()
+
+    def test_gms_policy_shows_conditions_of_the_retained_clause(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            row = {
+                'headers': ['OS Version', 'Must be Low RAM', 'Optionally Low RAM', 'Not qualified for GMS'],
+                'values': ['Android 16 or higher', '3 GB', '4 GB', 'Less than 3 GB'],
+                'table_index': 1, 'row_index': 1,
+            }
+            data = {'status': 'matched', 'requested_android_version': 16,
+                    'lookup_scope': 'low_ram_declaration',
+                    'sections': [{'title': 'Declare Low RAM devices', 'context_limited': True,
+                                  'clauses': [{'requirement_id': 'GMS-10.0-001',
+                                               'original_text': 'Example declaration rule'}],
+                                  'table_rows': [row], 'version_rows': [row],
+                                  'structured_evidence': {'notes': [
+                                      {'association': 'explicit_anchor',
+                                       'text': 'Note: Any Android devices with less than 3 GB RAM are NOT ALLOWED to upgrade to Android 16.'},
+                                      {'association': 'adjacent_candidate',
+                                       'text': 'Note: unrelated neighbouring policy'},
+                                  ]}}]}
+            page.route('**/api/gms-update-center/requirements/clauses?*', lambda route: route.fulfill(
+                status=200, content_type='application/json',
+                body=json.dumps({'success': True, 'data': data})))
+            page.evaluate("""() => {
+                window.requestElevatedAccess = async () => true;
+                renderAgentSession({session_id: 'policy-conditions', status: 'idle', steps: [{
+                    id: 'policy-step', title: 'GMS 政策来源定位', status: 'done',
+                    detail: '已选择授权原文查询入口，尚未读取内容'
+                }], messages: [{
+                    id: 'policy', role: 'assistant', content: '政策查询',
+                    data: {gms_policy_lookup: 'section:Low RAM;android=16'}
+                }]});
+            }""")
+            page.get_by_role('button', name='读取 GMS 政策原文', exact=True).click()
+            evidence = page.locator('.agent-policy-evidence')
+            expect(evidence).to_contain_text('适用条件与附注（原文）')
+            expect(evidence).to_contain_text('NOT ALLOWED to upgrade to Android 16')
+            # The neighbouring note stays in the collapsed review section only.
+            expect(evidence.locator('.agent-message-body').first).not_to_contain_text(
+                'unrelated neighbouring policy')
+            expect(evidence).not_to_contain_text('证据有限')
+            # The step settles on the real evidence read, not on the click.
+            expect(page.locator('#agent-steps')).to_contain_text('已读取 1 个政策章节原文')
+            expect(page.locator('#agent-steps')).not_to_contain_text('尚未读取内容')
+        finally:
+            page.close()
+
     def test_gms_policy_non_go_summary_does_not_invent_unlisted_capacity(self):
         page = self.new_page()
         try:
@@ -449,7 +607,7 @@ class RuntimeAgentQuestionTests(RuntimeUiHarness):
             }""")
             page.get_by_role('button', name='读取 GMS 政策原文', exact=True).click()
             evidence = page.locator('.agent-policy-evidence')
-            expect(evidence).to_contain_text('不能据此推断 Standard 设备最低 RAM')
+            expect(evidence).to_contain_text('无法据此推断 Standard 设备最低 RAM')
             expect(evidence).not_to_contain_text('可以选择不声明 Low RAM')
         finally:
             page.close()

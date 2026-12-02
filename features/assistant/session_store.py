@@ -36,8 +36,7 @@ _MAX_TRANSCRIPT_STEPS = 300
 # 会话 ID 一律是 uuid4；落盘文件名只接受该形态，阻断路径注入。
 _SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 
-# 会话字段里参与持久化恢复锚点的白名单；其余字段（消息、步骤、
-# pending_plan 等）重启后不还原，由 UI 按「过期」处理。
+# 恢复锚点只保留运行关联；消息与步骤由独立脱敏记录恢复，待确认计划不恢复。
 _SESSION_ANCHOR_FIELDS = (
     "session_id",
     "client_id",
@@ -52,17 +51,17 @@ _SESSION_ANCHOR_FIELDS = (
 
 
 def default_sessions_path() -> Path:
-    from foundation.config import PROJECT_ROOT
+    from foundation.config import settings
 
-    data_dir = Path(PROJECT_ROOT) / "data" / "assistant"
+    data_dir = settings.data_root / "assistant"
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir / "agent_sessions.json"
 
 
 def default_transcripts_dir() -> Path:
-    from foundation.config import PROJECT_ROOT
+    from foundation.config import settings
 
-    data_dir = Path(PROJECT_ROOT) / "data" / "assistant" / "agent_transcripts"
+    data_dir = settings.data_root / "assistant" / "agent_transcripts"
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir
 
@@ -76,12 +75,10 @@ def _normalize_active_run(active_run: Any) -> dict[str, Any] | None:
         key: active_run.get(key)
         for key in (
             "cluster_job_id",
-            # 私人助理 工作流 run 的恢复锚点（generic run 用 cluster_job_id）。
             "automation_run_id",
             "redmine_run_id",
             "redmine_issue_id",
             "redmine_step_id",
-            "recovery_step_id",
             "monitor_token",
             "attempt_id",
             "worker_id",

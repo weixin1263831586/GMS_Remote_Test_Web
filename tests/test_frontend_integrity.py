@@ -1,5 +1,6 @@
 import re
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 from tests.contract.snapshot_tools import read_page_scripts, read_shell_template
@@ -137,7 +138,55 @@ def inline_handler_calls(text: str) -> list[tuple[str, str]]:
     return calls
 
 
+class FilePickerNestingParser(HTMLParser):
+    """Identify delegated chooser triggers wrapping their own input."""
+
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input",
+            "link", "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.conflicts = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "input" and attributes.get("type", "").lower() == "file":
+            input_id = attributes.get("id")
+            if input_id and any(
+                parent.get("data-click") == "_actClickById"
+                and parent.get("data-a0") == input_id
+                for _, parent in self.stack
+            ):
+                self.conflicts.append((input_id, self.getpos()[0]))
+        if tag not in self.VOID:
+            self.stack.append((tag, attributes))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                del self.stack[index:]
+                break
+
+
 class FrontendIntegrityTests(unittest.TestCase):
+    def test_delegated_file_picker_does_not_wrap_its_native_input(self):
+        # Scan shell and feature HTML, including templates not currently mounted.
+        # Dynamic JS-built dialogs are covered by native chooser runtime tests.
+        paths = [*Path("web/shell").rglob("*.html"), *Path("features").rglob("*.html")]
+        self.assertTrue(paths)
+        conflicts = []
+        for path in paths:
+            parser = FilePickerNestingParser()
+            parser.feed(path.read_text(encoding="utf-8"))
+            conflicts.extend(f"{path}:{line}: {input_id}" for input_id, line in parser.conflicts)
+        self.assertEqual(conflicts, [])
+
     def test_anchor_badges_consume_evidence_level_not_verified(self):
         """ADR 0014 锚点徽标消费后端真实产出的 evidence_level 三态。
 
@@ -838,7 +887,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         main_text = read_shell_bundle()
         navigation_text = read_all_frontend_js()
 
-        self.assertRegex(main_text, r'<button(?=[^>]*\bid="refresh-suites-btn")(?=[^>]*\bclass="btn-xxs ui-refresh-action")(?=[^>]*\bdata-busy-size="plain")[^>]*>')
+        self.assertRegex(main_text, r'<button(?=[^>]*\bid="refresh-suites-btn")(?=[^>]*\bclass="btn-xxs ui-refresh-action ui-control ui-control--dense")(?=[^>]*\bdata-busy-size="plain")[^>]*>')
         self.assertIn('data-click="refreshTestSuites"', main_text)
         self.assertIn("await loadTestSuites(true)", navigation_text)
         self.assertIn("setActionButtonBusy(button, true, '刷新中')", navigation_text)

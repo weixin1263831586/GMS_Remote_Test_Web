@@ -119,7 +119,7 @@ function browseLocalFileForFirmware() {
         fileInput = document.createElement('input');
         fileInput.type = 'file';
         fileInput.id = 'firmware-file-input';
-        fileInput.accept = '*.img,*.bin,*.update';
+        fileInput.accept = '.img,.bin,.update';
         fileInput.style.display = 'none';
         document.body.appendChild(fileInput);
     }

@@ -15,57 +15,14 @@ async function loadDashboard() {
         if (!TERMINAL_STATUSES.has(s)) inProgress += c;
         if (FAILURE_STATUSES.has(s)) failedTotal += c;
     }
-    const card = (value, label, cls = '') => `<div class="stat-card ${cls}"><div class="stat-value">${esc(value)}</div><div class="stat-label">${esc(label)}</div></div>`;
+    const card = (value, label, cls = '') => `<div class="stat-card ui-kpi-card--icon ${cls}"><span class="ui-kpi-icon"><svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#${({primary:'play',ok:'check',danger:'warning'})[cls] || 'chart'}"></use></svg></span><span class="ui-kpi-copy"><span class="stat-label">${esc(label)}</span><strong class="stat-value">${esc(value)}</strong></span></div>`;
     stats.innerHTML = [
         card(data.run_total || 0, '运行总数'),
         card(inProgress, '进行中', 'primary'),
         card(data.completed_total || 0, '已完成', 'ok'),
         card(failedTotal, '失败', failedTotal ? 'danger' : ''),
-        card(data.build_total || 0, '构建任务'),
     ].join('');
 
-    const statusEl = qs('dashboard-status-breakdown');
-    if (statusEl) {
-        const entries = Object.entries(byStatus).sort((a, b) => b[1] - a[1]);
-        statusEl.innerHTML = entries.length
-            ? entries.map(([s, c]) => `<div class="breakdown-row"><span class="badge ui-status ${automationStatusTone(s)} ${esc(s)}" title="${esc(s)}">${esc(statusLabel(s))}</span><span class="breakdown-count">${esc(c)}</span></div>`).join('')
-            : '<div class="muted">暂无运行。</div>';
-    }
-
-    const profileEl = qs('dashboard-profile-breakdown');
-    if (profileEl) {
-        const profiles = data.run_by_profile || {};
-        const rows = Object.entries(profiles).map(([pid, counts]) => {
-            const total = Object.values(counts).reduce((a, b) => a + b, 0);
-            const done = (counts.completed || 0);
-            const failed = Object.entries(counts).filter(([s]) => FAILURE_STATUSES.has(s)).reduce((s, [, c]) => s + c, 0);
-            return `<div class="breakdown-row"><span><strong>${esc(pid)}</strong></span><span class="muted">${esc(done)}✓ / ${esc(failed)}✗ / ${esc(total)}</span></div>`;
-        });
-        profileEl.innerHTML = rows.length ? rows.join('') : '<div class="muted">暂无数据。</div>';
-    }
-
-    // 进行中迷你列表：概览即可看到正在推进的任务并直达详情，替代
-    // 「先切运行监控再找卡片」的两跳路径。
-    const activeHost = qs('dashboard-active-runs');
-    if (activeHost) {
-        const runs = await api('/api/automation/runs?limit=25').catch(() => ({items: []}));
-        const active = (runs.items || []).filter(run => !TERMINAL_STATUSES.has(run.status)).slice(0, 6);
-        activeHost.innerHTML = active.length ? active.map(run => `
-            <article class="run-card" data-click="loadEvents" data-a0="${esc(run.id)}">
-                <div class="run-main">
-                    <div class="run-title">
-                        <span class="badge ui-status ${automationStatusTone(run.status)} ${esc(run.status)}" title="${esc(run.status)}">${esc(statusLabel(run.status))}</span>
-                        <strong>${esc(run.profile_id || 'manual')}</strong>
-                        <span class="muted">${esc(run.id)} · ${esc(compactTime(run.updated_at || run.created_at))}</span>
-                    </div>
-                    ${renderStageBar(run.status, run.current_stage) || ''}
-                </div>
-                <div class="run-actions">
-                    <button type="button" data-click="loadEvents" data-a0="${esc(run.id)}" data-stop>详情</button>
-                </div>
-            </article>`).join('')
-            : '<div class="empty-state">当前没有进行中的运行。</div>';
-    }
 }
 
 async function loadTrace(runId) {
@@ -142,6 +99,7 @@ function openTrace() {
     window.atsTraceFocusOrigin = document.activeElement;
     const drawer = qs('ats-trace-drawer');
     drawer.classList.add('open');
+    if (qs('workflow-pane-events').classList.contains('show')) qs('workflow-pane-events').inert = true;
     qs('ats-trace-backdrop').classList.add('open');
     drawer.setAttribute('aria-hidden', 'false');
     syncAutomationOverlayState();
@@ -149,6 +107,7 @@ function openTrace() {
 }
 function closeTrace() {
     qs('ats-trace-drawer').classList.remove('open');
+    qs('workflow-pane-events').inert = false;
     qs('ats-trace-backdrop').classList.remove('open');
     qs('ats-trace-drawer').setAttribute('aria-hidden', 'true');
     syncAutomationOverlayState();

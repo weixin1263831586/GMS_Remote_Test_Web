@@ -40,6 +40,7 @@ PROBES = [
     ("sdk", "/api/sdk/sources", False),
     ("ops", "/api/ops/status", False),
     ("gms-monitor", "/api/gms-update-center/summary", False),
+    ("gms-monitor", "/api/gms-update-center/scan/status", True),
     ("gms-radar", "/api/gms-update-radar/status", False),
     ("users", "/api/users/current", False),
     ("users", "/api/device-groups", False),
@@ -92,15 +93,28 @@ def audit(*, output, host_repo):
         if token:
             session.cookies.set("gms_session", token)
         elif user and password:
-            for path in ("/api/auth/login", "/api/auth/elevate"):
-                res = session.post(
-                    base + path, json={"username": user, "password": password},
-                    timeout=25,
-                )
-                if res.status_code != 200:
+            with session.post(
+                base + "/api/auth/login",
+                json={"username": user, "password": password, "account_switch_target": "admin"},
+                timeout=25,
+            ) as response:
+                if response.status_code != 200:
                     raise RuntimeError("Platform admin authentication rejected")
         else:
             raise RuntimeError("Missing platform administrator credentials")
+        # A successful login or a supplied cookie does not establish authority.
+        # Administrator sessions already have admin access; do not elevate again.
+        with session.get(base + "/api/auth/status", timeout=15) as response:
+            if response.status_code != 200:
+                raise RuntimeError("Platform authentication status unavailable")
+            status = response.json()
+            if (
+                not isinstance(status, dict)
+                or status.get("authenticated") is not True
+                or status.get("credential_mode") != "session_cookie"
+                or status.get("elevated") is not True
+            ):
+                raise RuntimeError("Platform administrator authority not verified")
         report["authentication"] = "PASS"
         for domain, route, required in PROBES:
             start = time.monotonic()

@@ -13,7 +13,6 @@ import ipaddress
 import json
 import re
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -22,6 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from foundation.private_config import atomic_write_json
 from foundation.responses import success_response
+from foundation.timestamps import utc_iso_offset
 
 from . import runtime
 from .clients import owner_id_from_request
@@ -185,7 +185,7 @@ def save_workspace_context(owner_id: str, patch: WorkspaceContextPatch) -> dict:
             ]
         elif not current.get("worker_id"):
             current["worker_id"] = _local_worker_id()
-        current["updated_at"] = datetime.now(timezone.utc).isoformat()
+        current["updated_at"] = utc_iso_offset()
 
         atomic_write_json(path, current)
     return current

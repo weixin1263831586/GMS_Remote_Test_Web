@@ -103,7 +103,7 @@ function browseLocalFileForGsiVendor() {
         input = document.createElement('input');
         input.type = 'file';
         input.id = 'gsi-vendor-file-input';
-        input.accept = '*.img';
+        input.accept = '.img';
         input.style.display = 'none';
         document.body.appendChild(input);
     }

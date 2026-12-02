@@ -49,8 +49,8 @@ curl --noproxy '*' --fail --max-time 5 http://127.0.0.1:17898/api/stats
 
 ## 2. 授权受限的服务启停
 
-GET 状态遵循 GMS 已有登录权限。POST 启停要求**管理员二次验证**，不允许
-客户端自行传入 unit、命令或工作目录；后端只执行如下固定命令：
+GET 状态遵循 GMS 已有登录权限。POST 启停要求**管理员二次验证**。
+本机控制服务只运行以下三个固定命令：
 
 ```text
 systemctl start rk-vpn-proxy-firewall.service
@@ -58,30 +58,28 @@ systemctl start rk-vpn-proxy.service
 systemctl stop rk-vpn-proxy.service
 ```
 
-停止代理不停止防火墙保护。GMS Controller 服务通常不以 root 运行，
-因此需要为**实际运行 GMS Controller 的系统账号**设置最小 sudoers 权限。
-先查账号与 systemctl 实际路径，避免照抄部署账号：
+源码和编译包的 Controller 安装器检测到同机已安装的代理和防火墙时，
+会自动安装并启用 `<服务名>-vpn-proxy-control.socket`。systemd 将本地套接字
+的访问权限授予 Controller 运行账号。Web 操作无需输入主机 sudo 密码，
+Controller 仍在 `NoNewPrivileges` 限制下运行。
 
-```bash
-systemctl show gms-web-app.service -p User -p MainPID
-command -v systemctl
-```
+现有源码部署可由主机管理员运行 `./restart_services.sh` 完成升级。
+检测到代理后，脚本在停止 Web 服务之前检查控制套接字的账号、权限和 systemd 启用状态，
+并按需安装或恢复控制套接字。
 
-然后由管理员用 `sudo visudo -f /etc/sudoers.d/gms-vpn-proxy` 配置。
-以下为模板：将 `GMS_SERVICE_USER` 替换为真实 Controller 进程账号；
-若后端 `SYSTEMCTL` 路径是 `/bin/systemctl`，也必须调整一致。
+编译包解压后的安装器目录也包含该脚本。自定义部署需传入实际的服务账号与服务名，
+后者与 Controller 的 `GMS_SERVICE_NAME` 一致。已有的受限 sudoers 授权仍可供
+未安装控制套接字且允许 sudo 的 Controller 使用。
 
-```sudoers
-GMS_SERVICE_USER ALL=(root) NOPASSWD: /usr/bin/systemctl start rk-vpn-proxy-firewall.service, /usr/bin/systemctl start rk-vpn-proxy.service, /usr/bin/systemctl stop rk-vpn-proxy.service
-```
+### Ubuntu 主机重启
 
-保存后检查语法，并仅验证列出的命令是否被允许；不要用
-`NOPASSWD: ALL`、`systemctl *` 或让浏览器提交任意 unit 名称。
-
-```bash
-sudo visudo -cf /etc/sudoers.d/gms-vpn-proxy
-sudo -l -U GMS_SERVICE_USER
-```
+部署后的 Controller 和控制套接字随 systemd 启动，无需重复授权。
+在 Web 点击「停止代理」只停止当前代理进程，防火墙继续运行。
+Ubuntu 重启时，systemd 根据代理的开机设置及其他单元的依赖决定是否启动它。
+代理设为 `enabled` 时会重新启动。有些部署中的统计服务通过
+`Wants=rk-vpn-proxy.service` 拉起代理。若希望开机后保持代理关闭，主机管理员
+需同时处理代理及这些开机依赖，并保留防火墙的开机启动。可用
+`systemctl list-dependencies --reverse rk-vpn-proxy.service` 查看依赖。
 
 ## 3. 真机验收顺序
 
@@ -102,8 +100,7 @@ sudo -l -U GMS_SERVICE_USER
 
 - 保持 `stats` HTTP 服务绑定 `127.0.0.1`；GMS 后端负责中转只读数据，
   不增加公网统计端点。
-- 不在 GMS 配置或 Git 仓库中保存 sudo 密码、root Token；
-  `sudo -n` 授权不足应清楚失败，而不是要求 Web 用户提交服务器密码。
+- 主机授权由部署流程配置，Web 只接收平台自身的管理员二次验证。
 - 代理服务开关不等于 VPN 连接开关；vpn-proxy 不创建或自动重连 VPN。
 - 当前方案只验证本机安装。跨 Controller/Worker 管理需要新增独立的
   Worker 授权命令与服务身份契约，不能直接通过用户输入的 IP 执行 SSH。

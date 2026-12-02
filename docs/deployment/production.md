@@ -1,6 +1,6 @@
 # 生产部署
 
-本文面向正式环境部署 Controller：运行入口、systemd 服务、`restart_services.sh`、日志与数据目录。
+本文面向源码安装方式部署 Controller：运行入口、systemd 服务、`restart_services.sh`、日志与数据目录。独立编译版的运行入口、版本目录和安装参数见[编译发布与首次部署](compiled-independent-install.md)。
 
 ## 安装方式
 
@@ -14,24 +14,16 @@
 
 ### 跨机分发安装包
 
-`install.sh` 支持 `package` 子命令，生成可复制到其他电脑的签名安装包：
+默认的 `install.sh package` 使用 `scripts/release/build_binary_release.py` 构建独立编译版（Ubuntu 22.04 x86_64），固定包名为 `gms-web-app`：
 
 ```bash
-GMS_RELEASE_SIGNING_KEY=<GPG key ID> ./install.sh package \
-  --dist-dir dist --package-name gms-web-app --version <version>
+GMS_RELEASE_SIGNING_KEY='<可信发布密钥ID>' ./install.sh package \
+  --dist-dir dist --version 1.0.0
 ```
 
-打包会输出 `.tar.gz` 及配套的 `.sha256`、`.sig` 文件。打包过程使用 `scripts/security/sanitize_release_config.py` 清除本机凭证与部署身份，并执行 `scripts/security/verify_release_tree.py` 校验发布树。目标电脑部署：
+构建包含 `scripts/release/verify_binary_tree.py` 检查、native doctor、隔离生产 Smoke、清单生成与 GPG 签名，输出 `.tar.gz`、`.sha256`、`.sig`。目标主机必须先从独立可信渠道取得并核对发布者公钥指纹，再验证签名；完整构建和安装步骤见[编译发布与首次部署](compiled-independent-install.md)。
 
-```bash
-sha256sum -c <archive>.sha256
-gpg --verify <archive>.sig <archive>
-tar -xzf <archive>.tar.gz
-cd <package-name>
-./install.sh
-```
-
-> 发布打包必须设置 `GMS_RELEASE_SIGNING_KEY`（GPG signing key ID）。
+仅内部开发可显式设置 `GMS_ALLOW_SOURCE_PACKAGE=true` 使用源码打包分支；该分支使用 `scripts/security/sanitize_release_config.py` 和 `scripts/security/verify_release_tree.py`，不能作为独立编译版交付。
 
 ## 运行入口
 
@@ -80,6 +72,13 @@ Restart=always
 WebSocket 和正在进行的分块上传。保持连接超时与 `python app.py` 一样是 120 秒。
 已安装环境需要重新执行安装脚本或手动改 unit 后 `daemon-reload`，才会换上这一组参数。
 
+源码安装器使用 Python 3.10+ 创建项目 `.venv`，并让 Controller 和本地 Worker
+共用该环境。可通过 `GMS_PYTHON_BIN` 指定创建虚拟环境的基础解释器。
+晨报安装器默认使用已安装 Controller 的 `ExecStart` 解释器，也可显式指定
+`GMS_PYTHON_BIN`。`restart_services.sh` 用 systemd 当前加载的 `ExecStart` 和
+`User` 检查 Web 服务。无 systemd 时，使用 `GMS_PYTHON_BIN` 或项目 `.venv`。
+未配置解释器且项目尚无 `.venv` 时，脚本使用系统 `python3`。
+
 `bootstrap.server` 保留 Uvicorn CLI 参数，默认使用项目的 HTTP 协议实现。
 停机时，Worker 空闲命令轮询在下一次检查（最多约 0.5 秒）正常返回，
 不再领取新命令；已完成响应且应用写缓冲为空的 HTTPS 连接，等待 TLS
@@ -104,16 +103,18 @@ sudo journalctl -u gms-web-app -f
    更新保留 unit 中的启动参数、运行身份和环境设置。仅在 unit 需要重新载入时执行 `daemon-reload`，
    系统级修改按需由 sudo 在操作者终端提权。需要更新入口的 Worker 或晨报 unit 若缺少当前模块，
    重启会在停止服务前退出，需先部署该工作目录。
+   Web 使用 Python 启动时，脚本会先检查启动解释器及 Uvicorn、FastAPI 等关键依赖。
+   依赖缺失时会列出失败的包和修复命令，并在停止服务前退出。
 2. 默认保留 Python 字节码缓存，避免全仓扫描和重复冷启动。显式传入 `--clean-cache`
    时，单次遍历项目源码目录清理 `__pycache__`、`.pyc`、`.pyo`、`.pytest_cache`，
    跳过运行数据、配置、虚拟环境和第三方工具目录。
 3. 备份旧日志（`fastapi.log` 重命名为 `fastapi.log.backup.<时间戳>`）。
 4. 停止旧服务：若存在 `/etc/systemd/system/gms-web-app.service` 则通过 systemd 停止，并清理端口残留进程。
-5. 使用 `configs/secrets/certs/` 中的证书启动，配置迁移与备份恢复使用规范目录。
-6. 启动新服务：优先通过 systemd 重启 `gms-web-app.service`；unit 不存在时回退为 `nohup` 直接启动 Uvicorn，日志写入 `fastapi.log`、PID 写入 `fastapi.pid`。
-7. 健康检查：立即探测 `https://localhost:<端口>/api/system/health/live`，失败后间隔 1 秒重试，
-   总时限约 60 秒，单次请求上限 2 秒。脚本显示配置准备、六个阶段和整体的耗时。
-8. 重启已安装的晨报 Worker、已启用或正在运行的系统级设备 Worker，以及已安装的用户级设备 Worker。
+5. 启动新服务：优先通过 systemd 重启 `gms-web-app.service`；unit 不存在时回退为 `nohup` 直接启动 Uvicorn，使用已准备的 HTTPS 证书，日志写入 `fastapi.log`、PID 写入 `fastapi.pid`。同一阶段立即探测 `https://localhost:<端口>/api/system/health/live`，失败后间隔 1 秒重试，总时限约 60 秒，单次请求上限 2 秒。若进程已退出或 systemd 正在安排自动重启，脚本立即报告失败和日志查询命令。
+6. 确认本机 VNC（x11vnc / websockify）已就绪，必要时补启动，不重复强制重启。
+7. 重启已安装的晨报 Worker、已启用或正在运行的系统级设备 Worker，以及已安装的用户级设备 Worker。
+
+首项为停机前配置准备，后续六项对应脚本实际显示的六个阶段；脚本分别报告阶段耗时和整体耗时。
 
 ```bash
 ./restart_services.sh

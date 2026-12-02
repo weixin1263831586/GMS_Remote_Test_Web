@@ -238,7 +238,7 @@ function renderIssueWorkbench(data) {
         <div class="workbench-title">历史回复摘要</div>
         ${replies.length ? replies.map(r => `
           <div class="reply-line">
-            <div><b>${esc(r.user || '-')}</b> <span class="muted">${esc(String(r.created_on || '').slice(0, 19))}</span></div>
+            <div><b>${esc(r.user || '-')}</b> <span class="muted">${esc(formatRedmineAnalysisTime(r.created_on))}</span></div>
             ${r.notes ? `<div>${esc(r.notes)}</div>` : ''}
             ${r.details && r.details.length ? `<div class="muted">${r.details.map(d => esc([d.name, d.old_value, d.new_value].filter(Boolean).join(' -> '))).join('<br>')}</div>` : ''}
           </div>`).join('') : '<div class="muted">暂无可汇总的历史回复。</div>'}

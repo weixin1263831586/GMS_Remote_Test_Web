@@ -12,41 +12,40 @@
                         <button class="btn-xs ui-icon-button ui-icon-button--dense ui-workspace-control" data-click="kbNewSpace" type="button" aria-label="新建知识库" title="新建知识库"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg></button>
                     </div>
                     <div id="kb-space-list"></div>
+                    <div class="pane-bar ui-workspace-toolbar ui-workspace-divider">
+                        <input type="text" id="kb-search-input" class="combo-box pane-grow ui-workspace-control" placeholder="搜索文档、标签、附件..." data-keydown="kbSearch" data-key="Enter" />
+                        <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="kbSearch">搜索</button>
+                    </div>
                     <div class="pane-label">目录</div>
                     <div id="kb-tree" class="ui-workspace-scroll"></div>
+                    <div id="kb-doc-list" class="ui-workspace-scroll" hidden></div>
                     <div class="ui-workspace-toolbar ui-workspace-footer ui-workspace-footer--fill">
                         <button class="btn-xs ui-workspace-control" data-click="kbNewFolder">新目录</button>
                         <button class="btn-xs btn-primary ui-workspace-control" data-click="kbNewDoc">新文档</button>
-                    </div>
-                </div>
-                <div class="ui-workspace-panel">
-                    <div class="pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
-                        <input type="text" id="kb-search-input" class="combo-box pane-grow ui-workspace-control" placeholder="全库搜索文档、标签、附件..." data-keydown="kbSearch" data-key="Enter" />
-                        <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="kbSearch">搜索</button>
-                    </div>
-                    <div id="kb-doc-list"><div class="suite-empty">加载中...</div></div>
-                    <div class="ui-workspace-toolbar ui-workspace-footer ui-workspace-footer--fill">
-                        <button class="btn-xs ui-workspace-control" data-click="kbOpenUpload">上传文件入库</button>
+                        <button class="btn-xs ui-workspace-control" data-click="kbOpenUpload">上传</button>
                     </div>
                 </div>
                 <div class="ui-workspace-panel">
                     <div id="kb-editor">
                         <div class="kb-editor-toolbar pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
                             <input id="kb-doc-title" class="combo-box pane-grow ui-workspace-control" placeholder="文档标题" />
-                            <button class="btn-xs ui-workspace-control" data-click="kbToggleFavorite">收藏</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbShowHistory">历史</button>
                             <button class="btn-xs btn-primary ui-workspace-control" data-click="kbSaveDoc">保存</button>
                             <button class="btn-xs btn-danger-quiet ui-workspace-control" data-click="kbDeleteCurrent">删除</button>
                         </div>
-                        <div class="kb-editor-tags pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
-                            <input id="kb-doc-tags" class="combo-box pane-grow ui-workspace-control" placeholder="标签，逗号分隔" />
-                            <button class="btn-xs ui-workspace-control" data-click="kbAsk">问答</button>
-                        </div>
                         <textarea id="kb-doc-content" placeholder="记录知识、排查过程、配置、命令、结论..."></textarea>
                     </div>
-                    <div id="kb-side-info" hidden></div>
+                    <div id="kb-side-info" hidden>
+                        <div class="kb-editor-tags pane-bar">
+                            <label for="kb-doc-tags">标签</label>
+                            <input id="kb-doc-tags" class="combo-box pane-grow ui-workspace-control" placeholder="标签，逗号分隔" />
+                        </div>
+                        <div data-kb-doc-info></div>
+                        <div data-kb-doc-history hidden></div>
+                    </div>
                     <div class="ui-workspace-toolbar ui-workspace-footer">
-                        <span class="ui-workspace-footer-text" data-kb-doc-footer role="status">选择或新建一篇文档。</span>
+                        <span class="ui-workspace-footer-text pane-grow" data-kb-doc-footer role="status">选择或新建一篇文档。</span>
+                        <button type="button" class="btn-xs ui-workspace-control" data-kb-info-toggle aria-controls="kb-side-info" aria-expanded="false" hidden>展开</button>
+                        <button type="button" class="btn-xs ui-workspace-control" data-click="kbShowHistory" hidden>版本历史</button>
                     </div>
                 </div>
             </div>

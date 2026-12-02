@@ -4,7 +4,6 @@ import asyncio
 import logging
 import threading
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime
 
 from bootstrap.dependencies import AppServices
 from features.cluster import get_cluster_service, start_local_bridge, stop_local_bridge
@@ -32,6 +31,7 @@ from features.system.state import global_state
 from foundation.config import CLEANUP_INTERVAL_SECONDS
 from foundation.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
 from foundation.process_sync import controller_process_lock
+from foundation.timestamps import utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -216,7 +216,7 @@ def _start_usb_monitor(app):
                 'devices': visible_devices,
                 'connected': connected,
                 'disconnected': disconnected,
-                'timestamp': datetime.now().isoformat(),
+                'timestamp': utc_iso(timespec='auto'),
             }
         )
 

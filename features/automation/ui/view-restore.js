@@ -8,9 +8,7 @@ function toast(message) {
     toastTimer = setTimeout(() => el.classList.remove('show'), 4200);
 }
 function compactTime(value) {
-    if (!value) return '-';
-    const text = String(value);
-    return text.replace('T', ' ').replace(/Z$/, '');
+    return value ? formatLocalTimestamp(value) : '-';
 }
 function formatDevices(value) {
     if (!value) return '-';
@@ -33,9 +31,15 @@ function runMeta(run) {
     if (run.owner) parts.push(run.owner);
     return parts.join(' · ');
 }
-function openRunReport(event, runId) {
+async function resolveReportRun(runId) {
+    try {
+        return atsRuns.find(item => item.id === runId)
+            || await api('/api/automation/runs/' + encodeURIComponent(runId));
+    } catch (error) { toast(error.message); return null; }
+}
+async function openRunReport(event, runId) {
     event?.stopPropagation?.();
-    const run = atsRuns.find(item => item.id === runId);
+    const run = await resolveReportRun(runId);
     if (!run?.report_timestamp) return;
     window.GmsEmbeddedWorkspace?.navigate('reports', {
         worker_id: run.worker_id || atsLocalWorkerId,

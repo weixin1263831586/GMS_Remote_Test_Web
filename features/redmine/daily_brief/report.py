@@ -12,7 +12,8 @@ import hashlib
 import json
 from typing import Any
 
-from ..users import _now
+from foundation.timestamps import utc_iso
+
 from .models import DailyBriefIssue, DailyBriefRun
 from .repository import DailyBriefRepository
 
@@ -76,7 +77,7 @@ def summarize_daily_brief(
     ]
     run.report_json = {
         "brief_date": run.brief_date,
-        "generated_at": _now(),
+        "generated_at": utc_iso(),
         "counts": counts,
         "top_priorities": top,
         "snapshot_hash": run.snapshot_hash,
@@ -98,7 +99,7 @@ def summarize_daily_brief(
     else:
         run.status = "completed"
         run.error = ""
-    run.finished_at = _now()
+    run.finished_at = utc_iso()
     repository.update_run(run)
     return run
 
@@ -500,7 +501,7 @@ def issue_payload(
         "failed"
         if failure_stage == "schema_mismatch"
         else "passed"
-        if final_ok or failure_stage == "evidence_gate_failed"
+        if final_ok or failure_stage in {"evidence_gate_failed", "claim_review_failed"}
         else "unknown"
     )
     payload["ai_execution"] = {

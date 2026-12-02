@@ -344,3 +344,28 @@ def test_failure_classification_uses_caller_settings_context(
     assert redmine_message == message.replace("分析设置", "晨报设置").replace(
         "分析侧未限制步数", "晨报侧未限制步数",
     )
+
+
+@pytest.mark.asyncio
+async def test_restricted_runtime_isolates_host_home_and_restores_it(catalog, tmp_path, monkeypatch):
+    """Host plugins, skills and MCP servers must not reach a JSON-only turn."""
+    from foundation.processes import CommandResult
+
+    source = _host_with_role_models(tmp_path)
+    monkeypatch.setenv("GMS_ASSISTANT_KKAGENT_CONFIG", str(source))
+    monkeypatch.setattr(
+        "features.kkagent.sandbox.run_local_command",
+        Mock(return_value=CommandResult(code=0)),
+    )
+    env = {"HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path)}
+    async with restricted_runtime("kkagent", env) as (_config, _directory):
+        sandbox_home = env["HOME"]
+        assert sandbox_home != str(tmp_path)
+        assert env["XDG_CONFIG_HOME"] == sandbox_home
+        assert Path(sandbox_home).is_dir()
+    assert env["HOME"] == str(tmp_path)
+    assert env["XDG_CONFIG_HOME"] == str(tmp_path)
+    # The home must stay stable across calls: --resume resolves the session
+    # from this store, so a per-call directory would lose the conversation.
+    async with restricted_runtime("kkagent", env) as (_config, _directory):
+        assert env["HOME"] == sandbox_home

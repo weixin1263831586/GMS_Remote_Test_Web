@@ -16,7 +16,7 @@ from features.assistant.executor import executor
 from features.assistant.report_query import apply_report_goal_params
 from features.assistant.response import external_knowledge_warnings
 from features.assistant.route_invocation import _UNSUPPORTED_DIRECT_TOOLS
-from features.assistant.session_log import _append_message, _append_step, _format_params
+from features.assistant.session_log import _append_message, _append_step, _format_params, append_gms_policy_lookup
 from features.assistant.session_registry import _now_iso
 from features.assistant.tools import registry
 from features.assistant.workflow_draft import build_workflow_draft, extract_workflow_entities, summarize_draft
@@ -26,6 +26,7 @@ from features.assistant.workflow_execution import (
     workflow_plan_busy_hint,
 )
 from features.assistant.workspace import _apply_workspace_tool_params, _missing_required_params
+from features.gms import is_partner_policy_question, policy_topic_target
 from features.retrieval import (
     compact_observation,
     evidence_followup_required,
@@ -45,6 +46,7 @@ describe: {"type":"describe","tools":["工具名"]} 获取完整参数；
 call: {"type":"call","tool":"目录中的工具名","params":{}} 请求平台调用工具；
 question: {"type":"question","text":"请补充...","fields":[{"name":"device","label":"设备","required":true,"options":[{"value":"实际资源ID","label":"可读名称"}]}]}；
 answer: {"type":"answer","text":"有工具证据支持的回答"}；
+policy_lookup: {"type":"policy_lookup","keywords":"官方章节的简短英文关键词"} 交由授权索引定位并展示原文；
 navigate: {"type":"navigate","page":"pages 中的页面ID","text":"说明"} 打开项目页面；
 workflow: {"type":"workflow","entities":{"device_serials":["序列号"],"firmware_share_id":"分享ID","aoa_profile":"配置名或ID","flash_only":true,"test_type":"","test_module":"","retry_count":0}}。
 call 的查询和无需确认的常规操作由平台执行；需要确认的工具先生成待确认计划，未收到执行回执不能声称已执行。
@@ -61,6 +63,7 @@ call 的查询和无需确认的常规操作由平台执行；需要确认的工
 不能把底层 API 或工作区字段添加进 params；参数校验未通过时按工具定义纠正后重试。
 该工具复用单号分析读取正文、评论、附件和普通日志；默认 incremental，明确要求重新全量分析才用 full。
 提交后按返回的 run_id 跟踪，不要把排队当成已完成，不要重复提交；已有 active_run 时先查询它的状态。
+回答中的任务时间使用工具返回的完整带日期、时区的时间戳，不自行换算或省略日期及偏移；界面统一转换为用户本地时间。原始日志、命令及引用保持原样。
 reports_extract_redmine_attachment 只提取测试报告附件 URL；reports_analyze_url 只解析测试报告 XML/ZIP，普通 .log/.txt 不走测试报告解析。
 SDK 源码源（Redmine 分析的只读源码检索数据源）用 sdk_sources_* 管理：先 sdk_sources_list 看已绑定的源；绑定新源先 sdk_sources_discover 发现编译服务器上的 SDK 目录，再用 sdk_sources_add 提交（需管理员提权，未提权时按提权流程暂停等待）；删除用 sdk_sources_delete。SSH 口令不是工具参数，只能复用已保存凭据或免密公钥，不得向用户索要密码。
 查询最新测试报告使用 reports_list 的 latest=true、test_type 和 limit；已登记报告为空不能证明原生套件没有结果。
@@ -70,8 +73,8 @@ coverage_complete=false 或 latest_confirmed=false 时不得声称已经查到�
 不能把原生目录时间戳当作已保存报告 ID，不能编造 HTML 查看接口或承诺直接按已保存报告分析。
 failure_details_loaded=false 时仅取得摘要；继续诊断需读取失败用例/堆栈，不能把工具名当作可直接使用的页面入口。
 Controller 会给最终回答附上实际可用的报告入口按钮，不要根据页面通用描述猜测查看方式。
-公开 Android CDD、RAM 兼容性与系统机制查询使用 android_internals_search；公开规范使用 sources=["web_documents"]，明确 Android 版本时传 android_api_level（Android 16 为 36）。GMS 认证政策是独立授权来源，不能用 CDD 代替。若用户指定 Partner URL 或 GMS 条款，平台优先走人类授权原文读取；共享扫描正文不得送入模型。
-机制 Wiki 用于解释原理；个人 Wiki 与 Redmine 历史案例不是官方规范。不要无目的地遍历这些知识库。
+公开 Android CDD、RAM 兼容性与系统机制查询使用 android_internals_search；公开规范使用 sources=["web_documents"]，明确 Android 版本时传 android_api_level（Android 16 为 36）。GMS 认证、MADA/EDLA、VSR 或 Google Partner 政策问题使用 policy_lookup。提炼简短的英文标题关键词，保留技术术语。平台从用户问题读取 Android 版本，从授权索引返回原文及表格。不要自行提供政策日期或数值，不要用知识空间上传资料代替授权原文。
+机制 Wiki 用于解释原理；知识空间上传文档与 Redmine 历史案例不是官方规范。对技术机制、内部术语、缩写、产品配置、开发指南或用户上传的资料，先使用 knowledge_search（q 为核心关键词或原始简称，例如 VBA，未指定 space_id 则跨当前用户全部知识空间），再按需搜索外部知识源。普通知识问答直接基于 knowledge_search 原文证据作答，不再调用第二套模型问答。需公开规范时单独查询 android_internals_search。命令或步骤被截断时，使用 knowledge_search 的 q=read:<实际reference> 取得原文；综合流程使用 q=outline:<实际reference> 读取目录，按返回 read_query 定位相关章节，并按 next_read_query、next_outline_query 有界翻页。目录仅用于导航，不是正文证据。先给直接结论或完整步骤及必要条件，只有明确影响结论的缺口才说明；询问命令不等于要求执行，不得要求选择设备。禁止把内部缩写直接猜成公开 Android 机制；引用实际文档标题和 reference，注明资料来源；无命中才补充外部背景。不得把未查询知识空间当作无记录。
 复杂 Android 规范或系统属性问题优先用 android_internals_search 的 query="analyze:完整问题" 启动本地智能 RAG，检索公开 CDD 和 AOSP 技术文档；若管理员明确授权 Wiki 本地模型处理，可指定 sources=["android_internals"] 分析系统机制，Wiki 仅为背景证据。跨版本对比不传单一 android_api_level。只把 rag.claims 中已模型复核的陈述作为候选结论，检查实际引用与适用条件；无结论时明确缺口。授权导入文件应在知识空间的本地智能问答中显式选择，不能通过 Agent 通用检索扩大受限资料范围。
 规范检索使用具体英文术语及设备类别，必要时补搜相关章节、条款和条件；有命中不代表覆盖完整。引用原文、章节、版本、适用设备及 MUST/SHOULD 等强度；不得用背景知识替代正式要求，不得把未检索到当作不存在。公开 CDD 与受限 GMS 授权政策分开说明，不推测未获授权的政策。
 检查 sources_status 和 evidence_plan；区分无命中、未配置、索引异常、部分覆盖和查询失败。没有完整证据时明确缺口，不能声称已全面核验。若缺口影响用户问题，优先调用已有工具按条款引用、实际源码版本或更精确关键词补证；避免无变化地重复同一检索。检索覆盖率不代表事实正确，背景资料不能单独证明根因。
@@ -96,7 +99,7 @@ def _parse(text: str) -> dict[str, Any]:
         raw = fence[1]
     value = json.loads(raw)
     if not isinstance(value, dict) or value.get("type") not in (
-            "discover", "describe", "call", "question", "answer", "navigate", "workflow"):
+            "discover", "describe", "call", "question", "answer", "navigate", "workflow", "policy_lookup"):
         raise ValueError("model response must be a recognized JSON decision")
     return value
 
@@ -154,7 +157,7 @@ def _context(session: dict, observations: list) -> str:
             redmine_runs[data["redmine_run_id"]] = {key: data[key] for key in ("redmine_run_id", "redmine_issue_id")}
     payload = {
         "protocol": _PROTOCOL, "tools": tools,
-        "tool_contracts": [_schema(tool) for name in ("redmine_issue_analyze", "redmine_issue_analysis_status", "reports_list", "android_internals_search")
+        "tool_contracts": [_schema(tool) for name in ("redmine_issue_analyze", "redmine_issue_analysis_status", "reports_list", "knowledge_search", "knowledge_ask", "android_internals_search")
                            if (tool := registry.get(name))],
         "pages": {key: value[0] for key, value in WEBAPP_PAGES.items()},
         "workspace": session.get("workspace_context") or {},
@@ -204,7 +207,13 @@ async def start_project_turn(session: dict, request, req) -> bool:
 
     async def run():
         try:
-            handled = await handle_project_turn(session, shim, req)
+            from .knowledge_turn import run_knowledge_turn
+
+            handled = not is_partner_policy_question(req.message or "") and await run_knowledge_turn(
+                session, shim, req, execute=executor.execute, infer=kkagent_bridge.run_turn,
+            )
+            if not handled and session.get("status") != "cancelled":
+                handled = await handle_project_turn(session, shim, req)
             if not handled and session.get("status") != "cancelled":
                 session["agent_backend"] = {"mode": "kkagent", "state": "failed", "detail": "模型暂不可用"}
                 _append_message(session, "assistant", "模型暂不可用，请稍后重试。")
@@ -308,6 +317,15 @@ async def handle_project_turn(session: dict, request, req) -> bool:
     if session.get("status") == "cancelled":
         session["status"] = "idle"
     observations = state.observations
+    # A short technical abbreviation is ambiguous without local product context.
+    # Seed the ordinary owner-scoped lookup before asking the model to interpret it.
+    acronym = re.fullmatch(
+        r"\s*([A-Za-z][A-Za-z0-9_-]{1,15})\s*(?:机制|原理|配置|功能|介绍|说明|是什么)[？?。]?\s*",
+        message or "",
+    )
+    if acronym and not state.rounds and not state.pending_call and not observations:
+        state.pending_call = {"type": "call", "tool": "knowledge_search",
+                              "params": {"q": acronym.group(1), "limit": 5}}
     failure = False
     try:
         async with _TurnDeadline(recovery.TURN_TIMEOUT_SECONDS):
@@ -333,6 +351,18 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                     session["agent_backend"] = {"mode": "kkagent", "state": "ready"}
                     state.rounds += 1
                 kind = decision.get("type")
+                if kind == "policy_lookup":
+                    keywords = decision.get("keywords")
+                    target = policy_topic_target(message, keywords) if isinstance(keywords, str) else ""
+                    if not target:
+                        observations.append({"error": "请提供要检索的官方章节英文关键词。"})
+                        continue
+                    append_gms_policy_lookup(session, target)
+                    return True
+                if (is_partner_policy_question(message) and not getattr(req, "execute", False)
+                        and kind != "question"):
+                    observations.append({"error": "该问题需要 GMS/VSR 官方政策证据，请使用 policy_lookup。"})
+                    continue
                 supplementing = any(item.get("evidence_followup") for item in observations
                                     if isinstance(item, dict))
                 if supplementing and kind in {"workflow", "navigate"}:
@@ -350,6 +380,19 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                     if not tool or not isinstance(params, dict) or tool.category == "agent":
                         observations.append({"error": "未知工具或参数类型无效，请使用 discover"})
                         continue
+                    if tool.name == "knowledge_ask":
+                        # The model already owns answer synthesis. Convert its
+                        # legacy Q&A selection to the same evidence-only boundary.
+                        question = str(params.get("question") or "").strip()
+                        if not question:
+                            observations.append({"error": "知识问答缺少问题"})
+                            continue
+                        tool = registry.get("knowledge_search")
+                        if tool is None:
+                            observations.append({"error": "知识检索工具不可用"})
+                            continue
+                        params = {"q": "bundle:overview:" + question[:300], "limit": 10,
+                                  **({"space_id": params["space_id"]} if params.get("space_id") else {})}
                     if tool.name in {"redmine_issue_analyze", "redmine_issue_analysis_status"}:
                         unexpected = set(params) - {item["name"] for item in tool.params}
                         if unexpected:
@@ -384,7 +427,7 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                                             + _format_params(params) + "\n请确认执行。", kind="plan", data={"plan": plan}, private_params=params)
                         return True
                     key = recovery.operation_key(tool.name, params)
-                    if key in state.successful_retrievals and (supplementing or tool.name == "android_internals_search"):
+                    if key in state.successful_retrievals and (supplementing or tool.name in {"android_internals_search", "knowledge_search"}):
                         observations.append({"tool": tool.name,
                                              "error": "相同检索已执行，请缩小范围、翻页或核验原文。"})
                         continue
@@ -417,9 +460,11 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                     source_warnings = (external_knowledge_warnings(outcome.data)
                                        if tool.name == "android_internals_search" else [])
                     step_status = "done" if outcome.success and not source_warnings else "warning"
+                    step_data = ({"kind": "redmine_status_query", "queried_run_id": str(params.get("run_id") or "")}
+                                 if tool.name == "redmine_issue_analysis_status" else None)
                     _append_step(session, tool.display_name, step_status,
                                  (outcome.formatted_text or outcome.error or "操作完成")[:1000],
-                                 started_at=started_at)
+                                 data=step_data, started_at=started_at)
                     if (not outcome.success and isinstance(outcome.data, dict)
                             and outcome.data.get("status_code") == 403 and outcome.data.get("elevation_required") is True):
                         state.completed.pop(key, None)  # Guard refused before execution.

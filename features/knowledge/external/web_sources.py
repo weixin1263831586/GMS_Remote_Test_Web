@@ -17,7 +17,7 @@ from foundation.config import config_manager, settings
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 
 from .base import KnowledgeHit, ProviderStatus, SourceAnchor, search_terms
-from .document_index import document_revision, document_title, parse_document
+from .document_index import WEB_INDEX_LAYOUT, document_revision, document_title, parse_document
 from .web_fetch import fetch_html, validate_url
 
 
@@ -75,6 +75,9 @@ CREATE TABLE IF NOT EXISTS owner_import_grants (
 CREATE TABLE IF NOT EXISTS revisions (
  source_id TEXT NOT NULL, revision TEXT NOT NULL, fetched_at TEXT NOT NULL,
  PRIMARY KEY(source_id, revision)
+);
+CREATE TABLE IF NOT EXISTS web_index_layout (
+ source_id TEXT PRIMARY KEY, revision TEXT NOT NULL, layout TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sync_attempts (
  source_id TEXT PRIMARY KEY, attempted_at TEXT NOT NULL
@@ -290,6 +293,7 @@ class WebKnowledgeProvider:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM clauses WHERE source_id=?", (source_id,))
             db.execute("DELETE FROM revisions WHERE source_id=?", (source_id,))
+            db.execute("DELETE FROM web_index_layout WHERE source_id=?", (source_id,))
             db.execute("DELETE FROM sync_attempts WHERE source_id=?", (source_id,))
             db.execute("DELETE FROM semantic_sync_attempts WHERE source_id=?", (source_id,))
             db.execute("DELETE FROM cdd_insight_fts WHERE rowid IN (SELECT id FROM cdd_insights WHERE source_id=?)",
@@ -320,7 +324,17 @@ class WebKnowledgeProvider:
                 (datetime.now(timezone.utc).isoformat(), source_id),
             )
         try:
-            body, etag, modified = fetch_html(row["url"], etag=row["etag"], modified=row["modified"])
+            with self._db() as db:
+                layout = db.execute(
+                    "SELECT layout FROM web_index_layout WHERE source_id=? AND revision=?",
+                    (source_id, row["revision"]),
+                ).fetchone()
+            rebuild = not layout or layout["layout"] != WEB_INDEX_LAYOUT
+            body, etag, modified = fetch_html(
+                row["url"], etag="" if rebuild else row["etag"],
+                modified="" if rebuild else row["modified"])
+            if rebuild and body is None:
+                raise ValueError("Current parser layout requires a full document fetch")
             revision = document_revision(body) if body is not None else row["revision"]
             if not revision:
                 raise ValueError("No usable revision")
@@ -334,14 +348,18 @@ class WebKnowledgeProvider:
                     raise ValueError("Source changed during synchronization")
                 exists = db.execute("SELECT 1 FROM revisions WHERE source_id=? AND revision=?",
                                     (source_id, revision)).fetchone()
-                if not exists:
+                if not exists or rebuild:
                     if body is None:
                         raise ValueError("Cached revision missing")
-                    db.execute("INSERT INTO revisions VALUES (?,?,?)", (source_id, revision, stamp))
+                    if exists:
+                        db.execute("DELETE FROM clauses WHERE source_id=? AND revision=?", (source_id, revision))
+                    db.execute("INSERT OR REPLACE INTO revisions VALUES (?,?,?)", (source_id, revision, stamp))
                     for section, req, level, condition, original, url in clauses:
                         token = _clause_token(source_id, revision, section, req, condition, original, url)
                         db.execute("INSERT INTO clauses VALUES (?,?,?,?,?,?,?,?,?)",
                                    (source_id, revision, section, req, level, condition, original, url, token))
+                db.execute("INSERT OR REPLACE INTO web_index_layout VALUES(?,?,?)",
+                           (source_id, revision, WEB_INDEX_LAYOUT))
                 db.execute("UPDATE sources SET name=CASE WHEN name='' AND ?<>'' THEN ? ELSE name END, "
                            "revision=?,synced_at=?,etag=?,modified=?,error='' WHERE id=?",
                            (title, title, revision, stamp, etag, modified, source_id))
@@ -502,8 +520,8 @@ class WebKnowledgeProvider:
             if anchor['error']:
                 result['status'] = 'stale'
                 return result
-            where = 'c.source_id=? AND c.revision=? AND c.section=? AND c.url=?'
-            params = [anchor['source_id'], anchor['revision'], anchor['section'], anchor['url']]
+            where = 'c.source_id=? AND c.revision=? AND c.section=?'
+            params = [anchor['source_id'], anchor['revision'], anchor['section']]
             if mode == 'context':
                 # Textual condition association is not proof of device applicability.
                 where += ' AND c.token<>? AND instr(c.condition,?)>0'
@@ -739,7 +757,8 @@ def _strength_order(row, terms) -> tuple[int, int, int]:
 def _clause_hit(row, *, score=0.0):
     return KnowledgeHit(
         source=SOURCE, title=f"{row['name']} / {row['section']} {row['requirement_id']}".strip(),
-        snippet=row["original"][:6000], source_path=row["token"], chapter=row["section"],
+        snippet=row["original"][row.get("match_start", 0):row.get("match_end", 6000)][:6000],
+        source_path=row["token"], chapter=row["section"],
         source_revision=row["revision"], applicable_versions=str(row["android_version"] or "unspecified"),
         confidence="indexed clause; applicability to a specific device unverified",
         last_verified=row.get("fetched_at") or row.get("synced_at", ""), license=row["license"], score=score,
@@ -750,7 +769,9 @@ def _clause_hit(row, *, score=0.0):
         extra={"section": row["section"], "requirement_id": row["requirement_id"],
                "requirement_level": row["level"], "applicability_context": row["condition"][:4000],
                "reference": row["token"], "source_url": row["url"],
-               "source_kind": row["kind"], "status": "stale" if row["error"] else "indexed"},
+               "source_kind": row["kind"], "status": "stale" if row["error"] else "indexed",
+               **({"start_char": row["match_start"], "end_char": row["match_end"],
+                   "offset_basis": "retained_clause"} if "match_start" in row else {})},
     )
 
 

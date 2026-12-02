@@ -20,6 +20,7 @@ from typing import Any
 
 from features.retrieval import VectorIndex
 from foundation.process_sync import hold_sync_lock
+from foundation.timestamps import normalize_legacy_host_fields
 
 
 logger = logging.getLogger(__name__)
@@ -262,7 +263,7 @@ class KnowledgeSchemaMixin:
 
     @staticmethod
     def _decode_row(row: sqlite3.Row, *, default_obj: bool = False) -> dict[str, Any]:
-        item = dict(row)
+        item = normalize_legacy_host_fields(dict(row), 'created_at', 'updated_at', 'approved_at')
         for key, val in list(item.items()):
             if not key.endswith("_json"):
                 continue

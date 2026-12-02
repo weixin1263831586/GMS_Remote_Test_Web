@@ -208,6 +208,12 @@ async function _apiCallOnce(url, method, data, opts) {
         return result;
     } catch (error) {
         if (isApiRequestCancelled(error, opts.signal)) throw error;
+        // fetch 自身抛错（连接被拒/断网/超时）没有 HTTP 状态：标记为网络层
+        // 失败，让后台轮询把它当预期的瞬态现象处理，而不是程序错误。
+        // 服务重启、笔记本休眠唤醒都会短暂命中这里。
+        if (!error.status && error instanceof TypeError) {
+            error.network = true;
+        }
         debugLog('API Error:', error);
         if (!error.suppressToast && !opts.silentToast) {
             showToast(error.message, 'error');

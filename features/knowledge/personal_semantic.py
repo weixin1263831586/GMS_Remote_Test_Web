@@ -5,7 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 
-from features.retrieval import VectorIndex, fuse_rankings, local_embedding
+from features.retrieval import (
+    PASSAGE_LAYOUT,
+    VectorIndex,
+    fuse_rankings,
+    local_embedding,
+    local_reranker,
+    passage_match,
+    split_document,
+)
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
 
@@ -16,8 +24,6 @@ from .storage import search_terms
 MAX_DOCS = 500
 MAX_CHUNKS = 12000
 MAX_DOC_CHARS = 240000
-CHUNK_SIZE = 1200
-CHUNK_STEP = 1000
 
 
 def _body(doc):
@@ -29,12 +35,12 @@ def _redacted_body(doc):
 
 
 def _revision(doc):
-    return hashlib.sha256(json.dumps(["redacted-v1", doc.get("title"), doc.get("space_id"), _body(doc)],
+    return hashlib.sha256(json.dumps(["redacted-v2", doc.get("title"), doc.get("space_id"), _body(doc)],
                                      ensure_ascii=False).encode()).hexdigest()
 
 
-def _chunk_token(doc_id, revision, start):
-    return f"{doc_id}:{revision}:{start}"
+def _chunk_token(doc_id, revision, start, end):
+    return f"{doc_id}:{revision}:{start}:{end}:{PASSAGE_LAYOUT}"
 
 
 class PersonalSemantic:
@@ -49,7 +55,7 @@ class PersonalSemantic:
         self.namespace = hashlib.sha256((str(store.db_path.resolve()) + "\0" + owner).encode()).hexdigest()
         self.index = VectorIndex(store.db_path.with_name(store.db_path.stem + ".personal-vectors.sqlite3"))
 
-    def _manifest(self, exclude, *, space_id=""):
+    def _manifest(self, exclude, *, space_id="", build_structure=False):
         docs = self.store.list_docs(self.owner, space_id=space_id, limit=MAX_DOCS + 1)
         complete = len(docs) <= MAX_DOCS
         manifest = {}
@@ -60,11 +66,14 @@ class PersonalSemantic:
             if len(_body(doc)) > MAX_DOC_CHARS or len(full) > MAX_DOC_CHARS:
                 complete = False
             revision = _revision(doc)
-            for start in range(0, min(len(full), MAX_DOC_CHARS), CHUNK_STEP):
+            from .structure_index import current_structure
+
+            structure = current_structure(self.store, self.owner, doc, revision, full, persist=build_structure)
+            for passage in (span for span in structure if span.kind == "passage"):
                 if len(manifest) >= MAX_CHUNKS:
                     return manifest, False
-                token = _chunk_token(doc["doc_id"], revision, start)
-                manifest[token] = (doc["doc_id"], revision, start)
+                token = _chunk_token(doc["doc_id"], revision, passage.start, passage.end)
+                manifest[token] = (doc["doc_id"], revision, passage.start, passage.end, passage.heading)
         return manifest, complete
 
     def _status(self, manifest, complete):
@@ -85,18 +94,18 @@ class PersonalSemantic:
             return {"status": "busy", "coverage_complete": False}
         try:
             exclude = policy_import_filter(self.owner)
-            manifest, _ = self._manifest(exclude)
+            manifest, _ = self._manifest(exclude, build_structure=True)
             documents = {}
             cache = {}
             for token in self.index.pending_tokens(self.namespace, self.embedder.identity, manifest):
-                doc_id, revision, start = manifest[token]
+                doc_id, revision, start, end, heading = manifest[token]
                 if doc_id not in cache:
                     cache[doc_id] = self.store.get_doc(self.owner, doc_id)
                 doc = cache[doc_id]
                 if doc and not exclude(doc) and _revision(doc) == revision:
                     # Redact before slicing; credentials may cross chunk boundaries.
                     text = redact_sensitive_text(str(doc.get("title") or "")) + "\n"
-                    documents[token] = text + _redacted_body(doc)[start:start + CHUNK_SIZE]
+                    documents[token] = text + heading + "\n" + _redacted_body(doc)[start:end]
                 if len(documents) >= max(1, min(batch_size, 128)):
                     break
             self.index.upsert(self.namespace, self.embedder.identity, documents, self.embedder)
@@ -118,21 +127,25 @@ class PersonalSemantic:
                                    self.embedder.encode([redact_sensitive_text(query)])[0],
                                    limit=min(limit * 4, 100))
         results = []
-        seen = set()
+        per_doc = {}
+        cache = {}
         # Reload the current owner document and its policy classification after recall.
         exclude = policy_import_filter(self.owner)
         for token, score in ranked:
-            doc_id, revision, start = manifest[token]
-            if score <= 0 or doc_id in seen:
+            doc_id, revision, start, end, heading = manifest[token]
+            if score <= 0 or per_doc.get(doc_id, 0) >= 3:
                 continue
-            doc = self.store.get_doc(self.owner, doc_id)
+            if doc_id not in cache:
+                cache[doc_id] = self.store.get_doc(self.owner, doc_id)
+            doc = cache[doc_id]
             if not doc or exclude(doc) or _revision(doc) != revision or (space_id and doc["space_id"] != space_id):
                 continue
-            seen.add(doc_id)
-            snippet = _redacted_body(doc)[start:start + CHUNK_SIZE]
+            per_doc[doc_id] = per_doc.get(doc_id, 0) + 1
+            snippet = _redacted_body(doc)[start:end]
+            _, matched, exact = passage_match(snippet, heading, query, search_terms(query))
             results.append({"doc_id": doc_id, "title": doc["title"], "space_id": doc["space_id"],
-                            "summary": doc.get("summary") or "", "snippet": snippet,
-                            "matched_terms": [term for term in search_terms(query) if term.lower() in snippet.lower()],
+                            "snippet": snippet, "heading_path": heading,
+                            "matched_terms": matched, "exact_match": exact,
                             "tags": doc.get("tags") or [], "updated_at": doc.get("updated_at") or "",
                             "source_revision": revision, "reference": token,
                             "start_char": start, "end_char": start + len(snippet),
@@ -143,38 +156,155 @@ class PersonalSemantic:
         return results, status
 
 
-def retrieve_personal_contexts(store, owner, query, *, space_id="", limit=8, exclude_document):
-    lexical = store.retrieve_contexts(owner, query, space_id=space_id, limit=limit,
-                                      exclude_document=exclude_document)
+def retrieve_personal_contexts(store, owner, query, *, space_id="", limit=8, exclude_document,
+                               prefer_lexical=False, per_document=3):
+    limit = max(1, min(int(limit), 50))
+    budget = min(limit * 3, 50)
+    per_document = max(1, min(int(per_document), 12))
+    lexical = store.retrieve_contexts(owner, query, space_id=space_id, limit=budget,
+                                      exclude_document=exclude_document, per_document=per_document)
     try:
-        dense, status = PersonalSemantic(store, owner).search(query, space_id=space_id, limit=limit)
+        if prefer_lexical and any(hit.get("exact_match") and hit.get("matched_terms") for hit in lexical):
+            dense, status = [], {"status": "not_required", "coverage_complete": False}
+        else:
+            dense, status = PersonalSemantic(store, owner).search(query, space_id=space_id, limit=budget)
     except Exception as exc:
         dense = []
         status = {"status": "error", "coverage_complete": False, "detail": type(exc).__name__}
-    pool = {item["doc_id"]: item for item in dense}
-    for item in lexical:
-        identity = item["doc_id"]
-        if identity in pool:
-            pool[identity]["retrieval_channels"].append("lexical")
-        else:
-            pool[identity] = {**item, "retrieval_channels": ["lexical"]}
-    ordered = fuse_rankings([[item["doc_id"] for item in lexical], [item["doc_id"] for item in dense]],
-                             limit=limit)
-    # Fresh access check also protects lexical candidates against changes between search and use.
+    status = {**status, "lexical_scope": "bounded_document_candidates"}
+    # Recheck owner, policy, revision and exact text before ranking or reranking.
     exclude = policy_import_filter(owner)
-    contexts = []
+    cache = {}
+    pool = {}
+    rankings = []
+    exact_keys = set()
+    for channel, hits in (("lexical", lexical), ("semantic", dense)):
+        ranking = []
+        for hit in hits:
+            doc_id = hit["doc_id"]
+            if doc_id not in cache:
+                cache[doc_id] = store.get_doc(owner, doc_id)
+            doc = cache[doc_id]
+            if (not doc or exclude(doc) or exclude_document(doc)
+                    or (space_id and doc["space_id"] != space_id)):
+                continue
+            revision = _revision(doc)
+            if hit.get("source_revision") and hit["source_revision"] != revision:
+                continue
+            body = _redacted_body(doc)
+            start, end = hit["start_char"], hit["end_char"]
+            if not 0 <= start < end <= len(body) or body[start:end] != hit["snippet"]:
+                continue
+            key = _chunk_token(doc_id, revision, start, end)
+            ranking.append(key)
+            if hit.get("exact_match"):
+                exact_keys.add(key)
+            if key not in pool:
+                pool[key] = {**hit, "source_revision": revision, "reference": key,
+                             "retrieval_channels": []}
+            if channel not in pool[key]["retrieval_channels"]:
+                pool[key]["retrieval_channels"].append(channel)
+        rankings.append(ranking)
+    ordered = fuse_rankings(rankings, limit=budget, exact_keys=exact_keys)
+    status["reranker"] = "disabled"
+    if ordered and status.get("status") != "not_required":
+        try:
+            reranker = local_reranker("personal_knowledge")
+            if reranker is not None:
+                documents = {key: redact_sensitive_text(str(pool[key]["title"])) + "\n"
+                             + pool[key].get("heading_path", "") + "\n" + pool[key]["snippet"]
+                             for key in ordered}
+                reranked = reranker.rank(redact_sensitive_text(query), documents, limit=budget)
+                if len(reranked) != len(ordered) or set(reranked) != set(ordered):
+                    raise ValueError("Incomplete reranker result")
+                ordered = reranked
+                status["reranker"] = "ready"
+        except Exception as exc:
+            status["reranker"] = "error"
+            status["reranker_detail"] = type(exc).__name__
+    result = []
+    per_doc = {}
+    fresh_exclude = policy_import_filter(owner)
     for key in ordered:
-        doc = store.get_doc(owner, key)
-        if (not doc or exclude(doc) or exclude_document(doc)
+        hit = pool[key]
+        doc_id = hit["doc_id"]
+        if per_doc.get(doc_id, 0) >= per_document:
+            continue
+        # A second fresh check closes the index/reranker latency window.
+        doc = store.get_doc(owner, doc_id)
+        if (not doc or fresh_exclude(doc) or exclude_document(doc)
+                or _revision(doc) != hit["source_revision"]
                 or (space_id and doc["space_id"] != space_id)):
             continue
-        hit = pool[key]
-        revision = _revision(doc)
-        if hit.get("source_revision") and hit["source_revision"] != revision:
+        if _redacted_body(doc)[hit["start_char"]:hit["end_char"]] != hit["snippet"]:
             continue
-        body = _redacted_body(doc) if hit.get("offset_basis") == "redacted_document" else _body(doc)
-        if hit["snippet"] not in body:
-            continue
-        contexts.append({**hit, "source_revision": revision,
-                         "reference": hit.get("reference") or f"{key}:{revision}"})
-    return contexts, status
+        result.append(hit)
+        per_doc[doc_id] = per_doc.get(doc_id, 0) + 1
+        if len(result) >= limit:
+            break
+    return result, status
+
+
+def read_personal_reference(store, owner, query, *, space_id="", exclude_document):
+    """Resolve revision-bound document navigation without embedding or model calls."""
+    mode, _, locator = query.partition(":")
+    reference, _, offset_text = locator.partition("|")
+    try:
+        doc_id, revision, first, last, layout = reference.rsplit(":", 4)
+        start, end = int(first), int(last)
+        offset = int(offset_text or "0")
+        if (mode not in {"read", "outline"} or layout != PASSAGE_LAYOUT
+                or offset < 0 or (mode == "read" and offset_text)):
+            raise ValueError
+    except (ValueError, TypeError):
+        return {"items": [], "count": 0, "status": "invalid_reference"}
+    doc = store.get_doc(owner, doc_id)
+    if (not doc or exclude_document(doc) or policy_import_filter(owner)(doc)
+            or (space_id and doc["space_id"] != space_id)):
+        return {"items": [], "count": 0, "status": "not_found"}
+    if _revision(doc) != revision:
+        return {"items": [], "count": 0, "status": "stale"}
+    body = _redacted_body(doc)
+    if not 0 <= start < end <= len(body) or end - start > 2000:
+        return {"items": [], "count": 0, "status": "invalid_reference"}
+
+    def row(first, last, heading, *, include_text):
+        token = _chunk_token(doc_id, revision, first, last)
+        result = {
+            "doc_id": doc_id, "title": redact_sensitive_text(str(doc["title"])),
+            "heading_path": heading, "reference": token, "source_revision": revision,
+            "start_char": first, "end_char": last, "offset_basis": "redacted_document",
+            "read_query": "read:" + token,
+        }
+        if include_text:
+            result["snippet"] = body[first:last]
+        return result
+
+    passages = split_document(body)
+    if mode == "outline":
+        sections = []
+        for passage in passages:
+            if not sections or sections[-1]["heading_path"] != passage.heading:
+                sections.append(row(passage.start, passage.end, passage.heading, include_text=False))
+        items = sections[offset:offset + 10]
+        next_offset = offset + len(items)
+        return {
+            "items": items, "count": len(items), "status": "matched" if items else "no_match",
+            "scope": "document_outline", "total_sections": len(sections),
+            "next_outline_query": ("outline:" + reference + "|" + str(next_offset)
+                                   if next_offset < len(sections) else ""),
+        }
+
+    heading = next((p.heading for p in passages if p.start <= start < p.end), "")
+    # Include the entire matched range and continue from its exact end.
+    # Limit the returned text so one model observation can retain its citation.
+    stop = min(len(body), max(end, start + 1600), start + 2000)
+    if stop < len(body):
+        boundary = body.rfind("\n", end, stop)
+        if boundary >= end:
+            stop = boundary + 1
+    item = row(start, stop, heading, include_text=True)
+    if stop < len(body):
+        next_end = min(len(body), stop + 1200)
+        item["next_read_query"] = "read:" + _chunk_token(doc_id, revision, stop, next_end)
+    return {"items": [item], "count": 1, "status": "matched", "scope": "document_passage"}

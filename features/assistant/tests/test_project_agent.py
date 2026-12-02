@@ -47,6 +47,26 @@ def request(message="帮我处理项目任务", **kwargs):
 
 
 @pytest.mark.asyncio
+async def test_short_internal_acronym_searches_owner_documents_before_model(model):
+    turn, execute = model
+    execute.return_value = ToolResult(
+        success=True, tool_name="knowledge_search",
+        data={"items": [{"doc_id": "doc-fixture", "title": "VBA 配置指南",
+                         "snippet": "VBA internal product mechanism fixture",
+                         "reference": "doc-fixture:revision-1",
+                         "source_revision": "revision-1"}],
+              "retrieval": {"status": "ready", "coverage_complete": True}},
+    )
+    turn.return_value = decision("answer", text="依据 VBA 配置指南回答。")
+    current = session()
+    assert await agent.handle_project_turn(current, object(), request("VBA机制"))
+    execute.assert_awaited_once()
+    assert execute.await_args.args[2:] == ("knowledge_search", {"q": "VBA", "limit": 5})
+    assert "VBA internal product mechanism fixture" in turn.await_args_list[0].kwargs["context"]
+    assert "doc-fixture:revision-1" in turn.await_args_list[0].kwargs["context"]
+
+
+@pytest.mark.asyncio
 async def test_latest_gts_goal_sets_real_query_constraints_when_model_omits_them(model):
     turn, execute = model
     turn.side_effect = [decision("call", tool="reports_list", params={}),
@@ -568,7 +588,12 @@ async def test_guard_pauses_for_human_elevation_then_retries_the_exact_query(mod
 
 
 @pytest.mark.asyncio
-async def test_partner_policy_chat_routes_without_disclosing_scan_to_model(model, monkeypatch):
+@pytest.mark.parametrize(("question", "query"), [
+    ("过GMS认证，Android17设备RAM要求，Go和非Go", "section:Low RAM;android=17"),
+    ("GMS认证窗口时间", "section:topic:GMS approval windows by release"),
+    ("Android 17 GMS 认证截止时间", "section:topic:GMS approval windows by release;android=17"),
+])
+async def test_partner_policy_chat_routes_without_disclosing_scan_to_model(model, monkeypatch, question, query):
     from features.assistant import api
     from features.assistant.tests.test_agent_session_safety import _bare_request, _seed_confirm_session
 
@@ -580,9 +605,9 @@ async def test_partner_policy_chat_routes_without_disclosing_scan_to_model(model
         current["status"] = "idle"
         monkeypatch.setattr(api, "cleanup_due", lambda: False)
         await api.agent_chat(_bare_request(), api.AgentChatRequest(
-            session_id="s-confirm", message="过GMS认证，Android17设备RAM要求，Go和非Go"))
-        assert current["messages"][-1]["data"]["gms_policy_lookup"] == "section:Low RAM;android=17"
-        assert "此结果不进入模型上下文" in current["messages"][-1]["content"]
+            session_id="s-confirm", message=question))
+        assert current["messages"][-1]["data"]["gms_policy_lookup"] == query
+        assert "按条款与表格展示授权原文" in current["messages"][-1]["content"]
         turn.assert_not_awaited()
         execute.assert_not_awaited()
     finally:
@@ -591,10 +616,27 @@ async def test_partner_policy_chat_routes_without_disclosing_scan_to_model(model
 
 
 @pytest.mark.asyncio
+async def test_agent_rewrites_an_unlisted_certification_topic_for_the_protected_index(model):
+    turn, execute = model
+    turn.side_effect = [
+        decision("answer", text="不应采纳的无证据政策数值"),
+        decision("policy_lookup", keywords="device identity settings"),
+    ]
+    current = session()
+    assert await agent.handle_project_turn(current, object(), request("Android17 GMS 认证的设备身份设置"))
+    assert current["messages"][-1]["data"]["gms_policy_lookup"] == (
+        "section:topic:device identity settings;android=17"
+    )
+    assert turn.await_count == 2
+    execute.assert_not_awaited()
+    assert all("不应采纳" not in message["content"] for message in current["messages"])
+
+
+@pytest.mark.asyncio
 async def test_external_knowledge_reuses_successful_queries_and_allows_next_page(model, monkeypatch):
     turn, execute = model
     monkeypatch.setattr(agent, "_now_iso", lambda: "2026-11-30T02:00:00+00:00")
-    monkeypatch.setattr(session_log, "_now_iso", lambda: "2026-11-30T02:00:02+00:00")
+    monkeypatch.setattr(session_log, "utc_iso_seconds_offset", lambda: "2026-11-30T02:00:02+00:00")
     execute.return_value = ToolResult(success=True, tool_name="android_internals_search", data={
         "results": [{"reference": "ref1", "source_revision": "rev1"}],
         "coverage_complete": False,
@@ -628,3 +670,19 @@ async def test_evidence_followup_cannot_start_workflow(model):
     assert await agent.handle_project_turn(current, object(), request("查询 CDD"))
     assert execute.await_count == 1
     assert current["messages"][-1]["content"] == "证据不足"
+
+
+@pytest.mark.asyncio
+async def test_project_planner_legacy_knowledge_ask_uses_evidence_not_nested_model(model):
+    turn, execute = model
+    execute.return_value = ToolResult(success=True, tool_name="knowledge_search",
+                                      data={"items": [{"reference": "r", "source_revision": "v",
+                                                       "snippet": "Evidence"}]})
+    turn.side_effect = [decision("call", tool="knowledge_ask", params={"question": "ADV处理流程"}),
+                        decision("answer", text="文档证据")]
+    current = session()
+    assert await agent.handle_project_turn(current, object(), request("请查询上传的文档"))
+    execute.assert_awaited_once()
+    assert execute.await_args.args[2:] == (
+        "knowledge_search", {"q": "bundle:overview:ADV处理流程", "limit": 10},
+    )

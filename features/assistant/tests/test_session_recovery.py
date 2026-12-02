@@ -388,3 +388,27 @@ def test_failed_plan_start_clears_active_run_and_anchor(tmp_path):
     assert session["active_run"] is None
     anchors = session_store.load_anchors(store)
     assert not anchors.get("s-failstart")
+
+
+
+def test_monitor_recovery_reuses_business_steps_for_ats_and_cluster():
+    from features.assistant.session_log import begin_monitor_recovery, confirm_monitor_recovery
+
+    for active, title, data in (
+        ({"automation_run_id": "ats-1"}, "创建 ATS 工作流", {"automation_run_id": "ats-1"}),
+        ({"cluster_job_id": "job-1"}, "启动测试", {"correlation": {"cluster_job_id": "job-1"}}),
+    ):
+        active["started_at"] = "2026-11-30T09:00:00Z"
+        step = {"id": "task", "title": title, "status": "running", "detail": "实际任务进度",
+                "created_at": active["started_at"], "started_at": active["started_at"], "data": data}
+        session = {"steps": [step], "active_run": active}
+        begin_monitor_recovery(session, active)
+        begin_monitor_recovery(session, active)
+        assert session["steps"] == [step]
+        assert active["monitor_step_id"] == "task"
+        assert active["monitor_recovering"] is True
+        confirm_monitor_recovery(session, active)
+        assert "monitor_recovering" not in active
+        assert session["steps"] == [step]
+        assert step["status"] == "running"
+        assert step["detail"] == "实际任务进度"

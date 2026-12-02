@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from features.auth import AGENT_ROLE, auth_service, automation_granted_capabilities, is_machine_principal
 from foundation.redaction import redact_sensitive_text
 from foundation.secrets import decrypt_secret, encrypt_secret
+from foundation.timestamps import utc_now
 
 from .models import TERMINAL_STATUSES, AutomationRunCreateRequest
 from .plan_models import PlanSchedule, PlanSettingsRequest, RetryPolicy, TestPlanRequest, utc_text
@@ -37,7 +38,7 @@ class AutomationPlanner:
         self.service = service
         self.store = PlanStore(service.store)
         self.owner_resolver = owner_resolver or auth_service.get_enabled_user
-        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.clock = clock or utc_now
 
     @staticmethod
     def require_human(principal):

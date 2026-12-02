@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -11,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError, record_internal_error
+from foundation.timestamps import utc_iso
 
 from .api import (
     _DEPARTMENT_OVERDUE_CACHE,
@@ -358,7 +358,7 @@ async def get_workload_statistics(
         # 实时计数始终优先（本地快照不完整）；趋势仅在有实时数据时覆盖
         data.update(live_stats)
     data.setdefault("meta", {})["count_source"] = "redmine_live" if live_stats else "local_snapshot"
-    data["generated_at"] = datetime.now().isoformat(timespec="seconds")
+    data["generated_at"] = utc_iso()
     _update_ttl_cache(_WORKLOAD_STATS_CACHE, cache_key, time.monotonic(), data, ttl=stats_cfg["cache_ttl"])
     return {"success": True, "data": data}
 
@@ -559,7 +559,7 @@ async def get_department_overdue_statistics(
             "available_profiles": dashboard_cfg["profiles"],
             "stale_days": effective_stale_days,
             "window_days": window_days,
-            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "generated_at": utc_iso(),
             "cache_hit": False,
         }
         _update_ttl_cache(_DEPARTMENT_OVERDUE_CACHE, cache_key, time.monotonic(), data, ttl=stats_cfg["cache_ttl"])
@@ -602,7 +602,7 @@ async def get_project_statistics(
         data.update({
             "profile": profile,
             "available_profiles": profiles,
-            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "generated_at": utc_iso(),
             "cache_hit": False,
         })
         _update_ttl_cache(_PROJECT_STATS_CACHE, cache_key, time.monotonic(), data, ttl=stats_cfg["cache_ttl"])

@@ -88,7 +88,7 @@ function dailyBriefDuration(value) {
 // 取证状态）。晨报按天聚合，附上分析时间便于区分增量重跑与隔天批次。
 function dailyBriefIssueMetaTags(issue) {
   var tags = [];
-  var analyzedAt = String(issue.finished_at || issue.started_at || '').replace('T', ' ').slice(0, 16);
+  var analyzedAt = formatRedmineAnalysisTime(issue.finished_at || issue.started_at, 'minute');
   if (analyzedAt) tags.push('<span>分析时间 ' + esc(analyzedAt) + '</span>');
   var evidenceTag = dailyBriefEvidenceTag(dailyBriefObject(issue.ai_execution).device_evidence_status);
   if (evidenceTag) tags.push(evidenceTag);
@@ -221,7 +221,7 @@ function renderDailyBriefInner(data) {
     if (issue.status === 'failed') {
       var etype = String(issue.error_type || '').trim();
       var err = String(issue.error || '').trim();
-      var errorLabel = ({ schema_mismatch: '返回格式不兼容', invalid_ai_output: 'AI 返回无法解析', incomplete_ai_output: 'AI 未生成最终报告', evidence_gate_failed: '证据门禁未通过', model_tool_protocol_error: '模型工具调用协议异常', mcp_evidence_unavailable: '取证工具未成功调用', mcp_unavailable: 'MCP 服务不可用', context_limit_exceeded: '模型上下文超限', kkagent_error: '分析服务异常', interrupted: '分析进程被中断', timeout: '分析超时', llm_timeout: '模型服务超时', provider_overloaded: '模型服务繁忙', kkagent_unavailable: '分析服务不可用', oversized_output: '输出超限被终止', repair_failed: '同会话自动修复失败', max_turns: '步数预算耗尽' })[etype] || etype;
+      var errorLabel = ({ schema_mismatch: '返回格式不兼容', invalid_ai_output: 'AI 返回无法解析', incomplete_ai_output: 'AI 未生成最终报告', evidence_gate_failed: '证据门禁未通过', claim_review_failed: '报告结论复核未通过', model_tool_protocol_error: '模型工具调用协议异常', mcp_evidence_unavailable: '取证工具未成功调用', mcp_unavailable: 'MCP 服务不可用', context_limit_exceeded: '模型上下文超限', kkagent_error: '分析服务异常', interrupted: '分析进程被中断', timeout: '分析超时', llm_timeout: '模型服务超时', provider_overloaded: '模型服务繁忙', kkagent_unavailable: '分析服务不可用', oversized_output: '输出超限被终止', repair_failed: '同会话自动修复失败', max_turns: '步数预算耗尽' })[etype] || etype;
       return '<span class="daily-brief-state failed" title="' + esc(err) + '">❌ 分析失败'
         + (errorLabel ? ' · ' + esc(errorLabel) : '') + '</span>';
     }
@@ -269,10 +269,11 @@ function renderDailyBriefInner(data) {
     var overlayRunning = Boolean(overlayRun.run_id) && singleIssueAnalysisIsRunning(overlayRun, overlayIssue);
     var overlayStopping = overlayRunning
       && Boolean(singleIssueStopRequested[String(overlayRun.run_id)] || overlayRun.cancel_requested);
-    var briefFinishedAt = String(issue.finished_at || issue.started_at || '');
+    var briefFinishedAt = parseTimestampMillis(issue.finished_at || issue.started_at);
+    var overlayStartedAt = parseTimestampMillis(overlayRun.started_at);
     var overlayNewerThanBrief = Boolean(overlayRun.run_id) && !overlayRunning
-      && Boolean(String(overlayRun.started_at || ''))
-      && (!briefFinishedAt || String(overlayRun.started_at) > briefFinishedAt);
+      && Number.isFinite(overlayStartedAt)
+      && (!Number.isFinite(briefFinishedAt) || overlayStartedAt > briefFinishedAt);
     return '<div class="daily-brief-row">'
       + '<div class="daily-brief-main"><span class="daily-brief-priority">' + prio + '</span>'
       + '<span class="daily-brief-issue-title" title="' + esc(hover) + '">'

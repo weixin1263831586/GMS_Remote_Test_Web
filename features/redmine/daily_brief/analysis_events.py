@@ -31,10 +31,11 @@ import logging
 import re
 import sqlite3
 import threading
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from ..users import _now
+from foundation.timestamps import normalize_legacy_host_fields, parse_utc, register_sqlite_time_functions, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,7 @@ class DailyBriefAnalysisEventStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
+        register_sqlite_time_functions(conn)
         return conn
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
@@ -238,7 +240,7 @@ class DailyBriefAnalysisEventStore:
                     scrub_secrets(event.get("summary", "")),
                     max(0, int(event.get("duration_ms") or 0)),
                     max(1, int(event.get("attempt_no") or 1)),
-                    str(event.get("created_at") or _now()),
+                    str(event.get("created_at") or utc_iso()),
                 ),
             )
             conn.commit()
@@ -257,7 +259,7 @@ class DailyBriefAnalysisEventStore:
                 "ORDER BY sequence LIMIT ?",
                 (run_id, int(issue_id), max(0, int(after_sequence)), max(1, min(int(limit), 200))),
             ).fetchall()
-            return [dict(row) for row in rows]
+            return [normalize_legacy_host_fields(dict(row), 'created_at') for row in rows]
 
     def mark_interrupted_previous_attempt(
         self, run_id: str, issue_id: int, new_attempt_no: int,
@@ -319,7 +321,7 @@ class DailyBriefAnalysisEventStore:
                 "snapshot_hash=excluded.snapshot_hash,lease_token=excluded.lease_token,"
                 "trace_json=excluded.trace_json,status=excluded.status,updated_at=excluded.updated_at",
                 (run_id, int(issue_id), int(attempt_no), session_id,
-                 snapshot_hash, lease_token, body, status, _now()),
+                 snapshot_hash, lease_token, body, status, utc_iso()),
             )
 
     def load_checkpoint(self, run_id: str, issue_id: int) -> dict[str, Any] | None:
@@ -366,14 +368,14 @@ class DailyBriefAnalysisEventStore:
           超过保留期 → 删除其全部进度事件（最终结论在 runs/issues 里）；
         - run 行已不存在（历史清理残留）→ 一并删除，避免永久孤儿。
         """
-        cutoff = _cutoff_iso(now or _now(), days=int(days))
+        cutoff = _cutoff_iso(now or utc_iso(), days=int(days))
         with self._lock, self._connect() as conn:
             self._ensure_schema(conn)
             cursor = conn.execute(
                 "DELETE FROM redmine_daily_brief_analysis_events "
                 "WHERE (run_id IN (SELECT run_id FROM redmine_daily_brief_runs "
                 "WHERE status IN ('completed','partial','failed','cancelled') "
-                "AND finished_at != '' AND finished_at < ?)) "
+                "AND finished_at != '' AND instant_key(finished_at) < instant_key(?))) "
                 "OR NOT EXISTS (SELECT 1 FROM redmine_daily_brief_runs AS run "
                 "WHERE run.run_id=redmine_daily_brief_analysis_events.run_id)",
                 (cutoff,),
@@ -382,13 +384,11 @@ class DailyBriefAnalysisEventStore:
 
 
 def _cutoff_iso(now_iso: str, *, days: int) -> str:
-    from datetime import datetime, timedelta
-
     try:
-        moment = datetime.fromisoformat(now_iso)
+        moment = parse_utc(now_iso, naive_timezone=None)
     except ValueError:
         return ""
-    return (moment - timedelta(days=max(0, days))).isoformat(timespec="seconds")
+    return utc_iso(moment - timedelta(days=max(0, days)))
 
 
 # repository 不持有事件存储（该文件体积已顶架构预算）：按 db_path 缓存
@@ -529,7 +529,7 @@ class AnalysisProgressRecorder:
                 "summary": scrub_secrets(summary),
                 "duration_ms": max(0, int(duration_ms or 0)),
                 "attempt_no": self.attempt_no,
-                "created_at": _now(),
+                "created_at": utc_iso(),
             })
         except Exception:
             logger.debug("analysis progress emit failed (%s)", event_type, exc_info=True)

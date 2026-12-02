@@ -4,6 +4,7 @@
 let vpnProxyPollTimer = null;
 let vpnProxyBusy = false;
 let vpnProxyRequestGeneration = 0;
+let vpnProxyOperationError = '';
 let vpnProxyInstallCommands = {linux: '', windows: ''};
 
 function vpnProxyText(id, value) {
@@ -153,7 +154,7 @@ async function refreshVpnProxyPanel() {
         const payload = await apiCall('/api/tools/vpn-proxy/status');
         if (generation !== vpnProxyRequestGeneration || !ModalManager.isOpen('vpn-proxy-modal')) return;
         if (!payload.success) throw new Error(payload.error || '读取失败');
-        vpnProxyText('vpn-proxy-error', '');
+        vpnProxyText('vpn-proxy-error', vpnProxyOperationError);
         vpnProxyRender(payload.data || {});
     } catch (error) {
         if (generation !== vpnProxyRequestGeneration || !ModalManager.isOpen('vpn-proxy-modal')) return;
@@ -180,6 +181,7 @@ async function refreshVpnProxyPanel() {
 }
 
 function openVpnProxyPanel() {
+    vpnProxyOperationError = '';
     ModalManager.open('vpn-proxy-modal');
     ModalManager.onClose('vpn-proxy-modal', () => {
         vpnProxyRequestGeneration++;
@@ -203,20 +205,19 @@ async function vpnProxyControl(action) {
         '确定' + verb + '代理服务吗？' + (action === 'stop' ? '已连接的客户端代理请求将中断。' : ''));
     if (!confirmed) return;
     vpnProxyBusy = true;
+    vpnProxyOperationError = '';
     document.getElementById('vpn-proxy-start').disabled = true;
     document.getElementById('vpn-proxy-stop').disabled = true;
-    let operationError = '';
     try {
         const response = await apiCall('/api/tools/vpn-proxy/control', 'POST', {action});
         if (!response.success) throw new Error(response.error || '操作失败');
         showToast('vpn-proxy 已' + verb, 'success');
     } catch (error) {
-        operationError = verb + '失败：' + error.message;
-        showToast('vpn-proxy ' + verb + '失败', 'error');
+        vpnProxyOperationError = verb + '失败：' + error.message;
+        showToast(vpnProxyOperationError, 'error');
     } finally {
         vpnProxyBusy = false;
         await refreshVpnProxyPanel();
-        if (operationError) vpnProxyText('vpn-proxy-error', operationError);
     }
 }
 
@@ -228,7 +229,7 @@ async function vpnProxyToggleClientAccess(client, action) {
         + (action === 'disable' ? '将阻止新请求；已有长连接可能继续保持。' : ''));
     if (!confirmed) return;
     vpnProxyBusy = true;
-    let errorMessage = '';
+    vpnProxyOperationError = '';
     try {
         // Re-render immediately so concurrent clicks cannot race this update.
         document.querySelectorAll('#vpn-proxy-connected .vpn-proxy-client-toggle')
@@ -238,12 +239,11 @@ async function vpnProxyToggleClientAccess(client, action) {
         if (!response.success) throw new Error(response.error || '操作失败');
         showToast('客户端 ' + client + ' 已' + label, 'success');
     } catch (error) {
-        errorMessage = label + '客户端失败：' + error.message;
-        showToast(errorMessage, 'error');
+        vpnProxyOperationError = label + '客户端失败：' + error.message;
+        showToast(vpnProxyOperationError, 'error');
     } finally {
         vpnProxyBusy = false;
         await refreshVpnProxyPanel();
-        if (errorMessage) vpnProxyText('vpn-proxy-error', errorMessage);
     }
 }
 

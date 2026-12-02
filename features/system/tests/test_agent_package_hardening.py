@@ -7,6 +7,7 @@ no shell semantics, TOML-only with fail-closed profile resolution).
 
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import importlib.machinery
@@ -202,14 +203,15 @@ class InstallerTlsPolicyTests(unittest.TestCase):
     """
 
     def _template(self) -> str:
-        import re as _re
-
-        source = REGISTRY.read_text(encoding="utf-8")
-        match = _re.search(
-            r"_INSTALL_SH_TEMPLATE = r'''(.*?)'''", source, _re.DOTALL
-        )
-        self.assertIsNotNone(match, "install.sh 模板缺失")
-        return match.group(1)
+        tree = ast.parse(REGISTRY.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "_INSTALL_SH_TEMPLATE" for target in node.targets
+            ):
+                template = ast.literal_eval(node.value)
+                self.assertIsInstance(template, str)
+                return template
+        self.fail("install.sh 模板缺失")
 
     def test_template_has_no_unconditional_insecure_downgrade(self):
         template = self._template()

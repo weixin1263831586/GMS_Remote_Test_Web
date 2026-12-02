@@ -877,7 +877,6 @@ def list_job_timeline(
 def _mount_subrouters() -> None:
     """Mount split routers after this module's shared dependencies exist."""
     global device_action
-    from .artifacts_api import retention_router
     from .artifacts_api import router as artifacts_router
     from .commands_api import router as commands_router
     from .deployment.api import router as deployment_router
@@ -896,7 +895,6 @@ def _mount_subrouters() -> None:
     router.include_router(jobs_router)
     router.include_router(artifacts_router)
     router.include_router(worker_settings_router)
-    router.include_router(retention_router)
 
 
 _mount_subrouters()

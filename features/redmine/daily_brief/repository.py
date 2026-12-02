@@ -16,13 +16,14 @@ import sqlite3
 import threading
 import uuid
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from foundation.config_paths import sanitize_owner_id
+from foundation.timestamps import normalize_legacy_host_fields, register_sqlite_time_functions, utc_iso, utc_now
 
-from ..users import _now, owner_redmine_root
+from ..users import owner_redmine_root
 from .models import (
     DailyBriefIssue,
     DailyBriefRun,
@@ -100,6 +101,7 @@ class DailyBriefRepository:
     def _open_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
+        register_sqlite_time_functions(conn)
         return conn
 
     def _connect(self) -> sqlite3.Connection:
@@ -248,7 +250,7 @@ class DailyBriefRepository:
                 )
             # 历史取消只收敛了 run，遗留 issue 仍为 pending/running，UI 会
             # 优先展示成“排队中”。一次性收敛这些不可能再执行的条目。
-            now = _now()
+            now = utc_iso()
             conn.execute(
                 "UPDATE redmine_daily_brief_issues SET status='cancelled', "
                 "finished_at=CASE WHEN finished_at='' THEN ? ELSE finished_at END, "
@@ -370,7 +372,7 @@ class DailyBriefRepository:
         并发创建同一 owner+date+mode 的 run，Python 进程内锁无法覆盖）。
         """
         run.owner_id = canonical_owner_id(run.owner_id)
-        now = _now()
+        now = utc_iso()
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
@@ -448,7 +450,7 @@ class DailyBriefRepository:
                 "AND EXISTS (SELECT 1 FROM redmine_daily_brief_jobs AS job "
                 "WHERE job.run_id=redmine_daily_brief_runs.run_id "
                 "AND job.status IN ('queued','running')) "
-                "ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                "ORDER BY instant_key(started_at) DESC, rowid DESC LIMIT 1",
                 (owner_id,),
             ).fetchone()
             return self._row_to_run(row) if row else None
@@ -465,7 +467,7 @@ class DailyBriefRepository:
             rows = conn.execute(
                 "SELECT * FROM redmine_daily_brief_runs WHERE owner_id=? "
                 "AND mode LIKE 'issue:%' "
-                "ORDER BY started_at DESC, rowid DESC",
+                "ORDER BY instant_key(started_at) DESC, rowid DESC",
                 (owner_id,),
             ).fetchall()
         latest: dict[int, DailyBriefRun] = {}
@@ -490,7 +492,7 @@ class DailyBriefRepository:
         with closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_daily_brief_runs WHERE owner_id=? "
-                "AND mode LIKE ? ORDER BY started_at DESC, rowid DESC",
+                "AND mode LIKE ? ORDER BY instant_key(started_at) DESC, rowid DESC",
                 (owner_id, f"issue:{int(issue_id)}%"),
             ).fetchall()
         for row in rows:
@@ -566,7 +568,7 @@ class DailyBriefRepository:
         with closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_daily_brief_runs WHERE owner_id=? "
-                "AND mode LIKE ? ORDER BY started_at DESC, rowid DESC",
+                "AND mode LIKE ? ORDER BY instant_key(started_at) DESC, rowid DESC",
                 (owner_id, f"issue:{int(issue_id)}%"),
             ).fetchall()
             for row in rows:
@@ -590,7 +592,7 @@ class DailyBriefRepository:
 
     def update_run(self, run: DailyBriefRun) -> bool:
         run.owner_id = canonical_owner_id(run.owner_id)
-        now = _now()
+        now = utc_iso()
         with self._lock, closing(self._connect()) as conn, conn:
             cursor = conn.execute(
                 f"UPDATE redmine_daily_brief_runs SET {', '.join(f'{c}=?' for c in RUN_COLUMNS)}, "
@@ -612,7 +614,7 @@ class DailyBriefRepository:
                 "UPDATE redmine_daily_brief_runs SET cancel_requested=1, "
                 f"updated_at=? WHERE run_id=? AND status NOT IN "
                 f"({', '.join('?' * len(TERMINAL_RUN_STATUSES))})",
-                (_now(), run_id, *TERMINAL_RUN_STATUSES),
+                (utc_iso(), run_id, *TERMINAL_RUN_STATUSES),
             )
             return bool(cursor.rowcount)
 
@@ -641,7 +643,7 @@ class DailyBriefRepository:
             ).fetchone()
             if running is not None:
                 return False
-            now = _now()
+            now = utc_iso()
             conn.execute(
                 "UPDATE redmine_daily_brief_jobs SET status='cancelled', "
                 "finished_at=?, error='cancelled before execution' "
@@ -675,7 +677,7 @@ class DailyBriefRepository:
             conn.execute(
                 "UPDATE redmine_daily_brief_runs SET cancel_requested=0, "
                 "updated_at=? WHERE run_id=?",
-                (_now(), run_id),
+                (utc_iso(), run_id),
             )
 
     # ------------------------------------------------------------------ issues
@@ -737,7 +739,7 @@ class DailyBriefRepository:
             cursor = conn.execute(
                 "UPDATE redmine_daily_brief_issues SET status=?, finished_at=?, error=? "
                 "WHERE run_id=? AND status IN ('pending', 'snapshotting', 'analyzing', 'running')",
-                (status, _now(), error, run_id),
+                (status, utc_iso(), error, run_id),
             )
             return max(cursor.rowcount, 0)
 
@@ -755,25 +757,19 @@ class DailyBriefRepository:
             cursor = conn.execute(
                 "UPDATE redmine_daily_brief_runs SET status='failed', "
                 "error='interrupted by process restart', updated_at=? "
-                "WHERE status IN ('pending','snapshotting','analyzing') AND started_at < ? "
+                "WHERE status IN ('pending','snapshotting','analyzing') AND instant_key(started_at) < instant_key(?) "
                 "AND NOT EXISTS (SELECT 1 FROM redmine_daily_brief_jobs AS job "
                 "WHERE job.run_id=redmine_daily_brief_runs.run_id "
                 "AND job.status IN ('queued','running'))",
-                (_now(), older_than_iso),
+                (utc_iso(), older_than_iso),
             )
             return cursor.rowcount
 
     # ------------------------------------------------------------------ jobs
 
-    @staticmethod
-    def _utc_now() -> str:
-        return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-
     @classmethod
     def _lease_expiry(cls, seconds: int) -> str:
-        return (
-            datetime.now(timezone.utc) + timedelta(seconds=max(10, int(seconds)))
-        ).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return utc_iso(utc_now() + timedelta(seconds=max(10, int(seconds))))
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with closing(self._connect()) as conn, conn:
@@ -808,7 +804,7 @@ class DailyBriefRepository:
                 "worker_id='',lease_token='',lease_expires_at='',"
                 "finished_at=?,error='superseded by full run rerun' "
                 "WHERE run_id=? AND kind='issue' AND status='queued'",
-                (self._utc_now(), run_id),
+                (utc_iso(), run_id),
             )
             return cursor.rowcount
 
@@ -828,7 +824,7 @@ class DailyBriefRepository:
         conn.execute(
             "UPDATE redmine_daily_brief_runs SET status='pending', started_at=?, "
             "finished_at='', error='', cancel_requested=0, updated_at=? WHERE run_id=?",
-            (_now(), _now(), run_id),
+            (utc_iso(), utc_iso(), run_id),
         )
 
     def _insert_job(
@@ -848,7 +844,7 @@ class DailyBriefRepository:
                 "INSERT INTO redmine_daily_brief_jobs "
                 "(job_id,run_id,kind,issue_id,status,requested_at) "
                 "VALUES (?,?,?,?, 'queued', ?)",
-                (job_id, run_id, kind, issue_id, self._utc_now()),
+                (job_id, run_id, kind, issue_id, utc_iso()),
             )
         except sqlite3.IntegrityError:
             # 跨进程并发：另一进程刚为同一 (run,kind,issue) 插入。
@@ -902,7 +898,7 @@ class DailyBriefRepository:
         self, worker_id: str, lease_seconds: int = 90
     ) -> dict[str, Any] | None:
         """领取最早 job，并把租约过期的未完成任务安全放回队列。"""
-        now = self._utc_now()
+        now = utc_iso()
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             expired = conn.execute(
@@ -929,7 +925,7 @@ class DailyBriefRepository:
                 conn.execute(
                     "UPDATE redmine_daily_brief_runs SET status='pending',"
                     "error='worker interrupted; queued for retry',updated_at=? WHERE run_id=?",
-                    (_now(), item["run_id"]),
+                    (utc_iso(), item["run_id"]),
                 )
                 if item["kind"] == "issue":
                     conn.execute(
@@ -1017,7 +1013,7 @@ class DailyBriefRepository:
                 "UPDATE redmine_daily_brief_jobs SET status=?,worker_id='',"
                 "lease_token='',lease_expires_at='',finished_at=?,error=? "
                 "WHERE job_id=? AND worker_id=? AND lease_token=? AND status='running'",
-                ("failed" if error else "completed", self._utc_now(), error[:1000],
+                ("failed" if error else "completed", utc_iso(), error[:1000],
                  job_id, worker_id, lease_token),
             )
             return cursor.rowcount == 1
@@ -1040,7 +1036,7 @@ class DailyBriefRepository:
                 conn.execute(
                     "UPDATE redmine_daily_brief_runs SET status='pending',error=?,updated_at=? "
                     "WHERE run_id=?",
-                    (reason[:1000], _now(), row["run_id"]),
+                    (reason[:1000], utc_iso(), row["run_id"]),
                 )
                 if row["kind"] == "issue":
                     conn.execute(
@@ -1053,7 +1049,7 @@ class DailyBriefRepository:
     def create_run_and_enqueue_job(self, run: DailyBriefRun, *, issue: DailyBriefIssue | None = None) -> tuple[bool, dict[str, Any], bool]:
         """Create/reuse a run, optional single issue and job in one write transaction."""
         run.owner_id = canonical_owner_id(run.owner_id)
-        now = _now()
+        now = utc_iso()
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
@@ -1117,7 +1113,7 @@ class DailyBriefRepository:
 
     def record_ai_execution(self, run_id: str, issue_id: int, payload: dict[str, Any]) -> None:
         """持久化一次 AI attempt（session/trace/usage），供审计与 UI。"""
-        now = _now()
+        now = utc_iso()
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 "INSERT INTO redmine_daily_brief_ai_executions "
@@ -1182,7 +1178,7 @@ class DailyBriefRepository:
     def save_snapshot(self, run_id: str, snapshot: dict[str, Any]) -> None:
         """冻结快照落盘（run 级唯一）；重试/重分析均以此为准。"""
         payload = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
-        now = _now()
+        now = utc_iso()
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 "INSERT OR REPLACE INTO redmine_daily_brief_snapshots "
@@ -1224,7 +1220,8 @@ class DailyBriefRepository:
 
     @staticmethod
     def _row_to_run(row: sqlite3.Row) -> DailyBriefRun:
-        data = {col: row[col] for col in RUN_COLUMNS}
+        data = normalize_legacy_host_fields({col: row[col] for col in RUN_COLUMNS},
+                                            'started_at', 'finished_at', 'snapshot_at', 'last_sync_at')
         try:
             data["report_json"] = json.loads(data["report_json"] or "{}")
         except json.JSONDecodeError:
@@ -1240,7 +1237,7 @@ class DailyBriefRepository:
 
     @staticmethod
     def _row_to_issue(row: sqlite3.Row) -> DailyBriefIssue:
-        data = {col: row[col] for col in ISSUE_COLUMNS}
+        data = normalize_legacy_host_fields({col: row[col] for col in ISSUE_COLUMNS}, 'started_at', 'finished_at')
         try:
             data["buckets"] = json.loads(data["buckets"] or "[]")
         except json.JSONDecodeError:

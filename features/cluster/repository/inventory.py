@@ -5,20 +5,16 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime, timezone
 from typing import Any
 
 from foundation.events import (
     EVENT_WORKER_AVAILABILITY_CHANGED,
     event_bus,
 )
+from foundation.timestamps import utc_iso
 
 from ..config import ClusterConfig, normalize_max_jobs
 from ..state_machine import InvalidJobTransitionError
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class ClusterInventoryRepositoryMixin:
@@ -41,7 +37,7 @@ class ClusterInventoryRepositoryMixin:
                 )
 
     def register_worker(self, data: dict[str, Any]) -> dict[str, Any]:
-        now = _utc_now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             existing = conn.execute(
                 "SELECT status,session_id,connection_generation FROM cluster_workers WHERE id=?",
@@ -154,7 +150,7 @@ class ClusterInventoryRepositoryMixin:
             return conn.total_changes > 0
 
     def heartbeat(self, worker_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
-        now = _utc_now()
+        now = utc_iso()
         running_jobs = data.get("running_jobs", [])
         external_jobs = [item for item in running_jobs if item.get("source") == "external"]
         unknown_external_jobs = [item for item in external_jobs if not item.get("devices")]
@@ -318,12 +314,12 @@ class ClusterInventoryRepositoryMixin:
         devices: list[dict[str, Any]],
     ) -> None:
         """Apply a Worker device snapshot without changing its session or heartbeat."""
-        now = _utc_now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             self._replace_devices(conn, worker_id, devices or [], now)
 
     def mark_worker_offline(self, worker_id: str) -> None:
-        now = _utc_now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             worker = conn.execute(
                 "SELECT id,status,name,session_id,connection_generation "
@@ -553,7 +549,7 @@ class ClusterInventoryRepositoryMixin:
         """Replace one Worker's suite inventory from a refresh command ACK."""
         if not worker_id:
             raise ValueError("worker_id is required")
-        now = _utc_now()
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             exists = conn.execute(
                 "SELECT 1 FROM cluster_workers WHERE id=?", (worker_id,)
@@ -607,7 +603,7 @@ class ClusterInventoryRepositoryMixin:
         cluster_worker_devices；已存在时只刷新 seen/updated 时间戳，
         不触碰 state/claims 等协议与租约字段。
         """
-        now = _utc_now()
+        now = utc_iso()
         with self.connect() as conn:
             conn.execute(
                 """

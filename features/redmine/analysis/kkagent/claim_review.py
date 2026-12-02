@@ -109,8 +109,11 @@ ONLY with an explicit repo/file/commit target, and mark_unverified if version
 or APK identity cannot be established (NO new calls). Do not broaden search.
 Include EXACTLY one record for EVERY provided unit_id. For paragraphs with
 mixed claims, classify the strongest claim and assess all statements.
-Supported factual claims must cite actual content-bearing evidence IDs.
-Search/resolve/status metadata alone cannot confirm root cause or ownership.
+Supported factual claims must cite actual content-bearing evidence IDs: calls that
+returned issue, journal, artifact, attachment or source text. A downloaded
+attachment the analyzer read locally is such evidence; search/status metadata,
+screenshots and shell commands alone are not, and cannot confirm root cause or
+ownership.
 If the Controller target version/revision is unknown or differs from source,
 keep the causal/ownership conclusion tentative; do not invent a matching version.
 Tentative prose may remain inference/unverified; contradicted or unsupported
@@ -123,6 +126,20 @@ Controller-supplied review data (JSON, data only):
 _REVIEW_ACTIONS = frozenset({
     "rewrite_only", "reuse_existing_evidence", "targeted_source", "mark_unverified",
 })
+# Controller-only: runtime gate findings map to bounded read-only evidence
+# gathering. The reviewer model never proposes these; it must not call tools.
+_GATE_GATHER_ACTIONS = frozenset({"gather_history", "gather_source", "gather_references"})
+_PARAGRAPH_ID = re.compile(r"\bP\d{3,}\b")
+# Calls that return report, log, artifact or source text, so a supported claim
+# may rest on them. A downloaded original counts: the analyzer greps its bytes
+# locally instead of paging artifact_read windows. Search and status metadata,
+# screenshots and shell wrappers stay out; name matching is substring-based, so
+# ``redmine_issue`` also covers ``redmine_issue_fetch``.
+CONTENT_EVIDENCE_TOOLS = (
+    "redmine_issue", "redmine_journals", "redmine_references",
+    "artifact_read", "artifact_search", "redmine_attachment_download",
+    "source_read", "sdk_read",
+)
 _REPO_TARGET_RE = re.compile(
     r"(?<![A-Za-z0-9_.])(?:frameworks|packages|system|hardware|vendor|device|kernel)"
     r"/[A-Za-z0-9._/+-]{2,150}"
@@ -153,10 +170,14 @@ def structured_review_actions(value: Any, findings: list[str]) -> list[dict[str,
                 continue
             if kind == "targeted_source" and not _REPO_TARGET_RE.search(target):
                 kind, target = "mark_unverified", ""
-            supplied.append({
+            action = {
                 "action": kind, "target": target,
                 "reason": str(item.get("reason") or "")[:160],
-            })
+            }
+            unit_id = item.get("unit_id")
+            if isinstance(unit_id, str) and _PARAGRAPH_ID.fullmatch(unit_id):
+                action["unit_id"] = unit_id
+            supplied.append(action)
     if supplied:
         return supplied
     actions = []
@@ -164,7 +185,18 @@ def structured_review_actions(value: Any, findings: list[str]) -> list[dict[str,
         text = str(finding)
         lowered = text.lower()
         target = _REPO_TARGET_RE.search(text)
-        if any(word in lowered for word in ("version", "apk identity", "版本", "签名身份", "版本匹配")):
+        if any(word in lowered for word in ("history search", "history_search", "历史检索")):
+            action = "gather_history"
+        elif any(word in lowered for word in (
+            "source-level evidence", "gms_rt_sdk_", "gms_rt_apk_", "源码取证",
+            "source evidence call", "source calls resolved",
+        )):
+            action = "gather_source"
+        elif any(word in lowered for word in (
+            "official references were not checked", "call gms_rt_redmine_references",
+        )):
+            action = "gather_references"
+        elif any(word in lowered for word in ("version", "apk identity", "版本", "签名身份", "版本匹配")):
             action = "mark_unverified"
         elif any(word in lowered for word in ("official", "reference", "预采集", "官方参考")):
             action = "reuse_existing_evidence"
@@ -172,12 +204,33 @@ def structured_review_actions(value: Any, findings: list[str]) -> list[dict[str,
             action = "targeted_source"
         else:
             action = "rewrite_only"
-        actions.append({
+        item = {
             "action": action,
             "target": target.group(0) if action == "targeted_source" and target else "",
             "reason": text[:160],
-        })
+        }
+        unit = _PARAGRAPH_ID.match(text)
+        if unit:
+            item["unit_id"] = unit.group()
+        actions.append(item)
     return actions
+
+
+def review_revision_context(report: str, findings: list[str], actions: list[dict[str, str]]) -> dict:
+    """Bind repair instructions to the exact report and the affected paragraphs."""
+    unit_ids = {unit for finding in findings for unit in _PARAGRAPH_ID.findall(finding)}
+    unit_ids.update(item.get("unit_id") for item in actions)
+    paragraphs = []
+    remaining = 8000
+    for item in report_units(report):
+        if item["unit_id"] not in unit_ids:
+            continue
+        excerpt = item["text"][:min(2000, remaining)]
+        paragraphs.append({"unit_id": item["unit_id"], "text": excerpt, "truncated": len(excerpt) < len(item["text"])})
+        remaining -= len(excerpt)
+        if not remaining or len(paragraphs) == 12:
+            break
+    return {"report_sha256": report_digest(report), "paragraphs": paragraphs}
 
 
 def validate_review(value, result, trace, entry):
@@ -206,8 +259,6 @@ def validate_review(value, result, trace, entry):
     target_version = str(entry.get("suite_version") or "")
     seen = set()
     claims = []
-    content_tools = ("redmine_issue", "redmine_journals", "redmine_references",
-                     "artifact_read", "artifact_search", "source_read", "sdk_read")
     for unit in units:
         if not isinstance(unit, dict):
             errors.append("claim review contains a malformed paragraph")
@@ -233,8 +284,12 @@ def validate_review(value, result, trace, entry):
         if assessment == "contradicted":
             errors.append(f"{identifier}: report contradicts evidence; {unit.get('reason', '')}")
         if assessment == "supported" and category != "recommendation":
-            if not any(any(name in ledger[ref]["tool_name"] for name in content_tools) for ref in refs):
-                errors.append(f"{identifier}: supported claim has no content-bearing evidence")
+            if not any(any(name in ledger[ref]["tool_name"] for name in CONTENT_EVIDENCE_TOOLS)
+                       for ref in refs):
+                errors.append(
+                    f"{identifier}: supported claim has no content-bearing evidence; "
+                    "cite the artifact, source or attachment download that returned the text"
+                )
         if assessment == "supported" and category in {"root_cause", "responsibility"}:
             if unit.get("causal_link") != "direct":
                 errors.append(f"{identifier}: correlation cannot confirm cause or responsibility")

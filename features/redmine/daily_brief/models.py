@@ -14,6 +14,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from foundation.timestamps import as_utc, parse_utc, utc_now
+
 
 CONFIDENCE_HUMAN_REVIEW_THRESHOLD = 0.6
 
@@ -127,12 +129,10 @@ def derive_data_quality(
     if not str(snapshot_at or "").strip():
         return "unknown"
     try:
-        # fromisoformat may yield an aware datetime; mixing it with the naive
-        # local ``now`` raises TypeError, so fall back to "unknown" like an
-        # unparseable stamp instead of crashing the caller.
-        generated = datetime.fromisoformat(str(snapshot_at))
-        now = now or datetime.now()
-        age = (now - generated).total_seconds()
+        # Legacy snapshots were generated in the Controller's local time.
+        generated = parse_utc(str(snapshot_at), naive_timezone=None)
+        current = as_utc(now, naive_timezone=None) if now is not None else utc_now()
+        age = (current - generated).total_seconds()
     except (TypeError, ValueError):
         return "unknown"
     return "fresh" if 0 <= age <= DATA_FRESH_LIMIT_SECONDS else "stale"

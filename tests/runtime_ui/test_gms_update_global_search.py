@@ -1,5 +1,6 @@
 """Regression checks for global-search errors, stale results and real filters."""
 
+from features.gms.sources import TASK_SOURCES
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
@@ -16,7 +17,10 @@ MOCK_REFERENCE_SEARCH = r"""
     const respond = (body, status = 200) => new Response(JSON.stringify(body), {
       status, headers: {'Content-Type': 'application/json'},
     });
-    if (url.pathname.endsWith('/scan/status')) return Promise.resolve(respond({success:true,data:{status:{running:false}}}));
+    if (url.pathname.startsWith('/api/gms-update-center/scan') && window.__scanResponse) {
+      return window.__scanResponse(url.pathname + url.search, init?.method || 'GET').then(result => respond(result.body, result.status));
+    }
+    if (url.pathname.endsWith('/scan/status')) return Promise.resolve(respond({success:true,data:{status:{running:false,busy_sources:[],active_runs:[],runs:[],task_sources:{}}}}));
     if (url.pathname.endsWith('/summary')) {
       return Promise.resolve(respond(mainline
         ? {success: true, total: 0, by_type: []}
@@ -132,6 +136,8 @@ class ReferenceGlobalSearchRuntimeTests(RuntimeUiHarness):
         ):
             page.goto(self.base_url + path, wait_until="domcontentloaded")
             expect(page.locator(".tabs button")).to_have_count(8)
+            expect(page.locator('[data-tab="exemptions"]')).to_have_text("Mainline包豁免项")
+            expect(page.locator('[data-tab="patch"]')).to_have_text("Mainline包安全补丁")
             expect(page.locator(f'[data-tab="{tab}"]')).to_have_class("active")
         page.locator("#q").fill("fast")
         page.locator("#q").press("Enter")
@@ -147,3 +153,143 @@ class ReferenceGlobalSearchRuntimeTests(RuntimeUiHarness):
         expect(page.locator("#source_key")).to_be_visible()
         expect(page.locator("#issue_type")).to_be_hidden()
         expect(page.locator("#pageinfo")).to_contain_text("0 / 0")
+
+
+    def test_scan_controls_restore_independent_source_ownership_after_reload(self):
+        page = self.new_page()
+        self.addCleanup(page.close)
+        errors, posts = [], []
+        active, completed = {}, {}
+        state = {'fail': False}
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.add_init_script(MOCK_REFERENCE_SEARCH)
+        def scan_response(_source, url, method):
+            from urllib.parse import parse_qs, urlsplit
+            if method == 'POST':
+                keys = parse_qs(urlsplit(url).query)['source']
+                posts.append(keys)
+                run_id = len(posts)
+                active[run_id] = {'run_id': run_id, 'running': True, 'state': 'running',
+                                  'source': keys, 'mode': 'incremental', 'sources': []}
+                return {'status': 200, 'body': {'success': True, 'data': {'status': active[run_id]}}}
+            if state['fail']:
+                return {'status': 503, 'body': {'success': False, 'error': 'temporary failure'}}
+            runs = list(active.values())
+            return {'status': 200, 'body': {'success': True, 'data': {'status': {
+                'running': bool(runs), 'busy_sources': [key for run in runs for key in run['source']],
+                'active_runs': runs, 'runs': runs + list(completed.values()), 'task_sources': TASK_SOURCES}}}}
+
+        page.expose_binding('__scanResponse', scan_response)
+        page.goto(self.base_url + '/gms-update-center?tab=requirements', wait_until='domcontentloaded')
+        scan = page.locator('header [data-click="startSync"][data-a0="incremental"]')
+        expect(scan).to_be_enabled()
+        for category in ('requirements', 'packages', 'mainline', 'artifacts', 'critical'):
+            page.locator(f'[data-tab="{category}"]').click()
+            expect(scan).to_be_enabled()
+            scan.click()
+            expect(scan).to_be_disabled()
+            expect(scan).to_have_text('扫描中')
+            expect(page.locator('#summary')).to_contain_text('增量扫描 0/')
+        self.assertEqual(len(posts), 5)
+        self.assertEqual(len({key for keys in posts for key in keys}), 7)
+        page.locator('[data-tab="exemptions"]').click()
+        expect(scan).to_be_disabled()
+        expect(scan).to_have_text('扫描中')
+        page.reload(wait_until='domcontentloaded')
+        expect(scan).to_be_disabled()
+        expect(scan).to_have_text('扫描中')
+        assert len(posts) == 5
+        state['fail'] = True
+        expect(page.locator('#summary')).to_contain_text('扫描状态确认中', timeout=7000)
+        expect(scan).to_be_disabled()
+        state['fail'] = False
+        completed[3] = {**active.pop(3), 'running': False, 'state': 'completed'}
+        expect(scan).to_be_enabled(timeout=12000)
+        page.locator('[data-tab="packages"]').click()
+        expect(scan).to_be_disabled()
+        expect(scan).to_have_text('扫描中')
+        assert len(posts) == 5
+        self.assert_no_page_errors(errors)
+
+
+    def test_tool_cards_restore_all_source_locks_after_reload(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        page = self.new_page()
+        self.addCleanup(page.close)
+        active, completed, posts = {}, {}, []
+        state = {'fail': False}
+
+        def respond(route):
+            url = urlsplit(route.request.url)
+            if route.request.method == 'POST':
+                keys = parse_qs(url.query)['source']
+                posts.append(keys)
+                run = {'run_id': len(posts), 'source': keys, 'running': True,
+                       'state': 'running', 'mode': 'full', 'sources': []}
+                active[run['run_id']] = run
+                route.fulfill(json={'success': True, 'data': {'status': run}})
+            elif state['fail']:
+                route.fulfill(status=503, json={'success': False, 'error': 'temporary failure'})
+            else:
+                runs = list(active.values())
+                route.fulfill(json={'success': True, 'data': {'status': {
+                    'db_exists': True, 'running': bool(runs), 'active_runs': runs,
+                    'busy_sources': [key for run in runs for key in run['source']],
+                    'runs': runs + list(completed.values()), 'task_sources': TASK_SOURCES}}})
+
+        page.route('**/api/gms-update-center/scan**', respond)
+        self.goto_shell(page)
+        page.evaluate("() => { switchPage('tools', null); window.showConfirmDialog = async () => true; }")
+        def button(title):
+            return page.locator('#ut-grid .tool-card').filter(has_text=title).locator('[data-tools-action="trigger-sync"]')
+
+        requirements = button('GMS要求')
+        packages = button('GMS包更新')
+        mainline = button('Mainline包更新')
+        suites = button('测试套件更新')
+        critical = button('Critical_Patch')
+        exemptions = button('Mainline包豁免项')
+        for card in (requirements, packages, mainline, suites, critical):
+            expect(card).to_be_enabled()
+            card.click()
+            expect(card).to_have_text('扫描中')
+        expect(exemptions).to_be_disabled()
+        expect(exemptions).to_have_text('扫描中')
+        self.assertEqual(len(posts), 5)
+        self.assertEqual(len({key for keys in posts for key in keys}), 7)
+        page.reload(wait_until='domcontentloaded')
+        page.wait_for_function("typeof switchPage === 'function' && typeof ut_loadToolsList === 'function'")
+        page.evaluate("() => switchPage('tools', null)")
+        for card in (requirements, packages, mainline, suites, critical, exemptions):
+            expect(card).to_have_text('扫描中')
+            expect(card).to_be_disabled()
+        state['fail'] = True
+        expect(requirements).to_be_disabled()
+        completed[3] = {**active.pop(3), 'running': False, 'state': 'completed'}
+        page.wait_for_timeout(3300)
+        expect(mainline).to_have_text('扫描中')
+        state['fail'] = False
+        expect(mainline).to_be_enabled(timeout=7000)
+        expect(exemptions).to_be_enabled()
+        expect(requirements).to_be_disabled()
+        expect(packages).to_be_disabled()
+        self.assertEqual(len(posts), 5)
+
+        # Cross-entry ownership must come from the same server state.
+        page.goto(self.base_url + '/gms-update-center?tab=requirements', wait_until='domcontentloaded')
+        scan = page.locator('header [data-click="startSync"][data-a0="incremental"]')
+        expect(scan).to_have_text('扫描中')
+        expect(scan).to_be_disabled()
+        page.locator('[data-tab="mainline"]').click()
+        expect(scan).to_be_enabled()
+        scan.click()
+        expect(scan).to_have_text('扫描中')
+        expect(scan).to_be_disabled()
+        self.assertEqual(posts[-1], ['mainline_preload'])
+        self.goto_shell(page)
+        page.evaluate("() => switchPage('tools', null)")
+        for card in (requirements, packages, mainline, suites, critical, exemptions):
+            expect(card).to_have_text('扫描中')
+            expect(card).to_be_disabled()
+        self.assertEqual(len(posts), 6)

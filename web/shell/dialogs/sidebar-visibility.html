@@ -43,7 +43,8 @@
                         <section data-system-settings-section="external">
                             <div class="config-section">
                                 <div class="config-section-title">GMS 助手服务</div>
-                                <div class="modal-form-row settings-action-row"><label for="gms-assistant-url">服务地址:</label><input type="url" id="gms-assistant-url" autocomplete="off" /><button type="button" class="btn-xxs btn-primary" data-click="saveGmsAssistantConfig">保存</button></div>
+                                <p class="modal-info-text">支持完整聊天页地址。HTTP 仅支持本机或可信内网 IPv4，建议使用 HTTPS。</p>
+                                <div class="modal-form-row settings-action-row"><label for="gms-assistant-url">服务地址:</label><input type="url" id="gms-assistant-url" autocomplete="off" placeholder="https://服务器/public/agents/Agent-ID/chat" /><button type="button" class="btn-xxs btn-primary" data-click="saveGmsAssistantConfig">保存</button></div>
                             </div>
                         </section>
                     </section>
@@ -51,7 +52,7 @@
                         <div class="project-guide-hero">
                             <div>
                                 <h3>GMS Remote Test 快速操作指南</h3>
-                                <p>先确定测试主机和设备，再执行测试或固件烧写；运行过程分别在测试日志和系统日志中查看。以下说明与截图按当前界面更新，截图中的主机、设备和任务均为演示数据。</p>
+                                <p>先确定测试主机和设备，再执行测试或固件烧写；运行过程分别在测试日志和系统日志中查看。以下为当前功能的操作入口、权限边界与步骤说明；指导图使用隔离环境的演示数据，不包含真实业务凭据。</p>
                             </div>
                             <a id="project-guide-url" class="project-guide-url" href="/" target="_blank" rel="noopener noreferrer">当前访问地址 ↗</a>
                         </div>
@@ -80,7 +81,7 @@
                                 </article>
                                 <article class="project-guide-card">
                                     <h5>⚙️ GMS ATS 自动化</h5>
-                                    <p><span class="project-guide-flow">发起 → Profile → 固件/构建参数 → Worker / 设备 / 套件 → 预检 → 创建运行</span><br>选择已有固件或配置编译服务器、模板、源码目录与 Lunch Target；烧写模式限选 1 台本地 USB / USB-IP 设备。在“追踪与诊断”查看阶段进度，“测试报告”查看结果，“平台”检查资源。</p>
+                                    <p><span class="project-guide-flow">自动化任务 → 新建任务 → 任务类型 → 测试配置 → 执行确认</span><br>仅测试可跳过编译和烧写；需要更新固件时，选择已有固件或复用用户管理 SDK 配置中与编译服务器匹配的源码目录，按需扫描 Lunch Target；烧写模式限选 1 台本地 USB / USB-IP 设备。预检通过后再创建运行；可按计划配置定时执行、重试上限和资源筛选，在测试计划管理调度，点击任务详情查看阶段与报告入口；报告统一由报告管理及报告分析处理。套件缓存预热归主机集群，日志保留归安全审计。</p>
                                 </article>
                                 <article class="project-guide-card">
                                     <h5>🖥️ 远程主机与集群</h5>
@@ -92,7 +93,7 @@
                                 </article>
                                 <article class="project-guide-card">
                                     <h5>💬 私人助理</h5>
-                                    <p><span class="project-guide-flow">描述目标 → kkagent 查询资源 / 补齐参数 → 预检计划 → 按提示确认 → 跟踪步骤</span><br>对话引擎与报告分析模型的状态分别显示。需确认的操作会展示计划，预检未通过时先处理阻塞项再重新规划；规划失败可重试，历史会话可继续或导出。</p>
+                                    <p><span class="project-guide-flow">描述目标 → kkagent 查询资源 / 补齐参数 → 预检计划 → 按提示确认 → 跟踪步骤</span><br>对话引擎与报告分析模型的状态分别显示。需确认的操作会展示计划，预检未通过时先处理阻塞项再重新规划；规划失败可重试，历史会话可继续或导出；支持 Ctrl+V 粘贴图片。Redmine 分析主步骤可打开对应运行的详情，停止跟踪不等于停止后台分析。</p>
                                 </article>
                                 <article class="project-guide-card">
                                     <h5>📦 上传与恢复</h5>
@@ -108,7 +109,11 @@
                                 </article>
                                 <article class="project-guide-card">
                                     <h5>🔎 工单分析与证据</h5>
-                                    <p><span class="project-guide-flow">选择 Redmine 工单 → 检查取证权限 → 分析进度 → 查看总结与引用</span><br>工单分析会读取日志及匹配版本的 APK / SDK 证据，并在发布前复核结论。对话直接展示总结；证据不足时保留待验证项，高影响归因仍需工程复现。</p>
+                                    <p><span class="project-guide-flow">选择 Redmine 工单 → 检查取证权限 → 分析进度 → 查看总结与引用</span><br>工单分析会读取日志及匹配版本的 APK / SDK 证据，并在发布前复核结论。可从 Redmine 每日晨报的单号分析发起，或在私人助理跟踪对应运行；分析完成后查看总结与引用。证据不足时保留待验证项，高影响归因仍需工程复现。</p>
+                                </article>
+                                <article class="project-guide-card">
+                                    <h5>📚 知识空间与外部知识源</h5>
+                                    <p><span class="project-guide-flow">知识空间 → 文档 / 外部知识源 → 授权 → 同步 / 索引 → 检索</span><br>文档支持目录、附件、历史与问答；外部公开网页须确认索引权限，Partner 规范通过既有授权来源或授权文件导入。检索范围及模型权限按账号和配置执行。</p>
                                 </article>
                             </div>
                         </div>
@@ -121,9 +126,9 @@
                                     <tr><th>设备串口</th><td>查看 Controller 本机 USB 串口、实时控制台和开机早期日志。</td><th>主机桌面 / 终端</th><td>通过 noVNC 或终端操作当前 Worker 主机。</td></tr>
                                     <tr><th>测试套件</th><td>管理各 Worker 套件，浏览原生 results/logs 和测试结果。</td><th>报告管理 / 分析</th><td>检索已登记报告，分析失败项、Retry、下载或分享结果。</td></tr>
                                     <tr><th>GMS ATS</th><td>编排构建、设备预留、烧写、测试与报告全流程。</td><th>主机集群</th><td>查看 Worker 在线状态、能力和任务分配；刷新时保留稳定内容。</td></tr>
-                                    <tr><th>ADB / USB/IP</th><td>在“本地设备/ADB接入”中管理来源、目标、设备与逐端口接入。</td><th>APK / Agent</th><td>恢复 APK 历史任务；以受控计划执行 Agent 支持的查询和操作。</td></tr>
+                                    <tr><th>ADB / USB/IP</th><td>在“本地设备/ADB接入”中管理来源、目标、设备与逐端口接入。</td><th>APK分析 / 私人助理</th><td>恢复 APK 历史任务；通过私人助理规划、确认并跟踪支持的查询和操作。</td></tr>
                                     <tr><th>用户管理</th><td>用户列表、Agent 接入凭据与 SDK 源码配置。</td><th>Redmine / Gerrit</th><td>工单取证、分析结论与代码评审；相关入口按权限展示。</td></tr>
-                                    <tr><th>系统架构</th><td>平台分层与拓扑、USB/IP、AOA 恢复和固件烧写链路。</td><th>其他工具</th><td>GMS 助手、知识检索、便签、常用网站与实用工具。</td></tr>
+                                    <tr><th>系统架构</th><td>平台分层与拓扑、USB/IP、AOA 恢复和固件烧写链路。</td><th>知识空间 / 外部知识源</th><td>管理个人文档、授权网页、语义索引与 GMS Requirements 同步状态。</td></tr>
                                 </tbody>
                             </table>
                             <div class="project-guide-notice"><strong>安全与日志：</strong>“开始测试”进入测试日志；烧写固件、烧写 GSI、设备信息和其他设备操作进入系统日志。固件上传暂存阶段可重试，进入最终烧写后不可强制停止；异常时保留日志和任务编号。ADB Proxy/USB/IP 断开会核对设备占用，不能用来绕过租约。</div>
@@ -140,7 +145,7 @@
                                         按需填写测试模块；模块名必须存在于当前套件。
                                         指定用例可缩小测试范围；留空使用模块或套件默认范围。
                                         Retry 使用同一 Worker 的原始报告，开始后查看测试日志。">
-                                        <img src="/static/images/guide/test-parameters.png?v=20261123-guide-audit" alt="测试实例标注：测试类型自动匹配套件、测试模块、测试用例、重试报告和测试主机" loading="lazy">
+                                        <img src="/static/images/guide/test-parameters.png?v=20261130-guide" alt="测试实例标注：测试类型自动匹配套件、测试模块、测试用例、重试报告和测试主机" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -154,7 +159,7 @@
                                         点击设备投屏，在目标 Worker 上启动 scrcpy。
                                         进入主机桌面查看 scrcpy 窗口；画面来自所选 Worker。
                                         连接与设备操作的提示在系统日志中查看。">
-                                        <img src="/static/images/guide/device-screen.png?v=20261123-guide-audit" alt="设备投屏标注：选择设备、设备投屏按钮、主机桌面入口和系统日志" loading="lazy">
+                                        <img src="/static/images/guide/device-screen.png?v=20261130-guide" alt="设备投屏标注：选择设备、设备投屏按钮、主机桌面入口和系统日志" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -169,7 +174,7 @@
                                         按 BUSID 多选设备；同一设备同一时间只接入一个目标。
                                         当前接入逐端口显示；可单独断开且不会影响同来源其他端口。
                                         连接/断开期间服务端拒绝同来源重复操作；测试占用时禁止断开。">
-                                        <img src="/static/images/guide/usbip-local-device.png?v=20261123-guide-audit" alt="USB/IP 接入标注：Windows/Ubuntu 来源、目标 Worker、BUSID 多选、当前接入和服务端操作保护" loading="lazy">
+                                        <img src="/static/images/guide/usbip-local-device.png?v=20261130-guide" alt="USB/IP 接入标注：Windows/Ubuntu 来源、目标 Worker、BUSID 多选、当前接入和服务端操作保护" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -182,7 +187,7 @@
                                         data-guide-steps="先按 Worker 筛选，报告筛选不会改变测试执行主机。
                                         按需只显示本人报告，再核对套件版本、报告名称和统计。
                                         按行分析、Retry、下载或打开目录；删除前核对报告身份。">
-                                        <img src="/static/images/guide/report-management.png?v=20261123-guide-audit" alt="报告管理标注：报告筛选、分析、Retry、下载、删除、results 和 logs" loading="lazy">
+                                        <img src="/static/images/guide/report-management.png?v=20261130-guide" alt="报告管理标注：报告筛选、分析、Retry、下载、删除、results 和 logs" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -195,7 +200,7 @@
                                         data-guide-steps="从报告管理打开，或上传 XML / 压缩包 / 结果目录。
                                         先核对 Android、套件版本与通过 / 失败统计。
                                         查看模块、用例与错误堆栈，可回填单测或进入报错诊断。">
-                                        <img src="/static/images/guide/report-analysis.png?v=20261123-guide-audit" alt="报告分析标注：上传报告、统计、失败用例、单测用例、报错诊断和发送邮件" loading="lazy">
+                                        <img src="/static/images/guide/report-analysis.png?v=20261130-guide" alt="报告分析标注：上传报告、统计、失败用例与诊断入口" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -211,7 +216,7 @@
                                         完成后可下载反编译源码；失败任务可重新分析。
                                         在 Manifest、权限和源码间切换并搜索定位。
                                         先核对包名、版本、SDK，再检查权限和实现。">
-                                        <img src="/static/images/guide/apk-analysis.png?v=20261123-guide-audit" alt="APK 分析标注：最近任务恢复、上传、源码下载、Manifest、权限和源码检索" loading="lazy">
+                                        <img src="/static/images/guide/apk-analysis.png?v=20261130-guide" alt="APK 分析标注：最近任务恢复、上传、源码下载、Manifest、权限和源码检索" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -226,7 +231,7 @@
                                         按套件类型与版本选择对应套件。
                                         原生运行产物在 results / logs；未登记到报告管理也可在这里查看。
                                         测试结果入口查询 Tradefed 结果，按运行时间戳匹配目录。">
-                                        <img src="/static/images/guide/test-suites.png?v=20261123-guide-audit" alt="测试套件标注：Worker、下载解压、套件列表、测试结果、本地路径和 results logs" loading="lazy">
+                                        <img src="/static/images/guide/test-suites.png?v=20261130-guide" alt="测试套件标注：Worker、下载解压、套件列表、测试结果、本地路径和 results logs" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -235,13 +240,13 @@
                                     </div>
                                 </article>
                                 <article class="project-guide-example">
-                                    <button type="button" class="project-guide-image-button" data-guide-title="GMS ATS：创建自动化运行" data-guide-caption="按 Profile、源码目录、Lunch Target、Worker、设备和套件顺序确认参数，再创建运行并跟踪各阶段。" data-click="openGuideImageLightbox" data-r0="el"
-                                        data-guide-steps="从“发起”选择 Profile；也可在“平台”配置资源。
-                                        使用已有固件，或选择编译服务器、构建模板与源码目录。
-                                        Lunch Target 只取当前源码目录扫描结果。
-                                        核对 Worker 与可用设备，烧写模式限选 1 台本地 USB / USB-IP 设备。
-                                        选测试类型与套件，完成预检后创建运行；在“追踪与诊断”查看进度。">
-                                        <img src="/static/images/guide/ats-create-run.png?v=20261123-guide-audit" alt="GMS ATS 标注：Profile、源码目录、Lunch Target、Worker 设备和创建运行" loading="lazy">
+                                    <button type="button" class="project-guide-image-button" data-guide-title="GMS ATS：创建自动化测试任务" data-guide-caption="新建任务分三步：任务类型、测试配置、执行确认。仅测试无需准备固件；可将配置加入定时计划。" data-click="openGuideImageLightbox" data-r0="el"
+                                        data-guide-steps="新建任务，选择任务类型及运行模板。
+                                        选择 SDK 源码目录或已有固件。
+                                        从当前源码目录选择 Lunch Target。
+                                        选择测试主机及设备；烧写限一台设备。
+                                        选择套件，预检后启动；在任务列表查看详情。">
+                                        <img src="/static/images/guide/ats-create-run.png?v=20261201-ats-unified-list" alt="GMS ATS 标注：Profile、源码目录、Lunch Target、Worker 设备和创建运行" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -256,7 +261,7 @@
                                         整包固件先分块暂存并校验，再进入最终烧写。
                                         GSI 入口用于系统镜像；ADB Proxy 不支持 Fastboot / 烧写。
                                         最终烧写期间不要断电或拔线；异常保留日志与任务编号。">
-                                        <img src="/static/images/guide/device-flashing.png?v=20261123-guide-audit" alt="设备烧写标注：目标设备、固件、GSI、系统日志和设备信息" loading="lazy">
+                                        <img src="/static/images/guide/device-flashing.png?v=20261130-guide" alt="设备烧写标注：目标设备、固件、GSI、系统日志和设备信息" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -271,7 +276,7 @@
                                         先查询资源并补齐参数，再核对 Worker、设备、套件和重试次数。
                                         步骤区显示预检、执行、等待确认与错误；失败可按提示重试。
                                         需确认的计划通过预检后才可执行；阻塞时先处理原因再重新规划。">
-                                        <img src="/static/images/guide/agent-routing.png?v=20261123-guide-audit" alt="私人助理 标注：历史会话、对话引擎、分析模型、预检计划与执行步骤" loading="lazy">
+                                        <img src="/static/images/guide/agent-routing.png?v=20261130-guide" alt="私人助理 标注：历史会话、对话引擎、分析模型、预检计划与执行步骤" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -285,7 +290,7 @@
                                         刷新期间按钮暂不可点击，防止重复刷新。
                                         资源图表仅在新数据齐备后原子替换，旧内容不会跳动。
                                         局部接口失败只提示对应错误，其余面板仍可查看和操作。">
-                                        <img src="/static/images/guide/cluster-refresh.png?v=20261123-guide-audit" alt="主机集群刷新标注：保留摘要、刷新按钮、图表和运行任务" loading="lazy">
+                                        <img src="/static/images/guide/cluster-refresh.png?v=20261130-guide" alt="主机集群刷新标注：保留摘要、刷新按钮、图表和运行任务" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header">
@@ -301,7 +306,7 @@
                                         向下滚动到「索引元数据」，核对自动识别的 Android 版本，单条添加时可手动调整。
                                         核对默认 revision；分析时还需绑定匹配问题版本的 commit。
                                         校验路径后添加，返回列表查看版本统计与校验状态。">
-                                        <img src="/static/images/guide/sdk-config.png?v=20261123-guide-audit" alt="SDK 配置标注：源码类型、服务器、候选目录、Android 版本、revision 与路径校验" loading="lazy">
+                                        <img src="/static/images/guide/sdk-config.png?v=20261130-guide" alt="SDK 配置标注：源码类型、服务器、候选目录、Android 版本、revision 与路径校验" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header"><h5>⑫ SDK 源码配置</h5><p>演示源码根目录发现、多选添加、版本识别与只读取证来源的配置。</p></div>
@@ -314,10 +319,52 @@
                                         向下滚动到「限制 Worker 和设备」，按 Worker ID 限制执行目标，多个 ID 用逗号分隔。
                                         同一节按设备序列号限制范围，* 表示全部。
                                         生成时验证管理员身份，配对码单次使用；截图未创建凭据。">
-                                        <img src="/static/images/guide/agent-enrollment.png?v=20261123-guide-audit" alt="Agent 接入标注：标识名、凭据有效期、scope、Worker 和设备限制与生成入口" loading="lazy">
+                                        <img src="/static/images/guide/agent-enrollment.png?v=20261130-guide" alt="Agent 接入标注：标识名、凭据有效期、scope、Worker 和设备限制与生成入口" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
                                     <div class="project-guide-example-header"><h5>⑬ Agent 接入</h5><p>展示配对前的授权配置；截图不包含可使用的配对码或 Token。</p></div>
+                                </article>
+                                <article class="project-guide-example">
+                                    <button type="button" class="project-guide-image-button" data-guide-title="知识空间：文档整理与检索" data-guide-caption="在知识空间管理本账号文档、目录、附件和历史版本，按需检索或问答。" data-click="openGuideImageLightbox" data-r0="el"
+                                        data-guide-steps="选择知识库或新建目录、文档。
+                                        输入关键词搜索文档、标签和附件。
+                                        编辑文档标题、标签与内容，保存后可查看历史。
+                                        通过问答检索知识；按授权范围决定是否包含已导入规范。">
+                                        <img src="/static/images/guide/knowledge-space.png?v=20261130-guide" alt="知识空间标注：知识库、搜索、文档编辑、问答" loading="lazy">
+                                        <span class="project-guide-zoom-hint">🔍 点击放大</span>
+                                    </button>
+                                    <div class="project-guide-example-header"><h5>⑭ 知识空间</h5><p>在知识空间管理本账号文档、目录、附件和历史版本，按需检索或问答。</p></div>
+                                </article>
+                                <article class="project-guide-example">
+                                    <button type="button" class="project-guide-image-button" data-guide-title="外部知识源：授权、同步与索引" data-guide-caption="查看 CDD、Wiki、知识空间与 GMS Requirements 的索引和同步状态；管理操作需相应权限。" data-click="openGuideImageLightbox" data-r0="el"
+                                        data-guide-steps="进入外部知识源视图。
+                                        输入允许建立索引的 HTTPS 文档网址，确认授权后添加。
+                                        查看索引条目、同步状态；按需同步或构建语义索引。
+                                        GMS Requirements 使用现有授权来源，进入 GMS 更新中心查看原文与变更。">
+                                        <img src="/static/images/guide/external-knowledge.png?v=20261130-guide" alt="外部知识源标注：视图、添加表单、索引列表和 GMS Requirements" loading="lazy">
+                                        <span class="project-guide-zoom-hint">🔍 点击放大</span>
+                                    </button>
+                                    <div class="project-guide-example-header"><h5>⑮ 外部知识源</h5><p>查看 CDD、Wiki、知识空间与 GMS Requirements 的索引和同步状态；管理操作需相应权限。</p></div>
+                                </article>
+                                <article class="project-guide-example">
+                                    <button type="button" class="project-guide-image-button" data-guide-title="私人助理：Redmine 分析任务跟踪" data-guide-caption="工单分析与对话保持同一会话；点击分析主步骤查看对应 run_id，不重复提交。" data-click="openGuideImageLightbox" data-r0="el"
+                                        data-guide-steps="在任务对话描述 Redmine 工单分析需求。
+                                        执行步骤显示真实分析状态；只读查询不替代运行中的主步骤。
+                                        点击 Redmine 分析主步骤，打开该次运行的详情。">
+                                        <img src="/static/images/guide/assistant-redmine.png?v=20261130-guide" alt="私人助理标注：任务对话、执行步骤、Redmine 分析主步骤" loading="lazy">
+                                        <span class="project-guide-zoom-hint">🔍 点击放大</span>
+                                    </button>
+                                    <div class="project-guide-example-header"><h5>⑯ 私人助理工单跟踪</h5><p>工单分析与对话保持同一会话；点击分析主步骤查看对应 run_id，不重复提交。</p></div>
+                                </article>
+                                <article class="project-guide-example">
+                                    <button type="button" class="project-guide-image-button" data-guide-title="Redmine：查看运行详情与证据" data-guide-caption="在私人助理打开原分析详情，查看实时取证及结论；关闭详情不终止后台任务。" data-click="openGuideImageLightbox" data-r0="el"
+                                        data-guide-steps="核对工单号与本次分析。
+                                        在详情区域查看阶段进度、证据与结论。
+                                        通过底部操作区查看或操作当前分析，按权限停止；关闭详情不终止任务。">
+                                        <img src="/static/images/guide/redmine-analysis.png?v=20261130-guide" alt="Redmine 分析详情标注：标题、分析进度、底部操作区" loading="lazy">
+                                        <span class="project-guide-zoom-hint">🔍 点击放大</span>
+                                    </button>
+                                    <div class="project-guide-example-header"><h5>⑰ Redmine 分析详情</h5><p>在私人助理打开原分析详情，查看实时取证及结论；关闭详情不终止后台任务。</p></div>
                                 </article>
                             </div>
                         </div>

@@ -541,7 +541,8 @@ async function saveGmsAssistantConfig() {
         return;
     }
     try {
-        await apiCall('/api/config/external-services', 'POST', {gms_assistant_url: url});
+        const result = await apiCall('/api/config/external-services', 'POST', {gms_assistant_url: url});
+        input.value = String((result?.data || result || {}).gms_assistant_url ?? url);
         showToast('GMS助手配置已保存', 'success');
         const frame = document.getElementById('gms-assistant-frame');
         const dataSrc = frame?.getAttribute('data-src');

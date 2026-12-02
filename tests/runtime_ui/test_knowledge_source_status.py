@@ -6,37 +6,61 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
-    def test_knowledge_answer_footer_resolves_failure_and_preserves_new_document(self):
+    def test_document_details_are_collapsed_and_history_preserves_tags(self):
         page = self.new_page()
         try:
             self.goto_shell(page)
             page.evaluate("""() => {
                 const originalFetch = kbFetch;
-                GmsDialogs.form = async () => ({value: '检索说明'});
-                window.showConfirmDialog = async () => false;
-                window.answerJobs = [];
-                kbFetch = (url, options) => url === '/api/knowledge/ask'
-                    ? new Promise((resolve, reject) => answerJobs.push({resolve, reject}))
-                    : originalFetch(url, options);
+                kbFetch = (url, options) => {
+                    if (url === '/api/knowledge/docs/doc-1/versions') {
+                        return Promise.resolve({versions: [{
+                            version_id: 'v1', version_no: 1, title: '旧版本'
+                        }]});
+                    }
+                    if (url === '/api/knowledge/docs/doc-1') {
+                        return Promise.resolve({doc_id: 'doc-1', node_id: 'node-1',
+                            title: '测试文档', tags: ['GMS'], content_md: '# 内容',
+                            source: 'md'});
+                    }
+                    return originalFetch(url, options);
+                };
                 switchPage('notes', null);
-                window.answerTask = kbAsk();
+                return kbOpenDoc('doc-1');
             }""")
-            footer = page.locator("[data-kb-doc-footer]")
-            expect(footer).to_have_text("知识问答处理中")
-            page.wait_for_function("answerJobs.length === 1")
-            page.evaluate("answerJobs[0].reject(new Error('检索服务超时')); answerTask")
-            expect(footer).to_have_text("智能问答失败")
-            expect(page.locator("#kb-side-info")).to_have_text("检索服务超时")
-
-            page.evaluate("window.answerTask = kbAsk(); void 0")
-            page.wait_for_function("answerJobs.length === 2")
-            page.evaluate("""() => {
-                kbRenderInfo({source: 'new-document'});
-                answerJobs[1].resolve({answer: '迟到的问答结果'});
-                return answerTask;
+            page.locator('#page-notes [data-kb-view="personal"]').click()
+            toolbar = page.locator("#kb-editor .kb-editor-toolbar")
+            self.assertEqual(toolbar.locator("button").all_text_contents(), ["保存", "删除"])
+            self.assertEqual(page.locator('[data-click="kbAsk"], [data-click="kbToggleFavorite"]').count(), 0)
+            info = page.locator("#kb-side-info")
+            expect(info).to_be_hidden()
+            toggle = page.locator("[data-kb-info-toggle]")
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            toggle.click()
+            expect(info).to_be_visible()
+            tags = info.locator("#kb-doc-tags")
+            expect(tags).to_have_value("GMS")
+            tags.fill("GMS, Android")
+            page.locator('[data-click="kbShowHistory"]').click()
+            expect(info.locator("[data-kb-doc-history]")).to_contain_text("旧版本")
+            expect(tags).to_have_value("GMS, Android")
+            expect(info.locator('[data-kb-doc-info]')).to_contain_text("md")
+            toggle.click()
+            expect(info).to_be_hidden()
+            await_save = page.evaluate("""async () => {
+                const originalFetch = kbFetch;
+                let payload;
+                kbFetch = (url, options) => {
+                    if (url === '/api/knowledge/docs/doc-1' && options?.method === 'PUT') {
+                        payload = JSON.parse(options.body);
+                        return Promise.resolve({doc_id: 'doc-1'});
+                    }
+                    return originalFetch(url, options);
+                };
+                await kbSaveDoc();
+                return payload;
             }""")
-            expect(footer).to_have_text("文档信息")
-            expect(page.locator("#kb-side-info")).to_contain_text("new-document")
+            self.assertEqual(await_save["tags"], "GMS, Android")
         finally:
             page.close()
 
@@ -73,11 +97,14 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.assertEqual(len(requests), 1)
             self.assertEqual(requests[0][0], "POST")
             current.update(coverage={"clause_candidates": 8, "sections": 3, "table_rows": 4},
-                           index_consistent=True, latest_confirmed=True, latest_scan={"state": "ready"})
+                           index_consistent=True, latest_confirmed=True, latest_scan={"state": "ready"},
+                           selector_coverage={"indexed": 12, "observed": 12, "by_label": {"CHIPSET-17": 2}})
             scan.update(running=False, state="completed")
             page.locator('#page-notes [data-kb-refresh]').click()
             expect(row.locator("td").nth(3)).to_have_text("8")
             expect(row.locator("td").nth(4)).to_have_text("已同步（待核验）")
+            expect(row.locator("td").nth(2)).to_have_text("12/12 面板")
+            expect(row.locator("td").nth(2)).to_have_attribute("title", "CHIPSET-17：2")
             expect(row.get_by_role("button", name="同步", exact=True)).to_be_enabled()
         finally:
             page.close()
@@ -247,5 +274,70 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                 button.click()
             expect(button).to_be_enabled(timeout=10000)
             self.assertEqual(len(calls), 4)
+        finally:
+            page.close()
+
+    def test_scan_asks_for_elevation_before_posting_for_a_non_admin_session(self):
+        """An un-elevated session must not send a request that is certain to be
+        refused: browsers log every 4xx, so the expected 403 reads like a bug.
+        Declining the prompt must send nothing at all."""
+        page = self.new_page()
+        posts = []
+
+        def scan_status(route):
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"success": True, "data": {"status": {
+                    "running": False, "busy_sources": [], "active_runs": [], "runs": [],
+                    "task_sources": {"requirements": ["gms_requirements"]},
+                }}}),
+            )
+
+        try:
+            page.route("**/api/gms-update-center/scan/status", scan_status)
+            page.route(
+                "**/api/gms-update-center/scan?**",
+                lambda route: posts.append(route.request.url) or route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps({"success": True, "data": {"status": {
+                        "run_id": 1, "source": ["gms_requirements"], "running": True,
+                    }}}),
+                ),
+            )
+            self.goto_shell(page)
+            # A plain user without an active elevation grant, plus a prompt the
+            # user cancels.
+            scenario = page.evaluate("""() => {
+                state.currentUser = {username: 'normal', role: 'user'};
+                state.elevated = false;
+                window.__prompts = [];
+                window.requestElevatedAccess = label => {
+                    window.__prompts.push(label);
+                    return Promise.resolve(false);
+                };
+                return typeof GmsScanController;
+            }""")
+            self.assertEqual(scenario, "object")
+
+            cancelled = page.evaluate("""async () => {
+                const controller = GmsScanController.create({});
+                await controller.refresh();
+                const run = await controller.start('requirements', 'full', 'GMS 需求条款');
+                return {run, prompts: window.__prompts, usable: controller.canStart('requirements')};
+            }""")
+            self.assertIsNone(cancelled["run"], cancelled)
+            self.assertEqual(len(cancelled["prompts"]), 1, cancelled)
+            self.assertIn("GMS 需求条款", cancelled["prompts"][0])
+            self.assertEqual(posts, [], "a declined prompt must not reach the server")
+
+            granted = page.evaluate("""async () => {
+                window.requestElevatedAccess = () => Promise.resolve(true);
+                const controller = GmsScanController.create({});
+                await controller.refresh();
+                return controller.start('requirements', 'full', 'GMS 需求条款');
+            }""")
+            self.assertIsNotNone(granted, granted)
+            self.assertEqual(len(posts), 1, posts)
+            self.assertEqual(page.evaluate("() => window.__prompts.length"), 1)
         finally:
             page.close()

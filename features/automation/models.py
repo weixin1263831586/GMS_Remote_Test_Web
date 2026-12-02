@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from foundation.timestamps import utc_iso_precise as utc_now_iso
 
 
 RUN_STATUS_QUEUED = "queued"
@@ -83,12 +84,6 @@ def validate_run_transition(from_status: str, to_status: str) -> None:
     allowed.update({RUN_STATUS_CANCELLED, RUN_STATUS_FAILED})
     if to_status not in allowed:
         raise ValueError(f"invalid automation run transition: {from_status} -> {to_status}")
-
-
-def utc_now_iso() -> str:
-    # 亚秒精度用于公平排序同一轮次内推进的任务。
-    # naive-UTC 字符串 + "Z" 后缀(避免弃用的 utcnow())。
-    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="microseconds") + "Z"
 
 
 def normalize_devices(devices: list[Any]) -> list[dict[str, Any]]:

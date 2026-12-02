@@ -1,7 +1,7 @@
 // Automation page state chunk; loaded by page.html in dependency order.
 const AUTOMATION_WORKFLOW_STORAGE_KEY = 'gms_automation_workflow_pane';
 const AUTOMATION_STATUS_STORAGE_KEY = 'gms_automation_status_filter';
-const AUTOMATION_WORKFLOW_PANES = new Set(['overview', 'create', 'runs', 'plans', 'resources', 'build', 'events', 'reports', 'ops']);
+const AUTOMATION_WORKFLOW_PANES = new Set(['create', 'runs', 'plans', 'build', 'events', 'ops']);
 const AUTOMATION_STATUS_FILTERS = new Set(['', 'queued', 'running', 'testing', 'completed', 'failed', 'cancelled']);
 
 function restoreAutomationViewValue(queryKey, storageKey, allowed, fallback) {
@@ -26,8 +26,9 @@ let testSuites = [];
 let connectedDevices = [];
 let selectedBuildJobId = '';
 let activeWorkflowPane = restoreAutomationViewValue(
-    'tab', AUTOMATION_WORKFLOW_STORAGE_KEY, AUTOMATION_WORKFLOW_PANES, 'overview'
+    'tab', AUTOMATION_WORKFLOW_STORAGE_KEY, AUTOMATION_WORKFLOW_PANES, 'runs'
 );
+if (activeWorkflowPane === 'events') activeWorkflowPane = 'runs';
 let toastTimer = null;
 let atsWorkspaceContext = {};
 let applyingWorkspaceContext = false;
@@ -50,12 +51,9 @@ let atsPlanDraft = [];
 let atsEditingPlan = null;
 let atsPlanRequest = 0;
 let atsPreparationOrder = [];
-const atsResourceFingerprints = Object.create(null);
-const atsResourceCommands = Object.create(null);
-let atsRetentionPreview = [];
 let atsHistoryRequest = 0;
 const atsHistoryViews = {};
-for (const view of ['runs', 'reports']) {
+for (const view of ['runs']) {
     let stored = {};
     try { stored = JSON.parse(window.sessionStorage.getItem(`gms_automation_history_${view}`) || '{}') || {}; } catch (_) {}
     atsHistoryViews[view] = {
@@ -63,6 +61,7 @@ for (const view of ['runs', 'reports']) {
         profile_id: String(stored.profile_id || '').slice(0, 256),
         worker_id: String(stored.worker_id || '').slice(0, 256),
         outcome: ['passed', 'failed', 'incomplete', 'unknown'].includes(stored.outcome) ? stored.outcome : '',
+        reports_only: Boolean(stored.reports_only),
         limit: [25, 50, 100].includes(stored.limit) ? stored.limit : 25,
         cursors: [''], index: 0, nextCursor: '', hasMore: false,
     };
@@ -176,7 +175,7 @@ function statusLabel(value) {
 }
 function syncAutomationOverlayState() {
     const hasOverlay = Boolean(
-        document.querySelector('.password-backdrop')
+        document.querySelector('.password-backdrop, .modal.show')
         || qs('ats-trace-drawer')?.classList.contains('open')
     );
     document.body.classList.toggle('overlay-open', hasOverlay);

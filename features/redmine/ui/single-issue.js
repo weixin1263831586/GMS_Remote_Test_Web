@@ -111,7 +111,7 @@ function singleIssueAnalysisIsRunning(run, issue) {
 function isAnalysisTimelineWithinRetention(finishedAt) {
   // 终态过程事件只保留 ANALYSIS_EVENT_RETENTION_DAYS 天（Worker 启动时
   // 清理超期部分）。无时间戳的旧记录按仍在保留期处理，交给服务端兜底。
-  var stamp = Date.parse(String(finishedAt || ''));
+  var stamp = parseTimestampMillis(finishedAt);
   if (!isFinite(stamp)) return true;
   return Date.now() - stamp < ANALYSIS_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 }
@@ -139,15 +139,15 @@ function latestSingleIssueRunForIssue(issueId) {
   var wanted = String(issueId == null ? '' : issueId);
   if (!wanted || !singleIssueAnalysisHistory.length) return null;
   var best = null;
-  var bestKey = '';
+  var bestKey = -Infinity;
   singleIssueAnalysisHistory.forEach(function (entry) {
     if (!entry || !entry.run || !entry.run.run_id) return;
     var issue = (entry.issues || [])[0] || {};
     if (String(issue.issue_id) !== wanted) return;
-    var key = String(entry.run.started_at || '');
-    if (!best || (key && (!bestKey || key > bestKey))) {
+    var key = parseTimestampMillis(entry.run.started_at);
+    if (!best || (Number.isFinite(key) && key > bestKey)) {
       best = entry;
-      bestKey = key;
+      bestKey = Number.isFinite(key) ? key : -Infinity;
     }
   });
   return best;
@@ -315,7 +315,7 @@ function singleIssueAnalysisReportBody(item) {
   var usesPreviousReport = !report && Boolean(previousReport);
   var displayedResult = usesPreviousReport ? (previousAnalysis.result || {}) : (issue.result || {});
   if (!report) report = previousReport;
-  var previousAt = String(previousAnalysis.finished_at || '').replace('T', ' ').slice(0, 16);
+  var previousAt = formatRedmineAnalysisTime(previousAnalysis.finished_at, 'minute');
   var previousNotice = usesPreviousReport
     ? '<div class="daily-brief-warning">最新一次分析已停止，以下展示最近一次已保存的分析结论'
       + (previousAt ? '（' + esc(previousAt) + '）' : '') + '。</div>'
@@ -373,7 +373,7 @@ function openSingleIssueReportModal(item, statisticsOnly) {
     + '</span></div><button type="button" class="modal-close" aria-label="关闭" data-click="removeDynamicModal" data-a0="' + modalId + '">&times;</button></div>'
     + '<div class="modal-body daily-brief-modal-body">' + body + '</div>'
     + '<div class="modal-buttons daily-brief-modal-footer">'
-    + (statisticsOnly ? '' : '<button class="secondary" data-click="openSingleIssueAnalysisTimeline" data-a0="' + esc(issue.issue_id) + '"'
+    + (statisticsOnly ? '' : '<button class="secondary" data-click="openSingleIssueAnalysisTimeline" data-a0="' + esc(issue.issue_id) + '" data-a1="' + esc(item.run.run_id) + '" data-a2="' + esc(subject) + '"'
       + (hasHistory ? '' : ' disabled title="' + esc(singleIssueAnalysisHistoryDisabledHint(item.run, issue)) + '"') + '>执行过程</button>')
     + (hasSession
       ? '<button class="secondary" data-click="showIssueFullSession" data-a0="' + esc(item.run.run_id)
@@ -401,7 +401,13 @@ function closeReplacedReportModal() {
   }
 }
 
-function openSingleIssueAnalysisTimeline(issueId) {
+function openSingleIssueAnalysisTimeline(issueId, exactRunId, subject) {
+  if (exactRunId) {
+    // The report already identifies its terminal run; the events API checks access.
+    closeReplacedReportModal();
+    showAnalysisTimelineModal(exactRunId, issueId, {subject: subject, history: true});
+    return;
+  }
   // 「执行过程」回看入口：历史条目用列表缓存定位 run；晨报条目回落到
   // dailyBriefCache。终态走历史时间线（不自动切报告）；运行中走实时
   // 时间线。事件超期清理时由时间线空态提示（按钮置灰仅覆盖能判断的场景）。

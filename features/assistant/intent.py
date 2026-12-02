@@ -400,6 +400,8 @@ def resolve(message: str, session: dict[str, Any]) -> ResolvedIntent:
                 params["devices"] = entities["devices"]
             if entities.get("reports"):
                 params["report_timestamp"] = entities["reports"][0]
+            if tool_name == "apk_status" and entities.get("tasks"):
+                params["task_id"] = entities["tasks"][0]
             return ResolvedIntent(
                 tool_name=tool_name, tool=tool, confidence=0.8,
                 params=params, needs_confirm=(tool.requires_confirm if tool else False),

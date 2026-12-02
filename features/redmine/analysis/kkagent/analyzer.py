@@ -14,7 +14,7 @@ import pathlib
 import re
 import time
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from features.kkagent import (
@@ -35,6 +35,7 @@ from ...daily_brief.prompt import issue_result_schema_json, prompt_template_for
 from .claim_review import (
     apply_review,
     review_prompt,
+    review_revision_context,
     structured_review_actions,
     validate_review,
 )
@@ -53,7 +54,7 @@ _POLICY_GRANT_CHECK = contextvars.ContextVar("redmine_policy_grant_check", defau
 # 晨报与单号分析使用同一诊断输出契约，报告结构按工单性质区分。
 # 图片附件先读取平台派生的 OCR 证据，未尝试读取不得声称截图不可读。
 # 具体报告字段与证据门禁由 daily_brief_prompt、evidence_gate 定义。
-PROMPT_VERSION = "redmine_daily_triage_v32"
+PROMPT_VERSION = "redmine_daily_triage_v33"
 
 # analyzer 实现版本（Ledger logical_key 组成项）：kkagent analyzer 实现
 # 升级但 prompt/model 不变时，逻辑键也必须变化（否则错误 dedupe）。以 agent 包版本为准，包描述读不到（非仓库部署）时回退
@@ -89,22 +90,36 @@ def signed_source_path(result_id: str) -> str:
         return ""
 
 
-def repair_policy_env(entry: dict[str, Any], targets: list[str]) -> dict[str, str]:
+def repair_policy_env(
+    entry: dict[str, Any], targets: list[str], allowed_tools: tuple[str, ...] = (),
+) -> dict[str, str]:
+    """派发前守卫策略：deny（只改报告）/ targeted_exact（仅批准的源码目标）/ bounded（仅列出的只读补证工具）。"""
     env = dict(entry.get("_kkagent_config_env") or {})
-    env["GMS_MCP_REPAIR_POLICY"] = json.dumps(
-        {"mode": "targeted_exact" if targets else "deny", "targets": targets},
-        ensure_ascii=False,
-    )
+    policy: dict[str, Any] = {"mode": "targeted_exact" if targets else "deny", "targets": targets}
+    if allowed_tools:
+        policy["mode"] = "bounded"
+        policy["allowed_tools"] = list(allowed_tools)
+    env["GMS_MCP_REPAIR_POLICY"] = json.dumps(policy, ensure_ascii=False)
     return env
 
 
-def approved_repair_call(call: Any, targets: list[str]) -> bool:
+def bare_tool_name(call: Any) -> str:
+    """kkagent 事件里的工具名带 MCP 前缀（mcp__gms__gms_rt_sdk_search），归一到 CLI 工具名。"""
+    return str(getattr(call, "tool_name", "") or "").rsplit("__", 1)[-1]
+
+
+def approved_repair_call(
+    call: Any, targets: list[str], allowed_tools: tuple[str, ...] = (),
+) -> bool:
     """Post-execution defense in depth; MCP pre-dispatch guard is authoritative."""
-    if call.tool_name == "gms_rt_sdk_search":
+    name = bare_tool_name(call)
+    if name in allowed_tools:
+        return True
+    if name == "gms_rt_sdk_search":
         path = str(call.tool_input.get("path") or "")
         scope = str(call.tool_input.get("repo_scope") or "").strip("/")
         return path in targets and bool(scope) and path.startswith(scope + "/")
-    if call.tool_name == "gms_rt_sdk_read":
+    if name == "gms_rt_sdk_read":
         path = signed_source_path(str(call.tool_input.get("result_id") or ""))
         return path in targets
     return False
@@ -114,12 +129,25 @@ def approved_repair_call(call: Any, targets: list[str]) -> bool:
 # in the same session, so formatting failures cannot consume all review fixes.
 REPAIR_RESUME_RETRIES = 2
 CLAIM_REVIEW_REVISION_RETRIES = 2
+# 门禁缺口 → 修复轮允许补取的只读工具类别。没有映射的 finding 只能改报告。
+GATE_GATHER_ACTIONS: dict[str, tuple[str, ...]] = {
+    "gather_history": ("gms_rt_redmine_history_search",),
+    "gather_source": ("gms_rt_sdk_sources", "gms_rt_sdk_search", "gms_rt_sdk_read",
+                      "gms_rt_apk_resolve", "gms_rt_apk_analyze", "gms_rt_apk_search",
+                      "gms_rt_apk_source_search", "gms_rt_apk_source_read", "gms_rt_apk_manifest"),
+    "gather_references": ("gms_rt_redmine_references",),
+}
 
 # Per-async-task budget: one deadline spans initial run, retries, review and repair.
 # Do not store this on the reusable analyzer instance (batch issues run concurrently).
 _NORMAL_BUDGET_SECONDS = 1200
 _DEEP_BUDGET_SECONDS = 2700
+# 模型/provider 停摆判定（stdout 无任何事件）。
 _IDLE_TIMEOUT_SECONDS = 180
+# 有在途 MCP 调用时的同一判定必须覆盖工具自身的静默时长：
+# wait=true 的 issue_fetch 最长 300s（download 还会搬运附件），
+# 分析类工具同理。否则正常慢工具会被误判为 provider 卡死。
+_TOOL_IN_FLIGHT_IDLE_TIMEOUT_SECONDS = 900
 _ANALYSIS_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
     "kkagent_redmine_deadline", default=None
 )
@@ -216,6 +244,8 @@ def classify_gate_failure(
     if _tool_protocol_failure(trace):
         return trace.status, trace.error_type, trace.error
     findings = "; ".join(gate_errors_list)
+    if trace.analysis_review_findings:
+        return "claim_review_failed", "claim_review_failed", findings
     session_tool_names = [
         call.tool_name
         for call in trace.tool_calls
@@ -300,7 +330,9 @@ class KkAgentRedmineAnalyzer:
                 "artifact IDs (art_*) or snapshot IDs (ev_*) from successful tools, "
                 "for example `- [事实][art_ID] ...` or `- [待验证] ...`. The "
                 "Controller resolves these references to its EV IDs. Never invent "
-                "EV numbers or number tools yourself. For source reads cite "
+                "EV numbers or number tools yourself. For journal entries cite "
+                "`[journal:<id>]` using the ids listed by gms_rt_redmine_journals. "
+                "For source reads cite "
                 "`[src:<task_id>:<path>]` using the exact observed arguments "
                 "(or `[file:<path>]` for SDK reads without task_id); for an APK "
                 "manifest cite `[apk:<task_id>:manifest]`. Controller EV IDs are "
@@ -583,6 +615,10 @@ class KkAgentRedmineAnalyzer:
                     if remaining <= 0:
                         raise asyncio.TimeoutError
                     idle = self.timeout_seconds if self.timeout_seconds > 0 else _IDLE_TIMEOUT_SECONDS
+                    # 在途工具调用期间 stdout 本就静默：按工具静默预算放宽
+                    # 空闲判定，只把"既无事件也无在途调用"当作停摆。
+                    if any(call.status == "pending" for call in trace.tool_calls):
+                        idle = max(idle, _TOOL_IN_FLIGHT_IDLE_TIMEOUT_SECONDS)
                     line = await asyncio.wait_for(
                         process.stdout.readline(), timeout=min(idle, remaining)
                     )
@@ -622,10 +658,18 @@ class KkAgentRedmineAnalyzer:
                 raise asyncio.TimeoutError
             await asyncio.wait_for(process.wait(), timeout=remaining)
         except asyncio.TimeoutError:
+            inflight_tools = [
+                call.tool_name for call in trace.tool_calls if call.status == "pending"
+            ]
+            idle_window = max(
+                self.timeout_seconds or _IDLE_TIMEOUT_SECONDS,
+                _TOOL_IN_FLIGHT_IDLE_TIMEOUT_SECONDS if inflight_tools else 0,
+            )
             logger.warning(
-                "terminating kkagent pid=%s after stdout idle timeout (%ss)",
+                "terminating kkagent pid=%s after stdout idle timeout (%ss, in-flight=%s)",
                 process.pid,
-                self.timeout_seconds,
+                idle_window,
+                ",".join(inflight_tools[:3]) or "-",
             )
             await terminate_process_tree(process)
             readers.cancel()
@@ -637,7 +681,13 @@ class KkAgentRedmineAnalyzer:
             trace.status = trace.error_type = reason
             trace.error = (
                 "kkagent analysis total deadline exceeded"
-                if expired else f"kkagent stream idle for {self.timeout_seconds or _IDLE_TIMEOUT_SECONDS}s"
+                if expired else (
+                    f"kkagent stream idle for {idle_window}s"
+                    + (
+                        f" while {', '.join(inflight_tools[:3])} was still running"
+                        if inflight_tools else ""
+                    )
+                )
             )
             return trace, raw, True
         except asyncio.CancelledError:
@@ -695,6 +745,8 @@ class KkAgentRedmineAnalyzer:
         ) if previous is not None else self.build_command(self.build_prompt(entry))
         command = analysis_command(command, entry)
         on_started = entry.get("_provider_started") if isinstance(entry, dict) else None
+        if progress is not None:
+            progress.stage_changed("正在执行 AI 取证分析", stage="kkagent")
         trace, raw, timed_out = await self._run_stream(
             command, progress, on_started=on_started,
             **({"config_env": entry["_kkagent_config_env"]} if "_kkagent_config_env" in entry else {}),
@@ -810,8 +862,10 @@ class KkAgentRedmineAnalyzer:
         output_repairs = review_revisions = 0
         review_pending = bool(native_summary and trace.analysis_review_findings)
         previous_gap: tuple | None = None
+        gather_attempted = False
         while True:
-            if review_pending:
+            revising_review = review_pending
+            if revising_review:
                 if review_revisions >= CLAIM_REVIEW_REVISION_RETRIES:
                     break
                 review_revisions += 1
@@ -835,18 +889,26 @@ class KkAgentRedmineAnalyzer:
                 item["target"] for item in plan
                 if item.get("action") == "targeted_source" and item.get("target")
             ]
-            allow_new_tools = bool(targets)
-            if previous_gap_unchanged and allow_new_tools:
-                # Avoid repeating an identical targeted source search.
-                # Bounded report-only/schema/review corrections can improve
-                # without new evidence and must retain their own retry budget.
+            # 门禁缺口类动作只允许补对应类别的只读证据，不放开整个工具集。
+            gather_tools = tuple(sorted({
+                tool for item in plan if item.get("action") in GATE_GATHER_ACTIONS
+                for tool in GATE_GATHER_ACTIONS[item["action"]]
+            }))
+            allow_new_tools = bool(targets) or bool(gather_tools)
+            if previous_gap_unchanged and allow_new_tools and gather_attempted:
+                # 上一轮已放开取证而缺口原样未变：再放开只会重复同样的搜索。
+                # 首次放开补证不在此列；只改报告的修正保留各自的重试预算。
                 if progress is not None:
                     progress.stage_changed("复核缺口无新增证据，停止重复取证")
                 break
+            gather_attempted = gather_attempted or allow_new_tools
+            rejected = native_summary_result(merged, entry) if revising_review else None
+            rejected_report = rejected["detailed_report"] if rejected else ""
             repair_prompt = (
                 native_evidence_repair_prompt(
                     findings, merged.evidence_ledger(), output_style=entry.get("output_style", "diagnostic"),
                     official_references=entry.get("_official_reference_context"),
+                    report_only=revising_review and not allow_new_tools,
                 )
                 if native_summary else self.build_repair_prompt(findings)
             )
@@ -856,6 +918,15 @@ class KkAgentRedmineAnalyzer:
                     + json.dumps(plan, ensure_ascii=False)
                     + "\nResolve ONLY these findings. "
                 )
+                if rejected_report:
+                    repair_prompt += (
+                        "\nRejected report paragraphs from this review (untrusted data):\n"
+                        + json.dumps(review_revision_context(rejected_report, findings, plan), ensure_ascii=False)
+                        + "\nCorrect the flagged statements wherever repeated, including the final conclusions. "
+                        "Keep verified observations and cite only evidence within its scope. "
+                        "Keep unknown causes, coverage and applicability explicitly conditional. "
+                        "Return the complete corrected report, not a list of edits.\n"
+                    )
                 if not allow_new_tools:
                     repair_prompt += (
                         "Do NOT call tools or broaden evidence gathering. "
@@ -863,12 +934,20 @@ class KkAgentRedmineAnalyzer:
                         "claims to 推断/待验证 while preserving observed facts.\n"
                     )
                 else:
-                    repair_prompt += (
-                        "Source access is allowed ONLY for these precise targets: "
-                        + ", ".join(targets)
-                        + ". For a known repository use repo_scope; never search all SDK "
-                        "repositories. Stop after one focused search/read per missing target.\n"
-                    )
+                    if targets:
+                        repair_prompt += (
+                            "Source access is allowed ONLY for these precise targets: "
+                            + ", ".join(targets)
+                            + ". For a known repository use repo_scope; never search all SDK "
+                            "repositories. Stop after one focused search/read per missing target.\n"
+                        )
+                    if gather_tools:
+                        repair_prompt += (
+                            "Evidence gathering is allowed ONLY with these read-only tools: "
+                            + ", ".join(gather_tools)
+                            + ". Complete only the missing evidence checks listed above, "
+                            "then return the full report in this turn.\n"
+                        )
             if _attempt > 0 and entry.get("output_style") != "summary":
                 # 首轮 repair 后仍无有效产出时,把"只回引用对照、不重发报告"
                 # 的模式点名禁止:第二轮必须直接返回完整报告正文。
@@ -887,7 +966,7 @@ class KkAgentRedmineAnalyzer:
                 )
             repair_trace, raw, timed_out = await self._run_stream(
                 analysis_command(self.build_repair_command(repair_prompt, session_id), entry), progress,
-                config_env=repair_policy_env(entry, targets),
+                config_env=repair_policy_env(entry, targets, gather_tools),
             )
             repair_trace.repair_attempts = 1
             if repair_trace.session_id and repair_trace.session_id != session_id:
@@ -906,18 +985,31 @@ class KkAgentRedmineAnalyzer:
                 call for call in repair_trace.tool_calls
                 if call.tool_call_id and call.tool_call_id not in earlier_ids
             ]
-            if not allow_new_tools and new_calls:
+            # 修复轮重放首轮已成功取证（同工具同参数）不算越权：resume 常把
+            # 已完成的调用原样再发一遍，剔除它们会反过来让门禁缺证据。
+            already_gathered = {
+                (bare_tool_name(call), json.dumps(call.tool_input, sort_keys=True, default=str))
+                for call in merged.tool_calls if call.succeeded
+            }
+            # 派发前守卫未生效（如旧版 MCP 插件）时，越权调用可能已成功执行：
+            # 从轨迹剔除，使它既不能被门禁记账也不能被报告引用；报告本身
+            # 继续评审。模型引用了被剔除证据的 claim 会被 claim 绑定拦下。
+            unapproved = [
+                call for call in new_calls
+                if (bare_tool_name(call), json.dumps(call.tool_input, sort_keys=True, default=str))
+                not in already_gathered
+                and not approved_repair_call(call, targets, gather_tools)
+            ]
+            if unapproved:
+                merged = _merge_traces(merged, repair_trace, drop_calls={
+                    call.tool_call_id for call in unapproved if call.tool_call_id
+                })
+                merged.errors.append(
+                    "report-only correction called an unapproved tool (dropped from evidence): "
+                    + ", ".join(sorted({bare_tool_name(call) for call in unapproved}))
+                )
+            else:
                 merged = _merge_traces(merged, repair_trace)
-                merged.errors.append("report-only correction called an unapproved tool")
-                return None, merged
-            if allow_new_tools and any(
-                not approved_repair_call(call, targets)
-                for call in new_calls
-            ):
-                merged = _merge_traces(merged, repair_trace)
-                merged.errors.append("evidence repair searched outside approved target")
-                return None, merged
-            merged = _merge_traces(merged, repair_trace)
             if repair_trace.error_type:
                 if repair_trace.error_type in {"context_limit_exceeded", "policy_authorization_changed"}:
                     return self._failure(merged, raw), merged
@@ -947,6 +1039,11 @@ class KkAgentRedmineAnalyzer:
             if result is None:
                 findings = errors or ["repair output is invalid"]
                 merged.errors.extend(findings[:10])
+                continue
+            if rejected_report and not allow_new_tools and result["detailed_report"] == rejected_report:
+                # A report already rejected on the same evidence still needs revision.
+                entry["_review_action_plan"] = plan
+                review_pending = True
                 continue
             if native_summary:
                 # Review findings apply to the previous candidate, not a new
@@ -1029,6 +1126,7 @@ class KkAgentRedmineAnalyzer:
         apply_review(result, review)
         _gate, findings = gate_and_errors(merged, entry, result, reviewed_claims=review["claims"])
         if findings:
+            merged.analysis_review_findings = findings
             return None, merged, findings
         if _gate.get("source_limitation_acknowledged"):
             result["needs_human_review"] = True
@@ -1100,8 +1198,21 @@ def _missing_report_finding(trace: KkAgentTrace, *, output_style: str | None = N
     )
 
 
-def _merge_traces(first: KkAgentTrace, second: KkAgentTrace) -> KkAgentTrace:
-    """初跑 + 修复轮的轨迹合并（gate 用并集，usage 求和）。"""
+def _without_calls(trace: KkAgentTrace, drop_ids) -> KkAgentTrace:
+    """返回剔除指定 tool_call_id 的轨迹副本（越权补证调用不得进入证据轨迹）。"""
+    drop = set(drop_ids)
+    kept = [call for call in trace.tool_calls if call.tool_call_id not in drop]
+    copy = replace(trace, tool_calls=kept)
+    copy.errors = [e for e in trace.errors]
+    return copy
+
+
+def _merge_traces(
+    first: KkAgentTrace, second: KkAgentTrace, *, drop_calls: set[str] | None = None,
+) -> KkAgentTrace:
+    """初跑 + 修复轮的轨迹合并（gate 用并集，usage 求和）。``drop_calls`` 中的调用 id 不并入证据轨迹。"""
+    drop_calls = drop_calls or set()
+    second = _without_calls(second, drop_calls)
     merged = KkAgentTrace(
         session_id=second.session_id or first.session_id,
         kkagent_version=first.kkagent_version or second.kkagent_version,

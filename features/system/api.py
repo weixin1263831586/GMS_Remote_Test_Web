@@ -5,7 +5,6 @@ import hashlib
 import html
 import logging
 import os
-from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import (
@@ -45,6 +44,7 @@ from foundation.device_locks import device_lock_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.files import FileUtils
 from foundation.responses import error_response
+from foundation.timestamps import utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -498,8 +498,8 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
             global_state.user_states.setdefault(client_id, {
                 "running": False,
                 "devices": [],
-                "created_at": datetime.now().isoformat(),
-                "last_seen": datetime.now().isoformat(),
+                "created_at": utc_iso(timespec='auto'),
+                "last_seen": utc_iso(timespec='auto'),
             })
     with global_state.user_states_lock:
         state = global_state.user_states.get(client_id)
@@ -535,7 +535,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 try:
                     await websocket.send_json({
                         'type': 'heartbeat',
-                        'timestamp': datetime.now().isoformat()
+                        'timestamp': utc_iso(timespec='auto')
                     })
                     continue
                 except Exception as e:
@@ -545,7 +545,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
             if message_type == 'ping':
                 await websocket.send_json({
                     'type': 'pong',
-                    'timestamp': datetime.now().isoformat()
+                    'timestamp': utc_iso(timespec='auto')
                 })
 
             elif message_type == 'refresh_devices':

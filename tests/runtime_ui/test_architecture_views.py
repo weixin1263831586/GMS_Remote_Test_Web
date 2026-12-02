@@ -25,6 +25,16 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
             )
             frame = page.frame_locator('#architecture-iframe')
             child = page.locator('#architecture-iframe').element_handle().content_frame()
+            desktop_nodes_visible = """name => {
+                const pane = document.querySelector('[data-arch-pane="' + name + '"]');
+                const scroll = pane?.querySelector('.arch-scene-scroll');
+                if (!scroll || scroll.clientWidth < 666) return false;
+                const viewport = scroll.getBoundingClientRect();
+                return [...pane.querySelectorAll('.arch-scene-node')].every(node => {
+                    const bounds = node.getBoundingClientRect();
+                    return bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1;
+                });
+            }"""
             output = os.getenv("GMS_UI_PREVIEW_DIR")
             if output:
                 directory = Path(output) / "architecture"
@@ -33,6 +43,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                     frame.locator(f'[data-arch="{name}"]').click()
                     expect(frame.locator(f'[data-arch-pane="{name}"]')).to_have_attribute(
                         'data-arch-scene-ready', 'true')
+                    child.wait_for_function(desktop_nodes_visible, arg=name)
                     page.screenshot(path=str(directory / f'{name}.png'), animations='disabled')
             for name in VIEWS:
                 frame.locator(f'[data-arch="{name}"]').click()
@@ -40,6 +51,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 expect(pane).to_be_visible()
                 expect(pane).to_have_attribute('data-arch-scene-ready', 'true')
                 expect(pane.locator('.arch-scene-node')).to_have_count(expected[name])
+                child.wait_for_function(desktop_nodes_visible, arg=name)
                 expect(pane.locator('.arch-scene-sidecard')).to_have_count(2)
                 expect(pane.locator('.arch-scene-wires')).to_be_visible()
                 # One visible SVG stroke per edge; no duplicate blurred halo.

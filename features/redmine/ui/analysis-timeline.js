@@ -6,7 +6,7 @@ var analysisTimelineState = {
   timer: null, controller: null, requestToken: 0, openedAt: 0,
   // history：历史回看模式（终态 run 的完整时间线，不轮询、不自动切报告）；
   // terminal/runStatus：终态后保留在 state 上供报告 ↔ 执行过程切换复用。
-  history: false, terminal: false, runStatus: '',
+  history: false, terminal: false, runStatus: '', timelineRendered: false,
   // 实时会话轨迹：progress 时间线里出现 session_started 事件后
   // 自动 tail kkagent 会话（session 回放 API + offset 协议），把模型
   // text/tool_use/tool_result 追加进同一时间线窗口；分析结束后停止
@@ -24,7 +24,7 @@ function stopAnalysisTimelinePolling() {
   state.sessionRequestToken += 1;
   state.modalId = ''; state.runId = ''; state.issueId = 0; state.after = 0;
   state.events = []; state.timer = null; state.controller = null;
-  state.history = false; state.terminal = false; state.runStatus = '';
+  state.history = false; state.terminal = false; state.runStatus = ''; state.timelineRendered = false;
   state.sessionId = ''; state.sessionAfter = 0;
   state.sessionEnd = false; state.sessionLoading = false;
   state.sessionTurns = []; state.sessionController = null;
@@ -164,7 +164,7 @@ function analysisTimelineEventRow(event) {
   var icon = ({ analysis_started: '▶', stage_changed: '◆', tool_started: '●',
     tool_completed: '✓', tool_failed: '✗', progress: '●', session_started: '🧵',
     analysis_completed: '✓', analysis_failed: cancelled ? '■' : '✗' })[type] || '·';
-  var time = String(event.created_at || '').replace('T', ' ').slice(11, 19);
+  var time = formatRedmineAnalysisTime(event.created_at, 'time');
   var duration = type === 'tool_completed' && Number(event.duration_ms) > 0
     ? '<span class="analysis-timeline-duration">' + (Math.round(Number(event.duration_ms) / 100) / 10) + 's</span>'
     : '';
@@ -283,6 +283,7 @@ async function setAnalysisTimelineView(view) {
       state.runStatus = String(run.status || state.runStatus || '');
       box.innerHTML = '<div class="analysis-timeline-final">'
         + analysisTimelineFinalBody(issue, run) + '</div>';
+      analysisTimelineScrollContainer(box).scrollTop = 0;
       meta.innerHTML = '<span>状态 ' + esc(analysisTimelineRunStateLabel(state.runStatus)) + '</span>';
       analysisTimelineSetTitle('report', analysisTimelineRunStateLabel(state.runStatus));
       setAnalysisTimelineFooterView('report');
@@ -300,8 +301,7 @@ async function setAnalysisTimelineView(view) {
     }
     state.terminal = true;
   }
-  renderAnalysisTimelineBox();
-  box.scrollTop = box.scrollHeight;
+  renderAnalysisTimelineBox(true);
   meta.innerHTML = analysisTimelineMetaHtml(state.runStatus);
   analysisTimelineSetTitle('timeline', analysisTimelineRunStateLabel(state.runStatus));
   setAnalysisTimelineFooterView('timeline');
@@ -484,7 +484,10 @@ async function finishAnalysisTimeline(expectedModalId, expectedRunId, expectedIs
     state.runStatus = String(run.status || state.runStatus || '');
     analysisTimelineSetTitle('report', analysisTimelineRunStateLabel(state.runStatus));
     var box = document.getElementById(modalId + '-timeline');
-    if (box) box.innerHTML = '<div class="analysis-timeline-final">' + analysisTimelineFinalBody(issue, run) + '</div>';
+    if (box) {
+      box.innerHTML = '<div class="analysis-timeline-final">' + analysisTimelineFinalBody(issue, run) + '</div>';
+      analysisTimelineScrollContainer(box).scrollTop = 0;
+    }
     var meta = document.getElementById(modalId + '-meta');
     if (meta) meta.innerHTML = '<span>状态 ' + esc(analysisTimelineRunStateLabel(run.status)) + '</span>';
     setAnalysisTimelineFooterView('report');

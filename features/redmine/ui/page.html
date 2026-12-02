@@ -5,29 +5,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RedmineAgent</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
   <style>
 {{REDMINE_CSS}}
   </style>
   <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261128-css-reference-cleanup">
   <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261128-component-audit">
-  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261130-ui-consistency">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261130-ui-consistency">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261130-ui-consistency">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261130-ui-consistency">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261130-ui-consistency">
-<script src="/static/js/password-controls.js?v=20261130-ui-consistency" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261130-ui-consistency">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261130-ui-consistency">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261130-ui-consistency">
-<script src="/static/js/workspace-tabs.js?v=20261130-ui-consistency" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261130-ui-consistency"></script>
-<script src="/static/js/utils.js?v=20261130-ui-consistency"></script>
- <script src="/static/js/dialog-frame.js?v=20261130-ui-consistency"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261130-ui-consistency">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261130-ui-consistency">
+  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
+<script src="/static/js/password-controls.js?v=20261130-functional-review" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
+<script src="/static/js/workspace-tabs.js?v=20261130-functional-review" defer></script>
+<script src="/static/js/dialog-prompts.js?v=20261130-functional-review"></script>
+<script src="/static/js/utils.js?v=20261130-functional-review"></script>
+ <script src="/static/js/dialog-frame.js?v=20261130-functional-review"></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261201-compact-table-cells">
 </head>
 <body>
+<!-- REDMINE_WORKSPACE_START -->
 <header class="workspace-header">
   <nav class="tabs workspace-tabs" role="tablist" aria-label="看板视图" data-keydown="redmineTabKeydown" data-key="ArrowLeft,ArrowRight,Home,End" data-r0="event">
     <button type="button" class="tab workspace-tab" role="tab" aria-selected="false" data-tab="department" data-click="switchTab" data-a0="department">🏢 部门看板</button>
@@ -315,9 +316,10 @@
   </div>
 </div>
 
-<script src="/static/js/shell/act-bridge.js?v=20261130-ui-consistency" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20261130-ui-consistency"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20261130-ui-consistency"></script>
+<!-- REDMINE_WORKSPACE_END -->
+<script src="/static/js/shell/act-bridge.js?v=20261130-functional-review" defer></script>
+<script src="/static/js/embedded-workspace.js?v=20261130-functional-review"></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=20261130-functional-review"></script>
 <script src="/redmine-agent/assets/core.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/settings.js"></script>
 <script src="/redmine-agent/assets/issues.js?v=20261128-component-audit"></script>
@@ -328,7 +330,8 @@
 <script src="/redmine-agent/assets/analysis-timeline.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/single-issue.js?v=20261116-aligned-corner-path"></script>
 <script src="/redmine-agent/assets/daily-brief.js?v=20261127-component-convergence"></script>
-<script src="/redmine-agent/assets/page.js?v=20261120-agent-nav-auto-refresh"></script>
+<script src="/redmine-agent/assets/page.js?v=20261130-embedded-loading"></script>
+<!-- REDMINE_SCRIPTS_END -->
 
 <!-- Batch Import Modal -->
 <div id="batchImportModal" class="modal">

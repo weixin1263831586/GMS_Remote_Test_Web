@@ -2,6 +2,7 @@
 
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
@@ -816,12 +817,23 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.evaluate("page(-1)")
 
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.evaluate("switchWorkflowPane('runs')")
-            page.wait_for_selector("button[data-status]")
-            for status in ["", "queued", "testing", "completed"]:
-                page.evaluate("status => setStatusFilter(status)", status)
-                selector = 'button[data-status="' + status + '"]'
-                expect(page.locator(selector)).to_have_class(re.compile(r"active"))
+            page.locator('body[data-automation-ready="true"]').wait_for()
+            page.locator('button[data-workflow="runs"]').click()
+            status_filter = page.locator('#history-status-runs')
+            expect(status_filter).to_be_visible()
+            for status in ['queued', 'testing', 'completed', '']:
+                def matches_filter(request, expected=status):
+                    url = urlsplit(request.url)
+                    return (
+                        request.method == 'GET'
+                        and url.path == '/api/automation/runs'
+                        and parse_qs(url.query).get('status', [''])[0] == expected
+                    )
+
+                with page.expect_request(matches_filter):
+                    status_filter.select_option(status)
+                expect(status_filter).to_have_value(status)
+                self.assertEqual(parse_qs(urlsplit(page.url).query).get('status', [''])[0], status)
             page.evaluate("loadAll()")
 
             self.assert_no_page_errors(page_errors)

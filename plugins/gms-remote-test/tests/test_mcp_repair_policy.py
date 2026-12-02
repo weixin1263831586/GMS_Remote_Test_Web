@@ -83,3 +83,42 @@ def test_policy_rejects_parent_traversal_and_unbounded_target():
         })}):
             p = guard.current_policy()
             assert p["mode"] == "deny"
+
+
+def test_bounded_policy_allows_only_listed_read_only_tools():
+    guard = _module()
+    with patch.dict(os.environ, {"GMS_MCP_REPAIR_POLICY": json.dumps({
+        "mode": "bounded", "targets": [],
+        "allowed_tools": ["gms_rt_redmine_history_search"],
+    })}):
+        policy = guard.current_policy()
+        assert policy["mode"] == "bounded"
+        assert guard.tool_visible("gms_rt_redmine_history_search", policy)
+        assert not guard.tool_visible("gms_rt_redmine_issue_fetch", policy)
+        assert guard.authorize("gms_rt_redmine_history_search", {"q": "x"}, policy, set(), set()) is None
+        assert guard.authorize("gms_rt_sdk_search", {"query": "q"}, policy, set(), set())
+        assert guard.authorize("gms_rt_run", {}, policy, set(), set())
+
+
+def test_bounded_policy_still_enforces_exact_source_targets():
+    guard = _module()
+    target = "frameworks/base/core/java/android/app/Activity.java"
+    with patch.dict(os.environ, {"GMS_MCP_REPAIR_POLICY": json.dumps({
+        "mode": "bounded", "targets": [target], "allowed_tools": [],
+    })}):
+        policy = guard.current_policy()
+        assert guard.authorize("gms_rt_sdk_search", {
+            "query": "class Activity", "repo_scope": "frameworks/base", "path": target,
+        }, policy, set(), set()) is None
+        assert guard.authorize("gms_rt_sdk_read", {"result_id": _token(
+            "frameworks/base/unrelated.txt"
+        )}, policy, set(), set())
+
+
+def test_bounded_policy_rejects_writable_or_unknown_tools_in_allow_list():
+    guard = _module()
+    for tool in ("gms_rt_run", "gms_rt_shell", "not_a_tool"):
+        with patch.dict(os.environ, {"GMS_MCP_REPAIR_POLICY": json.dumps({
+            "mode": "bounded", "targets": [], "allowed_tools": [tool],
+        })}):
+            assert guard.current_policy()["mode"] == "deny"

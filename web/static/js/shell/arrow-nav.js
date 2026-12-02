@@ -63,17 +63,19 @@ window.addEventListener('message', function(event) {
 });
 
 // ==================== 页头开关的 ←/→ 循环切换 ====================
-// 作用于内联 shell 页右上角的开关组：页头 tab 胶囊（用户管理/设备管理/
-// 安全审计）与布局按钮组（主机桌面/主机终端）。iframe 页（设备串口、
+// 作用于内联 shell 页头的分段控件、布局按钮组和测试日志分段控件。
+// iframe 页（设备串口、
 // 系统架构、GMS ATS、主机集群、Redmine、Gerrit）的 Tab 切换在各自文档
 // 内已有专用 ←/→ 处理，本函数不参与。
 function headerToggleButtonsForPage(page) {
     const root = document.getElementById(`page-${page}`);
     if (!root) return [];
-    // .page-header-row 由 page-header/end 组件圈定，页面内容区的 tab
-    // 不受影响；offsetParent 过滤整组隐藏的情况（权限未开放、单机模式）。
-    const headerTabs = Array.from(root.querySelectorAll('.page-header-row [role="tab"]'))
-        .filter(btn => btn.offsetParent !== null);
+    // 仅选择明确的公共分段组；隐藏或禁用的选项不可参与导航。
+    const tabSelector = page === 'test'
+        ? '.log-frame-header .ui-segmented [role="tab"]'
+        : '.page-header-row [role="tab"]';
+    const headerTabs = Array.from(root.querySelectorAll(tabSelector))
+        .filter(btn => btn.offsetParent !== null && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true');
     if (headerTabs.length > 1) return headerTabs;
     const layoutGroup = root.querySelector('.host-workspace-layouts');
     if (layoutGroup && layoutGroup.offsetParent !== null) {
@@ -96,6 +98,10 @@ function navigateHeaderToggleByArrow(key, target = document.activeElement) {
 
     const buttons = headerToggleButtonsForPage(currentPage);
     if (buttons.length === 0) return false;
+    const focusedToggle = buttons.includes(target);
+    if (currentPage === 'test' && !focusedToggle
+            && target !== document.body && target.id !== 'page-test'
+            && !target.closest?.('.sidebar-item')) return false;
 
     const index = buttons.findIndex(
         btn => btn.classList.contains('active') || btn.getAttribute('aria-selected') === 'true'
@@ -107,11 +113,13 @@ function navigateHeaderToggleByArrow(key, target = document.activeElement) {
     const next = buttons[(index + delta + buttons.length) % buttons.length];
     // 复用按钮自身的 data-click 动作路径，切态逻辑与鼠标点击完全一致
     next.click();
+    if (focusedToggle) next.focus({preventScroll: true});
     return true;
 }
 window.navigateHeaderToggleByArrow = navigateHeaderToggleByArrow;
 
 document.addEventListener('keydown', function(e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     // 只处理方向键
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown'
             && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;

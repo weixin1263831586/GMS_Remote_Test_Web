@@ -1,6 +1,7 @@
 """Contract and security regression checks for local vpn-proxy integration."""
 from __future__ import annotations
 
+import ast
 import json
 import tempfile
 from pathlib import Path
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from features.system import vpn_proxy_api as mod
+from foundation.error_model import ApiError
 
 
 def test_only_predeclared_control_actions_are_accepted():
@@ -56,6 +58,8 @@ def test_start_runs_firewall_first_and_stop_never_stops_firewall():
     calls = []
     with patch.object(mod, "_deployed_config", return_value=cfg), patch.object(
         mod, "_run_admin_command", side_effect=lambda args: calls.append(args)
+    ), patch.object(
+        mod, "_run_proxy_socket", return_value=False,
     ), patch.object(mod, "_service_state", side_effect=["active", "inactive"]):
         start = mod.proxy_control(mod.ProxyControlRequest(action="start"), _admin=MagicMock())
         stop = mod.proxy_control(mod.ProxyControlRequest(action="stop"), _admin=MagicMock())
@@ -66,6 +70,26 @@ def test_start_runs_firewall_first_and_stop_never_stops_firewall():
         ["start", "rk-vpn-proxy.service"],
         ["stop", "rk-vpn-proxy.service"],
     ]
+
+
+@pytest.mark.parametrize("reply, expected_status", [(b"OK\n", None), (b"", 503)])
+def test_deployed_control_socket_handles_stop_without_sudo(reply, expected_status):
+    socket_factory = MagicMock()
+    connection = socket_factory.return_value.__enter__.return_value
+    connection.makefile.return_value.__enter__.return_value.readline.return_value = reply
+    with patch.object(mod, "_deployed_config", return_value={"advertise_host": "proxy.internal"}), patch.object(
+        mod.socket, "socket", socket_factory,
+    ), patch.object(mod, "_run_admin_command") as sudo, patch.object(mod, "_service_state", return_value="inactive"):
+        body = mod.ProxyControlRequest(action="stop")
+        if expected_status:
+            with pytest.raises(ApiError) as info:
+                mod.proxy_control(body, _admin=MagicMock())
+            assert info.value.status_code == expected_status
+        else:
+            assert mod.proxy_control(body, _admin=MagicMock())["data"]["state"] == "inactive"
+    connection.connect.assert_called_once_with(str(mod.CONTROL_SOCKET))
+    connection.sendall.assert_called_once_with(b"stop\n")
+    sudo.assert_not_called()
 
 
 def test_control_refuses_missing_deployment():
@@ -85,6 +109,18 @@ def test_privileged_operations_use_fixed_sudo_argv():
     with patch.object(mod.subprocess, "run", side_effect=fake_run):
         mod._run_admin_command(["start", "rk-vpn-proxy.service"])
     assert seen == [["sudo", "-n", mod.SYSTEMCTL, "start", "rk-vpn-proxy.service"]]
+
+
+def test_control_identifies_sudo_password_requirement_without_exposing_stderr():
+    result = MagicMock(returncode=1, stderr="sudo: a password is required\n/local/path\n")
+    with patch.object(mod.subprocess, "run", return_value=result), pytest.raises(ApiError) as info:
+        mod._run_admin_command(["stop", mod.SERVICES["proxy"]])
+    assert info.value.status_code == 503
+    payload = info.value.envelope()
+    assert "免密 sudo 权限" in payload["error"]
+    assert payload["code"] == "DEPENDENCY_UNAVAILABLE"
+    assert payload["next_actions"]
+    assert "/local/path" not in str(payload)
 
 
 def test_status_does_not_pretend_failed_stats_source_is_empty():
@@ -139,10 +175,20 @@ def test_vpn_proxy_management_routes_are_registered_in_app_composition():
     api_source = (base / "vpn_proxy_api.py").read_text(encoding="utf-8")
     assert assets_source.count("from .vpn_proxy_api import router as vpn_proxy_router") == 1
     assert assets_source.count("router.include_router(vpn_proxy_router)") == 1
-    for route in ('@router.get("/status")',
-                  '@router.post("/control")',
-                  '@router.post("/client-control", include_in_schema=False)'):
-        assert route in api_source
+    declared = {}
+    for node in ast.walk(ast.parse(api_source)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            if (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)
+                    and isinstance(decorator.func.value, ast.Name) and decorator.func.value.id == "router"
+                    and decorator.args and isinstance(decorator.args[0], ast.Constant)):
+                declared[(decorator.func.attr, decorator.args[0].value)] = decorator
+    assert ("get", "/status") in declared
+    assert ("post", "/control") in declared
+    internal = declared[("post", "/client-control")]
+    assert any(kw.arg == "include_in_schema" and isinstance(kw.value, ast.Constant)
+               and kw.value.value is False for kw in internal.keywords)
 
 
 def test_snapshot_requires_explicit_collection_source_health():

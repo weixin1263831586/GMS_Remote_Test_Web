@@ -1,6 +1,6 @@
 """One title-action geometry template for segmented navigation headers.
 
-Desktop/Terminal layout buttons and Users/Audit/Knowledge tab capsules must
+Desktop/Terminal layout buttons and Devices/Users/Audit/Knowledge tab capsules must
 start at exactly the same top edge and use the same 28px outer control height.
 """
 
@@ -22,7 +22,7 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                 page.set_viewport_size({"width": width, "height": height})
                 geometry = page.evaluate(
                     """() => {
-                        const names = ['terminal', 'users', 'desktop', 'security-audit', 'notes'];
+                        const names = ['terminal', 'users', 'desktop', 'security-audit', 'notes', 'devices'];
                         const pages = [...document.querySelectorAll(
                             '.main-container > .page-content')];
                         const oldActive = pages.map(node => node.classList.contains('active'));
@@ -37,7 +37,7 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                                 const oldReady = root.classList.contains('host-workspace-ready');
                                 const actions = root.querySelector('.page-header-actions');
                                 const group = root.querySelector(
-                                    '.host-workspace-layouts, .users-view-tabs');
+                                    '.page-header-actions > .ui-segmented');
                                 if (!actions || !group) throw Error(
                                     'Missing header action template for ' + name);
                                 const oldDisplay = group.style.display;
@@ -71,6 +71,11 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                                         nonOverlapping: boxes.every((rect, i) => i === 0 || rect.left >= boxes[i-1].right - 1),
                                         whiteSpace: getComputedStyle(group).whiteSpace,
                                         visible: getComputedStyle(group).display !== 'none',
+                                        radius: getComputedStyle(group).borderRadius,
+                                        background: getComputedStyle(group).backgroundColor,
+                                        border: getComputedStyle(group).borderTopWidth,
+                                        activeBackground: getComputedStyle(group.querySelector("button.active") || group.querySelector("button")).backgroundColor,
+                                        activeImage: getComputedStyle(group.querySelector("button.active") || group.querySelector("button")).backgroundImage,
                                     };
                                 } finally {
                                     group.style.display = oldDisplay;
@@ -86,7 +91,7 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                     }"""
                 )
                 evidence[str(width)] = geometry
-                self.assertEqual(len(geometry), 5)
+                self.assertEqual(len(geometry), 6)
                 tops = [item["top"] for item in geometry.values()]
                 heights = [item["height"] for item in geometry.values()]
                 for name, item in geometry.items():
@@ -98,10 +103,10 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                         self.assertTrue(item["nonOverlapping"], item)
                         self.assertLessEqual(item["groupBottom"], item["headerBottom"] + .5, item)
                         self.assertLessEqual(item["groupBottom"], item["frameTop"] + .5, item)
-                        if name in ("users", "security-audit", "notes"):
+                        if name in ("users", "security-audit", "notes", "devices"):
                             self.assertTrue(item["segmented"], item)
                             self.assertEqual(item["display"], "flex", item)
-                        if name == "notes":
+                        if name in ("notes", "devices"):
                             self.assertEqual(item["count"], 2, item)
                         self.assertAlmostEqual(item["top"], 8, delta=0.75, msg=str(item))
                         self.assertAlmostEqual(item["right"], 8, delta=0.75, msg=str(item))
@@ -114,6 +119,8 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                                 buttonHeight, 26, delta=0.75,
                                 msg=str(item),
                             )
+                for key in ("radius", "background", "border", "activeBackground", "activeImage"):
+                    self.assertEqual(geometry["devices"][key], geometry["users"][key], (width, key, geometry))
                 self.assertLessEqual(max(tops) - min(tops), 0.75, geometry)
                 self.assertLessEqual(max(heights) - min(heights), 0.75, geometry)
             target = os.getenv("GMS_UI_PREVIEW_DIR")

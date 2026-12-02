@@ -58,7 +58,7 @@ def result(*, changes=0, errors=None):
 
 def service(store, summary=None, mailer=None):
     return RadarService(store, scanner=lambda **_: (summary or result(), []),
-                        mailer=mailer or Mock(return_value={'sent': True}), reserve=lambda: None, release=lambda _=None: None)
+                        mailer=mailer or Mock(return_value={'sent': True}), reserve=lambda _tasks: None, release=lambda _=None: None)
 
 
 def test_default_schedule_is_disabled_and_uses_beijing_0400(store):
@@ -267,6 +267,7 @@ def test_scan_timeout_does_not_claim_success(tmp_path,monkeypatch):
 
 @pytest.mark.parametrize('tasks,expected_sources',[
     (['packages'],{'gms_downloads'}),
+    (['artifacts'],{'cts_downloads','vts_downloads','gts_downloads'}),
     (['packages','artifacts'],{'cts_downloads','vts_downloads','gts_downloads','gms_downloads'}),
     (['mainline','exemptions','security_patches'],{'mainline_preload'}),
 ])
@@ -360,7 +361,7 @@ def test_mail_summary_generation_failure_is_recorded_without_sending(store, monk
     monkeypatch.setattr(radar_module, 'build_email', fail_preview)
     radar_module.RadarService(
         store, scanner=lambda **_: (result(), []),
-        mailer=mailer, reserve=lambda: None, release=lambda _=None: None,
+        mailer=mailer, reserve=lambda _tasks: None, release=lambda _=None: None,
     ).notify(run_id)
     assert store.run(run_id)['email_status'] == 'failed'
     assert 'mail summary data invalid' in store.run(run_id)['email_error']
@@ -661,7 +662,8 @@ def test_radar_reservation_uses_the_single_manual_process_lock(tmp_path,monkeypa
     from foundation.process_sync import release_sync_lock, sync_lock_held, try_acquire_sync_lock
     db=tmp_path/'gms_update.sqlite3'
     monkeypatch.setattr(scanning.service,'DB_PATH',db)
-    path=db.with_suffix('.sync.lock')
+    from features.gms.scan_locks import source_lock
+    path=source_lock(db, 'cts_downloads')
     manual=try_acquire_sync_lock(path)
     try:
         with pytest.raises(ApiError):

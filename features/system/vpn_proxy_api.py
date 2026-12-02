@@ -1,15 +1,12 @@
-"""Local rk-vpn-proxy systemd control and loopback-only statistics bridge.
-
-This adapter never runs browser-provided commands and never forwards to a
-user-specified URL.  The deployed stats service stays on 127.0.0.1.  Privileged
-start/stop requires a human admin elevation plus narrow sudoers rules.
-"""
+"""Elevated local rk-vpn-proxy control and loopback-only statistics bridge."""
 from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import threading
@@ -26,6 +23,7 @@ from features.auth import (
     require_authenticated_user_when_auth_required,
     require_elevated_admin,
 )
+from foundation.error_model import ApiError
 
 
 router = APIRouter(prefix="/api/tools/vpn-proxy", tags=["vpn-proxy"])
@@ -33,6 +31,7 @@ DEPLOYED_CONFIG = Path("/etc/rk-vpn-proxy/config.json")
 DISABLED_CLIENTS = Path("/etc/rk-vpn-proxy/disabled_clients.json")
 CLIENT_CONTROL_HELPER = Path("/usr/local/libexec/rk-vpn-proxy-client-control")
 SYSTEMCTL = shutil.which("systemctl") or "/usr/bin/systemctl"
+CONTROL_SOCKET = Path("/run") / f"{os.environ.get('GMS_SERVICE_NAME', 'gms-web-app')}-vpn-proxy-control.sock"
 SERVICES = {
     "proxy": "rk-vpn-proxy.service",
     "firewall": "rk-vpn-proxy-firewall.service",
@@ -161,16 +160,51 @@ def _run_admin_command(command: list[str]) -> None:
     try:
         result = subprocess.run(
             ["sudo", "-n", SYSTEMCTL, *command],
+            env={**os.environ, "LC_ALL": "C"},
             capture_output=True, text=True, timeout=20, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise HTTPException(status_code=503, detail="代理控制命令不可用或超时") from error
+    except subprocess.TimeoutExpired as error:
+        raise ApiError.dependency_timeout(
+            "等待代理服务操作超时，请刷新状态后查看 systemd 日志",
+        ) from error
+    except OSError as error:
+        raise ApiError.dependency_unavailable(
+            "代理控制命令不可用，请检查服务端 sudo 和 systemctl",
+        ) from error
     if result.returncode:
         # Never send arbitrary privileged stderr or local paths to the browser.
-        raise HTTPException(
-            status_code=503,
-            detail="服务操作失败；检查 systemd 服务及 GMS 服务账号的最小权限 sudoers",
+        if "sudo: a password is required" in result.stderr.splitlines():
+            raise ApiError.dependency_unavailable(
+                "GMS 服务账号缺少代理启停的免密 sudo 权限，请联系主机管理员配置受限的 sudoers 规则",
+                next_actions=({"action": "为 GMS 服务账号配置固定代理启停命令的 NOPASSWD 权限"},),
+            )
+        raise ApiError.dependency_unavailable(
+            "服务操作失败，请检查 systemd 日志和 GMS 服务账号的 sudoers 规则",
         )
+
+
+def _run_proxy_socket(action: Literal["start", "stop"]) -> bool:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(45)
+            try:
+                connection.connect(str(CONTROL_SOCKET))
+            except FileNotFoundError:
+                # Existing deployments can still use their scoped sudoers rule.
+                return False
+            connection.sendall(action.encode("ascii") + b"\n")
+            with connection.makefile("rb") as reply:
+                if reply.readline(4) == b"OK\n":
+                    return True
+    except TimeoutError as error:
+        raise ApiError.dependency_timeout(
+            "等待代理服务操作超时，请刷新状态后查看 systemd 日志",
+        ) from error
+    except OSError as error:
+        raise ApiError.dependency_unavailable(
+            "无法连接本机代理控制服务，请检查 systemd 套接字及其授权用户",
+        ) from error
+    raise ApiError.dependency_unavailable("代理控制服务执行失败，请检查 systemd 日志")
 
 
 def _client_control_available() -> bool:
@@ -260,13 +294,12 @@ def proxy_control(
     if not _CONTROL_LOCK.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="已有代理服务操作进行中")
     try:
-        if body.action == "start":
-            # Firewall first: systemd and proxy ExecStartPre enforce policy.
-            _run_admin_command(["start", SERVICES["firewall"]])
-            _run_admin_command(["start", SERVICES["proxy"]])
-        else:
-            # Keep the firewall running; never tear down the kill-switch.
-            _run_admin_command(["stop", SERVICES["proxy"]])
+        if not _run_proxy_socket(body.action):
+            if body.action == "start":
+                _run_admin_command(["start", SERVICES["firewall"]])
+                _run_admin_command(["start", SERVICES["proxy"]])
+            else:
+                _run_admin_command(["stop", SERVICES["proxy"]])
         current = _service_state(SERVICES["proxy"])
         desired = "active" if body.action == "start" else "inactive"
         if current != desired:

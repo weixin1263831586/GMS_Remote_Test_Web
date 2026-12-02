@@ -104,7 +104,7 @@ class RadarStore:
                          (json.dumps(config), due, owner_id, username))
         return self.settings()
 
-    def claim(self, trigger, *, owner_id='', username='', now=None):
+    def claim(self, trigger, *, owner_id='', username='', now=None, reserve_tasks=None):
         now = now or utc_now()
         with self.connect() as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
@@ -121,6 +121,9 @@ class RadarStore:
                 owner_id, username = row['owner_id'], row['username']
                 conn.execute('UPDATE radar_settings SET next_run_at=? WHERE id=1',
                              (next_scan(config, now),))
+            # Reserve exactly the persisted configuration before committing the claim.
+            if reserve_tasks is not None:
+                reserve_tasks(config['tasks'])
             cursor = conn.execute('''INSERT INTO radar_runs
                 (trigger,slot,status,started_at,config,owner_id,username)
                 VALUES(?,?,'running',?,?,?,?)''',

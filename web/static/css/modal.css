@@ -85,12 +85,42 @@
     max-height: min(88vh, calc(100dvh - 16px));
 }
 
-.modal-content.modal-workspace {
+.modal-embedded-frame {
+    display: block;
+    flex: none;
+    min-width: 0;
+    min-height: 0;
+    border: 0;
+    background: transparent;
+}
+
+/* Keep the iframe laid out at its final size while the shared loading panel owns focus. */
+.modal-embedded-frame[aria-hidden="true"] {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.modal-content.modal-workspace,
+.modal-embedded-frame.modal-workspace {
     width: min(1500px, 96vw);
     max-width: min(1500px, 96vw);
     height: min(92vh, calc(100dvh - 16px));
     max-height: min(92vh, calc(100dvh - 16px));
     min-height: 0;
+}
+
+.modal .modal-content.modal-embedded-loading {
+    max-height: min(92vh, calc(100dvh - 16px));
+}
+.modal-embedded-loading .modal-body {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.modal-embedded-loading .loading-orbit {
+    min-height: 0;
+    padding: 0;
+    --stage: min(46vh, 46vw, 420px);
 }
 
 .modal-content.modal-pin {
@@ -209,7 +239,9 @@ body.modal-open {
 }
 
 @media (max-width: 700px) {
-    .modal-content.modal-workspace {
+    .modal-content.modal-workspace,
+    .modal-embedded-frame.modal-workspace,
+    .modal .modal-content.modal-embedded-loading {
         width: calc(100vw - 16px);
         max-width: calc(100vw - 16px);
         height: calc(100dvh - 16px);

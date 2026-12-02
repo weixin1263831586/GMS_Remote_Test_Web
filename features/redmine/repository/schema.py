@@ -6,10 +6,11 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from foundation.timestamps import register_sqlite_time_functions, utc_iso
+
 from ..users import (
     DB_PATH,
     DOCS_DIR,
-    _now,
 )
 
 
@@ -43,6 +44,7 @@ class RepositorySchemaMixin:
         self.docs_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
+        register_sqlite_time_functions(conn)
         # 与 knowledge/schema、daily_brief/repository 同规（仓库硬规则：Web/
         # Worker/CLI 多进程并发同一库）：WAL 允许读写并行，busy_timeout 把写锁
         # 竞争从立即 "database is locked" 变成等待重试。PRAGMA 失败只吞并发
@@ -330,7 +332,7 @@ class RepositorySchemaMixin:
                 (run_id, status, mode, window_start, window_end, max_issues, started_at)
                 VALUES (?, 'running', ?, ?, ?, ?, ?)
                 """,
-                (run_id, mode, window_start, window_end, max_issues, _now()),
+                (run_id, mode, window_start, window_end, max_issues, utc_iso()),
             )
 
     def update_run(self, run_id: str, **fields: Any) -> None:
@@ -351,14 +353,14 @@ class RepositorySchemaMixin:
                     error='Process restarted before this scan finished'
                 WHERE status='running'
                 """,
-                (_now(),),
+                (utc_iso(),),
             )
             return cursor.rowcount
 
     def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM redmine_agent_runs ORDER BY started_at DESC LIMIT ?",
+                "SELECT * FROM redmine_agent_runs ORDER BY instant_key(started_at) DESC LIMIT ?",
                 (max(1, min(limit, 100)),),
             ).fetchall()
         return [self._decode_row(row) for row in rows]
@@ -371,7 +373,7 @@ class RepositorySchemaMixin:
     def get_latest_run(self) -> dict[str, Any] | None:
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM redmine_agent_runs WHERE status='done' ORDER BY finished_at DESC LIMIT 1"
+                "SELECT * FROM redmine_agent_runs WHERE status='done' ORDER BY instant_key(finished_at) DESC LIMIT 1"
             ).fetchone()
         return self._decode_row(row) if row else None
 

@@ -370,14 +370,14 @@ function displayTestReports(reports) {
         tr.dataset.reportName = report.report_name || '';
 
         tr.innerHTML = `
-            <td class="reports-mono-cell" style="text-align: center;">${escapeHtml(displayClient)}</td>
-            <td class="reports-type-cell" data-type="${suiteTypeColorKey(testType)}" style="text-align: center;">${escapeHtml(testType)}</td>
-            <td class="reports-mono-cell" style="text-align: center; color: var(--text-primary);">${escapeHtml(suiteName)}</td>
-            <td class="reports-mono-cell" style="text-align: center;">${escapeHtml(workerId)}</td>
-            <td class="reports-mono-cell" style="text-align: center;" title="${escapeIconAttr(report.timestamp || '')}">${escapeHtml(report.report_name || report.timestamp || '-')}</td>
-            <td class="reports-metric-cell" style="text-align: center; color: var(--success-color);">${escapeHtml(passCount)}</td>
-            <td class="reports-metric-cell" style="text-align: center; color: var(--danger-color);">${escapeHtml(failCount)}</td>
-            <td class="reports-metric-cell" style="text-align: center;">${escapeHtml(totalCount)}</td>
+            <td class="reports-mono-cell" style="text-align: center;" title="${escapeIconAttr(displayClient)}">${escapeHtml(displayClient)}</td>
+            <td class="reports-type-cell" data-type="${suiteTypeColorKey(testType)}" style="text-align: center;" title="${escapeIconAttr(testType)}">${escapeHtml(testType)}</td>
+            <td class="reports-mono-cell" style="text-align: center; color: var(--text-primary);" title="${escapeIconAttr(suiteName)}">${escapeHtml(suiteName)}</td>
+            <td class="reports-mono-cell" style="text-align: center;" title="${escapeIconAttr(workerId)}">${escapeHtml(workerId)}</td>
+            <td class="reports-mono-cell ui-table-cell--compact" style="text-align: center;" title="${escapeIconAttr(report.report_name || report.timestamp || '-')}">${escapeHtml(report.report_name || report.timestamp || '-')}</td>
+            <td class="reports-metric-cell ui-table-cell--compact" style="text-align: center; color: var(--success-color);">${escapeHtml(passCount)}</td>
+            <td class="reports-metric-cell ui-table-cell--compact" style="text-align: center; color: var(--danger-color);">${escapeHtml(failCount)}</td>
+            <td class="reports-metric-cell ui-table-cell--compact" style="text-align: center;">${escapeHtml(totalCount)}</td>
             <td class="reports-metric-cell" style="text-align: center; ${passRateStyle}">${escapeHtml(passRate)}</td>
             <td style="text-align: center;">
                 <div class="ui-table-actions ui-table-actions--wrap">

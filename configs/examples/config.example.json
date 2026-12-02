@@ -253,6 +253,7 @@
   "external_services": {
     "gms_assistant_url": "http://192.0.2.50:5173",
     "gms_assistant_api_key": "",
+    "gms_assistant_allow_cleartext_key": false,
     "grafana_url": "",
     "crm_icon_url": "",
     "router_icon_url": ""

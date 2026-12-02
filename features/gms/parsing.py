@@ -7,17 +7,14 @@ import hashlib
 import json
 import re
 from dataclasses import asdict
-from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urljoin
 
 from lxml import html
 
+from foundation.html_tables import expand_html_table, leading_header_count
+
 from .models import LinkInfo
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def stable_hash(value: Any) -> str:
@@ -152,44 +149,14 @@ def cell_first_link(cell: html.HtmlElement, base_url: str) -> LinkInfo:
 
 def table_rows(table: html.HtmlElement, base_url: str, *, complete_headers: bool = False) -> tuple[list[str], list[dict[str, Any]]]:
     """Expand HTML row/column spans into logical cells before interpreting headers."""
-    rows = table.xpath('./thead/tr|./tbody/tr|./tfoot/tr|./tr')
+    rows, expanded = expand_html_table(table)
     if not rows:
         return [], []
-    pending: dict[int, tuple[html.HtmlElement, int]] = {}
-    expanded = []
-
-    def span(cell, name):
-        try:
-            return max(1, min(256, int(cell.get(name, '1'))))
-        except ValueError:
-            return 1
-
-    for row in rows:
-        grid = {col: cell for col, (cell, _) in pending.items()}
-        pending = {col: (cell, left - 1) for col, (cell, left) in pending.items() if left > 1}
-        column = 0
-        for cell in row.xpath('./th|./td'):
-            width = span(cell, 'colspan')
-            while any(col in grid for col in range(column, column + width)):
-                column += 1
-            height = span(cell, 'rowspan')
-            for col in range(column, column + width):
-                grid[col] = cell
-                if height > 1:
-                    pending[col] = (cell, height - 1)
-            column += width
-        expanded.append([grid.get(col) for col in range(max(grid, default=-1) + 1)])
     header_count = 1
     width = len(expanded[0])
     if complete_headers:
-        header_count = 0
+        header_count = leading_header_count(rows)
         width = max(map(len, expanded))
-        for row in rows:
-            cells = row.xpath('./th|./td')
-            if row.xpath('ancestor::thead') or (cells and all(cell.tag == 'th' for cell in cells)):
-                header_count += 1
-            else:
-                break
         headers = [
             ' / '.join(dict.fromkeys(cell_text(row[col]) for row in expanded[:header_count]
                                      if col < len(row) and row[col] is not None))

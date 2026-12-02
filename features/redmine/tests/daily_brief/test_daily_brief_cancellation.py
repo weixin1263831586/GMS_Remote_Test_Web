@@ -6,9 +6,10 @@ import asyncio
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from features.redmine.analysis.kkagent import KkAgentAnalysisResult
+from features.redmine.daily_brief.cancellation import analyze_with_persisted_cancel
 from features.redmine.tests.daily_brief.test_daily_brief_service import (
     SNAPSHOT,
     VALID,
@@ -42,6 +43,29 @@ class DailyBriefCancellationTests(unittest.TestCase):
             "build_triage",
             AsyncMock(return_value=dict(SNAPSHOT)),
         )
+
+    def test_poll_failure_cancels_and_joins_active_analyzer(self):
+        async def scenario():
+            stopped = asyncio.Event()
+
+            async def analyze(_entry):
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    stopped.set()
+
+            repository = Mock()
+            repository.is_cancel_requested.side_effect = RuntimeError("repository unavailable")
+            analyzer = Mock()
+            analyzer.analyze = analyze
+            with (
+                patch("features.redmine.daily_brief.cancellation.CANCEL_POLL_SECONDS", 0.01),
+                self.assertRaisesRegex(RuntimeError, "repository unavailable"),
+            ):
+                await analyze_with_persisted_cancel(repository, "run-1", analyzer, {})
+            self.assertTrue(stopped.is_set())
+
+        asyncio.run(scenario())
 
     def test_persisted_cancel_stops_active_analyzer_without_shared_task(self):
         """独立 Worker 轮询 DB 标志并终止当前 KkAgent。"""

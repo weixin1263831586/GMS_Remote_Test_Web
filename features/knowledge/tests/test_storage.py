@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -44,6 +45,22 @@ class KnowledgeStoreTests(unittest.TestCase):
         tree = self.store.list_tree("u1", "gms")
         self.assertTrue(any(n["node_id"] == folder["node_id"] for n in tree))
         self.assertTrue(any(n.get("doc_id") == doc["doc_id"] for n in tree))
+
+    def test_document_creation_rolls_back_node_and_index_on_version_failure(self):
+        self.store.list_spaces("u1")
+        with (
+            patch.object(self.store, "_save_version", side_effect=sqlite3.OperationalError("version write failed")),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            self.service.create_doc_from_text(
+                "u1", space_id="gms", title="Failed document", content="rollback marker", tags=["rollback"]
+            )
+        self.assertEqual(self.store.list_tree("u1", "gms"), [])
+        with sqlite3.connect(self.store.db_path) as conn:
+            for table in ("knowledge_nodes", "knowledge_docs", "knowledge_doc_versions",
+                          "knowledge_doc_tags", "knowledge_tags", "knowledge_fts"):
+                with self.subTest(table=table):
+                    self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
     def test_recovers_schema_and_default_spaces_after_runtime_data_deletion(self):
         self.store.list_spaces("u1")
@@ -91,6 +108,19 @@ class KnowledgeStoreTests(unittest.TestCase):
 
         self.assertEqual(self.store.search("u1", "VTS")[0]["doc_id"], doc["doc_id"])
         self.assertEqual(self.store.search("u1", "456")[0]["doc_id"], doc["doc_id"])
+
+    def test_mixed_legacy_and_utc_timestamps_sort_by_instant(self):
+        older = self.service.create_doc_from_text("u1", space_id="gms", title="Older", content="old")
+        newer = self.service.create_doc_from_text("u1", space_id="gms", title="Newer", content="new")
+        legacy = datetime(2026, 11, 30, 8, tzinfo=timezone.utc).astimezone().replace(tzinfo=None).isoformat()
+        with sqlite3.connect(self.store.db_path) as conn:
+            conn.execute("UPDATE knowledge_docs SET updated_at=? WHERE doc_id=?", (legacy, older["doc_id"]))
+            conn.execute("UPDATE knowledge_docs SET updated_at=? WHERE doc_id=?", ("2026-11-30T09:00:00Z", newer["doc_id"]))
+        docs = self.store.list_docs("u1", space_id="gms")
+        self.assertEqual([doc["doc_id"] for doc in docs], [newer["doc_id"], older["doc_id"]])
+        self.assertEqual(docs[1]["updated_at"], "2026-11-30T08:00:00Z")
+        with sqlite3.connect(self.store.db_path) as conn:
+            self.assertEqual(conn.execute("SELECT updated_at FROM knowledge_docs WHERE doc_id=?", (older["doc_id"],)).fetchone()[0], legacy)
 
     def test_update_and_delete_doc(self):
         doc = self.service.create_doc_from_text("u1", space_id="gms", title="Old", content="old body")

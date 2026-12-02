@@ -4,21 +4,16 @@ on:
   push:
     branches: [main, 'audit/**', 'ui/**']
     paths:
-      - 'web/static/css/**'
-      - 'web/static/js/**'
-      - 'web/shell/**'
-      - 'tests/runtime_ui/**'
-      - 'features/**/ui/*.css'
-      - 'features/**/ui/*.html'
-      - 'features/**/ui/*.js'
-      - 'tests/test_typography_contract.py'
-      - 'tests/test_ui_sizing_contract.py'
-      - 'tests/architecture/test_shared_page_edge.py'
-      - 'tests/architecture/test_ui_icon_semantics.py'
-      - 'web/templates/architecture.html'
+      - 'web/**'
+      - 'features/**'
+      - 'foundation/**'
+      - 'bootstrap/**'
+      - 'worker/**'
+      - 'tests/**'
+      - 'conftest.py'
+      - 'pyproject.toml'
+      - 'requirements*.txt'
       - 'docs/architecture/*-topology.mmd'
-      - 'features/reports/analysis_agent.py'
-      - 'features/reports/tests/test_analysis_agent.py'
       - '.github/workflows/onprem-ui-sizing-validation.yml'
   workflow_dispatch:
 
@@ -69,6 +64,8 @@ jobs:
           "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
             tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_delegated_refresh_keeps_geometry_until_request_finishes \
             tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_api_catalog_refresh_real_click \
+            tests/runtime_ui/test_upload_interactions.py \
+            tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_knowledge_upload_opens_native_chooser_and_accepts_drop \
             --junitxml="$GMS_UI_PREVIEW_DIR/click-junit.xml"
       - name: Verify UI geometry, report evidence and race regressions
         if: ${{ !cancelled() }}
@@ -81,6 +78,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$GMS_UI_PREVIEW_DIR"
           "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
+            tests/architecture/test_timestamp_ownership.py \
+            tests/test_timestamp_contract.py \
             tests/test_ui_sizing_contract.py \
             tests/test_typography_contract.py \
             tests/architecture/test_ui_icon_semantics.py \
@@ -97,12 +96,15 @@ jobs:
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_short_agent_and_sdk_tables_have_no_reserved_blank_rows \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_composer_uses_shared_spacing \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_execution_timeline_uses_shared_spacing \
+            tests/runtime_ui/test_agent_redmine.py \
+            tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_redmine_main_step_owns_latest_state_after_read_only_queries \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_sdk_first_load_keeps_toolbar_and_table_stationary \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_security_audit_unelevated_state_offers_a_working_elevation_button \
             tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_anonymous_mode_opens_elevation_dialog_before_desktop_request \
             tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_desktop_prompts_before_protected_vnc_requests \
             tests/runtime_ui/test_page_outer_inset.py \
             tests/runtime_ui/test_header_action_alignment.py \
+            tests/runtime_ui/test_test_execution.py::RuntimeTestExecutionTests::test_log_segments_share_geometry_and_arrow_navigation \
             tests/architecture/test_shared_page_edge.py \
             tests/runtime_ui/test_desktop_workspace_visual.py \
             tests/runtime_ui/test_terminal_workspace_visual.py \
@@ -112,9 +114,14 @@ jobs:
             tests/runtime_ui/test_devices.py::RuntimeDevicesTests::test_manual_remote_device_refresh_waits_for_scan_failure \
             tests/runtime_ui/test_devices.py::RuntimeDevicesTests::test_wake_button_uses_selected_device_and_reports_verified_state \
             tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_test_console_compact_layout_gives_more_space_to_logs \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_device_list_shows_three_rows_then_scrolls_more_devices \
             tests/runtime_ui/test_workspace_tabs.py \
             tests/runtime_ui/test_terminal.py::RuntimeTerminalTests::test_devices_console_tabs_keep_multiple_console_sessions \
-            tests/runtime_ui/test_automation_history.py::RuntimeAutomationHistoryTests::test_history_controls_use_common_panel_and_pagination_roles \
+            features/gms/tests/test_gms_update_scanner.py \
+            tests/runtime_ui/test_gms_update_global_search.py \
+            tests/runtime_ui/test_automation.py \
+            tests/runtime_ui/test_automation_history.py \
+            tests/runtime_ui/test_automation_resources.py \
             tests/runtime_ui/test_modal_compact_layout.py \
             tests/runtime_ui/test_apk_workbench.py \
             tests/runtime_ui/test_report_workbench.py \

@@ -8,18 +8,14 @@ import logging
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.timestamps import utc_iso_offset
 
 
 logger = logging.getLogger(__name__)
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 class TestReportDB:
@@ -121,14 +117,14 @@ class TestReportDB:
         report["timestamp"] = timestamp
         report["owner_id"] = owner_id
         report.pop("client_id", None)
-        created_at = str(report.get("created_at") or _now())
+        created_at = str(report.get("created_at") or utc_iso_offset())
         report["created_at"] = created_at
         report["updated_at"] = str(report.get("updated_at") or created_at)
         return report
 
     def _upsert(self, conn: sqlite3.Connection, report_info: dict[str, Any]) -> dict[str, Any]:
         report = self._canonical_report(report_info)
-        report["updated_at"] = _now()
+        report["updated_at"] = utc_iso_offset()
         conn.execute(
             """
             INSERT INTO reports (

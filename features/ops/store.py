@@ -24,25 +24,20 @@ from pathlib import Path
 from typing import Any, cast
 
 from foundation.ops_port import IncidentResult, OpsEvent
+from foundation.timestamps import parse_utc
+from foundation.timestamps import utc_iso as utc_now_iso
 
 
 OPS_FLAG_PAUSED = "advancement_paused"
-
-
-def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _parse_iso(value: str) -> datetime | None:
     if not value:
         return None
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parse_utc(value)
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
 
 
 def _retry_delay_seconds(attempts: int) -> int:

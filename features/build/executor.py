@@ -229,13 +229,18 @@ class SshTmuxBuildBackend:
         finally:
             ssh.close()
 
+    @staticmethod
+    def _launch_paths(job_id: str, workspace: str) -> dict[str, str]:
+        name = safe_id(job_id)
+        base = f"{workspace.rstrip('/')}/.gms_build_logs/{name}"
+        return {"session": f"gms_build_{name}", "log_path": f"{base}.log",
+                "rc_path": f"{base}.rc", "done_path": f"{base}.done"}
+
     def start(self, *, server: dict[str, Any], job_id: str, prepared: PreparedCommand, init_commands: list[str], timeout_sec: int) -> dict[str, str]:
-        session = f"gms_build_{safe_id(job_id)}"
-        log_dir = f"{prepared.workspace.rstrip('/')}/.gms_build_logs"
-        log_path = f"{log_dir}/{safe_id(job_id)}.log"
-        rc_path = f"{log_dir}/{safe_id(job_id)}.rc"
-        done_path = f"{log_dir}/{safe_id(job_id)}.done"
-        script_path = f"{log_dir}/{safe_id(job_id)}.sh"
+        paths = self._launch_paths(job_id, prepared.workspace)
+        session, log_path, rc_path, done_path = (paths[key] for key in ("session", "log_path", "rc_path", "done_path"))
+        log_dir = str(PurePosixPath(log_path).parent)
+        script_path = str(PurePosixPath(log_path).with_suffix(".sh"))
         commands = [
             "#!/usr/bin/env bash",
             "set -o pipefail",
@@ -274,7 +279,19 @@ class SshTmuxBuildBackend:
         code, out, err = self._run(server, remote, timeout=30)
         if code != 0:
             raise BuildExecutionError(err or out or "failed to start remote build")
-        return {"session": session, "log_path": log_path, "rc_path": rc_path, "done_path": done_path}
+        return paths
+
+    def recover_start(self, *, server: dict[str, Any], job: dict[str, Any]) -> dict[str, str] | None:
+        """Find a launched build without running it again."""
+        workspace = validate_workspace(job["remote_workspace"], server.get("workspace_root", ""))
+        paths = self._launch_paths(job["id"], workspace)
+        session = shlex.quote("=" + paths["session"])
+        done_path = shlex.quote(paths["done_path"])
+        command = f"if test -f {done_path} || tmux has-session -t {session} 2>/dev/null; then echo found; fi"
+        code, out, _ = self._run(server, command, timeout=10)
+        if code:
+            raise BuildExecutionError("无法核实构建任务的远端启动状态")
+        return paths if "found" in out.splitlines() else None
 
     def poll(self, *, server: dict[str, Any], job: dict[str, Any], artifact_patterns: list[str]) -> dict[str, Any]:
         log_path = job.get("remote_log_path", "")

@@ -132,25 +132,25 @@ class ElevatedRouteAccessTests(unittest.TestCase):
 
             self._assert_elevation_required(
                 "/api/config/external-services",
-                {"gms_assistant_url": "https://new-assistant.example.test/chat"},
+                {"gms_assistant_url": "https://new-assistant.example.test/public/agents/new/chat"},
             )
             self._elevate()
             allowed = self.client.post(
                 "/api/config/external-services",
                 headers={"Origin": "http://testserver"},
                 json={
-                    "gms_assistant_url": "https://new-assistant.example.test/chat"
+                    "gms_assistant_url": "https://new-assistant.example.test/public/agents/new/chat"
                 },
             )
 
         self.assertEqual(allowed.status_code, 200)
         self.assertEqual(
             allowed.json()["data"]["gms_assistant_url"],
-            "https://new-assistant.example.test",
+            "https://new-assistant.example.test/public/agents/new/chat",
         )
         update_runtime_config.assert_called_once_with({
             "external_services": {
-                "gms_assistant_url": "https://new-assistant.example.test",
+                "gms_assistant_url": "https://new-assistant.example.test/public/agents/new/chat",
             },
         })
 

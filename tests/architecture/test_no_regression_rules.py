@@ -109,9 +109,17 @@ class PersonalEnvironmentHardcodeTests(unittest.TestCase):
                 for lineno, line in enumerate(text.splitlines(), start=1):
                     for pattern, reason in PERSONAL_PATTERNS.items():
                         if (relative == "features/kkagent/analyzer.py"
-                                and line.strip() == 'or address in ipaddress.ip_network("172.16.0.0/12")'
+                                and line.strip().replace("'", '"') == 'or address in ipaddress.ip_network("172.16.0.0/12")'
                                 and pattern == r"172\.16\.\d+\.\d+"):
                             # Standard RFC 1918 network, not a deployment address.
+                            continue
+                        if (relative == "foundation/gms_assistant_url.py"
+                                and line.strip().replace("'", '"') in {
+                                    '"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",',
+                                    '"172.16.0.0/12",',
+                                }
+                                and pattern == r"172\.16\.\d+\.\d+"):
+                            # RFC 1918 address ranges, not host addresses.
                             continue
                         if re.search(pattern, line):
                             violations.append(

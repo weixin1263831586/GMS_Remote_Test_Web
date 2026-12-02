@@ -83,12 +83,12 @@ class ReceiptLifecycleTests(unittest.TestCase):
     def test_touch_renews_long_running_receipt_without_changing_state(self):
         from unittest.mock import patch
 
-        with patch("features.redmine.ai_execution_ledger._now", return_value="2026-09-30T00:00:00"):
+        with patch("features.redmine.ai_execution_ledger.utc_iso", return_value="2026-09-30T00:00:00Z"):
             receipt = self.ledger.begin(**_begin_kwargs())
             self.ledger.mark_received(receipt["receipt_id"])
-        with patch("features.redmine.ai_execution_ledger._now", return_value="2026-09-30T03:59:00"):
+        with patch("features.redmine.ai_execution_ledger.utc_iso", return_value="2026-09-30T03:59:00Z"):
             assert self.ledger.touch(receipt["receipt_id"])
-        with patch("features.redmine.ai_execution_ledger._now", return_value="2026-09-30T05:00:00"):
+        with patch("features.redmine.ai_execution_ledger.utc_iso", return_value="2026-09-30T05:00:00Z"):
             assert self.ledger.begin(**_begin_kwargs())["duplicate"]
             self.ledger.finish(receipt["receipt_id"], ok=True)
         terminal = self.ledger.get(receipt["receipt_id"])

@@ -1,4 +1,7 @@
 """The single GMS update center HTTP router and scanning API."""
+import logging
+import sqlite3
+
 from fastapi import APIRouter, Depends, Query
 
 from features.auth import require_authenticated_user_when_auth_required, require_role_when_auth_required
@@ -9,6 +12,7 @@ from .sources import SOURCE_KEYS
 
 
 router=APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.post('/api/gms-update-center/scan')
@@ -16,12 +20,20 @@ def scan(mode: str=Query('incremental',pattern='^(full|incremental)$'),
          source: list[str]=Query(default=[]), _admin=Depends(require_role_when_auth_required('admin'))):
     if set(source)-set(SOURCE_KEYS):
         raise ApiError.malformed_request('unknown scan source')
-    return {'success':True,'data':{'status':service.start(mode,source)}}
+    try:
+        return {'success':True,'data':{'status':service.start(mode,source)}}
+    except (sqlite3.Error, OSError) as exc:
+        logger.exception('GMS scan reservation storage unavailable')
+        raise ApiError.dependency_unavailable('扫描任务存储暂不可用，请稍后重试') from exc
 
 
 @router.get('/api/gms-update-center/scan/status')
 def scan_status(_user=Depends(require_authenticated_user_when_auth_required)):
-    return {'success':True,'data':{'status':service.status()}}
+    try:
+        return {'success':True,'data':{'status':service.status()}}
+    except (sqlite3.Error, OSError) as exc:
+        logger.exception('GMS scan status storage unavailable')
+        raise ApiError.dependency_unavailable('扫描状态暂不可用，请稍后重试') from exc
 
 
 @router.get('/api/gms-update-center/scan/runs/{run_id}')

@@ -38,9 +38,12 @@ class RadarService:
             raise ApiError.conflict('雷达扫描正在进行中')
         with ExitStack() as rollback:
             rollback.callback(release_sync_lock, descriptor)
-            self.reserve()
-            rollback.callback(self.release)
-            run_id = self.store.claim(trigger, owner_id=owner_id, username=username, now=now)
+            def reserve_tasks(tasks):
+                self.reserve(tasks)
+                rollback.callback(self.release)
+
+            run_id = self.store.claim(trigger, owner_id=owner_id, username=username, now=now,
+                                      reserve_tasks=reserve_tasks)
             if run_id is None:
                 return None
             try:

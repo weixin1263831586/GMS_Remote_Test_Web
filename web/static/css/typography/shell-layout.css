@@ -25,10 +25,8 @@ html[data-ui-type-root="shell"] .host-workspace-layouts > .btn-xs { font-size: v
 html[data-ui-type-root="shell"] .host-workspace-pane-header select { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .host-workspace-pane-status { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .section-title { font-size: var(--ui-type-size-page); font-weight: var(--ui-type-weight-bold); }
-html[data-ui-type-root="shell"] .page-header-actions button,
-html[data-ui-type-root="shell"] #page-devices #devices-view-tabs button { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root="shell"] .page-header-actions button { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .page-header-actions select { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #page-devices #devices-view-tabs select { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .page-header-actions label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .page-stat-card > .page-stat-value { font-size: var(--ui-type-size-stat); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="shell"] .page-stat-card > .page-stat-label { font-size: var(--ui-type-size-small); }
@@ -52,7 +50,6 @@ html[data-ui-type-root="shell"] .empty-message { font-size: var(--ui-type-size-s
 html[data-ui-type-root="shell"] .adb-button-frame .btn-xxs,
 html[data-ui-type-root="shell"] .vnc-button-frame .btn-xxs { font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .log-text { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] .log-tab-btn { font-size: var(--ui-type-size-small); }
 
 /* web/static/css/common-components.css */
 html[data-ui-type-root="shell"] .form-row label { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }

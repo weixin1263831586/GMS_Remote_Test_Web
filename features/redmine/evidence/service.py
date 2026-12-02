@@ -21,7 +21,6 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -291,10 +290,6 @@ def _classify_attachment(filename: str, content_type: str) -> str:
             return "image"
         return "binary"
     return "unknown"
-
-
-def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
 
 
 # --------------------------------------------------------------- entrypoints

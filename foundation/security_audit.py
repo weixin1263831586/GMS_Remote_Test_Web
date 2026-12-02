@@ -13,7 +13,6 @@ import threading
 import urllib.parse
 from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -21,6 +20,7 @@ from uuid import uuid4
 from foundation.key_cache import cached_key, key_file_fingerprint
 from foundation.redaction import redact_sensitive_data, redact_sensitive_text
 from foundation.runtime_settings import is_production_environment
+from foundation.timestamps import utc_iso
 
 
 # 权威敏感字段模式见 foundation/redaction.py；本清单按子串匹配语义
@@ -369,7 +369,7 @@ class SecurityAuditLogger:
     def log_event(self, event: dict[str, Any]) -> dict[str, Any]:
         record = {
             'id': str(uuid4()),
-            'timestamp': datetime.now().isoformat(timespec='seconds'),
+            'timestamp': utc_iso(),
             **self.sanitize_mapping(event),
         }
         with self._lock, self._cross_process_lock():

@@ -195,7 +195,7 @@ def evaluate_evidence_gate(
         and _targets_current(call)
         for call in trace.tool_calls
     )
-    covered_artifacts = trace.search_covered_artifact_ids()
+    covered_artifacts = trace.search_covered_artifact_ids() | trace.downloaded_artifact_ids()
     window_read_only_artifact_ids = sorted(
         trace.listed_text_artifact_ids(attachment_calls)
         & trace.read_artifact_ids()

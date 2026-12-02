@@ -1,0 +1,81 @@
+"""Structure-preserving upload parsing for retrieval."""
+
+from zipfile import ZipFile
+
+from features.knowledge.parsers import parse_file
+from features.retrieval import split_document
+
+
+def test_html_heading_table_inline_text_and_active_content(tmp_path):
+    path = tmp_path / "source.htm"
+    path.write_text(
+        "<html><body><h2>RAM requirement</h2><p>At least <b>4 GB</b> RAM.</p>"
+        "<script>not evidence</script><table><tr><th>Version</th><th>RAM</th></tr>"
+        "<tr><td>Android 16</td><td>4 GB</td></tr></table></body></html>",
+        encoding="utf-8")
+    result = parse_file(str(path))
+    assert result["source"] == "html"
+    assert "## RAM requirement" in result["text"]
+    assert "At least 4 GB RAM." in result["text"]
+    assert "| Android 16 | 4 GB |" in result["text"]
+    assert "not evidence" not in result["text"]
+    assert split_document(result["text"])[0].heading == "RAM requirement"
+
+
+def test_docx_heading_and_table_preserved_in_document_order(tmp_path):
+    path = tmp_path / "source.docx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", """<w:document
+            xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Policy</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Before</w:t></w:r></w:p>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>RAM</w:t></w:r></w:p></w:tc>
+            <w:tc><w:p><w:r><w:t>4 GB</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            <w:p><w:r><w:t>After</w:t></w:r></w:p>
+          </w:body></w:document>""")
+    text = parse_file(str(path))["text"]
+    assert text == "## Policy\n\nBefore\n\n| RAM | 4 GB |\n\nAfter"
+
+
+def test_pdf_preserves_original_page_numbers_and_ignores_empty_pages(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import pypdf
+
+    pages = [SimpleNamespace(extract_text=lambda value=value: value)
+             for value in ("First", "", "Third")]
+    monkeypatch.setattr(pypdf, "PdfReader", lambda _: SimpleNamespace(pages=pages, is_encrypted=False))
+    text = parse_file(str(tmp_path / "source.pdf"))["text"]
+    assert text == "## PDF 第 1 页\n\nFirst\n\n## PDF 第 3 页\n\nThird"
+    assert [p.heading for p in split_document(text)] == ["PDF 第 1 页", "PDF 第 3 页"]
+
+
+def test_invalid_docx_is_not_indexed(tmp_path):
+    path = tmp_path / "invalid.docx"
+    path.write_text("not an archive", encoding="utf-8")
+    assert not parse_file(str(path))["text"]
+
+
+def test_docx_footnotes_and_endnotes_stay_with_body_and_table(tmp_path):
+    path = tmp_path / "notes.docx"
+    namespace = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    with ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", f"""<w:document {namespace}><w:body>
+          <w:p><w:r><w:t>Required</w:t><w:footnoteReference w:id="1"/></w:r></w:p>
+          <w:tbl><w:tr><w:tc><w:p><w:r><w:t>4 GB</w:t>
+            <w:endnoteReference w:id="1"/></w:r></w:p></w:tc></w:tr></w:tbl>
+          <w:p><w:r><w:footnoteReference w:id="9"/></w:r></w:p>
+        </w:body></w:document>""")
+        archive.writestr("word/footnotes.xml", f"""<w:footnotes {namespace}>
+          <w:footnote w:id="1"><w:p><w:r><w:t>Except low RAM devices.</w:t></w:r></w:p></w:footnote>
+          <w:footnote w:id="-1" w:type="separator"><w:p><w:r><w:t>Not evidence</w:t></w:r></w:p></w:footnote>
+        </w:footnotes>""")
+        archive.writestr("word/endnotes.xml", f"""<w:endnotes {namespace}>
+          <w:endnote w:id="1"><w:p><w:r><w:t>Android 16 only.</w:t></w:r></w:p></w:endnote>
+        </w:endnotes>""")
+    text = parse_file(str(path))["text"]
+    assert "Required [脚注 1: Except low RAM devices.]" in text
+    assert "| 4 GB [尾注 1: Android 16 only.] |" in text
+    assert "[脚注 9: 原文缺失]" in text
+    assert "Not evidence" not in text
