@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from datetime import datetime
 from typing import Any
 
 from features.redmine.config import config_manager
 from features.redmine.service import RedmineService
+from foundation.timestamps import local_clock
 
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ async def _loop(service: RedmineService) -> None:
     while True:
         try:
             sc = _load_scheduler_config()
-            now = datetime.now()
+            now = local_clock()
             day = now.strftime("%Y-%m-%d")
             if now.hour == sc["scan_hour"] and now.minute == sc["scan_minute"] and _last_run_day != day:
                 _last_run_day = day

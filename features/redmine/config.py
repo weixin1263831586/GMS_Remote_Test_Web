@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -9,6 +8,7 @@ from urllib.parse import urlparse
 from foundation.config import ConfigManager, settings
 from foundation.config_paths import ensure_owner_config_dir
 from foundation.secrets import decrypt_secret, encrypt_secret
+from foundation.timestamps import utc_iso
 
 from .dashboard import (
     denormalize_redmine_dashboard_config,
@@ -178,7 +178,7 @@ class RedmineConfig:
             saved["encrypted_api_key"] = encrypt_secret(api_key)
         else:
             saved.pop("encrypted_api_key", None)
-        saved["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        saved["updated_at"] = utc_iso()
         runtime["redmine_auth"] = saved
         persisted = self.manager.save_runtime(runtime)
         if persisted:
@@ -195,7 +195,7 @@ class RedmineConfig:
         saved = dict(runtime.get("redmine_auth") or {})
         saved["username"] = username
         saved["encrypted_password"] = encrypt_secret(password)
-        saved["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        saved["updated_at"] = utc_iso()
         runtime["redmine_auth"] = saved
         persisted = self.manager.save_runtime(runtime)
         if persisted:

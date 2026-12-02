@@ -422,10 +422,7 @@ function renderFirmwareShareBrowseError(host, message) {
 function formatFileBrowserDate(timestamp) {
     const ts = Number(timestamp);
     if (!ts) return '';
-    const d = new Date(ts * 1000);
-    if (isNaN(d.getTime())) return '';
-    const pad = n => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return formatLocalTimestamp(new Date(ts * 1000), {precision: 'minute', fallback: ''});
 }
 
 function renderFileList(files) {

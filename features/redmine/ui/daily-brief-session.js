@@ -36,28 +36,6 @@ function issueSessionForget(modalId) {
   if (issueSessionState === state) issueSessionState = null;
 }
 
-var issueSessionRemovalObserver = null;
-
-function ensureIssueSessionRemovalObserver() {
-  if (issueSessionRemovalObserver || typeof MutationObserver !== 'function') return;
-  var root = document.body || document.documentElement;
-  if (!root) return;
-  issueSessionRemovalObserver = new MutationObserver(function (mutations) {
-    for (var i = 0; i < mutations.length; i += 1) {
-      var removed = mutations[i].removedNodes || [];
-      for (var j = 0; j < removed.length; j += 1) {
-        var node = removed[j];
-        if (!node || node.nodeType !== 1) continue;
-        var id = String(node.id || '');
-        if (id && Object.prototype.hasOwnProperty.call(issueSessionStates, id)) {
-          issueSessionForget(id);
-        }
-      }
-    }
-  });
-  issueSessionRemovalObserver.observe(root, { childList: true, subtree: true });
-}
-
 function issueSessionFetchUrl(runId, issueId, offset, view) {
   var selectedView = view === 'raw' ? 'raw' : 'turns';
   return '/api/redmine-agent/daily-brief/runs/' + encodeURIComponent(runId)
@@ -300,16 +278,19 @@ async function showIssueFullSession(runId, issueId, subject) {
   // 保留 AI 分析弹框为 ModalController 栈中的下层项；打开会话后它会
   // 自动 inert，移除会话弹框时自动恢复，无需第二次重新打开报告。
   var returnModalId = issueSessionReturnModalId();
-  var modalId = 'issueFullSessionModal-' + Date.now();
-  ensureIssueSessionRemovalObserver();
+  var existing = ModalLifecycle.findGroup('redmine-session-reader');
+  var existingState = existing && issueSessionStates[existing.id];
+  if (existingState && existingState.runId === String(runId || '') &&
+      existingState.issueId === (Number(issueId) || 0)) return;
+  var modalId = ModalLifecycle.nextId('issueFullSessionModal');
   var state = issueSessionNewState(modalId, runId, issueId);
   issueSessionStates[modalId] = state;
   issueSessionState = state;
   var modal = document.createElement('div');
   modal.id = modalId;
   modal.className = 'modal daily-brief-analysis-overlay';
-  modal.innerHTML = '<div class="modal-content modal-workspace daily-brief-modal tech-dialog tech-dialog--brief-session"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>'
-    + '<div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title daily-brief-modal-title"><span>kkagent 会话 · #' + esc(issueId) + '</span>'
+  modal.innerHTML = '<div class="modal-content modal-workspace modal-fill daily-brief-modal tech-dialog tech-dialog--brief-session">' + window.DialogFrameMarkup.perimeter + ''
+    + '<div class="modal-header tech-dialog-header">' + window.DialogFrameMarkup.headerRule + '<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title daily-brief-modal-title"><span>kkagent 会话 · #' + esc(issueId) + '</span>'
     + (subject ? '<span class="daily-brief-modal-subject">' + esc(subject) + '</span>' : '')
     + '</span></div><button type="button" class="modal-close" aria-label="关闭" data-click="removeDynamicModal" data-a0="' + modalId + '">&times;</button></div>'
     + '<div class="modal-body daily-brief-modal-body"><div id="' + modalId + '-note" class="issue-session-note">按原始消息回合聚合；页面预览会裁剪，工具结果已回挂到对应调用。</div>'
@@ -321,8 +302,10 @@ async function showIssueFullSession(runId, issueId, subject) {
     + '<button class="secondary" id="' + modalId + '-more" data-click="loadMoreIssueSession" data-a0="' + modalId + '" disabled>加载更多</button>'
     + '<button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">'
     + (returnModalId ? '返回 AI 分析' : '关闭') + '</button></div></div>';
-  document.body.appendChild(modal);
-  showModal(modalId);
+  window.EmbeddedModalController.registerDynamic(modal, {
+    group: 'redmine-session-reader',
+    onClose: function () { issueSessionForget(modalId); }
+  });
   var request = issueSessionBeginRequest(state);
   try {
     var data = await api(issueSessionFetchUrl(runId, issueId, 0), { signal: request.signal }) || {};

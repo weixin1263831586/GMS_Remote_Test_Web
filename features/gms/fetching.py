@@ -17,6 +17,10 @@ from .models import FetchedDocument, SourceConfig
 from .parsing import clean_title, stable_doc_hash
 
 
+class PartnerSessionUnverifiedError(RuntimeError):
+    """The protected source could not be read with the current browser session."""
+
+
 def build_session(args: argparse.Namespace) -> requests.Session:
     session = requests.Session()
     session.headers.update(
@@ -49,7 +53,7 @@ def fetch_source(session: requests.Session, source: SourceConfig, timeout: float
             opened_hint = '已尝试在主机桌面 Firefox 打开该页'
         else:
             opened_hint = '请在本机 Firefox 登录 docs.partner.android.com 的 Google 账号（无需保持页面打开）'
-        raise RuntimeError(
+        raise PartnerSessionUnverifiedError(
             f'{source.name} 访问失败 (HTTP {response.status_code})：'
             'Android Partner 登录可能已失效、当前账号无权限或页面地址已调整；'
             f'扫描读取的是本机浏览器的登录 Cookie，{opened_hint}，完成登录后重试'

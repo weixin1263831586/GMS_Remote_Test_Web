@@ -129,7 +129,10 @@ access to protected documents.
 
 The shared Partner scan has no verified per-account upstream entitlement and
 cannot feed model context. Explicit GMS Requirements URLs, clause IDs and
-GMS RAM certification questions select a human-only lookup in Project Agent.
+feature flags select a human-only lookup in Project Agent. A short follow-up
+about an Android release or chipset panel can inherit the immediately preceding
+compatible policy query. A public CDD comparison independently reads current
+public clauses and displays the Partner query through the protected browser path.
 The existing elevated-admin clauses endpoint accepts a source URL with its
 fragment or `section:<keyword or clause ID>`. It returns the retained section,
 related table rows, media references, scan revision and explicit limits.
@@ -137,6 +140,14 @@ Only the lookup query is persisted; the browser reads and displays the
 protected result after authorization. No Partner grant or model route is
 enabled, and no upstream URL is fetched by this lookup. Re-synchronize the
 authorized scan to populate the section-anchor inventory for older indexes.
+
+The Controller scanner reuses the saved Firefox profile session whether or not
+Firefox or a Partner tab is open. It reads committed SQLite browser state,
+including the live WAL. If the source rejects that session, the scanner retains
+the last successfully indexed revision and reports that the refresh could not
+verify the Partner session. Sign in with the authorized account in the host
+Firefox, then retry the scan. `GMS_PARTNER_ANDROID_AUTO_LOGIN=1` allows the
+scanner to open the host Firefox on a desktop session when sign-in needs attention.
 
 The Low RAM certification intent resolves the declaration section by its retained
 anchor or GMS-10.0-001 clause, not broad title matches. Explicit preload questions
@@ -460,13 +471,25 @@ image requests retain the existing L3 task planner.
   introduced.
 - `features/retrieval/grounded_answer.py` defines bounded evidence and exact
   quote validation. Explicit Android commands in Markdown code must occur in
-  cited excerpts. Literal matching alone does not establish entailment.
+  cited excerpts. Exact values, units, dates and explicit numeric bounds use
+  shared checks with IntelligentRAG. Policy evidence carries the indexed
+  Android release and applicable conditions, including launch or run scope,
+  Vulkan support and board API bounds when stated by the source.
 - `features/assistant/knowledge_turn.py` owns the read-only turn, asks the
   existing kkagent bridge at most once (one configured inner turn), rechecks
   cited documents, and emits structured source metadata. Exact labelled
   getprop queries can skip inference altogether. The L3 planner maps its
   knowledge_ask selection to evidence-only retrieval, so it does not start a
-  nested model loop. The explicit human API retains its authorized RAG path.
+  nested model loop. On a miss the planner can use bounded read-only knowledge
+  tools. For knowledge answers it supplies claim citations and rechecks cited
+  revisions under the caller's scope before publication. Explicit CDD questions
+  query the public CDD index. Wiki excerpts used for explanation retain their
+  background label and license. The explicit human API retains its authorized
+  RAG path.
+- Bad answers can be marked by the session owner with a source, evidence, scope,
+  exact-value or diagnosis label. The label stays in the redacted transcript and
+  its local export for human review. It does not revise the original answer,
+  contribute to model context or publish changes to knowledge sources.
 - The existing owner index scheduler also schedules ordinary-document
   understanding only when `allow_local_personal_llm_understanding` is enabled.
   It reuses existing model/revision-bound checkpoints and caps the batch at 4.
@@ -477,8 +500,10 @@ image requests retain the existing L3 task planner.
   final answer.
 
 Run `python -m tools.scripts.testing.audit_personal_rag` against the three
-repository guides to compare baseline and structured retrieval. The hybrid
-option requires configured local embeddings. CI runs the lexical comparison.
+Rockchip guides at the Git revision pinned in the script to compare baseline and
+structured retrieval. The guides are no longer tracked under `docs/`; CI runs the
+lexical comparison with a full history checkout. The hybrid
+option requires configured local embeddings.
 The output is retrieval evidence, not an end-to-end answer correctness or
 production latency result. No production user content or credentials are
 printed.

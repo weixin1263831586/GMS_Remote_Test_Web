@@ -2,6 +2,43 @@
         let uiControlSerial = null;
         let uiControlElements = [];
         let uiControlRefreshId = 0;
+        let uiControlLayoutState = 'idle';
+        let uiControlMinimizing = false;
+
+        function setUiControlDock(visible) {
+            const dock = document.getElementById('ui-control-minimized');
+            const title = document.getElementById('ui-control-minimized-title');
+            if (title) title.textContent = uiControlSerial || '';
+            if (dock) dock.style.display = visible ? 'flex' : 'none';
+        }
+
+        function resetUiControl() {
+            setUiControlDock(false);
+            uiControlSerial = null;
+            uiControlElements = [];
+            uiControlLayoutState = 'idle';
+            uiControlRefreshId += 1;
+        }
+
+        function showUiControl() {
+            setUiControlDock(false);
+            ModalManager.open('ui-control-modal');
+            ModalManager.onClose('ui-control-modal', () => {
+                if (!uiControlMinimizing) resetUiControl();
+            });
+        }
+
+        function minimizeUiControl() {
+            if (!uiControlSerial) return;
+            uiControlMinimizing = true;
+            try { ModalManager.close('ui-control-modal'); }
+            finally { uiControlMinimizing = false; }
+            setUiControlDock(true);
+        }
+
+        function restoreUiControl() {
+            if (uiControlSerial) showUiControl();
+        }
 
         function clusterManagedDevice(fullSerial, workerId) {
             const rawSerial = String(fullSerial || '').startsWith(`${workerId}:`)
@@ -101,15 +138,13 @@
             uiControlElements = [];
             const serialEl = document.getElementById('ui-control-serial');
             if (serialEl) serialEl.textContent = `· ${serialNo}`;
-            ModalManager.open('ui-control-modal');
+            showUiControl();
             await refreshUiControl();
         }
 
         function closeUiControl() {
             ModalManager.close('ui-control-modal');
-            uiControlSerial = null;
-            uiControlElements = [];
-            uiControlRefreshId += 1;
+            resetUiControl();
         }
 
         // 远端 device action 统一等待：Controller 等待窗口超时返回
@@ -152,6 +187,10 @@
             const statusEl = document.getElementById('ui-control-status');
             const imgEl = document.getElementById('ui-control-screenshot');
             const listEl = document.getElementById('ui-control-elements');
+            uiControlLayoutState = 'loading';
+            uiControlElements = [];
+            const screenEmpty = document.getElementById('ui-control-screen-empty');
+            if (screenEmpty) screenEmpty.textContent = '正在加载设备截图…';
             if (statusEl) statusEl.textContent = '正在截图并解析布局...';
             if (imgEl) imgEl.removeAttribute('src'); // Never show a stale screenshot from another device.
             if (listEl) listEl.innerHTML = '<div class="ui-control-empty">加载中...</div>';
@@ -172,17 +211,20 @@
             if (shotResult.status === 'fulfilled' && shotResult.value?.success && imgEl) {
                 imgEl.src = shotResult.value.image;
             } else {
+                if (screenEmpty) screenEmpty.textContent = '设备截图读取失败，请刷新重试。';
                 errors.push(`截图失败：${shotResult.reason?.message || shotResult.value?.error || '未知错误'}`);
             }
 
             if (layoutResult.status === 'fulfilled' && layoutResult.value?.success) {
                 const layoutRes = layoutResult.value;
+                uiControlLayoutState = 'ready';
                 uiControlElements = layoutRes.elements || [];
                 const actionableCount = uiControlElements.filter(isUiControlActionable).length;
                 const source = layoutRes.source === 'uiautomator2' ? 'UIAutomator2' : 'Android CLI';
                 if (statusEl) statusEl.textContent = `已加载 ${uiControlElements.length} 个元素，${actionableCount} 个可操作 · ${source}`;
                 renderUiControlElements();
             } else {
+                uiControlLayoutState = 'failed';
                 uiControlElements = [];
                 errors.push(`布局失败：${layoutResult.reason?.message || layoutResult.value?.error || '未知错误'}`);
                 renderUiControlElements();
@@ -200,6 +242,16 @@
         function renderUiControlElements(elements = uiControlElements) {
             const listEl = document.getElementById('ui-control-elements');
             if (!listEl) return;
+            if (!Array.isArray(elements)) elements = uiControlElements;
+            if (elements === uiControlElements && ['loading','failed'].includes(uiControlLayoutState)) {
+                const empty = document.createElement('div');
+                empty.className = 'ui-control-empty';
+                empty.textContent = uiControlLayoutState === 'failed'
+                    ? '设备 UI 布局读取失败，请刷新重试。'
+                    : '正在读取设备 UI 布局…';
+                listEl.replaceChildren(empty);
+                return;
+            }
             const query = (document.getElementById('ui-control-search')?.value || '').trim().toLowerCase();
             const actionableOnly = document.getElementById('ui-control-actionable-only')?.checked ?? true;
             elements = elements.filter(el => {
@@ -272,6 +324,8 @@
 
         async function uiControlTap(x, y) {
             if (!uiControlSerial) return;
+            const serial = uiControlSerial;
+            const refreshId = uiControlRefreshId;
             const statusEl = document.getElementById('ui-control-status');
             if (statusEl) statusEl.textContent = `点按 (${x}, ${y}) 中...`;
             try {
@@ -280,14 +334,17 @@
                 const res = workerId && !isLocalWorkspaceWorker(workerId)
                     ? await apiCall('/api/cluster/devices/actions', 'POST', {worker_id: workerId, devices: [uiControlSerial], action: 'tap', x, y})
                     : await apiCall('/api/devices/ui/tap', 'POST', { serial: uiControlSerial, x, y });
+                if (serial !== uiControlSerial || refreshId !== uiControlRefreshId) return;
                 if (res && res.success) {
                     // 点按后等界面刷新，再重新截图+解析。
-                    setTimeout(refreshUiControl, 600);
+                    setTimeout(() => {
+                        if (serial === uiControlSerial && refreshId === uiControlRefreshId) refreshUiControl();
+                    }, 600);
                 } else {
                     if (statusEl) statusEl.textContent = `点按失败: ${(res && (res.error || res.detail)) || '未知'}`;
                 }
             } catch (err) {
-                if (statusEl) statusEl.textContent = `点按失败: ${err.message || err}`;
+                if (serial === uiControlSerial && refreshId === uiControlRefreshId && statusEl) statusEl.textContent = `点按失败: ${err.message || err}`;
             }
         }
 

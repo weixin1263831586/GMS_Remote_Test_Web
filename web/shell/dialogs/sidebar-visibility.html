@@ -1,10 +1,10 @@
 <div id="sidebar-visibility-modal" class="modal" style="display: none;">
-            <div class="modal-content modal-workspace tech-dialog tech-dialog--sidebar-visibility"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+            <div class="modal-content modal-workspace tech-dialog tech-dialog--sidebar-visibility">{% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
                 <div class="modal-header tech-dialog-header">
                     <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">导航设置与使用帮助</span></div>
                     <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeSidebarVisibilityModal">&times;</button>
-                <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+                {% include 'components/modal-header-rule.html' %}</div>
                 <div class="modal-body">
                     <div class="sidebar-settings-tabs" role="tablist" aria-label="导航设置与项目帮助">
                         <button type="button" class="sidebar-settings-tab active" data-sidebar-settings-tab="visibility" role="tab" aria-selected="true" aria-controls="sidebar-settings-panel-visibility" data-click="switchSidebarSettingsTab" data-a0="visibility">导航显示设置</button>
@@ -12,12 +12,12 @@
                         <button type="button" class="sidebar-settings-tab" data-sidebar-settings-tab="guide" role="tab" aria-selected="false" aria-controls="sidebar-settings-panel-guide" data-click="switchSidebarSettingsTab" data-a0="guide">📘 项目操作指导</button>
                     </div>
                     <section id="sidebar-settings-panel-visibility" class="sidebar-settings-panel" data-sidebar-settings-panel="visibility" role="tabpanel">
-                        <div id="cluster-mode-toggle-row" class="cluster-mode-toggle" style="margin: 0 0 12px;" data-click="toggleClusterMode">
+                        <div id="cluster-mode-toggle-row" class="cluster-mode-toggle" data-click="toggleClusterMode">
                             <span id="cluster-mode-label" class="mode-label">模式加载中</span>
                             <span id="cluster-mode-btn" class="mode-switch"></span>
                         </div>
                         <div id="sidebar-visibility-list" class="sidebar-visibility-list"></div>
-                        <div class="modal-info-text" style="margin-top: 12px;">至少保留一个页面可见；左侧导航可拖拽调整顺序。</div>
+                        <div class="modal-info-text">至少保留一个页面可见；左侧导航可拖拽调整顺序。</div>
 
                     </section>
                     <section id="sidebar-settings-panel-system" class="sidebar-settings-panel" data-sidebar-settings-panel="system" role="tabpanel" hidden>
@@ -135,7 +135,7 @@
                         </div>
 
                         <div class="project-guide-section">
-                            <h4>图片操作实例 <span style="font-weight: normal; color: var(--text-secondary); font-size: var(--ui-type-size-compact);">点击图片可放大，放大后可切换 1:1 原图</span></h4>
+                            <h4>图片操作实例 <span class="modal-muted" data-ui-type-weight="regular" data-ui-type-size="compact">点击图片可放大，放大后可切换 1:1 原图</span></h4>
                             <div class="project-guide-gallery">
                                 <article class="project-guide-example">
                                     <button type="button" class="project-guide-image-button" data-guide-title="测试实例：类型、套件、模块与用例" data-guide-caption="先确认测试主机并选择测试类型，系统会自动匹配该 Worker 最新同类套件；确认套件后再填写模块和用例。" data-click="openGuideImageLightbox" data-r0="el"
@@ -325,15 +325,15 @@
                                     <div class="project-guide-example-header"><h5>⑬ Agent 接入</h5><p>展示配对前的授权配置；截图不包含可使用的配对码或 Token。</p></div>
                                 </article>
                                 <article class="project-guide-example">
-                                    <button type="button" class="project-guide-image-button" data-guide-title="知识空间：文档整理与检索" data-guide-caption="在知识空间管理本账号文档、目录、附件和历史版本，按需检索或问答。" data-click="openGuideImageLightbox" data-r0="el"
+                                    <button type="button" class="project-guide-image-button" data-guide-title="知识空间：文档整理与检索" data-guide-caption="在知识空间管理本账号文档、目录、附件和历史版本；知识问答统一使用私人助理。" data-click="openGuideImageLightbox" data-r0="el"
                                         data-guide-steps="选择知识库或新建目录、文档。
                                         输入关键词搜索文档、标签和附件。
-                                        编辑文档标题、标签与内容，保存后可查看历史。
-                                        通过问答检索知识；按授权范围决定是否包含已导入规范。">
-                                        <img src="/static/images/guide/knowledge-space.png?v=20261130-guide" alt="知识空间标注：知识库、搜索、文档编辑、问答" loading="lazy">
+                                        编辑文档标题与内容，点击保存。
+                                        点击展开查看标签和文档信息，使用版本历史查看或恢复历史版本；知识问答请进入私人助理。">
+                                        <img src="/static/images/guide/knowledge-space.png?v=20261130-guide" alt="知识空间标注：知识库、搜索、文档编辑、展开文档信息" loading="lazy">
                                         <span class="project-guide-zoom-hint">🔍 点击放大</span>
                                     </button>
-                                    <div class="project-guide-example-header"><h5>⑭ 知识空间</h5><p>在知识空间管理本账号文档、目录、附件和历史版本，按需检索或问答。</p></div>
+                                    <div class="project-guide-example-header"><h5>⑭ 知识空间</h5><p>在知识空间管理本账号文档、目录、附件和历史版本；知识问答统一使用私人助理。</p></div>
                                 </article>
                                 <article class="project-guide-example">
                                     <button type="button" class="project-guide-image-button" data-guide-title="外部知识源：授权、同步与索引" data-guide-caption="查看 CDD、Wiki、知识空间与 GMS Requirements 的索引和同步状态；管理操作需相应权限。" data-click="openGuideImageLightbox" data-r0="el"

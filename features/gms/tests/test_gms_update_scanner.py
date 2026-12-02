@@ -83,6 +83,36 @@ def scan(db,pages,keys,mode='full'):
     return result,session
 
 
+def test_requirements_sync_status_progress_covers_every_phase(tmp_path, monkeypatch):
+    path = tmp_path / 'gms_update.sqlite3'
+    monkeypatch.setattr(service, 'DB_PATH', path)
+    source = next(s for s in SOURCES if s.key == 'gms_requirements')
+    locks = acquire_sources(path, [source.key])
+    try:
+        with closing(connect(path)) as conn:
+            run_id = scanner.begin_run(conn, 'full', [source], 'manual')
+            def progress():
+                return service.status()['active_runs'][0]['sources'][0]
+            assert (progress()['progress_percent'], progress()['progress_phase']) == (0, 'pending')
+            with conn:
+                conn.execute("UPDATE gms_update_source_results SET state='running' WHERE run_id=?", (run_id,))
+            assert (progress()['progress_percent'], progress()['progress_phase']) == (0, 'fetching')
+            with conn:
+                conn.execute("UPDATE gms_update_source_results SET fetched=1 WHERE run_id=?", (run_id,))
+            assert (progress()['progress_percent'], progress()['progress_phase']) == (10, 'preparing')
+            with conn:
+                conn.execute("UPDATE gms_update_source_results SET progress_done=45,progress_total=100 WHERE run_id=?", (run_id,))
+            assert (progress()['progress_percent'], progress()['progress_phase']) == (50, 'parsing')
+            with conn:
+                conn.execute("UPDATE gms_update_source_results SET progress_done=100 WHERE run_id=?", (run_id,))
+            assert (progress()['progress_percent'], progress()['progress_phase']) == (99, 'publishing')
+            with conn:
+                conn.execute("UPDATE gms_update_source_results SET state='ready' WHERE run_id=?", (run_id,))
+            assert (progress()['progress_percent'], progress()['progress_phase']) == (100, 'completed')
+    finally:
+        release_sources(locks)
+
+
 def test_mainline_child_retries_temporary_404_and_empty_article(monkeypatch):
     monkeypatch.setattr('features.gms.fetching.time.sleep', lambda _: None)
 

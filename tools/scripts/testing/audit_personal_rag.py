@@ -2,6 +2,7 @@
 
 Run from the repository root with python -m tools.scripts.testing.audit_personal_rag.
 The default lexical run requires no model; --hybrid uses the configured local models.
+The guides are read from a pinned Git revision; the working tree does not track them.
 Only aggregate diagnostics and section labels are printed, never document bodies.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -20,6 +22,8 @@ from tools.scripts._common import find_repo_root
 
 
 ROOT = find_repo_root()
+# Last revision of this branch that tracks the guides under docs/.
+GUIDE_COMMIT = "521dc32743f341de94e861c76280357ed986e5cd"
 DOCUMENTS = {
     "gms": "Android_GMS_Developer_Guide_CN.md",
     "adv": "Rockchip_Developer_Guide_Android_Package_Registration_CN.md",
@@ -80,7 +84,10 @@ def main():
         space = store.default_space_id(owner)
         doc_ids = {}
         for key, filename in DOCUMENTS.items():
-            body = (ROOT / "docs" / filename).read_text(encoding="utf-8")
+            body = subprocess.check_output(
+                ["git", "show", f"{GUIDE_COMMIT}:docs/{filename}"],
+                cwd=ROOT, text=True, encoding="utf-8",
+            )
             title = body.splitlines()[0].lstrip("# ").strip()
             doc = store.create_doc(owner, space_id=space, title=title, content_md=body)
             doc_ids[key] = doc["doc_id"]

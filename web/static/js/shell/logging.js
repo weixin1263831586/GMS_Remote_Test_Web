@@ -74,7 +74,7 @@ function addLogEntry(message, type = 'info', showTimestamp = true, source = 'sys
         source: source === 'module' ? 'module' : 'system',
         workerId: String(workerId || ''),
         jobId: String(jobId || ''),
-        timestamp: new Date().toLocaleTimeString('zh-CN', { hour12: false })
+        timestamp: formatLocalTimestamp(new Date(), {precision: 'time'})
     });
 
     // 限制队列大小，避免 WebSocket 突发日志占满内存。

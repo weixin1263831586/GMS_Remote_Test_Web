@@ -3,7 +3,7 @@
 Domain providers own access checks, source revisions and document content.
 """
 from .evidence import evidence_followup_required, evidence_plan_context, summarize_evidence
-from .grounded_answer import AnswerEvidence, collect_answer_evidence, parse_grounded_answer
+from .grounded_answer import AnswerEvidence, collect_answer_evidence, parse_grounded_answer, validate_grounded_answer
 from .intelligence import IntelligentRAG, IntelligentSource, understand_passages
 from .passages import PASSAGE_LAYOUT, PASSAGE_SIZE, passage_match, split_document
 from .semantic import (
@@ -69,4 +69,5 @@ __all__ = [
     "split_document",
     "summarize_evidence",
     "understand_passages",
+    "validate_grounded_answer",
 ]

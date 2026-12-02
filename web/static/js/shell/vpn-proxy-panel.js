@@ -115,7 +115,7 @@ function vpnProxyRender(data) {
     vpnProxyFillRows('vpn-proxy-recent', recent,
         [x => x.label || x.client || '-', x => String(x.requests || 0),
          x => vpnProxyFormatBytes(x.bytes), x => String(x.errors || 0),
-         x => x.last_seen ? new Date(x.last_seen * 1000).toLocaleTimeString() : '-'],
+         x => x.last_seen ? formatLocalTimestamp(new Date(x.last_seen * 1000), {precision: 'time', fallback: '-'}) : '-'],
         statsError || (sources.access_log === false ? unavailable : '最近时间窗内没有访问记录'));
     vpnProxyText('vpn-proxy-connected-note', (connected
         ? '当前 ' + connected.length + ' 个客户端' : unavailable) +

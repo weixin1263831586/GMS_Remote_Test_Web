@@ -35,7 +35,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.timestamps import normalize_legacy_host_fields, parse_utc, register_sqlite_time_functions, utc_iso
+from foundation.timestamps import parse_utc, register_sqlite_time_functions, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -259,7 +259,7 @@ class DailyBriefAnalysisEventStore:
                 "ORDER BY sequence LIMIT ?",
                 (run_id, int(issue_id), max(0, int(after_sequence)), max(1, min(int(limit), 200))),
             ).fetchall()
-            return [normalize_legacy_host_fields(dict(row), 'created_at') for row in rows]
+            return [dict(row) for row in rows]
 
     def mark_interrupted_previous_attempt(
         self, run_id: str, issue_id: int, new_attempt_no: int,

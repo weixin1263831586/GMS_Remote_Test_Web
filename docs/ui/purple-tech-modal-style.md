@@ -23,7 +23,7 @@
 
 ## 结构与实现
 
-`web/shell/dialogs/` 下的模板定义弹框控件、事件绑定与操作入口。
+`web/shell/dialogs/` 下的模板定义弹框控件、事件绑定与操作入口。Shell 静态外框、默认标题装饰线分别通过 `components/modal-perimeter.html`、`components/modal-header-rule.html` 引入，由 Jinja 在服务端组合；测试结果列表保留适合其窗口操作区的短标题线。动态弹框复用 `dialog-frame.js` 的 `DialogFrameMarkup` 常量，避免各模块复制相同 SVG。
 
 | 场景 | 内容结构 |
 | --- | --- |
@@ -39,7 +39,7 @@
 | Redmine / Gerrit | 成员、项目、连接设置、日期范围、分析和统计分别布局 |
 | 安装 / 使用指导 | 步骤、命令和说明分区，统一标题与操作区 |
 
-`modal-tech-dialogs.css` 负责框架、图标行和控件；`modal-tech-cases.css` 负责各任务的内容布局。
+`modal.css` 负责尺寸档位、基础滚动、通用表单行、提示与最小化窗口容器；`modal-tech.css` 负责共享视觉层；`modal-tech-dialogs.css` 负责框架、图标行和控件；`modal-tech-cases.css` 仅负责各任务的特殊内容布局。设备配置、测试结果和智能 UI 操控共享 `modal-minimized-chip`，不再使用设备配置专属命名。
 `dialog-frame.js` 按实际 CSS 像素描绘连续细切角与粗亮角标；粗细描边共用完全相同的中心线与切角坐标。带 SVG 框的弹框由 CSS 的 `polygon` 裁切 16px 四角，SVG 独占外框与标题折线（矩形 CSS 边框关闭），避免重影；装饰层不承接点击或键盘事件。
 参考设计使用深紫色主面板（`#1c1929`）、紫色边框与高亮主按钮；危险和警告色仍按语义独立显示。遮罩保留 40% 中性深色与约 3px 模糊，而非纯黑背景。
 

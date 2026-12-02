@@ -8,8 +8,6 @@ button.danger{color:#ff8a94;border-color:rgba(240,106,117,.45)}
 .page-shell{display:flex;flex-direction:column}
 .toolbar,
 .toolbar-actions,
-.modal-head,
-.modal-actions,
 .input-row {display:flex;align-items:center;gap:8px}
 
 h1,h2,h3,p{margin:0}
@@ -48,9 +46,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--blue);box-shadow:0 0 
 .history-column{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--card-bg)}
 .history-column label{display:grid;grid-template-columns:60px 1fr;align-items:center;gap:var(--ui-spacing-sm);color:var(--muted);}
 .history-output{height:300px;padding:9px;color:var(--text-secondary)}.history-actions{justify-content:flex-end;margin-top:auto}
-.modal-backdrop{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(0,0,0,.7)}
-.modal-backdrop[hidden],[hidden]{display:none!important}
-.modal-head{justify-content:space-between}
+[hidden]{display:none!important}
 .modal-hint{color:var(--muted);margin:0}
 #binding-form label{display:flex;flex-direction:column;gap:var(--ui-spacing-xs);color:var(--muted);}#binding-form label input,#binding-form label textarea,#binding-form label select{color:var(--text)}
 #binding-form .switch-row{flex-direction:row;align-items:center}.switch-row input{width:auto}.spacer{flex:1}

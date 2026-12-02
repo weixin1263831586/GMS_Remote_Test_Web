@@ -196,7 +196,7 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
                                     'error_type': 'evidence_gate_failed', 'error': '证据门禁未通过'}]}
             elif url.endswith('/daily-brief/issue-analyses?limit=30'):
                 data = {'items': [{'run': {'run_id': 'single-1', 'status': 'analyzing',
-                                           'started_at': '2026-09-18T20:05:50'},
+                                           'started_at': '2026-09-18T20:05:50+08:00'},
                                    'issues': [{'issue_id': 652135, 'status': 'running'}]}]}
             else:
                 data = {}
@@ -218,7 +218,7 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
             # 并恢复 增量/全量 + 重新分析 按钮组。
             page.evaluate("""() => {
                 upsertSingleIssueAnalysis({
-                    run: {run_id: 'single-1', status: 'completed', started_at: '2026-09-18T20:05:50'},
+                    run: {run_id: 'single-1', status: 'completed', started_at: '2026-09-18T20:05:50+08:00'},
                     issues: [{issue_id: 652135, status: 'completed'}],
                 });
                 renderSingleIssueAnalysisHistory();

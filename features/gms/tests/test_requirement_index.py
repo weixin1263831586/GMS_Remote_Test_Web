@@ -37,6 +37,18 @@ def fetched(body=BODY):
     return FetchedDocument(SOURCE, html.fromstring(body), 'Requirements', 'source-hash', 200, SOURCE.url)
 
 
+def test_requirement_parse_progress_tracks_real_events():
+    updates = []
+    parsed = parse_gms_requirements(fetched(), on_progress=lambda done, total: updates.append((done, total)))
+    assert parsed == parse_gms_requirements(fetched())
+    assert len(updates) > 2
+    total = updates[0][1]
+    assert total > 0
+    assert updates[0] == (0, total) and updates[-1] == (total, total)
+    assert all(t == total and 0 <= d <= t for d, t in updates)
+    assert [d for d, _ in updates] == sorted({d for d, _ in updates})
+
+
 def test_nested_sections_markers_tables_and_scope():
     parsed = parse_gms_requirements(fetched())
     by_id = {item.requirement_id: item for item in parsed.requirement_clauses}
@@ -402,6 +414,70 @@ def test_empty_policy_index_distinguishes_failed_scan(tmp_path):
         assert result['latest_scan']['parsed'] == 0
         assert 'error' not in result['latest_scan']
         assert not result['latest_scan_confirmed']
+
+
+def test_partner_auth_failure_keeps_last_good_requirements_index(tmp_path, monkeypatch):
+    import requests
+
+    from features.gms import scanner
+    from features.gms.requirement_lookup import lookup_requirement_sections
+
+    db = tmp_path / 'policy.sqlite3'
+    response = requests.Response()
+    response.url = SOURCE.url
+    response.status_code = 200
+    response._content = BODY.encode()
+    monkeypatch.setattr(requests.Session, 'get', lambda *_args, **_kwargs: response)
+    monkeypatch.setattr('features.gms.fetching.fetch_partner_android.launch_login_browser', lambda *_args, **_kwargs: False)
+    ready = scanner.run_scan(db, keys=[SOURCE.key], session_factory=lambda _: requests.Session())
+    response.status_code = 404
+    failed = scanner.run_scan(db, keys=[SOURCE.key], session_factory=lambda _: requests.Session())
+    assert ready['state'] == 'completed' and failed['state'] == 'failed'
+    with closing(connect(db)) as conn:
+        result = lookup_requirement_sections(conn, 'section:VSR-1.1-003;chipset=17')
+    assert result['refresh_status'] == 'partner_session_unverified'
+    assert result['indexed_run_id'] == ready['run_id']
+    assert result['latest_scan']['run_id'] == failed['run_id']
+    assert not result['latest_scan_confirmed']
+    assert result['index_consistent']
+    assert result['status'] == 'matched' and result['sections'][0]['clauses'][0]['original_text'].endswith('another setting.')
+
+
+def test_feature_lookup_keeps_promoted_device_requirement_beside_marked_chipset(tmp_path):
+    from features.gms.requirement_lookup import lookup_requirement_sections, policy_followup_target
+
+    flag = 'android.software.vulkan.deqp.level'
+    body = f'''<article class="devsite-article"><h2>3. Vulkan dEQP test conformance</h2>
+    <devsite-selector><section><h3>DEVICE</h3>
+    <p>DEVICEs launching with Android 17 or higher and with CHIPSETs that support Vulkan:</p>
+    <p>[GMS-VSR-3.2.2-008] MUST provide the {flag} feature flag, with version 132776705 or higher.</p>
+    </section></devsite-selector>
+    <devsite-selector><section><h3>CHIPSET-17</h3>
+    <p>Start of requirements added in Android 17</p>
+    <p>[VSR-3.2.2-008] MUST provide the {flag} feature flag, with version 132776705 or higher.</p>
+    <p>End of added requirements</p></section><section hidden><h3>CHIPSET-16</h3>
+    <p>[VSR-3.2.2-008] MUST provide the {flag} feature flag, with version 123456789 or higher.</p>
+    </section></devsite-selector></article>'''
+    with closing(connect(tmp_path / 'policy.sqlite3')) as conn, conn:
+        sync_source(conn, 1, fetched(body), force=True, timestamp='2026-12-02')
+        query = f'section:feature:{flag};android=17'
+        result = lookup_requirement_sections(conn, query)
+        assert result['feature_marked_matches'] == result['feature_applicability_matches'] == 1
+        selected = {section['selector_panel']['label']: section['clauses'][0] for section in result['sections']}
+        assert set(selected) == {'DEVICE', 'CHIPSET-17'}
+        assert selected['DEVICE']['version_match_basis'] == 'scope_condition'
+        assert selected['DEVICE']['change_version'] == ''
+        assert selected['CHIPSET-17']['version_match_basis'] == 'revision_marker'
+        assert all('132776705' in clause['original_text'] for clause in selected.values())
+        previous = lookup_requirement_sections(conn, policy_followup_target(query, '那 CHIPSET-16 呢？'))
+        assert [section['selector_panel']['label'] for section in previous['sections']] == ['CHIPSET-16']
+        topic = 'section:topic:Vulkan dEQP level;android=17'
+        matching_topic = lookup_requirement_sections(conn, topic)
+        assert matching_topic['topic_match'] == 'heading_candidate'
+        assert {section['selector_panel']['label'] for section in matching_topic['sections']
+                if section['selector_panel']} == {'DEVICE', 'CHIPSET-17'}
+        previous_topic = lookup_requirement_sections(conn, policy_followup_target(topic, '那 CHIPSET-16 呢？'))
+        assert [section['selector_panel']['label'] for section in previous_topic['sections']] == ['CHIPSET-16']
 
 
 def test_case_distinct_table_rows_and_tab_ids_publish_without_key_collisions(tmp_path):

@@ -15,6 +15,43 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             target.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(target / f'{name}.png'))
 
+    def test_aoa_profile_and_file_browser_times_use_local_timezone(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            cdp = page.context.new_cdp_session(page)
+            for zone, expected in (
+                ('Asia/Shanghai', '2026-12-02 07:59:58'),
+                ('UTC', '2026-12-01 23:59:58'),
+                ('America/Los_Angeles', '2026-12-01 15:59:58'),
+                ('Asia/Tokyo', '2026-12-02 08:59:58'),
+                ('Asia/Kolkata', '2026-12-02 05:29:58'),
+            ):
+                with self.subTest(zone=zone):
+                    cdp.send('Emulation.setTimezoneOverride', {'timezoneId': zone})
+                    result = page.evaluate("""() => {
+                        const picker = document.getElementById('aoa-replay-profile');
+                        picker.replaceChildren(new Option('时间测试', 'time-test'));
+                        aoaPanelState.profiles = [{
+                            id: 'time-test', name: '时间测试', commands: [],
+                            updated_at: '2026-12-01T23:59:58Z',
+                        }];
+                        aoaProfileSelectionChanged();
+                        const data = {generated_at: '2026-12-01T23:59:58Z'};
+                        return {
+                            profile: document.getElementById('aoa-profile-summary').textContent,
+                            file: formatFileBrowserDate(1796169598),
+                            report: buildWeeklyReportMarkdown(data),
+                            source: data.generated_at,
+                        };
+                    }""")
+                    self.assertIn('更新 ' + expected[:16], result['profile'])
+                    self.assertEqual(result['file'], expected[:16])
+                    self.assertIn('**生成时间**：' + expected, result['report'])
+                    self.assertEqual(result['source'], '2026-12-01T23:59:58Z')
+        finally:
+            page.close()
+
     def test_shell_data_tables_share_header_and_row_geometry(self):
         page = self.new_page()
         try:

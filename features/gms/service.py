@@ -64,6 +64,27 @@ def get_run(run_id=None):
         return _with_sources(conn, row) if row else None
 
 
+def _source_progress(source):
+    """Requirements progress is completed work, not an elapsed-time estimate."""
+    if source['source_key'] != 'gms_requirements':
+        return source
+    state = source['state']
+    done = source.get('progress_done', 0)
+    total = source.get('progress_total', 0)
+    if state in ('ready', 'unchanged'):
+        percent, phase = 100, 'completed'
+    elif total > 0 and 0 <= done <= total:
+        percent = min(99, 10 + 89 * done // total)
+        phase = 'publishing' if done == total else 'parsing'
+    elif source.get('fetched', 0) > 0:
+        percent, phase = 10, 'preparing'
+    else:
+        percent, phase = 0, 'pending' if state == 'pending' else 'fetching'
+    if state in ('failed', 'partial', 'interrupted'):
+        phase = state
+    return {**source, 'progress_percent': percent, 'progress_phase': phase}
+
+
 def _public_status(run, busy):
     keys = run['source_filter'].split(',')
     running = run['state'] == 'running' and all(key in busy for key in keys)
@@ -74,7 +95,8 @@ def _public_status(run, busy):
             'returncode': None if running else int(state != 'completed'),
             'error': None if running or state == 'completed' else
                 ('扫描中断' if state == 'interrupted' else run['error'] or '扫描未完整完成'),
-            'db_exists': True, 'sources': run['sources'], 'changes_total': run['changes_total']}
+            'db_exists': True, 'sources': [_source_progress(source) for source in run['sources']],
+            'changes_total': run['changes_total']}
 
 
 def status():

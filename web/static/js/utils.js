@@ -5,31 +5,30 @@ function normalizeTimestampInput(value) {
         .replace(/(\.\d{3})\d+/, '$1');
 }
 
-function parseTimestampMillis(value, {legacyOffset} = {}) {
+function parseTimestampMillis(value) {
     if (value == null || value === '') return NaN;
     if (value instanceof Date) return value.getTime();
-    let normalized = normalizeTimestampInput(value);
-    if (legacyOffset && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(normalized)) {
-        normalized += legacyOffset;
-    }
+    const normalized = normalizeTimestampInput(value);
+    // Unqualified wall times are not absolute instants.
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(normalized)) return NaN;
     return Date.parse(normalized);
 }
 
 // Offset-aware instants use browser time unless a schedule zone is specified.
-// Offset-free wall times retain their meaning unless the source offset is known.
-function formatLocalTimestamp(value, {precision = 'second', timeZone, legacyOffset, fallback} = {}) {
+// Offset-free wall text can be displayed, but is not used for instant arithmetic.
+function formatLocalTimestamp(value, {precision = 'second', timeZone, fallback} = {}) {
     if (value == null || value === '') return fallback ?? '';
     const raw = String(value).trim();
     const invalid = () => fallback ?? raw;
     if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return precision === 'time' ? invalid() : raw;
     const normalized = normalizeTimestampInput(raw);
     const naive = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(normalized);
-    if (naive && !legacyOffset) {
+    if (naive) {
         const clock = naive[2] + (precision === 'minute' ? '' : ':' + (naive[3] || '00'));
         if (precision === 'date') return naive[1];
         return precision === 'time' ? clock : naive[1] + ' ' + clock;
     }
-    const date = new Date(parseTimestampMillis(value, {legacyOffset}));
+    const date = new Date(parseTimestampMillis(value));
     if (!Number.isFinite(date.getTime())) return invalid();
     const options = {year: 'numeric', month: '2-digit', day: '2-digit',
         hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'};

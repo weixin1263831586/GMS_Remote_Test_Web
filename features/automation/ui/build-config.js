@@ -304,10 +304,16 @@ function collectBuildPlan({forceBuild = false} = {}) {
     };
 }
 
-function promptBuildPassword() {
+function promptBuildPassword(serverId) {
+    return ModalLifecycle.serialize('ats-build-password', String(serverId || ''),
+        renderBuildPasswordPrompt, '');
+}
+
+function renderBuildPasswordPrompt() {
     return new Promise(resolve => {
         const focusOrigin = document.activeElement;
         const backdrop = document.createElement('div');
+        backdrop.id = ModalLifecycle.nextId('ats-build-password');
         backdrop.className = 'modal password-backdrop show';
         backdrop.setAttribute('role', 'dialog');
         backdrop.setAttribute('aria-modal', 'true');
@@ -324,10 +330,13 @@ function promptBuildPassword() {
                 </div>
             </div>
         `;
-        document.body.appendChild(backdrop);
+        ModalLifecycle.mount(backdrop);
         syncAutomationOverlayState();
         const input = backdrop.querySelector('#build-password-input');
+        let settled = false;
         const finish = value => {
+            if (settled) return;
+            settled = true;
             backdrop.remove();
             syncAutomationOverlayState();
             if (focusOrigin && focusOrigin.isConnected && typeof focusOrigin.focus === 'function') {
@@ -348,6 +357,8 @@ function promptBuildPassword() {
             } else if (event.key === 'Enter' && event.target === input) {
                 event.preventDefault();
                 finish(input.value);
+            } else {
+                ModalLifecycle.trapFocus(event, backdrop, 'button, input');
             }
         });
         input.focus();
@@ -358,7 +369,7 @@ async function getBuildPassword(serverId) {
     const server = buildServers.find(item => item.id === serverId);
     if (server?.auth?.type === 'env_password') return '';
     if (buildPasswordCache[serverId]) return buildPasswordCache[serverId];
-    const password = await promptBuildPassword();
+    const password = await promptBuildPassword(serverId);
     if (password) buildPasswordCache[serverId] = password;
     return password;
 }

@@ -76,6 +76,8 @@
             const partnerApi = '/api/gms-update-center';
             let editing = null;
             let busy = false;
+            let partnerPoll = null;
+            let partnerNeedsPoll = false;
 
             function reset() {
                 form.reset();
@@ -216,6 +218,38 @@
                     showToast('本轮索引结束：' + counts(current) + '，可继续构建剩余批次。', 'info');
                 }, trigger, '索引中');
             }
+            function partnerScanState(scanStatus) {
+                const matchesPartner = run => (run?.source || []).includes('gms_requirements');
+                const active = (scanStatus?.active_runs || []).find(matchesPartner)
+                    || (!Array.isArray(scanStatus?.active_runs) && scanStatus?.running
+                        && matchesPartner(scanStatus) ? scanStatus : null);
+                const locked = scanStatus?.busy_sources?.includes('gms_requirements') ?? Boolean(active);
+                const scan = active || (!locked ? (scanStatus?.runs || []).find(matchesPartner)
+                    || (matchesPartner(scanStatus) ? scanStatus : null) : null);
+                const source = scan?.sources?.find(item => item.source_key === 'gms_requirements');
+                const scanning = Boolean(locked)
+                    && !['ready', 'unchanged', 'failed', 'interrupted', 'partial'].includes(source?.state);
+                const total = Number(source?.progress_total || 0);
+                const done = Number(source?.progress_done || 0);
+                const known = total > 0 && Number.isFinite(total) && Number.isFinite(done)
+                    && done >= 0 && done <= total;
+                const reported = source?.progress_percent;
+                // Old running batches may not have the new fields; only report
+                // the work actually observed, never advance based on a timer.
+                const percent = Number.isFinite(reported)
+                    ? Math.max(0, Math.min(99, Math.floor(reported)))
+                    : known ? Math.min(99, 10 + Math.floor(89 * done / total))
+                    : source?.fetched > 0 ? 10 : 0;
+                const phase = source?.progress_phase || (known
+                    ? (done === total ? 'publishing' : 'parsing')
+                    : source?.fetched > 0 ? 'preparing' : 'fetching');
+                const phases = {pending: '等待扫描', fetching: '读取登录态及获取授权网页',
+                    preparing: '准备解析文档', parsing: '正在解析文档', publishing: '正在发布索引'};
+                const label = '同步中 ' + percent + '%';
+                const title = label + '；' + (phases[phase] || '等待后端进度')
+                    + (known ? '；已解析 ' + done + '/' + total + ' 个文档事件' : '');
+                return {scan, source, locked, scanning, label, title};
+            }
             async function load() {
                 const [data, partnerIndex, partnerScan] = await Promise.all([
                     kbFetch(api),
@@ -302,21 +336,22 @@
                 }));
                 const partner = body.insertRow();
                 partner.dataset.kbSource = 'gms_requirements';
-                const scan = partnerScan?.status;
+                const scanStatus = partnerScan?.status;
+                const {scan, source: sourceProgress, locked: partnerLocked, scanning,
+                    label: progressText, title: progressTitle} = partnerScanState(scanStatus);
                 const coverage = partnerIndex?.coverage;
                 const panelCoverage = partnerIndex?.selector_coverage;
                 const latest = partnerIndex?.latest_scan;
                 const indexed = partnerIndex?.index_consistent === true;
-                const scanning = scan?.running && (scan.source || []).includes('gms_requirements');
+                partnerNeedsPoll = Boolean(partnerLocked) || !scanStatus;
                 const failed = ['failed', 'interrupted', 'partial'].includes(latest?.state)
-                    || (!scan?.running && ['failed', 'interrupted', 'partial'].includes(scan?.state)
-                        && (scan.source || []).includes('gms_requirements'));
+                    || ['failed', 'interrupted', 'partial'].includes(sourceProgress?.state)
+                    || (!scan?.running && !sourceProgress && ['failed', 'interrupted', 'partial'].includes(scan?.state));
                 const pending = ['pending', 'running'].includes(latest?.state);
                 const count = partnerIndex === null ? '—' : indexed ? String(coverage.clause_candidates)
                     : coverage ? '—' : '0';
-                const status = scanning ? '同步中' : !partnerIndex ? '状态不可用'
-                    : pending && scan?.running ? '同步中'
-                    : failed || (pending && scan && !scan.running) ? (indexed ? '同步失败，保留旧索引' : '同步失败')
+                const status = scanning ? progressText : !partnerIndex || !scanStatus ? '状态不可用'
+                    : failed || (pending && !partnerLocked) ? (indexed ? '同步失败，保留旧索引' : '同步失败')
                     : partnerIndex.latest_confirmed ? '已同步（待核验）'
                     : indexed ? '索引待更新' : coverage ? '索引异常' : '待同步';
                 const versions = panelCoverage?.observed
@@ -333,22 +368,54 @@
                 partner.cells[3].title = indexed
                     ? `条款候选：${coverage.clause_candidates}；章节：${coverage.sections ?? 0}；表格行：${coverage.table_rows ?? 0}`
                     : count;
-                partner.cells[4].title = status + (partnerIndex?.indexed_at ? '；索引时间：' + partnerIndex.indexed_at : '');
+                partner.cells[4].title = (scanning ? progressTitle : status)
+                    + (partnerIndex?.indexed_at ? '；索引时间：' + partnerIndex.indexed_at : '');
                 const actions = document.createElement('div');
                 actions.className = 'kb-source-actions ui-table-actions ui-table-actions--end';
                 partner.insertCell().append(actions);
                 const sync = button('同步', event => {
                     run(async () => {
                         const result = await kbFetch(partnerApi + '/scan?mode=full&source=gms_requirements', {method: 'POST'});
-                        showToast(result.status?.running ? 'GMS Requirements 同步已启动，完成后刷新状态'
-                            : '已提交同步请求，请刷新核查结果', 'info');
+                        showToast(result.status?.running ? 'GMS Requirements 同步已启动，进度自动更新'
+                            : '已提交同步请求', 'info');
                     }, event.currentTarget, '同步中');
                 });
-                sync.disabled = Boolean(scan?.running);
-                sync.title = scan?.running ? '已有 GMS 更新扫描运行中' : '使用现有授权来源重新扫描 GMS Requirements';
-                actions.append(sync, button('GMS 更新中心', () => { window.location.href = '/gms-update-center'; }),
+                sync.disabled = Boolean(partnerLocked) || !scanStatus;
+                sync.title = !scanStatus ? '扫描状态不可用' : partnerLocked
+                    ? 'GMS Requirements 正在同步' : '使用现有授权来源重新扫描 GMS Requirements';
+                actions.append(sync, button('GMS 更新中心', () => window.open('/gms-update-center', '_blank', 'noopener,noreferrer')),
                     button('导入授权文档', openPolicyImport), openUrlButton(partnerUrl));
                 list.replaceChildren(table);
+                schedulePartnerPoll();
+            }
+            function schedulePartnerPoll() {
+                clearTimeout(partnerPoll);
+                if (!partnerNeedsPoll) return;
+                partnerPoll = setTimeout(async () => {
+                    if (!panel.hidden && page.getClientRects().length && !busy) {
+                        busy = true;
+                        try {
+                            const response = await kbFetch(partnerApi + '/scan/status',
+                                {cache: 'no-store', signal: AbortSignal.timeout(10000)});
+                            const current = partnerScanState(response?.status);
+                            const row = list.querySelector('[data-kb-source="gms_requirements"]');
+                            if (current.scanning && row) {
+                                row.cells[4].textContent = current.label;
+                                row.cells[4].title = current.title;
+                                const sync = row.cells[5].querySelector('button');
+                                if (sync) sync.disabled = true;
+                            } else {
+                                // Refresh the published coverage and unlock the row
+                                // only after the status endpoint confirms completion.
+                                await load();
+                            }
+                        } catch (_) {
+                            const cell = list.querySelector('[data-kb-source="gms_requirements"]')?.cells[4];
+                            if (cell) cell.title = cell.textContent + '；状态获取失败，正在重试';
+                        } finally { busy = false; }
+                    }
+                    schedulePartnerPoll();
+                }, 3000);
             }
             async function run(action, trigger = refreshButton, label = '刷新中') {
                 if (busy) return;

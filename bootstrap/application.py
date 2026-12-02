@@ -10,7 +10,7 @@ from contextlib import suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -363,7 +363,18 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                     and 'text/html' in accept.lower()
                     and 'application/json' not in accept.lower()
                 ):
-                    response = RedirectResponse(url='/', status_code=303)
+                    # Embedded documents must not instantiate a second Shell.
+                    # The owning Shell handles authentication when this marker loads.
+                    if request.headers.get('sec-fetch-dest', '').lower() in ('iframe', 'frame'):
+                        response = HTMLResponse(
+                            '<!doctype html><html lang="zh-CN" data-gms-auth-required>'
+                            '<meta charset="utf-8"><title>需要登录</title>'
+                            '<body>请在主窗口登录后重试。</body></html>',
+                            status_code=401,
+                            headers={'Cache-Control': 'no-store'},
+                        )
+                    else:
+                        response = RedirectResponse(url='/', status_code=303)
                 else:
                     response = JSONResponse(
                         content={

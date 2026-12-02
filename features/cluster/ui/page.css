@@ -85,7 +85,6 @@ button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-s
 
 .table-wrap th { position: sticky; top: 0; z-index: 1; }
 .table-wrap tbody tr:hover { background: color-mix(in srgb, var(--primary) 6%, var(--panel)); }
-.onboarding-modal { border-color: var(--border); background: var(--panel); }
 
 
 /* Cluster control-center redesign (2026-11-18): scoped to the cluster iframe. */

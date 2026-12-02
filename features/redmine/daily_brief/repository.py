@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config_paths import sanitize_owner_id
-from foundation.timestamps import normalize_legacy_host_fields, register_sqlite_time_functions, utc_iso, utc_now
+from foundation.timestamps import register_sqlite_time_functions, utc_iso, utc_now
 
 from ..users import owner_redmine_root
 from .models import (
@@ -1220,8 +1220,7 @@ class DailyBriefRepository:
 
     @staticmethod
     def _row_to_run(row: sqlite3.Row) -> DailyBriefRun:
-        data = normalize_legacy_host_fields({col: row[col] for col in RUN_COLUMNS},
-                                            'started_at', 'finished_at', 'snapshot_at', 'last_sync_at')
+        data = {col: row[col] for col in RUN_COLUMNS}
         try:
             data["report_json"] = json.loads(data["report_json"] or "{}")
         except json.JSONDecodeError:
@@ -1237,7 +1236,7 @@ class DailyBriefRepository:
 
     @staticmethod
     def _row_to_issue(row: sqlite3.Row) -> DailyBriefIssue:
-        data = normalize_legacy_host_fields({col: row[col] for col in ISSUE_COLUMNS}, 'started_at', 'finished_at')
+        data = {col: row[col] for col in ISSUE_COLUMNS}
         try:
             data["buckets"] = json.loads(data["buckets"] or "[]")
         except json.JSONDecodeError:

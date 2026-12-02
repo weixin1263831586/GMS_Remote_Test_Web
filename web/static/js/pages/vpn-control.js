@@ -45,13 +45,13 @@ async function checkRouting(targetHost) {
     dialog.id = 'route-check-dialog';
     dialog.className = 'modal route-check-dialog';
     dialog.innerHTML = `
-        <div class="modal-content modal-s tech-dialog tech-dialog--route-check"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+        <div class="modal-content modal-m tech-dialog tech-dialog--route-check">${window.DialogFrameMarkup.perimeter}
             <div class="modal-header tech-dialog-header">
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#wifi"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h3 class="modal-title">检查路由连通性</h3></div>
                 <button type="button" class="modal-close route-check-close" aria-label="关闭">&times;</button>
-                <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+                ${window.DialogFrameMarkup.headerRule}
             </div>
-            <div class="modal-body route-check-form">
+            <div class="modal-body modal-stack route-check-form">
                 <div class="form-group route-probe-row">
                     <label for="test-host-ip">测试主机IP:</label>
                     <div class="route-check-field">
@@ -201,7 +201,7 @@ async function checkRouting(targetHost) {
                 if (result.fallback) {
                     // Ping API 不可用的降级路径：仅做网段比较。
                     pingResult.innerHTML = `
-                        <div class="ping-warning" style="border:1px solid var(--warning-color,#e6a700);padding:12px;border-radius:6px;">
+                        <div class="ping-warning tech-notice--warning">
                             <h4>⚠️ 无法执行真实连通性检测</h4>
                             <p>Ping 服务不可用，本次仅比较了两个地址是否处于同一 /24 网段。</p>
                             <p><strong>测试主机:</strong> ${escapeHtml(testHostIp)}（网段 ${escapeHtml(result.test_network)}）</p>

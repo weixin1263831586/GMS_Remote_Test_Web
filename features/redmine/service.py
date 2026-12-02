@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import datetime
 from typing import Any
 
 from foundation.tasks import SingleFlightTask
+from foundation.timestamps import local_clock
 
 from .agent import RedmineAgent
 from .knowledge.repository import RedmineKnowledgeDB
@@ -83,7 +83,7 @@ class RedmineService:
         mode: str,
     ) -> dict:
         run_id = (
-            datetime.now().strftime("%Y%m%d%H%M%S")
+            local_clock().strftime("%Y%m%d%H%M%S")
             + "-"
             + uuid.uuid4().hex[:8]
         )
@@ -105,7 +105,7 @@ class RedmineService:
         assignee_id: int | None = None,
         assignee_name: str = "",
     ) -> dict:
-        run_id = "sync-" + datetime.now().strftime("%Y%m%d%H%M%S")
+        run_id = "sync-" + local_clock().strftime("%Y%m%d%H%M%S")
         return await self._start(
             run_id=run_id,
             message="RedmineAgent sync started",
@@ -135,7 +135,7 @@ class RedmineService:
                 "success": True,
                 "data": {"action": "exists", "issue": existing},
             }
-        run_id = f"fetch-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        run_id = f"fetch-{local_clock().strftime('%Y%m%d%H%M%S')}"
 
         async def analyze() -> dict[str, Any]:
             client = self.agent._make_client()
@@ -161,7 +161,7 @@ class RedmineService:
         Redmine metadata (filename/id/url/size) so the UI can link back to the
         source issue.
         """
-        run_id = f"metadata-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        run_id = f"metadata-{local_clock().strftime('%Y%m%d%H%M%S')}"
         client = self.agent._make_client()
         try:
             payload = await self.agent.fetch_issue_snapshot(client, int(issue_id), run_id)

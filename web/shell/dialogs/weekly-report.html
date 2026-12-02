@@ -1,37 +1,37 @@
 <div id="weekly-report-modal" class="modal" style="z-index: 10040;">
-        <div class="modal-content modal-workspace tech-dialog tech-dialog--weekly-report"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-workspace tech-dialog tech-dialog--weekly-report">{% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
             <div class="modal-header tech-dialog-header">
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">周报总结</span></div>
                 <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeWeeklyReportModal">&times;</button>
-            <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-            <div class="modal-body" style="display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0;">
+            {% include 'components/modal-header-rule.html' %}</div>
+            <div class="modal-body modal-workarea">
 <p class="tech-intro">选择成员、日期与数据来源，生成并整理周报。</p>
-                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                    <label style="display:flex; align-items:center; gap:4px;" data-ui-type-size="body">成员
-                        <select id="weekly-report-member" data-change="onWeeklyReportMemberChange" style="height: 32px; padding: 0 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary); max-width: 220px;">
+                <div class="weekly-report-toolbar modal-inline-toolbar tech-section">
+                    <label class="modal-inline-field" data-ui-type-size="body">成员
+                        <select id="weekly-report-member" data-change="onWeeklyReportMemberChange">
                         </select>
                     </label>
-                    <label style="display:flex; align-items:center; gap:4px;" data-ui-type-size="body">起
-                        <input type="date" id="weekly-report-start" style="height: 32px; padding: 4px 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary);" />
+                    <label class="modal-inline-field" data-ui-type-size="body">起
+                        <input type="date" id="weekly-report-start" />
                     </label>
-                    <label style="display:flex; align-items:center; gap:4px;" data-ui-type-size="body">止
-                        <input type="date" id="weekly-report-end" style="height: 32px; padding: 4px 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary);" />
+                    <label class="modal-inline-field" data-ui-type-size="body">止
+                        <input type="date" id="weekly-report-end" />
                     </label>
                     <button class="btn-xxs btn-primary" data-click="generateWeeklyReport">生成</button>
                     <button class="btn-xxs" id="weekly-report-ai-btn" data-click="generateWeeklyReportAi" title="重新生成 AI 周报总结">✨ 重新总结</button>
                     <button class="btn-xxs" data-click="copyWeeklyReportMarkdown">复制 Markdown</button>
                     <button class="btn-xxs" data-click="downloadWeeklyReport">下载 .md</button>
                     <button class="btn-xxs" data-click="sendWeeklyReportEmail"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg> 发送邮件</button>
-                    <div style="display:flex; gap:10px; align-items:center; margin-left:auto; flex-wrap:wrap;">
-                        <label style="display:flex; align-items:center; gap:3px;  cursor:pointer;" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-redmine" checked /> Redmine</label>
-                        <label style="display:flex; align-items:center; gap:3px;  cursor:pointer;" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-gerrit" checked /> Gerrit</label>
-                        <label style="display:flex; align-items:center; gap:3px;  cursor:pointer;" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-gms-test" /> GMS_Test</label>
-                        <label style="display:flex; align-items:center; gap:3px;  cursor:pointer;" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-android17" /> Android17</label>
+                    <div class="weekly-report-scopes modal-inline-toolbar">
+                        <label class="modal-inline-field modal-check-field" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-redmine" checked /> Redmine</label>
+                        <label class="modal-inline-field modal-check-field" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-gerrit" checked /> Gerrit</label>
+                        <label class="modal-inline-field modal-check-field" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-gms-test" /> GMS_Test</label>
+                        <label class="modal-inline-field modal-check-field" data-ui-type-size="small"><input type="checkbox" id="weekly-scope-android17" /> Android17</label>
                     </div>
-                    <span id="weekly-report-status" style="color: var(--text-secondary);" data-ui-type-size="small"></span>
+                    <span id="weekly-report-status" class="modal-muted" data-ui-type-size="small"></span>
                 </div>
-                <div id="weekly-report-content" style="flex: 1; min-height: 0; overflow: auto; padding: 4px 2px;  line-height: 1.6;" data-ui-type-size="body"></div>
+                <div id="weekly-report-content" class="modal-scroll-panel" data-ui-type-size="body"></div>
             </div>
         </div>
     </div>

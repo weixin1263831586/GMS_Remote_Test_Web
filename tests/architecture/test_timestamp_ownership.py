@@ -13,6 +13,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATED = (
+    "features/gms/radar/repository.py",
+    "features/reports/weekly_report_api.py",
+    "features/redmine/scheduler.py",
+    "features/redmine/daily_brief/cli.py",
+    "features/redmine/daily_brief/snapshot.py",
+    "features/redmine/service.py",
+    "features/redmine/agent.py",
+    "features/devices/api.py",
+    "features/gerrit/api.py",
+    "features/devices/configuration/config_override.py",
+    "features/sdk/source_manage_api.py",
+    "features/system/icon_fetcher.py",
+    "features/gerrit/config.py",
+    "features/knowledge/external/web_sources.py",
+    "features/gms/radar/notifications.py",
+    "features/gms/radar/periods.py",
+    "features/cluster/repository/claims.py",
+    "features/automation/repository.py",
     "features/assistant/kkagent_bridge.py",
     "features/assistant/redmine_analysis.py",
     "features/assistant/report_query.py",
@@ -32,6 +50,10 @@ MIGRATED = (
     "features/cluster/repository/reconciliation.py",
     "features/cluster/repository/reservations.py",
     "features/cluster/service.py",
+    "features/devices/aoa/service.py",
+    "features/devices/aoa/calibrations.py",
+    "features/devices/aoa/certifications.py",
+    "features/devices/monitor.py",
     "features/devices/inventory/management.py",
     "features/gms/radar/models.py",
     "features/gms/recall.py",
@@ -39,6 +61,10 @@ MIGRATED = (
     "features/knowledge/storage.py",
     "features/knowledge/versions.py",
     "features/ops/disk_artifacts.py",
+    "features/ops/store.py",
+    "features/gms/gerrit_match.py",
+    "features/redmine/utils.py",
+    "features/redmine/knowledge/service.py",
     "features/redmine/ai_execution_ledger.py",
     "features/redmine/daily_brief/analysis_events.py",
     "features/redmine/daily_brief/models.py",
@@ -110,6 +136,7 @@ def test_migrated_modules_use_foundation_timestamp_contract():
 
 def test_migrated_browser_views_use_shared_timestamp_parser():
     for relative in (
+        "features/cluster/ui/state.js",
         "features/redmine/ui/daily-brief.js",
         "features/redmine/ui/single-issue.js",
         "web/static/js/pages/conversational-agent.js",
@@ -117,3 +144,24 @@ def test_migrated_browser_views_use_shared_timestamp_parser():
     ):
         source = (ROOT / relative).read_text(encoding="utf-8")
         assert "Date.parse(" not in source, f"{relative}: use parseTimestampMillis"
+
+
+def test_migrated_browser_views_use_shared_timestamp_formatter():
+    for relative in (
+        "features/cluster/ui/dash-render.js",
+        "web/static/js/pages/device-debug-review.js",
+        "web/static/js/pages/device-deployment-review.js",
+        "web/static/js/pages/file-browser.js",
+        "web/static/js/pages/test-suite-browser-transfer.js",
+        "web/static/js/shell/logging.js",
+        "web/static/js/shell/shell-aoa.js",
+        "web/static/js/shell/status-polling.js",
+        "web/static/js/shell/vpn-proxy-panel.js",
+        "web/static/js/shell/weekly-report.js",
+    ):
+        source = (ROOT / relative).read_text(encoding="utf-8")
+        assert "formatLocalTimestamp(" in source, relative
+        assert ".toLocaleTimeString(" not in source, relative
+        assert ".toLocaleDateString(" not in source, relative
+        if relative.endswith("-review.js"):
+            assert ".toLocaleString(" not in source, relative

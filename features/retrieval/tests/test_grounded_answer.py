@@ -1,6 +1,8 @@
 """Literal citation and command validation for single-pass knowledge answers."""
 import json
 
+import pytest
+
 from features.retrieval import collect_answer_evidence, parse_grounded_answer
 
 
@@ -67,3 +69,27 @@ def test_long_gap_is_shortened_at_a_clause_boundary():
            '目录之间也没有说明是否包含同一批补丁，仍需另行核对发布说明与附录 A 的对应关系"]}')
     _, gaps = parse_grounded_answer(raw, evidence)
     assert len(gaps) == 1 and gaps[0].endswith("…") and len(gaps[0]) <= 121
+
+
+@pytest.mark.parametrize(("statement", "accepted"), [
+    ("Android17 或以上首发且支持 Vulkan、板级 API ≥ 202604 的设备，最低值 132776705。", True),
+    ("Android 17 或以上首发且支持 Vulkan、板级 API ≥ 202604 的设备，最低值 `0x7ea0301`，日期为 2026 年 3 月 1 日。", True),
+    ("Android 17 或以上首发且支持 Vulkan、板级 API ≥ 202604 的设备，最低值 132383489。", False),
+    ("Android 17 或以上首发且支持 Vulkan、板级 API = 202604 的设备，最低值 132776705。", False),
+    ("运行 Android 17 且支持 Vulkan、板级 API ≥ 202604 的设备，最低值 132776705。", False),
+    ("Android 17 首发且支持 Vulkan 的设备，最低值 132776705。", False),
+    ("Android 17 首发、板级 API ≥ 202604 的设备，最低值 132776705。", False),
+    ("Android 18 首发且支持 Vulkan、板级 API ≥ 202604 的设备，最低值 132776705。", False),
+    ("Android 17 首发且支持 Vulkan、板级 API ≥ 202604 的设备，最高值 132776705。", False),
+    ("Android 17 首发且支持 Vulkan、板级 API ≥ 202604 的设备，最低值 132776705，日期为 2026-03-02。", False),
+])
+def test_policy_quote_guards_limit_date_and_applicability(statement, accepted):
+    original = "The feature version must be 132776705 (0x7ea0301) or higher. The date is March 1, 2026."
+    condition = ("Devices launching with Android 17 or higher with chipsets that set ro.board.first_api_level "
+                 "or ro.board.api_level to 202604 or higher and support Vulkan.")
+    evidence = collect_answer_evidence([{"doc_id": "", "reference": "r", "source_revision": "v",
+                                        "source_url": "https://source.android.com/docs/example",
+                                        "snippet": original, "condition": condition}])
+    claims, _ = parse_grounded_answer(json.dumps({"claims": [{"statement": statement,
+                                                               "citations": [{"id": "E1", "quote": original}]}]}), evidence)
+    assert bool(claims) is accepted

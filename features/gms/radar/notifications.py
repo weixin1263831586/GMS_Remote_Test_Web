@@ -2,10 +2,11 @@
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
 from html import escape
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
+
+from foundation.timestamps import parse_utc
 
 from .models import CATEGORIES
 from .periods import PERIODS
@@ -18,7 +19,7 @@ def build_email(run, changes):
     zone = ZoneInfo(run['config']['timezone'])
 
     def local_time(value):
-        return datetime.fromisoformat(value).astimezone(zone).strftime('%Y-%m-%d %H:%M:%S') + f' ({zone.key})' if value else '—'
+        return parse_utc(value).astimezone(zone).strftime('%Y-%m-%d %H:%M:%S') + f' ({zone.key})' if value else '—'
     count = summary.get('changes_total', 0)
     subject = f"[GMS更新雷达] 扫描 #{run['id']} · {count} 项变更"
     if summary.get('errors'):
@@ -208,7 +209,7 @@ def build_email_html(run, changes):
         return build_period_email(run, changes, is_html=True)
     zone = ZoneInfo(run['config']['timezone'])
     def local_time(value):
-        return (datetime.fromisoformat(value).astimezone(zone).strftime('%Y-%m-%d %H:%M:%S')
+        return (parse_utc(value).astimezone(zone).strftime('%Y-%m-%d %H:%M:%S')
                 if value else '—')
 
     errors = summary.get('errors') or {}

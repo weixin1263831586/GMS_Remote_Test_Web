@@ -3,7 +3,6 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
 
 
 logger = logging.getLogger(__name__)
@@ -39,7 +38,7 @@ class USBMonitor:
         # 防抖相关
         self._pending_changes: set[str] | None = None  # 待确认的变化
         self._debounce_counter = 0  # 防抖计数器
-        self._last_check_time: datetime | None = None  # 上次检查时间
+        self._last_check_time: float | None = None  # 单调时钟的上次检查时刻
 
         # 尝试导入pyudev
         self._pyudev_context = None
@@ -87,7 +86,7 @@ class USBMonitor:
             return
 
         self._running = True
-        self._last_check_time = datetime.now()
+        self._last_check_time = time.monotonic()
         self._debounce_counter = 0
         self._pending_changes = None
 
@@ -191,7 +190,7 @@ class USBMonitor:
         """
         try:
             current_devices = set(self.device_getter())
-            now = datetime.now()
+            now = time.monotonic()
 
             # 如果设备列表没有变化，重置防抖计数器
             if current_devices == self._current_devices:
@@ -201,8 +200,8 @@ class USBMonitor:
                 return
 
             # 检查时间间隔（避免频繁检查）
-            if self._last_check_time:
-                time_since_last_check = (now - self._last_check_time).total_seconds()
+            if self._last_check_time is not None:
+                time_since_last_check = now - self._last_check_time
                 if time_since_last_check < 0.5:  # 两次检查间隔至少0.5秒
                     return
 

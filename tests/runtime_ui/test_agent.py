@@ -293,8 +293,8 @@ class RuntimeAgentTests(RuntimeUiHarness):
                 """
             )
             expect(entry).to_be_visible()
-            # 这里模拟的是认证已恢复、但 auth-gate 的 DOM 尚待上一轮
-            # 登录流程收起的时序；直接触发入口以断言其提权分支。
+            # 认证恢复后必须先收起登录层，再进入独立的管理员验证流程。
+            page.evaluate("hideAuthGate()")
             page.click("#agent-access-entry button", force=True)
             expect(page.locator("#elevate-modal")).to_have_class(re.compile(r"show"))
             page.evaluate("() => cancelElevate()")

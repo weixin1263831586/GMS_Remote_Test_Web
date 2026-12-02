@@ -139,6 +139,26 @@
         "title": "AnalysisMode",
         "type": "string"
       },
+      "AnswerFeedbackRequest": {
+        "properties": {
+          "reason": {
+            "enum": [
+              "wrong_source",
+              "missing_evidence",
+              "wrong_scope",
+              "wrong_value",
+              "wrong_diagnosis"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AnswerFeedbackRequest",
+        "type": "object"
+      },
       "ArtifactUploadComplete": {
         "properties": {
           "chunk_count": {
@@ -2090,6 +2110,11 @@
               }
             ],
             "title": "Android Api Level"
+          },
+          "cdd_only": {
+            "default": false,
+            "title": "Cdd Only",
+            "type": "boolean"
           },
           "limit": {
             "default": 5,
@@ -4682,6 +4707,62 @@
           }
         },
         "summary": "Get Agent Image"
+      }
+    },
+    "/api/agent/sessions/{session_id}/messages/{message_id}/feedback": {
+      "put": {
+        "description": "Save an owner's review label with the retained answer.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerFeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Answer Feedback"
       }
     },
     "/api/apk/analyze/{task_id}": {

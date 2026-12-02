@@ -30,7 +30,7 @@ from .external import (
     federated_search,
     federated_status,
 )
-from .external.web_sources import WebKnowledgeProvider, serialize_clause
+from .external.web_sources import API_TO_ANDROID, WebKnowledgeProvider, serialize_clause
 
 
 def _federated_provider(source_id: str):
@@ -55,6 +55,7 @@ class ExternalSearchRequest(BaseModel):
     sources: list[str] = Field(default_factory=list, max_length=8)
     limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
     android_api_level: int | None = Field(None, ge=1, le=1000)
+    cdd_only: bool = False
 
 
 def _validate_sources(sources: list[str]) -> str | None:
@@ -80,6 +81,8 @@ def search_external(request: Request, payload: ExternalSearchRequest):
         unknown = _validate_sources(payload.sources)
         if unknown:
             return error_response(unknown, 422)
+    if payload.cdd_only and set(payload.sources) - {"web_documents"}:
+        return error_response("CDD 检索仅支持公开网页索引", 422)
     if query.startswith("analyze:"):
         question = query.removeprefix("analyze:").strip()
         if not question:
@@ -88,7 +91,7 @@ def search_external(request: Request, payload: ExternalSearchRequest):
 
         selected = payload.sources or ["web_documents"]
         result = analyze_external_knowledge(question, sources=selected, limit=payload.limit,
-                                            android_api_level=payload.android_api_level)
+                                            android_api_level=payload.android_api_level, cdd_only=payload.cdd_only)
         result["sources_status"] = [row for row in federated_status() if row.get("source") in selected]
         return success_response(data=result)
     if query.startswith(('context:', 'section:')):
@@ -100,7 +103,7 @@ def search_external(request: Request, payload: ExternalSearchRequest):
         mode, token, offset = match.groups()
         result = WebKnowledgeProvider().read_cdd_scope(
             token, mode=mode, offset=int(offset or 0), limit=payload.limit,
-            android_api_level=payload.android_api_level, include_documents=True,
+            android_api_level=payload.android_api_level, include_documents=not payload.cdd_only,
         )
         result['sources_status'] = [row for row in federated_status() if row.get('source') == 'web_documents']
         if result['next_offset'] is not None:
@@ -110,9 +113,16 @@ def search_external(request: Request, payload: ExternalSearchRequest):
     if query.startswith('POL-') or query.startswith('compare:'):
         if payload.sources and 'web_documents' not in payload.sources:
             return error_response('请求的来源不包含外部网页', 422)
-        provider = WebKnowledgeProvider()
+        provider = _federated_provider("web_documents") if payload.cdd_only else WebKnowledgeProvider()
+        if provider is None:
+            return success_response(data={"results": [], "sources_status": []})
         if query.startswith('POL-'):
             item = provider.read_requirement(query)
+            if payload.cdd_only and item and (item["kind"] != "cdd" or item["error"]
+                    or item["revision"] != item["current_revision"]
+                    or (payload.android_api_level is not None
+                        and item["android_version"] != API_TO_ANDROID.get(payload.android_api_level, -1))):
+                item = None
             return success_response(data={'results': [serialize_clause(item)] if item else [],
                                           'sources_status': federated_status()})
         parts = query.removeprefix('compare:').rsplit('|', 1)
@@ -122,9 +132,20 @@ def search_external(request: Request, payload: ExternalSearchRequest):
             parts[0].strip(), parts[1].strip(),
             limit=payload.limit, android_api_level=payload.android_api_level,
         )
+        if payload.cdd_only:
+            rows = [row for row in rows if row["kind"] == "cdd"]
         return success_response(data={'results': [serialize_clause(row) for row in rows],
                                       'sources_status': federated_status(),
                                       'comparison_scope': 'current revisions; exact section and requirement ID'})
+    if payload.cdd_only:
+        provider = _federated_provider("web_documents")
+        if provider is None:
+            return success_response(data={"results": [], "sources_status": []})
+        hits, health = provider.search_with_status(query, limit=payload.limit, android_api_level=payload.android_api_level,
+                                                   public_cdd_only=True, public_only=True)
+        return success_response(data={"results": [hit.to_dict() for hit in hits], "retrieval": health,
+                                      "sources_status": [row for row in federated_status()
+                                                         if row.get("source") == "web_documents"]})
     try:
         data = federated_search(
             query,

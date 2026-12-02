@@ -242,6 +242,16 @@ function runAfterAuthReady(callback) {
 }
 
 function showAuthGate(setupRequired = false) {
+    // A Shell accidentally loaded inside an iframe never owns credentials UI.
+    if (window.parent !== window) {
+        try {
+            if (typeof window.parent.showAuthGate === 'function') {
+                window.parent.showAuthGate(setupRequired);
+            }
+        } catch (_) { /* Cross-origin parents cannot own this Shell. */ }
+        return;
+    }
+    setupRequired = Boolean(setupRequired || state.authSetupRequired);
     const gate = document.getElementById('auth-gate');
     if (!gate) return;
     // 用户手动关闭后仍处于未认证状态：后台轮询/初始化请求的 401 静默
@@ -251,8 +261,21 @@ function showAuthGate(setupRequired = false) {
     const focusInsideGate = active && gate.contains(active);
     // 登录层已显示时不重复抢占输入焦点。
     const wasVisible = gate.style.display === 'flex';
+    const modeChanged = gate.classList.contains('setup-mode') !== setupRequired;
+    // Publish the auth state before cancellation callbacks can request a dialog.
     gate.style.display = 'flex';
+    document.body.classList.add('auth-gate-open');
+    if (!wasVisible && typeof ModalManager !== 'undefined') ModalManager.closeAll();
     gate.classList.toggle('setup-mode', setupRequired);
+    if (!wasVisible || modeChanged) {
+        const guide = document.getElementById('auth-sshd-guide');
+        if (guide) {
+            guide.style.display = 'none';
+            guide.setAttribute('aria-hidden', 'true');
+        }
+        const form = gate.querySelector('form.auth-panel');
+        if (form) form.style.display = '';
+    }
     const title = document.getElementById('auth-title');
     const submit = document.getElementById('auth-submit');
     const bootstrapTokenRow = document.getElementById('auth-bootstrap-token-row');
@@ -309,7 +332,7 @@ function showAuthGate(setupRequired = false) {
         else passwordInput.setAttribute('aria-describedby', 'auth-password-help');
     }
     const message = document.getElementById('auth-message');
-    if (message) message.textContent = '';
+    if (message && (!wasVisible || modeChanged)) message.textContent = '';
     // 所有模式均允许关闭登录层：关闭后以未认证状态继续，受限操作会
     // 再次弹出登录层（而非把用户困在全屏遮罩里）。
     const closeBtn = document.getElementById('auth-close');
@@ -356,6 +379,9 @@ async function prefillAuthUsernameFromClient() {
         const response = await fetch('/api/users/current', { credentials: 'same-origin' });
         if (!response.ok) return;
         const client = await response.json();
+        // A delayed login prefill must not overwrite setup or typed input.
+        if (document.getElementById('auth-gate')?.classList.contains('setup-mode')
+                || usernameInput.value.trim() || usernameInput.dataset.accountSwitchTarget) return;
         const clientIp = String(client.ip || '').trim();
         const identity = String(
             client.display_client_id
@@ -382,6 +408,7 @@ async function prefillAuthUsernameFromClient() {
 function hideAuthGate() {
     const gate = document.getElementById('auth-gate');
     if (gate) gate.style.display = 'none';
+    document.body.classList.remove('auth-gate-open');
 }
 
 async function copyAuthBootstrapCommand(button) {
@@ -510,6 +537,7 @@ async function submitAuthForm() {
     const setupRequired = document.getElementById('auth-gate')?.classList.contains('setup-mode');
     const message = document.getElementById('auth-message');
     const submit = document.getElementById('auth-submit');
+    if (submit?.disabled) return;
     if (message) message.textContent = '';
     if (submit) submit.disabled = true;
     try {
@@ -545,6 +573,7 @@ async function submitAuthForm() {
         if (state.currentUser?.role === 'admin') state.defaultAdminUsername = state.currentUser.username;
         updateLoginAccountDisplay();
         state.authReady = true;
+        state.authSetupRequired = false;
         state.authGateDismissed = false;
         hideAuthGate();
         // 主机识别弹框已打开时增量恢复状态，不刷新页面。

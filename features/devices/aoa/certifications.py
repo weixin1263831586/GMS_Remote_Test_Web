@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import time
 import uuid
 from pathlib import Path
 
 from foundation.aoa_certification import build_certificate, validate_certificate
 from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.timestamps import utc_iso
 
 
 class AoaCertificationStore:
@@ -62,7 +62,7 @@ class AoaCertificationStore:
         with self.connect() as conn:
             conn.execute("INSERT INTO certificates VALUES (?,?,?,?,?,?,?)", (
                 certificate_id, owner_id, label.strip(), json.dumps(certificate), json.dumps(command_ids),
-                time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), ""))
+                utc_iso(), ""))
         return certificate
 
     def get(self, certificate_id, owner_id):
@@ -87,7 +87,7 @@ class AoaCertificationStore:
     def revoke(self, certificate_id, owner_id):
         with self.connect() as conn:
             cursor = conn.execute("UPDATE certificates SET revoked_at=? WHERE id=? AND owner_id=? AND revoked_at=''",
-                (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), certificate_id, owner_id))
+                (utc_iso(), certificate_id, owner_id))
             if cursor.rowcount != 1:
                 raise ApiError.not_found("类别认证不存在或已撤销")
 

@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any
+
+from foundation.timestamps import utc_now
 
 from ..cases.case_evaluator import CaseEvaluator
 from ..cases.case_extractor import RedmineCaseExtractor, meaningful_text
@@ -25,11 +27,6 @@ from .repository import RedmineKnowledgeDB
 
 
 logger = logging.getLogger(__name__)
-
-
-def _parse_iso(value: Any) -> datetime | None:
-    # 统一使用共享的 Redmine 时间解析函数。
-    return parse_iso(value)
 
 
 class RedmineKnowledgeService:
@@ -505,12 +502,12 @@ class RedmineKnowledgeService:
     def _is_analysis_stale(self, issue: dict[str, Any]) -> bool:
         if (issue or {}).get("analysis_status") != "done":
             return True
-        scanned = _parse_iso(issue.get("last_scanned_at"))
+        scanned = parse_iso(issue.get("last_scanned_at"))
         if not scanned:
             return True
-        if (datetime.now(timezone.utc).replace(tzinfo=None) - scanned) > timedelta(hours=self._agent_reply_fresh_hours):
+        if (utc_now() - scanned) > timedelta(hours=self._agent_reply_fresh_hours):
             return True
-        updated = _parse_iso(issue.get("updated_on"))
+        updated = parse_iso(issue.get("updated_on"))
         # Redmine side has new activity since our last scan → must re-fetch.
         return bool(updated and updated > scanned)
 

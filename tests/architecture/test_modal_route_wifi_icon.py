@@ -26,6 +26,6 @@ def test_route_dialogs_reuse_wifi_icon():
 def test_no_duplicate_vpn_route_header_wifi_path():
     vpn = (ROOT / "web/static/js/pages/vpn-control.js").read_text(encoding="utf-8")
     route = vpn[vpn.index("async function checkRouting("):]
-    header = route.split('<div class="modal-body route-check-form">', 1)[0]
+    header = route.split('<div class="modal-body modal-stack route-check-form">', 1)[0]
     assert '<use href="/static/icons/ui.svg#wifi"></use>' in header
     assert 'M4.6 10.2a10 10 0 0 1 14.8 0' not in header

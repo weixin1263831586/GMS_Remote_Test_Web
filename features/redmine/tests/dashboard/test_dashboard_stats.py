@@ -35,6 +35,24 @@ def _db(root):
 
 
 class RedmineDashboardStatsTests(unittest.TestCase):
+    def test_mixed_offset_issue_order_and_closed_range(self):
+        with TemporaryDirectory() as tmp:
+            db = _db(tmp)
+            for issue_id, stamp in (
+                (1, "2026-06-10T10:00:00+08:00"),
+                (2, "2026-06-10T03:00:00Z"),
+                (3, "2026-06-10T01:30:00Z"),
+            ):
+                issue = _issue(issue_id, "张三", status_name="已关闭", closed_on=stamp)
+                issue["updated_on"] = stamp
+                db.upsert_issue(issue)
+            self.assertEqual([i["issue_id"] for i in db.list_all_issues()], [2, 1, 3])
+            for rows in (
+                db.list_resolved_in_range(None, "2026-06-10T02:00:00Z", "2026-06-10T04:00:00Z"),
+                db.get_resolved_issues_by_date(start="2026-06-10T02:00:00Z", end="2026-06-10T04:00:00Z"),
+            ):
+                self.assertEqual([i["issue_id"] for i in rows], [2, 1])
+
     def test_workload_stale_list_means_older_than_threshold(self):
         with TemporaryDirectory() as tmp:
             db = _db(tmp)

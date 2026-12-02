@@ -6,7 +6,6 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -109,18 +108,18 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertEqual(self.store.search("u1", "VTS")[0]["doc_id"], doc["doc_id"])
         self.assertEqual(self.store.search("u1", "456")[0]["doc_id"], doc["doc_id"])
 
-    def test_mixed_legacy_and_utc_timestamps_sort_by_instant(self):
+    def test_offset_and_utc_timestamps_sort_by_instant(self):
         older = self.service.create_doc_from_text("u1", space_id="gms", title="Older", content="old")
         newer = self.service.create_doc_from_text("u1", space_id="gms", title="Newer", content="new")
-        legacy = datetime(2026, 11, 30, 8, tzinfo=timezone.utc).astimezone().replace(tzinfo=None).isoformat()
+        offset_stamp = "2026-11-30T16:00:00+08:00"
         with sqlite3.connect(self.store.db_path) as conn:
-            conn.execute("UPDATE knowledge_docs SET updated_at=? WHERE doc_id=?", (legacy, older["doc_id"]))
+            conn.execute("UPDATE knowledge_docs SET updated_at=? WHERE doc_id=?", (offset_stamp, older["doc_id"]))
             conn.execute("UPDATE knowledge_docs SET updated_at=? WHERE doc_id=?", ("2026-11-30T09:00:00Z", newer["doc_id"]))
         docs = self.store.list_docs("u1", space_id="gms")
         self.assertEqual([doc["doc_id"] for doc in docs], [newer["doc_id"], older["doc_id"]])
-        self.assertEqual(docs[1]["updated_at"], "2026-11-30T08:00:00Z")
+        self.assertEqual(docs[1]["updated_at"], offset_stamp)
         with sqlite3.connect(self.store.db_path) as conn:
-            self.assertEqual(conn.execute("SELECT updated_at FROM knowledge_docs WHERE doc_id=?", (older["doc_id"],)).fetchone()[0], legacy)
+            self.assertEqual(conn.execute("SELECT updated_at FROM knowledge_docs WHERE doc_id=?", (older["doc_id"],)).fetchone()[0], offset_stamp)
 
     def test_update_and_delete_doc(self):
         doc = self.service.create_doc_from_text("u1", space_id="gms", title="Old", content="old body")

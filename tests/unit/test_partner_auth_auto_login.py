@@ -1,11 +1,14 @@
 """Partner docs auth-failure detection and host Firefox auto-launch."""
 
 import os
+import sqlite3
 import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+import requests
 
 from foundation import partner_android
 
@@ -35,6 +38,48 @@ class IsAuthFailureTests(unittest.TestCase):
     def test_success_on_partner_host_does_not_count(self):
         self.assertFalse(partner_android.is_auth_failure(
             200, "https://docs.partner.android.com/gms/testing/vts"))
+
+
+class FirefoxCookieReuseTests(unittest.TestCase):
+    def test_reads_committed_cookie_with_browser_profile_open_and_closed(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cookies.sqlite"
+            with sqlite3.connect(path) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("CREATE TABLE moz_cookies (host, path, isSecure, expiry, name, value)")
+                now = int(time.time())
+                conn.executemany("INSERT INTO moz_cookies VALUES (?, '/', 1, ?, ?, 'fixture')", [
+                    ("docs.partner.android.com", now + 3600, "current"),
+                    ("docs.partner.android.com", now - 3600, "expired"),
+                    ("unrelated.invalid", now + 3600, "unrelated"),
+                ])
+                conn.commit()
+                self.assertTrue(Path(str(path) + "-wal").is_file())
+                with requests.Session() as session:
+                    self.assertEqual(partner_android._load_firefox_cookies(session, path), 1)
+                    self.assertEqual([cookie.name for cookie in session.cookies], ["current"])
+            conn.close()
+            with requests.Session() as session:
+                self.assertEqual(partner_android._load_firefox_cookies(session, path), 1)
+                self.assertEqual([cookie.name for cookie in session.cookies], ["current"])
+
+    def test_reads_store_while_browser_holds_exclusive_lock(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cookies.sqlite"
+            with sqlite3.connect(path) as conn:
+                conn.execute("CREATE TABLE moz_cookies (host, path, isSecure, expiry, name, value)")
+                conn.execute(
+                    "INSERT INTO moz_cookies VALUES ('docs.partner.android.com', '/', 1, ?, 'current', 'fixture')",
+                    (int(time.time()) + 3600,),
+                )
+            conn.close()
+            holder = sqlite3.connect(path, isolation_level=None)
+            self.addCleanup(holder.close)
+            holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+            holder.execute("BEGIN EXCLUSIVE")
+            with requests.Session() as session:
+                self.assertEqual(partner_android._load_firefox_cookies(session, path), 1)
+                self.assertEqual([cookie.name for cookie in session.cookies], ["current"])
 
 
 class LaunchLoginBrowserTests(unittest.TestCase):

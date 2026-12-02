@@ -15,7 +15,7 @@ from typing import Any
 from features.retrieval import PASSAGE_SIZE, passage_match, split_document
 from foundation.config import settings
 from foundation.redaction import redact_sensitive_text
-from foundation.timestamps import normalize_legacy_host_fields, register_sqlite_time_functions, utc_iso
+from foundation.timestamps import register_sqlite_time_functions, utc_iso
 
 from .schema import KNOWLEDGE_REQUIRED_TABLES, initialize_knowledge_schema
 from .versions import KnowledgeVersionMixin
@@ -203,7 +203,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                    ORDER BY s.sort_order, instant_key(s.updated_at) DESC""",
                 (user_id,),
             ).fetchall()
-        return [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
+        return [dict(r) for r in rows]
 
     def create_space(self, user_id: str, name: str, icon: str = "") -> dict[str, Any]:
         now = utc_iso()
@@ -243,7 +243,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                    ORDER BY n.parent_id, n.sort_order, instant_key(n.updated_at) DESC""",
                 (user_id, space_id),
             ).fetchall()
-        return [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
+        return [dict(r) for r in rows]
 
     def create_folder(self, user_id: str, space_id: str, title: str, parent_id: str = "") -> dict[str, Any]:
         with self._connect() as conn:
@@ -342,7 +342,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             ).fetchone()
             if not row:
                 return None
-            doc = normalize_legacy_host_fields(dict(row), 'created_at', 'updated_at')
+            doc = dict(row)
             doc["tags"] = self._doc_tags(conn, doc_id)
             doc["links"] = self._doc_links(conn, doc_id)
             doc["attachments"] = self._doc_attachments(conn, doc_id)
@@ -508,7 +508,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         params.append(limit)
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-            docs = [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
+            docs = [dict(r) for r in rows]
             tags_by_doc = self._tags_for_docs(conn, [doc["doc_id"] for doc in docs])
             for doc in docs:
                 doc["tags"] = tags_by_doc.get(doc["doc_id"], [])
@@ -537,7 +537,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         params.append(limit)
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
-            docs = [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
+            docs = [dict(r) for r in rows]
             tags_by_doc = self._tags_for_docs(conn, [doc["doc_id"] for doc in docs])
             for doc in docs:
                 doc["tags"] = tags_by_doc.get(doc["doc_id"], [])
@@ -631,7 +631,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                    ORDER BY count DESC, t.name""",
                 (user_id,),
             ).fetchall()
-        return [normalize_legacy_host_fields(dict(r), 'created_at', 'updated_at') for r in rows]
+        return [dict(r) for r in rows]
 
     def add_attachment(
         self,
@@ -791,7 +791,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
 
     def _doc_links(self, conn: sqlite3.Connection, doc_id: str) -> list[dict[str, Any]]:
         return [
-            normalize_legacy_host_fields(dict(r), 'created_at')
+            dict(r)
             for r in conn.execute(
                 "SELECT link_id, target_type, target_id, title, url FROM knowledge_links WHERE doc_id=? ORDER BY instant_key(created_at)",
                 (doc_id,),
@@ -799,7 +799,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         ]
     def _doc_attachments(self, conn: sqlite3.Connection, doc_id: str) -> list[dict[str, Any]]:
         return [
-            normalize_legacy_host_fields(dict(r), 'created_at')
+            dict(r)
             for r in conn.execute(
                 "SELECT attachment_id, original_name, mime, size, created_at FROM knowledge_attachments WHERE doc_id=? ORDER BY instant_key(created_at)",
                 (doc_id,),

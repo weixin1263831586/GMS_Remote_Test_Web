@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from typing import Any
+
+from foundation.timestamps import utc_iso
 
 
 class ClusterClaimRepositoryMixin:
@@ -43,7 +44,7 @@ class ClusterClaimRepositoryMixin:
             # Persist cancellation before revoking the shared fence. A running
             # executor observes cancel or fencing loss; late ACKs cannot resurrect
             # this terminal receipt. Revocation may interrupt input: require review.
-            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            now = utc_iso()
             payload.update(aoa_control_action="cancel",
                            aoa_control_revision=int(payload.get("aoa_control_revision") or 0) + 1)
             with self._lock, self.connect() as conn:

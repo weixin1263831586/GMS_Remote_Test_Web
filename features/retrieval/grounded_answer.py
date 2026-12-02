@@ -9,6 +9,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from .claim_values import claim_values_supported
+
 
 @dataclass(frozen=True)
 class AnswerEvidence:
@@ -19,9 +21,17 @@ class AnswerEvidence:
     heading: str
     text: str
     document_id: str
+    condition: str = ""
+    source_url: str = ""
+    android_version: str = ""
+    background_only: bool = False
+    license: str = ""
 
     def prompt_row(self):
-        return {"id": self.id, "title": self.title, "section": self.heading, "text": self.text}
+        return {"id": self.id, "title": self.title, "section": self.heading, "text": self.text,
+                **({"condition": self.condition} if self.condition else {}),
+                **({"android_version": self.android_version} if self.android_version else {}),
+                **({"background_only": True} if self.background_only else {})}
 
 
 def collect_answer_evidence(items, *, max_chars=24000, limit=18):
@@ -42,6 +52,9 @@ def collect_answer_evidence(items, *, max_chars=24000, limit=18):
         evidence.append(AnswerEvidence(
             f"E{len(evidence) + 1}", ref, rev, str(item.get("title") or "")[:300],
             str(item.get("heading_path") or "")[:400], text, item["doc_id"],
+            str(item.get("condition") or "")[:3500], str(item.get("source_url") or "")[:1200],
+            str(item.get("android_version") or "")[:20],
+            item.get("background_only") is True, str(item.get("license") or "")[:300],
         ))
         seen.add((ref, rev))
         remaining -= len(text)
@@ -53,23 +66,25 @@ def collect_answer_evidence(items, *, max_chars=24000, limit=18):
 _COMMAND_LINE = re.compile(r"^\s*(?:\$\s+)?(?:adb|fastboot|getprop|setprop)\b")
 
 
-def _commands_supported(statement, cited):
+def commands_supported(statement, quotes):
     # Validate explicit Android command strings, not prose or output lines.
     blocks = re.findall(r"\x60{3,}[^\r\n]*\r?\n([\s\S]*?)\x60{3,}", statement)
     remainder = re.sub(r"\x60{3,}[^\r\n]*\r?\n[\s\S]*?\x60{3,}", "", statement)
     blocks.extend(re.findall(r"\x60([^\x60\r\n]+)\x60", remainder))
-    originals = "\n".join(quote for _, quote in cited)
+    blocks.append(re.sub(r"\x60[^\x60\r\n]+\x60", "", remainder))
+    originals = "\n".join(quotes)
     for block in blocks:
         for line in block.splitlines():
             if _COMMAND_LINE.match(line):
                 command = line.strip().removeprefix("$ ").strip()
-                if command not in originals:
+                boundary = r"(?=$|[\x60\r\n。；，;,!?)]|\.(?![\w.-]))"
+                if not re.search(r"(?<![\w./-])" + re.escape(command) + boundary, originals):
                     return False
     return True
 
 
 def parse_grounded_answer(raw, evidence):
-    """Retain only statements with exact citations to supplied evidence."""
+    """Parse an answer and retain statements supported by the exact-evidence checks."""
     if not isinstance(raw, str) or len(raw) > 40000:
         return [], []
     try:
@@ -79,6 +94,10 @@ def parse_grounded_answer(raw, evidence):
         result = json.loads(raw)
     except (ValueError, TypeError):
         return [], []
+    return validate_grounded_answer(result, evidence)
+
+
+def validate_grounded_answer(result, evidence):
     if not isinstance(result, dict):
         return [], []
     by_id = {item.id: item for item in evidence}
@@ -98,10 +117,16 @@ def parse_grounded_answer(raw, evidence):
                 break
             item = by_id.get(cite["id"])
             quote = cite.get("quote")
-            if not item or not isinstance(quote, str) or not 4 <= len(quote) <= 900 or quote not in item.text:
+            if (not item or not isinstance(quote, str) or not 4 <= len(quote) <= 900
+                    or (quote not in item.text and quote not in item.condition)):
                 break
             checked.append((item, quote))
-        if len(checked) == len(citations) and _commands_supported(statement, checked):
+        quotes = [quote for _, quote in checked]
+        if (len(checked) == len(citations) and commands_supported(statement, quotes)
+                and claim_values_supported(statement, quotes,
+                                           conditions=[item.condition for item, _ in checked if item.condition],
+                                           versions=[item.android_version for item, _ in checked if item.android_version],
+                                           policy=any(item.source_url for item, _ in checked))):
             claims.append((statement.strip(), checked))
     gaps = result.get("unresolved")
     gaps = [value.strip()[:300] for value in gaps[:5] if isinstance(value, str) and value.strip()] if isinstance(gaps, list) else []

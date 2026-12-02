@@ -1,10 +1,13 @@
-"""Shared UTC instant generation, serialization and explicit legacy parsing."""
+"""Shared UTC instant generation, serialization and explicit source parsing."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
-from datetime import datetime, timezone, tzinfo
+from collections.abc import Collection
+from datetime import datetime, time, timedelta, timezone, tzinfo
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 
 Precision = Literal["auto", "seconds", "milliseconds", "microseconds"]
@@ -27,7 +30,25 @@ def parse_utc(value: str, *, naive_timezone: tzinfo | None = timezone.utc) -> da
     # Python 3.10 accepts an explicit offset, but not the equivalent Z suffix.
     if value.endswith("Z"):
         value = value[:-1] + "+00:00"
+    # Gerrit and other sources may return fractional seconds beyond Python's
+    # microsecond resolution; Python 3.10 also requires 3 or 6 fractional digits.
+    value = re.sub(
+        r"(\d{2}:\d{2}:\d{2})\.(\d+)(?=$|[+-])",
+        lambda match: match[1] + "." + match[2][:6].ljust(6, "0"), value,
+    )
     return as_utc(datetime.fromisoformat(value), naive_timezone=naive_timezone)
+
+
+def try_parse_utc(value: Any, *, naive_timezone: tzinfo | None = timezone.utc) -> datetime | None:
+    """Parse optional source values; keep the caller's source timezone policy."""
+    if not value:
+        return None
+    try:
+        if isinstance(value, datetime):
+            return as_utc(value, naive_timezone=naive_timezone)
+        return parse_utc(str(value).strip(), naive_timezone=naive_timezone)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def utc_iso(
@@ -67,32 +88,73 @@ def utc_iso_precise() -> str:
     return utc_iso(timespec="microseconds")
 
 
-def legacy_host_utc_text(value: str) -> str:
-    """Interpret documented Controller wall timestamps without rewriting stored history."""
-    if not value:
-        return value
-    try:
-        return utc_iso(parse_utc(value, naive_timezone=None), timespec="auto")
-    except (TypeError, ValueError, OverflowError):
-        return value
+def local_calendar_date(value: Any, *, zone: ZoneInfo | None = None) -> str:
+    """Return a business calendar date, not the UTC date of an instant."""
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()):
+        # A calendar label is not an instant and must never move to another day.
+        return value.strip() if try_parse_utc(value) is not None else ""
+    instant = try_parse_utc(value)
+    return instant.astimezone(zone).date().isoformat() if instant is not None else ""
 
 
-def normalize_legacy_host_fields(record: dict[str, Any], *fields: str) -> dict[str, Any]:
-    for field in fields:
-        if isinstance(record.get(field), str):
-            record[field] = legacy_host_utc_text(record[field])
-    return record
+def calendar_boundary_key(value: str) -> float | None:
+    """A query's unqualified boundary is in the current business host calendar."""
+    instant = try_parse_utc(value, naive_timezone=None)
+    return instant.timestamp() if instant is not None else None
 
 
-def legacy_host_time_key(value: str | None) -> float | None:
-    if not value:
-        return None
-    try:
-        return parse_utc(value, naive_timezone=None).timestamp()
-    except (TypeError, ValueError, OverflowError, OSError):
-        return None
+def instant_time_key(value: Any, *, naive_timezone: tzinfo | None = timezone.utc) -> float | None:
+    instant = try_parse_utc(value, naive_timezone=naive_timezone)
+    return instant.timestamp() if instant is not None else None
+
+
+def instant_order_key(value: Any) -> float:
+    """Sort missing instants before known ones, including epoch zero."""
+    key = instant_time_key(value)
+    return key if key is not None else float("-inf")
+
+
+def local_clock(zone: ZoneInfo | None = None) -> datetime:
+    """Aware local clock; None preserves the Controller's configured host timezone."""
+    return utc_now().astimezone(zone)
 
 
 def register_sqlite_time_functions(conn: sqlite3.Connection) -> None:
-    """Compare mixed legacy Controller wall times and offset-aware instants."""
-    conn.create_function("instant_key", 1, legacy_host_time_key)
+    """Compare stored absolute instants and business calendar boundaries."""
+    conn.create_function("instant_key", 1, instant_time_key)
+    conn.create_function("calendar_boundary_key", 1, calendar_boundary_key)
+
+
+def next_wall_occurrence(
+    now: datetime, *, zone: ZoneInfo, clock: time,
+    weekdays: Collection[int] | None = None,
+    gap_policy: Literal["skip", "forward"] = "skip", horizon_days: int = 9,
+) -> datetime:
+    """Find the next UTC instant for a local schedule; repeated hours fire once.
+
+    Missing local times may be skipped or mapped forward by the DST gap.
+    Business callers explicitly select their established policy.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Schedule requires a timezone-aware clock")
+    if clock.tzinfo is not None or gap_policy not in {"skip", "forward"}:
+        raise ValueError("Invalid local schedule policy")
+    now_utc = as_utc(now)
+    local_date = now_utc.astimezone(zone).date()
+    for offset in range(horizon_days):
+        day = local_date + timedelta(days=offset)
+        if weekdays is not None and day.weekday() not in weekdays:
+            continue
+        wall = datetime.combine(day, clock)
+        candidates = [as_utc(wall.replace(tzinfo=zone, fold=fold)) for fold in (0, 1)]
+        valid = [instant for instant in candidates if instant.astimezone(zone).replace(tzinfo=None) == wall]
+        if valid:
+            scheduled = min(valid)
+        elif gap_policy == "forward":
+            future = [instant for instant in candidates if instant.astimezone(zone).replace(tzinfo=None) > wall]
+            scheduled = min(future) if future else max(candidates)
+        else:
+            continue
+        if scheduled > now_utc:
+            return scheduled
+    raise ValueError("No schedule occurrence found")

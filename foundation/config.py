@@ -26,6 +26,7 @@ from foundation.private_config import write_private_json
 from foundation.runtime_config_store import RuntimeConfigStore
 from foundation.runtime_settings import RuntimeSettings
 from foundation.ssh import find_device_host_password
+from foundation.timestamps import utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -742,7 +743,7 @@ class ConfigManager:
                 runtime['redmine_auth'] = {
                     'username': username,
                     'encrypted_password': encrypted_password,
-                    'updated_at': time.strftime('%Y-%m-%dT%H:%M:%S')
+                    'updated_at': utc_iso()
                 }
                 if self._write_runtime_config_file(runtime, preserve_redmine_auth=False):
                     logger.info(f"[Redmine Auth] Saved credentials for {username}")

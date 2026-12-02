@@ -90,9 +90,10 @@ window.__vite_plugin_react_preamble_installed__ = true;
 <script type="module" src="/@vite/client"></script>
 <script type="module" src="/src/main.tsx"></script>
 <link rel="icon" href="/favicon.svg">"""
-        rewritten = gms_assistant_proxy._rewrite_gms_assistant_content(
-            html, None, proxy_base="/gms-assistant", upstream="http://127.0.0.1:5173"
-        )
+        with patch.dict(os.environ, {"GMS_ASSISTANT_DEV_PROXY": "1"}):
+            rewritten = gms_assistant_proxy._rewrite_gms_assistant_content(
+                html, None, proxy_base="/gms-assistant", upstream="http://127.0.0.1:5173"
+            )
         self.assertIn('src="/gms-assistant/__vite_react_preamble.js"', rewritten)
         self.assertIn('src="/gms-assistant/@vite/client"', rewritten)
         self.assertIn('src="/gms-assistant/src/main.tsx"', rewritten)

@@ -65,7 +65,7 @@ def _settle_step(step: dict[str, Any]) -> None:
     step["finished_at"] = finished
     duration = max(0.0, elapsed_seconds(
         str(step.get("started_at") or step.get("created_at") or finished),
-        now=parse_utc(finished), naive_timezone=None,
+        now=parse_utc(finished),
     ) or 0.0)
     step["duration_seconds"] = round(duration, 1)
 
@@ -219,14 +219,15 @@ def _derive_session_title(session: dict[str, Any], content: str) -> None:
         session["title"] = first_line[:40]
 
 
-def append_gms_policy_lookup(session, target):
+def append_gms_policy_lookup(session, target, *, public_comparison=""):
     """Give the browser a lookup reference for the elevated read route."""
-    _append_message(
+    message = _append_message(
         session, "assistant",
-        "正在读取 GMS Requirements，按条款与表格展示授权原文及适用条件。",
-        data={"gms_policy_lookup": target},
+        public_comparison or "正在读取 GMS Requirements，按条款与表格展示授权原文及适用条件。",
+        data={"gms_policy_lookup": target, **({"gms_policy_with_cdd": True} if public_comparison else {})},
     )
-    _append_step(session, "GMS 政策来源定位", "done", "已选择授权原文查询入口，尚未读取内容")
+    _append_step(session, "GMS 政策来源定位", "done", "已选择授权原文查询入口，尚未读取内容",
+                 data={"policy_message_id": message["id"]})
 
 
 def _append_message(session: dict[str, Any], role: str, content: str, kind: str = "text", data: dict[str, Any] | None = None, *, private_params=None) -> dict[str, Any]:

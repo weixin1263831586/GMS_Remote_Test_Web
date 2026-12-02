@@ -1,20 +1,20 @@
 <div id="sshd-install-guide-modal" class="modal">
-        <div class="modal-content modal-m tech-dialog tech-dialog--sshd-install-guide"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-m tech-dialog tech-dialog--sshd-install-guide">{% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
             <div class="modal-header tech-dialog-header">
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#terminal"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">SSHD 安装指南</span></div>
                 <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeSshdInstallGuide">&times;</button>
-            <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-            <div class="modal-body">
+            {% include 'components/modal-header-rule.html' %}</div>
+            <div class="modal-body modal-stack">
 <p class="tech-intro">按主机平台完成 SSH 服务安装与启动。</p>
-                <div class="modal-info-text" style="background: #fff3cd; border-left: 4px solid #ffc107; padding: 10px; margin-bottom: 15px; border-radius: 3px; color: #856404;">
+                <div class="tech-notice tech-notice--warning">
                     📋 未检测到 SSHD 服务，需要手动安装
                 </div>
 
-                <div style="margin-bottom: 15px;">
-                    <div style="margin-bottom: 10px; color: var(--text-primary);" data-ui-type-weight="semibold">🔧 手动安装步骤：</div>
-                    <div style="background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 3px; padding: 10px; max-height: 400px; overflow-y: auto;">
-                        <pre id="sshd-guide-content" style="white-space: pre-wrap; word-wrap: break-word;   line-height: 1.6; color: var(--text-secondary); margin: 0;" data-ui-type-font="mono" data-ui-type-size="section"></pre>
+                <div class="modal-guide-section">
+                    <div class="modal-guide-heading" data-ui-type-weight="semibold">🔧 手动安装步骤：</div>
+                    <div class="modal-guide-code">
+                        <pre id="sshd-guide-content" class="modal-guide-pre" data-ui-type-font="mono" data-ui-type-size="section"></pre>
                     </div>
                 </div>
 

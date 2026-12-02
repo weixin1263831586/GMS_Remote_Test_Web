@@ -509,7 +509,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
             modal_id = page.evaluate("createAnalysisModal('runtime-smoke', '运行时弹框测试', '加载中').modalId")
             expect(page.locator(f"#{modal_id}")).to_be_visible()
             page.keyboard.press("Escape")
-            expect(page.locator(f"#{modal_id}")).not_to_have_class(re.compile(r"show"))
+            expect(page.locator(f"#{modal_id}")).to_have_count(0)
 
             self.assert_no_page_errors(page_errors)
         finally:

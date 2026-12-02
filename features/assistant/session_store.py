@@ -225,10 +225,15 @@ def save_transcript(session: dict[str, Any], directory: Path | str | None = None
         "steps": steps[-_MAX_TRANSCRIPT_STEPS:],
     }
     target = (Path(directory) if directory else default_transcripts_dir()) / f"{session_id}.json"
-    payload = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-    # 每会话一文件：写入互不共享，原子替换即可，无需文件锁。
-    target.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic_text(target, payload)
+    with _LOCK, _store_file_lock(target.parent / "transcripts.json"):
+        previous = load_transcript(session_id, target.parent) or {}
+        if (previous.get("owner_id") or previous.get("client_id")) == (record["owner_id"] or record["client_id"]):
+            feedback = {item.get("id"): flag for item in previous.get("messages", [])
+                        if (flag := (item.get("data") or {}).get("answer_feedback"))}
+            record["messages"] = [
+                {**item, "data": {**(item.get("data") or {}), "answer_feedback": feedback[item.get("id")]}}
+                if item.get("id") in feedback else item for item in record["messages"]]
+        write_atomic_text(target, json.dumps(record, ensure_ascii=False, separators=(",", ":")))
 
 
 def load_transcripts(directory: Path | str | None = None) -> dict[str, dict[str, Any]]:
@@ -260,6 +265,35 @@ def load_transcript(session_id: str, directory: Path | str | None = None) -> dic
     except (OSError, ValueError):
         return None
     return record if isinstance(record, dict) and record.get("session_id") else None
+
+
+def save_answer_feedback(session_id, message_id, *, owner, client_id, feedback):
+    """Update only a visible answer's review label under the transcript lock."""
+    if not _SESSION_ID_RE.fullmatch(session_id or ""):
+        return None
+    root = default_transcripts_dir()
+    with _LOCK, _store_file_lock(root / "transcripts.json"):
+        record = load_transcript(session_id, root)
+        if not record:
+            return None
+        if record.get("owner_id"):
+            if not owner or record["owner_id"] != owner:
+                return None
+        elif owner or not client_id or record.get("client_id") != client_id:
+            return None
+        for message in record.get("messages") or []:
+            if message.get("id") != message_id or message.get("role") != "assistant":
+                continue
+            data = message.get("data") or {}
+            if not (data.get("knowledge_route") or data.get("gms_policy_lookup") or data.get("redmine_analysis_final")):
+                return None
+            retained = data.get("answer_feedback") or {}
+            if retained.get("reason") == feedback["reason"]:
+                return retained
+            message["data"] = {**data, "answer_feedback": feedback}
+            write_atomic_text(root / f"{session_id}.json", json.dumps(record, ensure_ascii=False, separators=(",", ":")))
+            return feedback
+    return None
 
 
 _IMAGE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -338,7 +372,7 @@ def drop_transcript(session_id: str, directory: Path | str | None = None) -> Non
     if not _SESSION_ID_RE.match(session_id or ""):
         return
     root = Path(directory) if directory else default_transcripts_dir()
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError), _LOCK, _store_file_lock(root / "transcripts.json"):
         (root / f"{session_id}.json").unlink()
     with contextlib.suppress(OSError):
         shutil.rmtree(_image_directory(session_id, root))

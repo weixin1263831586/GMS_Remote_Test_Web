@@ -426,8 +426,16 @@ function showDailyBriefAnalysisModal(modal) {
   // viewports; a fixed 44px offset would overlap it in that state.
   var header = document.querySelector('body > header');
   modal.style.setProperty('--daily-brief-modal-top', (header ? Math.ceil(header.getBoundingClientRect().height) : 0) + 'px');
-  document.body.appendChild(modal);
-  showModal(modal.id);
+  var session = ModalLifecycle.findGroup('redmine-session-reader');
+  if (session) removeDynamicModal(session.id);
+  window.EmbeddedModalController.registerDynamic(modal, {
+    group: 'redmine-analysis-reader',
+    onClose: function () {
+      if (typeof analysisTimelineState !== 'undefined' && analysisTimelineState.modalId === modal.id) {
+        stopAnalysisTimelinePolling();
+      }
+    }
+  });
 }
 function notifyUser(title, message, level) {
   level = level || 'info';
@@ -456,7 +464,9 @@ async function confirmUserAction(title, message) {
 function openRedmineReplyModal(issueId, replyText, meta) {
   issueId = String(issueId || '').trim();
   meta = meta || {};
-  const modalId = 'redmineReplyModal-' + Date.now();
+  const group = 'redmine-reply:' + issueId;
+  if (ModalLifecycle.findGroup(group)) return;
+  const modalId = ModalLifecycle.nextId('redmineReplyModal');
   const issueInputId = modalId + '-issue';
   const replyTextId = modalId + '-reply';
   const fileInputId = modalId + '-files';
@@ -465,8 +475,8 @@ function openRedmineReplyModal(issueId, replyText, meta) {
   modal.id = modalId;
   modal.className = 'modal';
   modal.innerHTML = `
-    <div class="modal-content modal-l redmine-reply-modal tech-dialog tech-dialog--redmine-reply"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-      <div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+    <div class="modal-content modal-l redmine-reply-modal tech-dialog tech-dialog--redmine-reply">${window.DialogFrameMarkup.perimeter}
+      <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}
         <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">Redmine回复</span></div>
         <button type="button" class="modal-close" aria-label="关闭" data-click="removeDynamicModal" data-a0="${modalId}">&times;</button>
       </div>
@@ -492,8 +502,7 @@ function openRedmineReplyModal(issueId, replyText, meta) {
         </div>
       </div>
     </div>`;
-  document.body.appendChild(modal);
-  showModal(modalId);
+  window.EmbeddedModalController.registerDynamic(modal, {group});
   const drop = document.getElementById(fileInputId + '-drop');
   if (drop) {
     drop.addEventListener('dragover', function(e) { e.preventDefault(); drop.classList.add('drag-over'); });

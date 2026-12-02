@@ -272,10 +272,10 @@
                         <td title="${escapeHtml(statusText)}" style="text-align: center;">
                             <span class="ui-status ${statusTone}">${escapeHtml(statusText)}</span>
                         </td>
-                        <td style="text-align: center; ">
+                        <td title="${escapeHtml(formatLocalTimestamp(user.created_at, {fallback: '-'}))}" style="text-align: center; ">
                             ${createdAt}
                         </td>
-                        <td style="text-align: center; ">
+                        <td title="${escapeHtml(formatLocalTimestamp(user.last_seen, {fallback: '-'}))}" style="text-align: center; ">
                             ${lastSeen}
                         </td>
                         <td style="text-align: center;">

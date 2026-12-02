@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -26,6 +25,7 @@ from typing import Any
 from foundation.aoa_calibration import TouchMapping, context_matches
 from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.timestamps import utc_iso
 
 
 class AoaCalibrationStore:
@@ -104,7 +104,7 @@ class AoaCalibrationStore:
         if len(json.dumps(payload)) > 65536:
             raise ApiError.invalid_semantics("AOA calibration payload exceeds 65536 bytes")
         calibration_id = uuid.uuid4().hex
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        now = utc_iso()
         with self._lock, self.connect() as conn:
             conn.execute("DELETE FROM aoa_calibrations WHERE owner_id=? AND match_key=?",
                          (owner_id, key))

@@ -26,22 +26,28 @@ logger = logging.getLogger(__name__)
 
 # Shared review-page login shell used by deployment/debug approval routes;
 # request data stays behind authenticated APIs.
-LOGIN_ASSETS = '''<script src="/static/js/modal.js" defer></script>
+LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/form-controls.css?v=20261202-modal-cleanup">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261202-modal-cleanup">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
+<script src="/static/js/utils.js?v=20261202-modal-residue-final" defer></script>
+<script src="/static/js/modal-lifecycle.js" defer></script>
+<script src="/static/js/modal.js" defer></script>
 <script src="/static/js/pages/device-review-login.js" defer></script>'''
 
 LOGIN_PANEL = '''<div id="review-login-modal" class="modal" aria-hidden="true" aria-labelledby="review-login-title">
-<section class="modal-content modal-xs" tabindex="-1">
-<h2 id="review-login-title">登录审批账号</h2>
-<p id="review-login-message">请登录发起申请的 Agent 所属平台账号后查看和批准请求。</p>
-<form id="review-login-form">
+<section class="modal-content modal-xs tech-dialog" tabindex="-1">
+<div class="modal-header tech-dialog-header"><div class="tech-title-group"><h2 id="review-login-title" class="modal-title">登录审批账号</h2></div></div>
+<form id="review-login-form" class="modal-body modal-stack">
+<p id="review-login-message" class="tech-intro">请登录发起申请的 Agent 所属平台账号后查看和批准请求。</p>
 <label for="review-login-username">申请 Agent 所属平台账号</label>
 <input id="review-login-username" name="username" placeholder="平台用户名或 SSH用户@客户端IP" autocomplete="username" autofocus required>
 <label for="review-login-password">密码</label>
 <input id="review-login-password" name="password" type="password" autocomplete="current-password" required>
 <p id="review-login-error" role="alert"></p>
-<button id="review-login-submit" type="submit">登录并返回审批</button>
+</form><div class="modal-actions tech-dialog-actions">
 <button id="review-login-cancel" type="button">暂不登录</button>
-</form></section></div>'''
+<button id="review-login-submit" class="btn-primary" form="review-login-form" type="submit">登录并返回审批</button>
+</div></section></div>'''
 
 
 def iter_websocket_targets() -> list[tuple[str, Any]]:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from features.automation.run_history import (
     encode_run_cursor,
     history_predicate,
 )
+from foundation.timestamps import utc_iso, utc_now
 
 
 RUN_COLUMNS = [
@@ -432,9 +433,7 @@ class AutomationStore:
 
     @staticmethod
     def _lease_expiry(seconds: int) -> str:
-        return (datetime.now(timezone.utc) + timedelta(seconds=max(10, seconds))).isoformat(
-            timespec="microseconds"
-        ).replace("+00:00", "Z")
+        return utc_iso(utc_now() + timedelta(seconds=max(10, seconds)), timespec="microseconds")
 
     def claim_next_active(self, owner: str, lease_seconds: int = 120) -> dict[str, Any] | None:
         terminal = sorted(TERMINAL_STATUSES)

@@ -1,5 +1,5 @@
 <div id="tailscale-info-modal" class="modal">
-    <div class="modal-content modal-l tech-dialog tech-dialog--tailscale" data-modal-initial-focus><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+    <div class="modal-content modal-l tech-dialog tech-dialog--tailscale" data-modal-initial-focus>{% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span>
         <span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
         <div class="modal-header tech-dialog-header">
@@ -10,7 +10,7 @@
             </div>
             <span class="tech-header-ticks" aria-hidden="true"></span>
             <button type="button" class="modal-close" aria-label="关闭" data-click="closeTailscaleInfoModal">&times;</button>
-        <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+        {% include 'components/modal-header-rule.html' %}</div>
         <div class="modal-body tech-tailscale-body">
             <div class="tech-tailscale-rows">
                 <div class="modal-form-row tech-tailscale-row">

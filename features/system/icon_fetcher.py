@@ -16,7 +16,7 @@ import os
 import re
 import socket
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -30,6 +30,7 @@ from foundation.outbound import (
     resolve_outbound_target,
     validate_outbound_url,
 )
+from foundation.timestamps import instant_order_key, parse_utc, utc_iso, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -177,12 +178,12 @@ class IconFetcher:
                 cache_data = json.load(f)
 
             # 清理过期缓存
-            current_time = datetime.now()
+            current_time = utc_now()
             valid_cache = {}
 
             for key, value in cache_data.items():
                 try:
-                    cache_time = datetime.fromisoformat(value.get('timestamp', ''))
+                    cache_time = parse_utc(value.get('timestamp', ''))
                     if current_time - cache_time < self.CACHE_DURATION:
                         valid_cache[key] = value
                 except Exception:
@@ -211,7 +212,7 @@ class IconFetcher:
 
             # 只更新新条目的时间戳，避免不必要的操作
             if new_entries:
-                current_time = datetime.now().isoformat()
+                current_time = utc_iso(timespec="auto")
                 for key in new_entries:
                     if key in self.cache:
                         self.cache[key]['timestamp'] = current_time
@@ -221,7 +222,7 @@ class IconFetcher:
                 # 按时间戳排序，删除最旧的条目
                 sorted_items = sorted(
                     self.cache.items(),
-                    key=lambda x: x[1].get('timestamp', '')
+                    key=lambda x: instant_order_key(x[1].get('timestamp'))
                 )
                 # 保留最新的MAX_CACHE_SIZE个条目
                 self.cache = dict(sorted_items[-self.MAX_CACHE_SIZE:])

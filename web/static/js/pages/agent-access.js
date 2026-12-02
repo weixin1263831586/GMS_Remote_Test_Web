@@ -22,6 +22,7 @@ const AGENT_ACCESS_SCOPE_LABELS = {
     'devices.lease': '租用与认领设备',
     'devices.use_leased': '操作已租用设备',
     'devices.inventory': '管理设备清单',
+    'devices.database.read': '读取已获人工授权调试的应用数据库',
     'tests.execute': '启动测试任务',
     'tests.cancel': '取消自己的测试任务',
     'jobs.read': '读取任务状态与事件',
@@ -402,7 +403,7 @@ async function agentAccessCopyEnrollmentCode() {
 
 function agentAccessTokenStatus(token) {
     if (token.revoked_at) return 'revoked';
-    const expiresAt = parseTimestampMillis(token.expires_at, {legacyOffset: 'Z'});
+    const expiresAt = parseTimestampMillis(token.expires_at);
     if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) return 'expired';
     return 'active';
 }
@@ -511,13 +512,13 @@ function agentAccessCloseScopes() {
 
 function agentAccessFormatShortDate(value, includeTime = false) {
     const text = formatLocalTimestamp(value, {
-        precision: includeTime ? 'minute' : 'date', legacyOffset: 'Z', fallback: '',
+        precision: includeTime ? 'minute' : 'date', fallback: '',
     });
     return text ? text.slice(includeTime ? 5 : 2) : '—';
 }
 
 function agentAccessFormatDate(value) {
-    return formatLocalTimestamp(value, {precision: 'minute', legacyOffset: 'Z', fallback: '—'});
+    return formatLocalTimestamp(value, {precision: 'minute', fallback: '—'});
 }
 
 function agentAccessEscape(value) {

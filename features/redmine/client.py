@@ -28,8 +28,10 @@ from features.redmine.utils import (
     build_redmine_download_url,
     create_basic_auth_header,
     extract_redmine_issue_id_from_text,
+    to_iso8601,
 )
 from foundation.cache import TTLCache
+from foundation.timestamps import as_utc, instant_order_key, local_calendar_date, try_parse_utc, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -372,7 +374,7 @@ class RedmineClient:
                     "id": str(getattr(item, "id", "")),
                     "user": _obj_name(getattr(item, "user", None)),
                     "user_email": _obj_email(getattr(item, "user", None)),
-                    "created_on": str(getattr(item, "created_on", "") or ""),
+                    "created_on": to_iso8601(getattr(item, "created_on", None)),
                     "notes": str(getattr(item, "notes", "") or "")[:2000],
                     "details": details,
                 })
@@ -383,15 +385,15 @@ class RedmineClient:
                 "status_name": status_name,
                 "priority_name": _obj_name(getattr(issue, "priority", None)),
                 "assigned_to_name": _obj_name(getattr(issue, "assigned_to", None)),
-                "created_on": str(getattr(issue, "created_on", "") or ""),
-                "updated_on": str(getattr(issue, "updated_on", "") or ""),
-                "closed_on": str(getattr(issue, "closed_on", "") or ""),
+                "created_on": to_iso8601(getattr(issue, "created_on", None)),
+                "updated_on": to_iso8601(getattr(issue, "updated_on", None)),
+                "closed_on": to_iso8601(getattr(issue, "closed_on", None)),
                 "description": str(getattr(issue, "description", "") or ""),
                 "journals_json": journals,
                 "attachments_json": [],
                 "failures_json": [],
                 "is_resolved": int(status_name in RESOLVED_STATUS_NAMES),
-                "last_scanned_at": datetime.now().isoformat(timespec="seconds"),
+                "last_scanned_at": utc_iso(),
             }
 
         return await asyncio.to_thread(_detail)
@@ -557,8 +559,8 @@ class RedmineClient:
         )
         candidates = []
         for issue in issues:
-            updated = _parse_dt(getattr(issue, "updated_on", None))
-            if cutoff and (not updated or updated < cutoff):
+            updated = try_parse_utc(getattr(issue, "updated_on", None))
+            if cutoff and (not updated or updated < as_utc(cutoff, naive_timezone=None)):
                 continue
             candidates.append(issue)
 
@@ -588,7 +590,7 @@ class RedmineClient:
                     "id": str(getattr(item, "id", "")),
                     "user": _obj_name(getattr(item, "user", None)),
                     "user_email": _obj_email(getattr(item, "user", None)),
-                    "created_on": str(getattr(item, "created_on", "") or ""),
+                    "created_on": to_iso8601(getattr(item, "created_on", None)),
                     "notes": str(getattr(item, "notes", "") or "")[:2000],
                     "details": details,
                 })
@@ -601,15 +603,15 @@ class RedmineClient:
                 "status_name": _obj_name(status),
                 "priority_name": _obj_name(priority),
                 "assigned_to_name": _obj_name(assigned_to),
-                "created_on": str(getattr(issue, "created_on", "") or ""),
-                "updated_on": str(getattr(issue, "updated_on", "") or ""),
-                "closed_on": str(getattr(issue, "closed_on", "") or ""),
+                "created_on": to_iso8601(getattr(issue, "created_on", None)),
+                "updated_on": to_iso8601(getattr(issue, "updated_on", None)),
+                "closed_on": to_iso8601(getattr(issue, "closed_on", None)),
                 "description": str(getattr(issue, "description", "") or ""),
                 "journals_json": journals,
                 "attachments_json": [],
                 "failures_json": [],
                 "is_resolved": 0,
-                "last_scanned_at": datetime.now().isoformat(timespec="seconds"),
+                "last_scanned_at": utc_iso(),
             }
 
         async def _one(issue: Any) -> dict[str, Any]:
@@ -839,11 +841,13 @@ class RedmineClient:
 
         result: list[dict[str, Any]] = []
         for issue in issues:
-            closed_on = str(getattr(issue, "closed_on", "") or "")[:19]
-            resolved_on = closed_on or str(getattr(issue, "updated_on", "") or "")[:19]
-            if start and resolved_on[:10] < start:
+            closed_on = to_iso8601(getattr(issue, "closed_on", None))
+            updated_on = to_iso8601(getattr(issue, "updated_on", None))
+            resolved_on = closed_on or updated_on
+            resolved_date = local_calendar_date(resolved_on)
+            if start and (not resolved_date or resolved_date < start):
                 continue
-            if end and resolved_on[:10] >= end:
+            if end and (not resolved_date or resolved_date >= end):
                 continue
             tracker = getattr(issue, "tracker", None)
             priority = getattr(issue, "priority", None)
@@ -855,15 +859,15 @@ class RedmineClient:
                 "status_name": _obj_name(status),
                 "priority_name": _obj_name(priority),
                 "assigned_to_name": _obj_name(getattr(issue, "assigned_to", None)),
-                "closed_on": closed_on[:10],
+                "closed_on": local_calendar_date(closed_on),
                 "resolved_on": resolved_on,
-                "updated_on": str(getattr(issue, "updated_on", "") or "")[:19],
+                "updated_on": updated_on,
                 "tracker_name": _obj_name(tracker),
                 "category": _obj_name(category),
             })
             if len(result) >= max_items:
                 break
-        result.sort(key=lambda item: (item.get("resolved_on") or "", item.get("issue_id") or 0), reverse=True)
+        result.sort(key=lambda item: (instant_order_key(item.get("resolved_on")), item.get("issue_id") or 0), reverse=True)
         return result
 
     async def search_assigned_issues(
@@ -926,7 +930,7 @@ class RedmineClient:
                     "issue_id": int(issue.id),
                     "subject": str(getattr(issue, "subject", "") or ""),
                     "status_name": _name(getattr(issue, "status", None)),
-                    "updated_on": str(getattr(issue, "updated_on", "") or ""),
+                    "updated_on": to_iso8601(getattr(issue, "updated_on", None)),
                     "project_name": _name(getattr(issue, "project", None)),
                 }
                 for issue in issues

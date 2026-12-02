@@ -57,11 +57,16 @@ async def test_short_internal_acronym_searches_owner_documents_before_model(mode
                          "source_revision": "revision-1"}],
               "retrieval": {"status": "ready", "coverage_complete": True}},
     )
-    turn.return_value = decision("answer", text="依据 VBA 配置指南回答。")
+    turn.return_value = decision("answer", claims=[{
+        "statement": "依据 VBA 配置指南回答。",
+        "citations": [{"id": "E1", "quote": "VBA internal product mechanism fixture"}],
+    }])
     current = session()
     assert await agent.handle_project_turn(current, object(), request("VBA机制"))
-    execute.assert_awaited_once()
-    assert execute.await_args.args[2:] == ("knowledge_search", {"q": "VBA", "limit": 5})
+    assert [call.args[2:] for call in execute.await_args_list] == [
+        ("knowledge_search", {"q": "VBA", "limit": 5}),
+        ("knowledge_search", {"q": "read:doc-fixture:revision-1", "limit": 1}),
+    ]
     assert "VBA internal product mechanism fixture" in turn.await_args_list[0].kwargs["context"]
     assert "doc-fixture:revision-1" in turn.await_args_list[0].kwargs["context"]
 
@@ -650,7 +655,7 @@ async def test_external_knowledge_reuses_successful_queries_and_allows_next_page
     assert await agent.handle_project_turn(current, object(), request("分析内存"))
     assert [entry.args[3]["query"] for entry in execute.await_args_list] == [query + "|0", query + "|3"]
     assert [step["duration_seconds"] for step in current["steps"] if step["title"] == "搜索外部知识源"] == [2, 2]
-    assert current["messages"][-1]["content"] == "证据范围不完整"
+    assert "暂未找到足以确认答案" in current["messages"][-1]["content"]
     assert current["messages"][-1]["data"]["evidence_plan"]["has_unresolved_scope"]
 
 
@@ -669,7 +674,9 @@ async def test_evidence_followup_cannot_start_workflow(model):
     current = session()
     assert await agent.handle_project_turn(current, object(), request("查询 CDD"))
     assert execute.await_count == 1
-    assert current["messages"][-1]["content"] == "证据不足"
+    assert execute.await_args.args[3]["sources"] == ["web_documents"]
+    assert execute.await_args.args[3]["cdd_only"] is True
+    assert "暂未找到足以确认答案" in current["messages"][-1]["content"]
 
 
 @pytest.mark.asyncio
@@ -686,3 +693,89 @@ async def test_project_planner_legacy_knowledge_ask_uses_evidence_not_nested_mod
     assert execute.await_args.args[2:] == (
         "knowledge_search", {"q": "bundle:overview:ADV处理流程", "limit": 10},
     )
+
+
+@pytest.mark.asyncio
+async def test_knowledge_miss_can_search_again_but_cannot_run_device_operation(model):
+    from features.assistant.tests.test_agent_session_safety import _bare_request
+
+    turn, execute = model
+    execute.return_value = ToolResult(success=True, tool_name="knowledge_search", data={"items": []})
+    turn.side_effect = [decision("workflow", entities={"flash_only": True}),
+                        decision("call", tool="devices_lock", params={"devices": ["D1"]}),
+                        decision("call", tool="knowledge_search", params={"q": "锁定命令"}),
+                        decision("answer", text="硬编的命令"), decision("answer", claims=[])]
+    current = session()
+    assert await agent.start_project_turn(current, _bare_request(), request("设备锁定命令"))
+    await asyncio.wait_for(agent._project_tasks[current["session_id"]], timeout=5)
+    assert [call.args[2] for call in execute.await_args_list] == ["knowledge_search", "knowledge_search"]
+    assert "暂未找到足以确认答案" in current["messages"][-1]["content"]
+    assert not current.get("pending_plan")
+
+
+@pytest.mark.asyncio
+async def test_planner_drops_wrong_value_and_checks_the_current_quoted_revision(model):
+    turn, execute = model
+    row = {"doc_id": "doc", "reference": "ref", "source_revision": "r1", "title": "Fixture",
+           "snippet": "The value must be at least 132776705."}
+    execute.return_value = ToolResult(success=True, tool_name="knowledge_search", data={"items": [row]})
+    cite = {"id": "E1", "quote": row["snippet"]}
+    turn.side_effect = [decision("call", tool="knowledge_search", params={"q": "图形配置"}),
+                        decision("answer", claims=[{"statement": "最低值 132383489", "citations": [cite]}]),
+                        decision("answer", claims=[{"statement": "最低值 132776705", "citations": [cite]}])]
+    current = session()
+    assert await agent.handle_project_turn(current, object(), request("图形配置要求是什么"))
+    assert [call.args[3]["q"] for call in execute.await_args_list] == ["图形配置", "read:ref"]
+    assert "132776705" in current["messages"][-1]["content"]
+    assert "132383489" not in current["messages"][-1]["content"]
+    assert current["messages"][-1]["data"]["knowledge_sources"][0]["revision"] == "r1"
+
+
+@pytest.mark.asyncio
+async def test_policy_followup_uses_prior_topic_and_new_version_at_chat_entry(model, monkeypatch):
+    from features.assistant import api, session_registry
+    from features.assistant.tests.test_agent_session_safety import _bare_request, _seed_confirm_session
+
+    turn, execute = model
+    sessions = {}
+    monkeypatch.setattr(api, "_agent_sessions", sessions)
+    monkeypatch.setattr(session_registry, "_agent_sessions", sessions)
+    monkeypatch.setattr(api, "cleanup_due", lambda: False)
+    current = _seed_confirm_session(api, {})
+    current["pending_plan"] = None
+    current["status"] = "idle"
+    for question in ("GMS Android 17 首发设备认证窗口", "那 Android 18 呢？"):
+        await api.agent_chat(_bare_request(), api.AgentChatRequest(session_id="s-confirm", message=question))
+    assert current["messages"][-1]["data"]["gms_policy_lookup"] == (
+        "section:topic:GMS approval windows by release;android=18")
+    assert [step["data"]["policy_message_id"] for step in current["steps"][-2:]] == [
+        message["id"] for message in current["messages"] if message.get("data", {}).get("gms_policy_lookup")]
+    turn.assert_not_awaited()
+    execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_agent_compares_public_cdd_and_protected_policy_without_mixing_inputs(model):
+    turn, execute = model
+    turn.return_value = decision("policy_lookup", keywords="Vulkan support")
+    ref = "POL-0123456789abcdef01234567"
+    original = "Vulkan support is required in the scope below."
+    execute.side_effect = [
+        ToolResult(success=True, tool_name="android_internals_search", data={"results": [
+            {"source_path": ref, "snippet": original}]}),
+        ToolResult(success=True, tool_name="android_internals_search", data={"results": [
+            {"token": ref, "kind": "cdd", "android_version": 17, "original": original,
+             "url": "https://source.android.com/docs/compatibility/17/android-17-cdd#fixture",
+             "condition": "Only devices in scope.", "requirement_id": "C-1-1"}]}),
+    ]
+    current = session()
+    assert await agent.handle_project_turn(current, object(), request("Android 17 的 GMS 和 CDD 的 Vulkan 要求有什么差异？"))
+    for entry in execute.await_args_list:
+        assert entry.args[2] == "android_internals_search"
+        assert entry.args[3]["cdd_only"] and entry.args[3]["android_api_level"] == 37
+    message = current["messages"][-1]
+    assert "Only devices in scope." in message["content"]
+    assert message["data"]["gms_policy_with_cdd"] is True
+    assert message["data"]["gms_policy_lookup"] == "section:topic:Vulkan support;android=17"
+    turn.assert_awaited_once()
+    assert original not in turn.await_args.kwargs["context"]

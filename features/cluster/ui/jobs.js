@@ -156,12 +156,15 @@ function renderJobArtifacts(job,artifacts,report=null){
  return entries.join('<span class="job-artifact-separator">&nbsp;&nbsp;&nbsp;&nbsp;</span>');
 }
 async function showJob(id,scroll=true){
+ const detail=document.querySelector('#detail');
+ const token=ModalLifecycle.beginRequest(detail);
  try{
   const reportParams=new URLSearchParams({cluster_job_id:id});
   const [j,e,a,r]=await Promise.all([api(`/api/cluster/jobs/${id}`),api(`/api/cluster/jobs/${id}/events`),api(`/api/cluster/jobs/${id}/artifacts`),api(`/api/reports/list?${reportParams.toString()}`).catch(()=>({reports:[]}))]);
+  if(!ModalLifecycle.isCurrentRequest(detail,token))return;
   selectedClusterJob=j.job;
   selectedClusterReport=(r.reports||[]).find(item=>!j.job.current_attempt_id||item.attempt_id===j.job.current_attempt_id)||(r.reports||[])[0]||null;
-  document.querySelector('#detail').hidden=false;
+  detail.hidden=false;
   document.querySelector('#job-summary').innerHTML=`<span>任务 ${esc(j.job.id)}</span><span>客户端 ${esc(j.job.client_display_id||'-')}</span><span>Worker ${esc(j.job.assigned_worker_id)}</span><span>状态 ${badge(j.job.status)}</span><span>设备 ${esc((j.job.leases||[]).map(x=>x.serial).join(', ')||'-')}</span><span>套件 ${esc(j.job.suite_key||'-')}</span>`;
   document.querySelector('#job-detail').textContent=JSON.stringify(displayJobData(j.job),null,2);
   document.querySelector('#job-logs').textContent=e.events.map(x=>`[${x.source}] ${x.message}`).join('\n')||'暂无日志';
@@ -170,10 +173,9 @@ async function showJob(id,scroll=true){
   syncClusterWorkspace({...clusterReportContext(j.job,reportArtifact?.id||a.artifacts[0]?.id||''),device_ids:(j.job.leases||[]).map(x=>x.device_id),suite_key:j.job.suite_key||''});
   // The detail panel overlays the inventory instead of extending page height.
   // Focusing it must not move the outer viewport.
-  const detail=document.querySelector('#detail');
   detail.scrollTop=0;
   if(scroll)detail.focus({preventScroll:true});
- }catch(e){toast(e.message)}
+ }catch(e){if(ModalLifecycle.isCurrentRequest(detail,token))toast(e.message)}
 }
 async function cancelJob(id){try{await api(`/api/cluster/jobs/${id}/cancel`,{method:'POST'});toast('停止命令已下发');await refresh()}catch(e){toast(e.message)}}
 async function deleteJob(id){if(!await confirmAction('删除任务历史','确定删除该任务历史及事件记录？'))return;try{await api(`/api/cluster/jobs/${id}`,{method:'DELETE'});toast('任务历史已删除');await refresh()}catch(e){toast(e.message)}}

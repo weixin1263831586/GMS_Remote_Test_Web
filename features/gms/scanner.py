@@ -10,7 +10,7 @@ from foundation.redaction import redact_sensitive_text
 from foundation.timestamps import utc_iso_offset as utc_now
 
 from . import mainline_records as mr
-from .fetching import BatchFetcher, build_session, canonical_url, fetch_source
+from .fetching import BatchFetcher, PartnerSessionUnverifiedError, build_session, canonical_url, fetch_source
 from .models import ParsedSource
 from .parsers import PARSERS, mainline_entries, parse_mainline_package
 from .parsers import mainline as ml
@@ -259,6 +259,13 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                             parsed=parser(fetched,session=fetcher,timeout=timeout)
                             if not parsed.bulletin_month_status or any(v!='ready' for v in parsed.bulletin_month_status.values()):
                                 raise ValueError('Critical Fix monthly coverage incomplete')
+                        elif source.key=='gms_requirements':
+                            def on_progress(done, total):
+                                with conn:
+                                    conn.execute('''UPDATE gms_update_source_results
+                                        SET progress_done=?,progress_total=? WHERE run_id=? AND source_key=?''',
+                                        (done,total,run_id,source.key))
+                            parsed=parser(fetched,session=fetcher,on_progress=on_progress)
                         else:
                             parsed=parser(fetched,session=fetcher)
                         fingerprint=stable_hash(sorted((u,v[1]) for u,v in fetcher.documents.items()))
@@ -296,6 +303,10 @@ def run_scan(path, mode='full', keys=None, *, trigger='manual', timeout=25,
                         counts['sections']+=len(parsed.requirement_sections)
                         counts['rows']+=len(parsed.requirement_table_rows)
                     except Exception as exc:
+                        if isinstance(exc, PartnerSessionUnverifiedError):
+                            url = canonical_url(source.url)
+                            code, digest, _, attempts = fetcher.documents[url]
+                            fetcher.documents[url] = (code, digest, 'partner_session_unverified', attempts)
                         error=redact_sensitive_text(str(exc))[:1000]
                         errors[source.key]=error
                         with conn:

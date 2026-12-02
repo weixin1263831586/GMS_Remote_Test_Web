@@ -31,26 +31,26 @@ function updateSingleIssueAnalysisHintButton() {
 }
 
 function openSingleIssueAnalysisHint() {
-  var modalId = 'singleIssueAnalysisHintModal-' + Date.now();
+  if (ModalLifecycle.findGroup('redmine-analysis-hint')) return;
+  var modalId = ModalLifecycle.nextId('singleIssueAnalysisHintModal');
   var modal = document.createElement('div');
   modal.id = modalId;
   modal.className = 'modal';
-  modal.innerHTML = '<div class="modal-content modal-m single-issue-analysis-hint-modal tech-dialog tech-dialog--analysis-hint"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>'
-    + '<div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">辅助分析说明</span></div>'
+  modal.innerHTML = '<div class="modal-content modal-m single-issue-analysis-hint-modal tech-dialog tech-dialog--analysis-hint">' + window.DialogFrameMarkup.perimeter + ''
+    + '<div class="modal-header tech-dialog-header">' + window.DialogFrameMarkup.headerRule + '<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">辅助分析说明</span></div>'
     + '<button type="button" class="modal-close" aria-label="关闭" data-click="removeDynamicModal" data-a0="' + modalId + '">&times;</button></div>'
-    + '<div class="modal-body"><label for="' + modalId + '-text">提供已观察的现象、复现结果或希望重点核查的实际值；kkagent 会将其作为待验证线索。</label>'
+    + '<div class="modal-body modal-stack"><label for="' + modalId + '-text">提供已观察的现象、复现结果或希望重点核查的实际值；kkagent 会将其作为待验证线索。</label>'
     + '<textarea id="' + modalId + '-text" maxlength="4000" placeholder="例如：经验证补丁无效，需要查看设备上的实际值 notification_custom_view_max_image_width。">' + esc(singleIssueAnalysisHint) + '</textarea>'
     + '<div class="muted">最多 4000 个字符。</div></div>'
     + '<div class="modal-footer tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button type="button" class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">取消</button>'
     + '<button type="button" class="ka-btn primary" data-single-issue-save-hint>保存</button></div></div>';
-  document.body.appendChild(modal);
+  window.EmbeddedModalController.registerDynamic(modal, {group: 'redmine-analysis-hint'});
   modal.querySelector('[data-single-issue-save-hint]').addEventListener('click', function () {
     singleIssueAnalysisHint = String(modal.querySelector('textarea').value || '').trim();
     updateSingleIssueAnalysisHintButton();
     removeDynamicModal(modalId);
   });
-  showModal(modalId);
-  requestAnimationFrame(function () { modal.querySelector('textarea').focus(); });
+  requestAnimationFrame(function () { if (modal.isConnected && !modal.inert) modal.querySelector('textarea').focus(); });
 }
 window.openSingleIssueAnalysisHint = openSingleIssueAnalysisHint;
 
@@ -356,7 +356,7 @@ function openSingleIssueReportModal(item, statisticsOnly) {
   var body = statisticsOnly
     ? (statistics || '<div class="muted">本单号尚未保存可展示的 AI 统计。</div>')
     : singleIssueAnalysisReportBody(item);
-  var modalId = 'singleIssueAnalysisModal-' + Date.now();
+  var modalId = ModalLifecycle.nextId('singleIssueAnalysisModal');
   // 30 天保留期内的终态 run 提供执行过程回看；超期按钮禁用并提示。
   var hasHistory = !statisticsOnly && singleIssueAnalysisHasHistory(item.run, issue);
   var hasSession = !statisticsOnly
@@ -365,8 +365,8 @@ function openSingleIssueReportModal(item, statisticsOnly) {
   var modal = document.createElement('div');
   modal.id = modalId;
   modal.className = statisticsOnly ? 'modal' : 'modal daily-brief-analysis-overlay';
-  modal.innerHTML = '<div class="modal-content ' + (statisticsOnly ? 'modal-xl' : 'modal-workspace') + ' daily-brief-modal' + (statisticsOnly ? ' daily-brief-statistics-modal' : '') + ' tech-dialog tech-dialog--single-issue"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>'
-    + '<div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title daily-brief-modal-title"><span>'
+  modal.innerHTML = '<div class="modal-content ' + (statisticsOnly ? 'modal-xl' : 'modal-workspace modal-fill') + ' daily-brief-modal' + (statisticsOnly ? ' daily-brief-statistics-modal' : '') + ' tech-dialog tech-dialog--single-issue">' + window.DialogFrameMarkup.perimeter + ''
+    + '<div class="modal-header tech-dialog-header">' + window.DialogFrameMarkup.headerRule + '<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title daily-brief-modal-title"><span>'
     + (statisticsOnly ? 'AI 统计' : 'AI 分析') + ' · #' + esc(issue.issue_id)
     + (statusText ? ' · ' + esc(statusText) : '') + '</span>'
     + (subject ? '<span class="daily-brief-modal-subject">' + esc(subject) + '</span>' : '')
@@ -381,8 +381,7 @@ function openSingleIssueReportModal(item, statisticsOnly) {
       : '')
     + '<button class="secondary" data-click="removeDynamicModal" data-a0="' + modalId + '">关闭</button></div></div>';
   if (statisticsOnly) {
-    document.body.appendChild(modal);
-    showModal(modalId);
+    window.EmbeddedModalController.registerDynamic(modal, {group: 'redmine-ai-statistics'});
   } else {
     showDailyBriefAnalysisModal(modal);
   }

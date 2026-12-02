@@ -14,16 +14,7 @@
     const stack = [];
     const focusOrigins = new Map();
 
-    function isVisibleFocusTarget(element) {
-        if (!element || element.disabled || element.hidden
-            || element.getAttribute('tabindex') === '-1'
-            || element.getAttribute('aria-hidden') === 'true'
-            || element.getAttribute('aria-disabled') === 'true'
-            || element.closest('[hidden], [inert]')) return false;
-        const style = window.getComputedStyle(element);
-        return style.display !== 'none' && style.visibility !== 'hidden'
-            && element.getClientRects().length > 0;
-    }
+    const isVisibleFocusTarget = ModalLifecycle.isVisibleFocusTarget;
 
     function isCloseControl(element) {
         const text = String(element.textContent || '').trim();
@@ -69,19 +60,12 @@
             }
         });
         const removed = previous.filter(id => !visibleIds.has(id));
+        removed.forEach(id => ModalLifecycle.invalidateRequests(document.getElementById(id)));
         stack.length = 0;
         active.forEach(id => stack.push(id));
-        const topIndex = stack.length - 1;
-        stack.forEach((id, index) => {
-            const modal = document.getElementById(id);
-            if (!modal) return;
-            modal.style.zIndex = String(10000 + index * 20);
-            modal.inert = index !== topIndex;
-            modal.setAttribute('role', 'dialog');
-            modal.setAttribute('aria-hidden', index === topIndex ? 'false' : 'true');
-            if (index === topIndex) modal.setAttribute('aria-modal', 'true');
-            else modal.removeAttribute('aria-modal');
-        });
+        ModalLifecycle.applyStack(
+            stack.map(id => document.getElementById(id)).filter(Boolean), 10000, 20
+        );
         document.querySelectorAll('.modal-backdrop[hidden]').forEach(modal => {
             modal.inert = false;
             modal.setAttribute('aria-hidden', 'true');
@@ -139,26 +123,8 @@
             closeTopClusterModal();
             return;
         }
-        if (event.key !== 'Tab') return;
         const modal = document.getElementById(stack[stack.length - 1]);
-        if (!modal) return;
-        const controls = Array.from(modal.querySelectorAll(FOCUSABLE_SELECTOR))
-            .filter(isVisibleFocusTarget);
-        if (!controls.length) {
-            event.preventDefault();
-            focusInitial(modal.id);
-            return;
-        }
-        const first = controls[0];
-        const last = controls[controls.length - 1];
-        const active = document.activeElement;
-        if (event.shiftKey && (!modal.contains(active) || active === first)) {
-            event.preventDefault();
-            last.focus({preventScroll: true});
-        } else if (!event.shiftKey && (!modal.contains(active) || active === last)) {
-            event.preventDefault();
-            first.focus({preventScroll: true});
-        }
+        ModalLifecycle.trapFocus(event, modal, FOCUSABLE_SELECTOR, () => focusInitial(modal.id));
     });
     document.addEventListener('click', event => {
         const modal = event.target?.classList?.contains('modal-backdrop')

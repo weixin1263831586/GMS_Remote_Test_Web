@@ -245,18 +245,18 @@ async function loadUsbipAssignments() {
 }
 
 async function showUsbipDiagnostics(selection) {
-    const {modal, modalId} = createAnalysisModal(
+    const {modal} = createAnalysisModal(
         'usbip-diagnostics',
         'USB/IP 诊断',
         '正在读取传输、协议和网络质量状态...'
     );
-    // 须在首个 await 前注册：加载期间关闭时 close() 才能移除弹窗节点。
-    ModalManager.onClose(modalId, () => modal.remove());
+    if (!modal.isConnected) return;
     try {
         const status = await apiCall(
             '/api/usbip/status?device_host=' + encodeURIComponent(selection.device_host),
             'GET'
         );
+        if (!modal.isConnected) return;
         const body = modal.querySelector('.modal-body');
         body.replaceChildren();
         const output = document.createElement('pre');
@@ -274,7 +274,7 @@ async function showUsbipDiagnostics(selection) {
         });
         body.append(download, output);
     } catch (error) {
-        showModalError(modal, error.message);
+        if (modal.isConnected) showModalError(modal, error.message);
     }
 }
 
@@ -728,8 +728,7 @@ function showUsbipSourceCredentialPrompt(source) {
     hint.textContent = `${source} 尚未配置SSH密码。`;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'btn-xxs btn-primary';
-    button.style.marginLeft = '8px';
+    button.className = 'btn-xxs btn-primary modal-inline-action';
     button.textContent = '输入SSH密码';
     button.addEventListener('click', () => {
         showDevicePasswordModal(source, 'usbip-list', loadUsbipSourceDevices);

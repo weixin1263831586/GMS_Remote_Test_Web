@@ -56,7 +56,6 @@ from typing import Any
 from foundation.database import connect_sqlite
 from foundation.timestamps import (
     elapsed_seconds,
-    normalize_legacy_host_fields,
     parse_utc,
     register_sqlite_time_functions,
     utc_iso,
@@ -155,10 +154,10 @@ def _lease_expired(row: dict[str, Any], now: str) -> bool:
     """Compare the receipt lease by elapsed seconds, not ISO string order."""
     started = str(row.get("updated_at") or row.get("created_at") or "")
     try:
-        current = parse_utc(now, naive_timezone=None)
+        current = parse_utc(now)
     except ValueError:
         return False
-    age = elapsed_seconds(started, now=current, naive_timezone=None)
+    age = elapsed_seconds(started, now=current)
     return age is not None and age > RECEIPT_LEASE_SECONDS
 
 
@@ -360,7 +359,7 @@ class AIExecutionLedger:
                 "SELECT * FROM redmine_ai_execution_receipts WHERE receipt_id=?",
                 (receipt_id,),
             ).fetchone()
-            return normalize_legacy_host_fields(dict(row), 'created_at', 'updated_at', 'finished_at') if row is not None else None
+            return dict(row) if row is not None else None
 
     def stats(self, owner_id: str) -> dict[str, Any]:
         """治理视图：按状态计数 + 累计 usage（供后续 provider 预算扩展）。"""

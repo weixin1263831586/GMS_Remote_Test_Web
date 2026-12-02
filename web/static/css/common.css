@@ -66,7 +66,6 @@ body {
 
 .auth-panel {
     position: relative;
-    width: min(380px, 100%);
     background: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
@@ -123,6 +122,7 @@ body {
     line-height: 1.45;
 }
 
+.auth-message:empty { display: none; }
 .auth-message {
     min-height: 18px;
     margin-bottom: 12px;
@@ -271,7 +271,9 @@ body {
 
 .client-account-switch-option {
     display: grid;
-    gap: 3px;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 3px 8px;
+    align-items: center;
     width: 100%;
     padding: 10px;
     border: 1px solid var(--border-color);
@@ -301,7 +303,9 @@ body {
 
 .client-account-switch-option.is-current::after {
     content: '当前登录';
-    justify-self: start;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-self: end;
     padding: 1px 6px;
     border-radius: 999px;
     background: var(--success-color);
@@ -310,6 +314,7 @@ body {
 
 }
 
+.client-account-switch-option > :is(span,small) { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
 .client-account-switch-option small {
     color: var(--text-secondary);
 }

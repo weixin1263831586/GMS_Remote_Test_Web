@@ -3,6 +3,8 @@
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from foundation.timestamps import parse_utc
+
 from .models import CATEGORIES
 
 
@@ -42,7 +44,7 @@ def aggregate_period(kind, start, end, runs, changes_by_run, config):
     omitted = 0
     for run in runs:
         summary = run['summary']
-        day = datetime.fromisoformat(run['finished_at']).astimezone(zone).date().isoformat()
+        day = parse_utc(run['finished_at']).astimezone(zone).date().isoformat()
         errors = summary.get('errors') or {}
         selected = set(summary.get('tasks', run['config']['tasks']))
         evidence = changes_by_run.get(run['id'], [])

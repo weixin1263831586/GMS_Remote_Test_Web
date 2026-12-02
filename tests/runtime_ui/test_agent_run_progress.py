@@ -121,18 +121,18 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
                 return {
                     message: document.querySelector('.agent-time').textContent,
                     run: document.querySelector('.agent-run-stage-time').textContent,
-                    legacy: formatAgentTime('2026-11-10T15:47:15'),
+                    unqualified: Number.isNaN(parseTimestampMillis('2026-11-10T15:47:15')),
                     offset: formatAgentTime('2026-11-10T15:47:15+08:00'),
                     midnight: formatAgentTime('2026-11-10T16:00:00Z'),
                     empty: formatAgentTime(''), invalid: formatAgentTime('invalid'),
-                    sameInstant: parseTimestampMillis('2026-11-10T15:47:15', {legacyOffset: '+08:00'})
+                    sameInstant: parseTimestampMillis('2026-11-10T15:47:15+08:00')
                         === parseTimestampMillis('2026-11-10T07:47:15Z'),
                     activity: formatAgentStepDetail({data: {redmine_run_id: 'run-1'},
                         detail: '最近活动：2026-11-10T07:47:15Z'}),
                 };
             }""")
             assert result == {
-                'message': '23:47:15', 'run': '23:47:15', 'legacy': '23:47:15',
+                'message': '23:47:15', 'run': '23:47:15', 'unqualified': True,
                 'offset': '23:47:15', 'midnight': '08:00:00', 'empty': '', 'invalid': '',
                 'sameInstant': True,
                 'activity': '最近活动：23:47:15',
@@ -148,13 +148,19 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
             self.goto_shell(page)
             result = page.evaluate("""() => {
                 const raw = '开始时间 2026-11-30T09:09:41Z（工单 attempt 启动 09:17:56Z），结束时间 2026-11-30T23:00:00+00:00';
-                const source = raw + '\\n\\n原始日志：\\n```\\n2026-11-30T09:09:41Z\\n```';
+                const wall = '统计生成时间 `2026-12-02T10:12:41`，客户最后回复时间 2026-10-23T03:31:58';
+                const source = raw + '\\n\\n' + wall + '\\n\\n原始日志：\\n```\\n2026-11-30T09:09:41Z\\n```';
                 const messages = [{role: 'assistant', content: source}, {role: 'user', content: raw}];
                 renderAgentMessages({session_id: 'time-test', messages});
                 const assistant = document.querySelector('.agent-message.assistant .agent-answer');
                 const user = document.querySelector('.agent-message.user .agent-message-body');
                 return {
                     visible: assistant.querySelector('p').textContent,
+                    wall: assistant.querySelectorAll('p')[1].textContent,
+                    inlineWall: assistant.querySelector('p code').textContent,
+                    wallExport: formatAgentMessageContent(messages[0]).split('\\n\\n')[1],
+                    wallStep: formatAgentStepDetail({data: {kind: 'redmine_status_query'}, detail: wall}),
+                    wallProtected: formatAgentProseTimestamps('https://example.test/2026-12-02T10:12:41 / report-2026-12-02T10:12:41 / `date 2026-12-02T10:12:41`'),
                     code: assistant.querySelector('pre code').textContent,
                     user: user.textContent === raw,
                     raw: messages[0].content === source,
@@ -166,10 +172,65 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
             }""")
             expected = '开始时间 2026-11-30 17:09:41（工单 attempt 启动 17:17:56），结束时间 2026-12-01 07:00:00'
             assert result == {
+                'wall': '统计生成时间 2026-12-02 10:12:41，客户最后回复时间 2026-10-23 03:31:58',
+                'inlineWall': '2026-12-02 10:12:41',
+                'wallExport': '统计生成时间 `2026-12-02 10:12:41`，客户最后回复时间 2026-10-23 03:31:58',
+                'wallStep': '统计生成时间 `2026-12-02 10:12:41`，客户最后回复时间 2026-10-23 03:31:58',
+                'wallProtected': 'https://example.test/2026-12-02T10:12:41 / report-2026-12-02T10:12:41 / `date 2026-12-02T10:12:41`',
                 'visible': expected, 'code': '2026-11-30T09:09:41Z', 'user': True, 'raw': True,
                 'exported': expected, 'step': expected, 'offset': '2026-11-30 17:09:41',
                 'unchanged': '09:17:56Z / 2026-11-30 17:09:41 / https://example.test/2026-11-30T09:09:41Z',
             }
+        finally:
+            page.close()
+
+    def test_timestamped_summary_and_raw_evidence_in_multiple_timezones(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            cdp = page.context.new_cdp_session(page)
+            for zone, expected, summer in (
+                ('Asia/Shanghai', '2026-12-02 07:59:58', '2026-07-01 20:00:00'),
+                ('UTC', '2026-12-01 23:59:58', '2026-07-01 12:00:00'),
+                ('America/Los_Angeles', '2026-12-01 15:59:58', '2026-07-01 05:00:00'),
+                ('Asia/Tokyo', '2026-12-02 08:59:58', '2026-07-01 21:00:00'),
+                ('Asia/Kolkata', '2026-12-02 05:29:58', '2026-07-01 17:30:00'),
+            ):
+                with self.subTest(zone=zone):
+                    cdp.send('Emulation.setTimezoneOverride', {'timezoneId': zone})
+                    result = page.evaluate("""() => {
+                        const raw = '2026-12-01T23:59:58Z';
+                        const wall = '2026-12-02T10:12:41';
+                        const summary = {detail: '统计时间：' + raw,
+                            data: {kind: 'timestamped_summary'}};
+                        const legacy = {detail: 'Redmine 统计结果（未回复阈值 3 天）：' + wall};
+                        const audit = {detail: '安全审计日志 1 条： [' + raw + '] user'};
+                        return {
+                            message: formatAgentMessageContent({role: 'assistant', content: raw}),
+                            step: formatAgentStepDetail(summary),
+                            legacy: formatAgentStepDetail(legacy),
+                            audit: formatAgentStepDetail(audit),
+                            rawStep: formatAgentStepDetail({detail: raw}),
+                            user: formatAgentMessageContent({role: 'user', content: raw}),
+                            source: summary.detail,
+                            wall: formatAgentProseTimestamps(wall),
+                            fractional: formatLocalTimestamp('2026-12-01T23:59:58.123456789Z'),
+                            offset: formatLocalTimestamp('2026-12-02T07:59:58+08:00'),
+                            summer: formatLocalTimestamp('2026-07-01T12:00:00Z'),
+                            date: formatLocalTimestamp('2026-12-01'),
+                            invalid: formatLocalTimestamp('invalid', {fallback: '-'}),
+                        };
+                    }""")
+                    self.assertEqual(result, {
+                        'message': expected, 'step': '统计时间：' + expected,
+                        'legacy': 'Redmine 统计结果（未回复阈值 3 天）：2026-12-02 10:12:41',
+                        'audit': '安全审计日志 1 条： [' + expected + '] user',
+                        'rawStep': '2026-12-01T23:59:58Z', 'user': '2026-12-01T23:59:58Z',
+                        'source': '统计时间：2026-12-01T23:59:58Z',
+                        'wall': '2026-12-02 10:12:41',
+                        'fractional': expected, 'offset': expected, 'summer': summer,
+                        'date': '2026-12-01', 'invalid': '-',
+                    })
         finally:
             page.close()
 

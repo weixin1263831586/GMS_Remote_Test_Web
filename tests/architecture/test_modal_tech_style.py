@@ -38,20 +38,25 @@ def test_skin_is_solid_and_does_not_own_modal_lifecycle():
     assert ".modal-backdrop[hidden]" not in css
     assert ".modal-content.modal-pin" not in css
     assert ".modal-content.modal-workspace" not in css
-    assert "#route-check-dialog" in css
+    assert "#route-check-dialog" not in css
     assert "#config-modal " not in css
-    assert "#radar-settings-save" in css
+    assert "#radar-settings-save" not in css
 
 
-def test_sdk_source_registration_uses_content_height_not_pinned_empty_space():
+def test_sdk_source_registration_uses_shared_pinned_geometry():
     style = (ROOT / "web/static/css/agent-access.css").read_text(encoding="utf-8")
     source = (ROOT / "web/shell/dialogs/agent-enrollment.html").read_text(
         encoding="utf-8"
     )
-    assert "#agent-sdk-add-modal > .agent-access-modal-content" in style
-    assert "height: auto;" in style
-    assert "max-height: min(86dvh" in style
-    assert "overflow-y: auto;" in style
+    assert "#agent-sdk-add-modal > .agent-access-modal-content" not in style
+    assert "modal-xl agent-access-modal-content tech-dialog tech-dialog--sdk-source" in source
+    assert "modal-l agent-access-modal-content tech-dialog tech-dialog--sdk-source" in source
+    assert "modal-pin agent-access-modal-content tech-dialog tech-dialog--sdk-source" not in source
+    assert "#agent-sdk-add-modal > .agent-access-modal-content {" not in style
+    assert "#agent-sdk-edit-modal > .agent-access-modal-content {" not in style
+    assert "modal-pin" in source
+    assert 'class="modal-body agent-access-modal-body"' in source
+    assert 'class="modal-actions tech-dialog-actions agent-access-form-actions"' in source
     assert 'id="agent-sdk-add-form"' in source
     assert 'id="agent-sdk-add-submit"' in source
 

@@ -185,3 +185,145 @@ class CompactModalLayoutTests(RuntimeUiHarness):
                     )
         finally:
             page.close()
+
+
+class ModalLifecycleRegressionTests(RuntimeUiHarness):
+    def test_shell_analysis_replacement_and_dynamic_cleanup(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                for (let i = 0; i < 10; i++)
+                    createAnalysisModal('lifecycle-test', '诊断', '加载中');
+            }""")
+            expect(page.locator('[id^="lifecycle-test-modal-"]')).to_have_count(1)
+            expect(page.locator('[id^="lifecycle-test-modal-"].show')).to_have_count(1)
+            self.capture_lifecycle(page, 'shell-single')
+            page.keyboard.press('Escape')
+            expect(page.locator('[id^="lifecycle-test-modal-"]')).to_have_count(0)
+            self.assertFalse(page.locator('body').evaluate("el => el.classList.contains('modal-open')"))
+        finally:
+            page.close()
+
+    def capture_lifecycle(self, page, name):
+        if output := os.getenv('GMS_MODAL_GALLERY_OUT') or os.getenv('GMS_UI_PREVIEW_DIR'):
+            directory = Path(output)
+            directory.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(directory / f'lifecycle-{name}.png'), animations='disabled')
+
+    def test_shell_confirm_concurrency_has_independent_answers(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                window.lifecycleAnswers = [];
+                showConfirmDialog('A', 'first').then(v => lifecycleAnswers.push(['A', v]));
+                showConfirmDialog('A', 'first').then(v => lifecycleAnswers.push(['duplicate', v]));
+                showConfirmDialog('B', 'second').then(v => lifecycleAnswers.push(['B', v]));
+            }""")
+            expect(page.locator('#confirm-title')).to_have_text('A')
+            page.locator('#confirm-ok-btn').click()
+            expect(page.locator('#confirm-title')).to_have_text('B')
+            page.locator('#confirm-cancel-btn').click()
+            page.wait_for_function("lifecycleAnswers.length === 3")
+            self.assertEqual(dict(page.evaluate("lifecycleAnswers")),
+                             {'A': True, 'duplicate': False, 'B': False})
+            expect(page.locator('#confirm-modal')).not_to_be_visible()
+        finally:
+            page.close()
+
+    def test_prompt_cancels_when_auth_gate_blocks_open(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                document.body.classList.add('auth-gate-open');
+                window.lifecyclePrompt = 'pending';
+                GmsDialogs.form('blocked', [{name:'value', label:'Value'}])
+                    .then(v => window.lifecyclePrompt = v);
+            }""")
+            page.wait_for_function("window.lifecyclePrompt === null")
+            expect(page.locator('[id^="gms-input-dialog-"]')).to_have_count(0)
+        finally:
+            page.close()
+
+    def test_embedded_replacement_and_escape_preserve_parent(self):
+        page = self.new_page()
+        try:
+            page.goto(self.base_url + '/redmine-agent', wait_until='domcontentloaded')
+            page.wait_for_function("Boolean(window.EmbeddedModalController)")
+            page.evaluate("""() => {
+                const owner = EmbeddedModalController;
+                function add(id, group) {
+                    const modal = document.createElement('div');
+                    modal.id = id;
+                    modal.className = 'modal';
+                    modal.innerHTML = '<div class="modal-content"><button>关闭</button></div>';
+                    owner.registerDynamic(modal, {group});
+                }
+                add('lifecycle-parent', 'test-parent');
+                add('lifecycle-child-a', 'test-child');
+                add('lifecycle-child-b', 'test-child');
+            }""")
+            expect(page.locator('#lifecycle-child-a')).to_have_count(0)
+            expect(page.locator('#lifecycle-child-b')).to_be_visible()
+            self.assertTrue(page.locator('#lifecycle-parent').evaluate('el => el.inert'))
+            self.capture_lifecycle(page, 'embedded-child')
+            page.keyboard.press('Escape')
+            expect(page.locator('#lifecycle-child-b')).to_have_count(0)
+            self.assertFalse(page.locator('#lifecycle-parent').evaluate('el => el.inert'))
+            page.keyboard.press('Escape')
+            expect(page.locator('#lifecycle-parent')).to_have_count(0)
+        finally:
+            page.close()
+
+    def test_request_generation_rejects_closed_and_reopened_dialogs(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            self.assertEqual(page.evaluate("""() => {
+                const modal = document.getElementById('confirm-modal');
+                ModalManager.open(modal.id);
+                const first = ModalLifecycle.beginRequest(modal);
+                const before = ModalLifecycle.isCurrentRequest(modal, first);
+                ModalManager.close(modal.id);
+                const after = ModalLifecycle.isCurrentRequest(modal, first);
+                ModalManager.open(modal.id);
+                const second = ModalLifecycle.beginRequest(modal);
+                const old = ModalLifecycle.isCurrentRequest(modal, first);
+                const current = ModalLifecycle.isCurrentRequest(modal, second);
+                ModalManager.close(modal.id);
+                return [before, after, old, current];
+            }"""), [True, False, False, True])
+        finally:
+            page.close()
+
+    def test_report_source_real_click_reopen_and_cleanup(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                const trigger = document.createElement('button');
+                trigger.id = 'lifecycle-report-trigger';
+                trigger.textContent = '打开报告来源';
+                trigger.addEventListener('click', () => {
+                    for (let i = 0; i < 10; i++) selectReportSource();
+                });
+                document.body.appendChild(trigger);
+            }""")
+            trigger = page.locator('#lifecycle-report-trigger')
+            for _ in range(3):
+                trigger.click()
+                modal = page.locator('#report-source-modal')
+                expect(modal).to_have_count(1)
+                expect(modal).to_be_visible()
+                modal.locator('.modal-close').click()
+                expect(modal).to_have_count(0)
+                expect(trigger).to_be_focused()
+        finally:
+            page.close()

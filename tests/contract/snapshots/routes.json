@@ -97,6 +97,12 @@
   },
   {
     "methods": [
+      "PUT"
+    ],
+    "path": "/api/agent/sessions/{session_id}/messages/{message_id}/feedback"
+  },
+  {
+    "methods": [
       "POST"
     ],
     "path": "/api/apk/analyze/{task_id}"

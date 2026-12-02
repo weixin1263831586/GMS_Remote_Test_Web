@@ -1,10 +1,10 @@
 <div id="agent-access-create-modal" class="modal" aria-labelledby="agent-access-create-title" aria-hidden="true">
-    <div class="modal-content modal-xl modal-pin agent-access-modal-content tech-dialog tech-dialog--agent-enrollment"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+    <div class="modal-content modal-xl modal-pin agent-access-modal-content tech-dialog tech-dialog--agent-enrollment">{% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
         <div class="modal-header tech-dialog-header">
             <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#bot"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span id="agent-access-create-title" class="modal-title">创建配对码</span></div>
             <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭创建配对码" data-click="agentAccessToggleCreate" data-a0="false">&times;</button>
-        <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+        {% include 'components/modal-header-rule.html' %}</div>
         <div class="modal-body agent-access-modal-body">
 <p class="tech-intro">设置 Agent 身份、有效期与访问范围，再生成一次性配对码。</p>
             <form id="agent-access-enroll-form" class="agent-access-create-card" data-submit="agentAccessCreateEnrollment" data-prevent>
@@ -64,7 +64,7 @@
                 </div>
             </div>
         </div>
-        <div id="agent-access-create-actions" class="agent-access-form-actions">
+        <div id="agent-access-create-actions" class="modal-actions tech-dialog-actions agent-access-form-actions">
             <span class="agent-access-form-hint">生成时验证管理员身份，Agent 仅获得所选权限。</span>
             <div>
                 <button class="btn-xs" type="button" data-click="agentAccessToggleCreate" data-a0="false">取消</button>
@@ -72,7 +72,7 @@
             </div>
         </div>
 
-        <div id="agent-access-result-actions" class="agent-access-form-actions" hidden>
+        <div id="agent-access-result-actions" class="modal-actions tech-dialog-actions agent-access-form-actions" hidden>
             <span class="agent-access-form-hint">配对码只能使用一次，完成配对后可关闭此窗口。</span>
             <button class="btn-xs" type="button" data-click="agentAccessDismissCode">关闭</button>
         </div>
@@ -80,11 +80,11 @@
 </div>
 
 <div id="agent-sdk-add-modal" class="modal" aria-labelledby="agent-sdk-add-title" aria-hidden="true">
-    <div class="modal-content modal-xl modal-pin agent-access-modal-content tech-dialog tech-dialog--sdk-source"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+    <div class="modal-content modal-xl agent-access-modal-content tech-dialog tech-dialog--sdk-source modal-pin">{% include 'components/modal-perimeter.html' %}<span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
         <div class="modal-header tech-dialog-header">
             <div class="tech-title-group"><span class="tech-title-glyph"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#branch"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span id="agent-sdk-add-title" class="modal-title">添加 SDK 源码源</span></div>
             <button type="button" class="modal-close" aria-label="关闭添加SDK" data-click="sdkConfigToggleAddSdk" data-a0="false">&times;</button>
-        <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+        {% include 'components/modal-header-rule.html' %}</div>
         <div class="modal-body agent-access-modal-body">
             <form id="agent-sdk-add-form" class="agent-access-create-card" data-submit="sdkConfigSubmitAdd" data-prevent>
                 <section class="tech-section sdk-source-section"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#server"></use></svg>连接来源</h3><div class="agent-access-form-grid">
@@ -154,7 +154,7 @@
                 </div>
             </form>
         </div>
-        <div class="agent-access-form-actions">
+        <div class="modal-actions tech-dialog-actions agent-access-form-actions">
             <span class="agent-access-form-hint">注册前会连接服务器校验路径与 git 仓库；只读检索，绝不写入远端。</span>
             <div>
                 <button class="btn-xs" type="button" data-click="sdkConfigToggleAddSdk" data-a0="false">取消</button>
@@ -167,13 +167,13 @@
 
 <!-- 单条 SDK 源编辑：与添加弹框共用 tech-dialog 模板，字段保持紧凑不换行。 -->
 <div id="agent-sdk-edit-modal" class="modal" aria-labelledby="agent-sdk-edit-title" aria-hidden="true">
-    <div class="modal-content modal-m modal-pin agent-access-modal-content tech-dialog tech-dialog--sdk-source">
-        <svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+    <div class="modal-content modal-l agent-access-modal-content tech-dialog tech-dialog--sdk-source modal-pin modal-pin-standard">
+        {% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
         <div class="modal-header tech-dialog-header">
             <div class="tech-title-group"><span class="tech-title-glyph"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#branch"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span id="agent-sdk-edit-title" class="modal-title">编辑 SDK 源码源</span></div>
             <button type="button" class="modal-close" aria-label="关闭编辑 SDK" data-click="sdkConfigCloseEditSource">&times;</button>
-            <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+            {% include 'components/modal-header-rule.html' %}
         </div>
         <div class="modal-body agent-access-modal-body">
             <form id="agent-sdk-edit-form" class="agent-access-create-card" data-submit="sdkConfigSubmitEdit" data-prevent>
@@ -225,7 +225,7 @@
             </form>
             <p class="agent-access-form-hint sdk-edit-hint">仅修改版本、revision 等元数据不会重新连接服务器；修改目录、连接目标或口令时，保存前会重新校验。源 ID 保持不变，远端源码不会被修改。</p>
         </div>
-        <div class="agent-access-form-actions">
+        <div class="modal-actions tech-dialog-actions agent-access-form-actions">
             <span class="agent-access-form-hint">保存后同步更新 SDK 检索配置与统计卡。</span>
             <div>
                 <button class="btn-xs" type="button" data-click="sdkConfigCloseEditSource">取消</button>
@@ -236,11 +236,11 @@
 </div>
 
 <div id="agent-access-scopes-modal" class="modal" aria-labelledby="agent-access-scopes-title" aria-hidden="true">
-    <div class="modal-content modal-m tech-dialog tech-dialog--agent-scopes"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+    <div class="modal-content modal-m tech-dialog tech-dialog--agent-scopes modal-pin modal-pin-standard">{% include 'components/modal-perimeter.html' %}<span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
         <div class="modal-header tech-dialog-header">
             <div class="tech-title-group"><span class="tech-title-glyph"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span id="agent-access-scopes-title" class="modal-title">Agent 授权范围</span></div>
             <button type="button" class="modal-close" aria-label="关闭授权范围" data-click="agentAccessCloseScopes">&times;</button>
-        <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+        {% include 'components/modal-header-rule.html' %}</div>
         <div id="agent-access-token-scope-list" class="modal-body"></div>
     </div>
 </div>

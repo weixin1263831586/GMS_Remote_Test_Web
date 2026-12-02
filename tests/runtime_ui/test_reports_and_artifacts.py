@@ -184,6 +184,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                         reportWorker: reportCells[3].textContent.trim(),
                         reportName: reportCells[4].textContent.trim(),
                         reportTimestampTitle: reportCells[4].title,
+                        reportInternalId: reportCells[4].closest('tr').dataset.timestamp,
                         reportFolder: tradefedResultFolderName(
                             '/suite/results/2026.07.30_10.39.50.173_6846'
                         ),
@@ -218,6 +219,10 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
             )
             self.assertEqual(
                 result["reportTimestampTitle"],
+                "2026.07.30_10.39.50.173_6846",
+            )
+            self.assertEqual(
+                result["reportInternalId"],
                 "cluster-job-941843984fd44e1b9111532981e188c9",
             )
             self.assertEqual(

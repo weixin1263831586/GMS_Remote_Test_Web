@@ -542,6 +542,8 @@ def knowledge_agent_tools() -> list[AgentTool]:
                 {"name": "limit", "type": "integer", "required": False, "desc": "返回数量（1-10）"},
                 {"name": "android_api_level", "type": "integer", "required": False,
                  "desc": "目标 Android API level（A13/14/15/16/17 → 33/34/35/36/37），用于版本匹配重排"},
+                {"name": "cdd_only", "type": "boolean", "required": False,
+                 "desc": "仅检索当前公开 CDD 原文，支持按 POL- 引用精确读取"},
             ],
             keywords=_kw(
                 "knowledge", "系统机制", "原理", "Android机制", "LMKD", "Binder",

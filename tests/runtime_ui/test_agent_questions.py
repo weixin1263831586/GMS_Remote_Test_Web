@@ -441,13 +441,17 @@ class RuntimeAgentQuestionTests(RuntimeUiHarness):
                  'ro.board.first_api_level or ro.board.api_level to 202604 or higher:'),
             ):
                 sections.append({'title': 'Graphics / ' + label, 'selector_panel': {'label': label}, 'clauses': [{
-                    'requirement_id': requirement_id, 'change_version': 'Android 17', 'change_kind': 'added',
+                    'requirement_id': requirement_id,
+                    'change_version': 'Android 17' if label == 'CHIPSET-17' else '',
+                    'change_kind': 'added' if label == 'CHIPSET-17' else '',
+                    'version_match_basis': 'revision_marker' if label == 'CHIPSET-17' else 'scope_condition',
                     'context_text': condition, 'source_url': source + '#' + requirement_id,
                     'original_text': f'[{requirement_id}] MUST provide the {flag} feature flag, with version 5 '
                                      '(0x5, corresponding to YYYY-MM-DD date 2026-01-01) or higher.',
                 }]})
             data = {'status': 'matched', 'requested_feature': flag, 'requested_android_version': 17,
-                    'index_consistent': True, 'latest_scan_confirmed': True, 'feature_marked_matches': 2,
+                    'index_consistent': True, 'latest_scan_confirmed': True, 'feature_marked_matches': 1,
+                    'feature_applicability_matches': 1,
                     'revision_text_scope': 'active_markup_only', 'sections': sections}
             page.route('**/api/gms-update-center/requirements/clauses?*', lambda route: route.fulfill(
                 status=200, content_type='application/json',
@@ -488,6 +492,55 @@ class RuntimeAgentQuestionTests(RuntimeUiHarness):
             page.get_by_role('button', name='重新读取 GMS 政策').click()
             expect(evidence.get_by_text('with version 6', exact=False)).to_be_visible()
             expect(threshold).to_have_count(0)
+        finally:
+            page.close()
+
+    def test_policy_comparison_keeps_public_excerpt_when_partner_sync_needs_login(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.route('**/api/gms-update-center/requirements/clauses?*', lambda route: route.fulfill(
+                status=200, content_type='application/json', body=json.dumps({'success': True, 'data': {
+                    'status': 'matched', 'indexed_at': '2026-12-02', 'latest_scan_confirmed': False,
+                    'refresh_status': 'partner_session_unverified',
+                    'sections': [{'title': 'Fixture Partner', 'text': 'Retained Partner excerpt'}],
+                }})))
+            page.evaluate("""() => renderAgentSession({session_id: 'policy-comparison', status: 'idle', steps: [], messages: [{
+                id: 'public-and-partner', role: 'assistant', content: 'Public CDD excerpt',
+                data: {gms_policy_lookup: 'section:fixture', gms_policy_with_cdd: true}
+            }]})""")
+            page.get_by_role('button', name='读取 GMS 政策原文', exact=True).click()
+            evidence = page.locator('.agent-policy-evidence')
+            expect(evidence).to_contain_text('上次成功索引')
+            expect(evidence).to_contain_text('Firefox')
+            expect(evidence).to_contain_text('Retained Partner excerpt')
+            expect(page.locator('.agent-answer')).to_contain_text('Public CDD excerpt')
+        finally:
+            page.close()
+
+    def test_knowledge_answer_feedback_only_writes_on_submit(self):
+        page = self.new_page()
+        submissions = []
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+
+            def save(route):
+                submissions.append((route.request.method, route.request.post_data_json))
+                route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                    'success': True, 'data': {'feedback': {'reason': 'wrong_scope'}}}))
+
+            page.route('**/api/agent/sessions/feedback-session/messages/answer/feedback', save)
+            page.evaluate("""() => renderAgentSession({session_id: 'feedback-session', status: 'idle', steps: [], messages: [{
+                id: 'answer', role: 'assistant', content: 'Fixture answer', data: {knowledge_route: 'reviewed'}
+            }]})""")
+            page.get_by_text('标记回答有误', exact=True).click()
+            page.get_by_role('combobox', name='问题类型').select_option('wrong_scope')
+            assert not submissions
+            page.get_by_role('button', name='保存标记', exact=True).click()
+            expect(page.get_by_text('已标记 · 版本或适用条件错误', exact=True)).to_be_visible()
+            assert submissions == [('PUT', {'reason': 'wrong_scope'})]
         finally:
             page.close()
 

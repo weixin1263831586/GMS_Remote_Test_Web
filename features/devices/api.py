@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from datetime import datetime
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Request
@@ -87,7 +87,7 @@ async def get_connected_devices(
     client_id = runtime.get_client_id_from_request(request)
     get_or_create_user_state(client_id)
 
-    now = datetime.now().timestamp()
+    now = time.time()
     with runtime.global_state.device_cache_lock:
         cached_devices = runtime.global_state.device_cache.get("devices") or []
         cache_timestamp = runtime.global_state.device_cache.get("timestamp", 0)

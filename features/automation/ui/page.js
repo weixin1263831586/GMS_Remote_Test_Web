@@ -11,12 +11,10 @@ function workflowTabGroupPrimary(pane) { return pane === 'plans' ? 'plans' : (pa
 function setAtsDialog(id) {
     const open = Boolean(id);
     if (open && !document.querySelector('.ats-shell').inert) atsDialogFocus = document.activeElement;
-    for (const key of ATS_DIALOGS) {
-        const el = qs('workflow-pane-' + key);
-        const visible = key === id;
-        el.classList.toggle('show', visible);
-        el.setAttribute('aria-hidden', String(!visible));
-    }
+    ModalLifecycle.selectExclusive(
+        ATS_DIALOGS.map(key => qs('workflow-pane-' + key)),
+        open ? qs('workflow-pane-' + id) : null
+    );
     document.querySelector('.ats-shell').inert = open;
     syncAutomationOverlayState();
     if (open) qs('workflow-pane-' + id).querySelector('.modal-close')?.focus({preventScroll:true});
@@ -151,10 +149,14 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
 
 // Automation page entry chunk; loaded by page.html in dependency order.
 document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && qs('ats-trace-drawer')?.classList.contains('open')) {
+    const drawer = qs('ats-trace-drawer');
+    if (event.defaultPrevented || !drawer?.classList.contains('open') || document.querySelector('.password-backdrop, dialog[open]')) return;
+    if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         closeTrace();
+    } else {
+        ModalLifecycle.trapFocus(event, drawer, 'button, input, select, textarea, summary, a[href]');
     }
 });
 
@@ -162,13 +164,7 @@ document.addEventListener('keydown', event => {
     const dialog = ATS_DIALOGS.map(key => qs('workflow-pane-' + key)).find(el => el.classList.contains('show'));
     if (event.defaultPrevented || !dialog || document.querySelector('.password-backdrop, dialog[open], #ats-trace-drawer.open')) return;
     if (event.key === 'Escape') { event.preventDefault(); closeAtsDialog(); }
-    if (event.key === 'Tab') {
-        const nodes = [...dialog.querySelectorAll('button, input, select, textarea, summary, a[href]')]
-            .filter(el => !el.disabled && el.tabIndex >= 0 && el.offsetParent !== null);
-        const first = nodes[0], last = nodes[nodes.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
+    ModalLifecycle.trapFocus(event, dialog, 'button, input, select, textarea, summary, a[href]');
 });
 
 // WAI-ARIA tabs pattern：tablist 内左右方向键移动焦点并激活页签，

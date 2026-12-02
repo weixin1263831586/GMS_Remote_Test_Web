@@ -249,6 +249,15 @@ class BootstrapTests(unittest.TestCase):
             )
             self.assertEqual(nav.status_code, 303)
             self.assertEqual(nav.headers['location'], '/')
+            for destination in ('iframe', 'frame'):
+                embedded = client.get(
+                    '/api/test/suites/download?suite_path=/tmp/suite&path=a.html',
+                    headers={'Accept': 'text/html', 'Sec-Fetch-Dest': destination},
+                )
+                self.assertEqual(embedded.status_code, 401)
+                self.assertNotIn('location', embedded.headers)
+                self.assertIn('data-gms-auth-required', embedded.text)
+                self.assertNotIn('id="auth-gate"', embedded.text)
             api = client.get(
                 '/api/test/suites/download?suite_path=/tmp/suite&path=a.html',
                 headers={'Accept': '*/*'},

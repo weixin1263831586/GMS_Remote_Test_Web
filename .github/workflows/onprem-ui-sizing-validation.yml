@@ -29,7 +29,7 @@ concurrency:
 jobs:
   ui-geometry:
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - name: Confirm registered lab Runner
         shell: bash
@@ -97,7 +97,13 @@ jobs:
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_composer_uses_shared_spacing \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_execution_timeline_uses_shared_spacing \
             tests/runtime_ui/test_agent_redmine.py \
+            tests/runtime_ui/test_auth_dialog.py::AuthDialogTests::test_setup_gate_is_exclusive_and_repeated_requests_preserve_fields \
+            tests/runtime_ui/test_auth_dialog.py::AuthDialogTests::test_embedded_auth_required_document_uses_only_outer_gate \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_redmine_main_step_owns_latest_state_after_read_only_queries \
+            tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_agent_prose_timestamps_render_and_export_in_browser_timezone \
+            tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_timestamped_summary_and_raw_evidence_in_multiple_timezones \
+            tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_aoa_profile_and_file_browser_times_use_local_timezone \
+            tests/runtime_ui/test_device_review_login.py::ReviewLoginBrowserTests::test_review_timestamps_follow_browser_timezone \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_sdk_first_load_keeps_toolbar_and_table_stationary \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_security_audit_unelevated_state_offers_a_working_elevation_button \
             tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_anonymous_mode_opens_elevation_dialog_before_desktop_request \
@@ -132,6 +138,34 @@ jobs:
             tests/runtime_ui/test_disk_audit_refresh.py \
             tests/runtime_ui/test_suite_browser_search_race.py \
             --junitxml="$GMS_UI_PREVIEW_DIR/junit.xml"
+      - name: Complete modal inventory and lifecycle regression on lab Chromium
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          GMS_MODAL_MATRIX_OUT: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/modal-matrix
+          GMS_MODAL_GALLERY_OUT: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}/modal-gallery
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -uo pipefail
+          mkdir -p "$GMS_MODAL_MATRIX_OUT" "$GMS_MODAL_GALLERY_OUT"
+          python="$RUNNER_TEMP/gms-ui-sizing-venv/bin/python"
+          result=0
+          "$python" -m pytest -q \
+            tests/runtime_ui/test_modal_inventory_runner.py \
+            --junitxml="$GMS_UI_PREVIEW_DIR/modal-inventory.xml" || result=1
+          "$python" -m tests.runtime_ui.modal_matrix_report "$GMS_MODAL_MATRIX_OUT" --fail-incomplete || result=1
+          "$python" -m pytest -q \
+            tests/runtime_ui/test_modals.py \
+            tests/runtime_ui/test_modal_redesign.py \
+            tests/runtime_ui/test_modal_consistency.py \
+            tests/runtime_ui/test_modal_compact_layout.py \
+            tests/runtime_ui/test_agent_redmine.py \
+            tests/runtime_ui/test_daily_brief_review.py \
+            tests/runtime_ui/test_daily_brief_review_timeline.py \
+            --junitxml="$GMS_UI_PREVIEW_DIR/modal-lifecycle.xml" || result=1
+          exit "$result"
       - name: Upload computed geometry and screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

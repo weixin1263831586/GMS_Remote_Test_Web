@@ -16,6 +16,7 @@ from foundation.dashboard_config import (
     profile_id as _profile_id,
 )
 from foundation.secrets import decrypt_secret, encrypt_secret
+from foundation.timestamps import try_parse_utc, utc_iso
 
 
 # Gerrit 分页查询每页大小上限（配置默认每页 500，可调高至该值以减少翻页）。
@@ -509,8 +510,8 @@ def normalize_gerrit_change(raw: dict[str, Any]) -> dict[str, Any]:
             "email": str(owner.get("email") or ""),
             "username": str(owner.get("username") or ""),
         } if isinstance(owner, dict) else {},
-        "created": created.isoformat(timespec="seconds") if created else str(raw.get("created") or raw.get("createdOn") or ""),
-        "updated": updated.isoformat(timespec="seconds") if updated else str(raw.get("updated") or raw.get("lastUpdated") or ""),
+        "created": utc_iso(created) if created else str(raw.get("created") or raw.get("createdOn") or ""),
+        "updated": utc_iso(updated) if updated else str(raw.get("updated") or raw.get("lastUpdated") or ""),
         "url": str(raw.get("url") or ""),
         "wip": bool(raw.get("work_in_progress") or raw.get("wip")),
     }
@@ -554,30 +555,15 @@ def _to_raw_dashboard_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _parse_gerrit_datetime(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(float(value), tz=timezone.utc).replace(tzinfo=None)
+    """Gerrit calendar statistics use UTC; keep their naive UTC bucket interface."""
     text = str(value or "").strip()
-    if not text:
-        return None
-    if text.isdigit():
-        return datetime.fromtimestamp(int(text), tz=timezone.utc).replace(tzinfo=None)
-    for candidate in (text, text.replace("Z", "+00:00")):
+    if isinstance(value, (int, float)) or text.isdigit():
         try:
-            parsed = datetime.fromisoformat(candidate)
-            if parsed.tzinfo:
-                parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-            return parsed
-        except ValueError:
-            pass
-    trimmed = text.split(".", 1)[0]
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
-        try:
-            return datetime.strptime(trimmed, fmt)
-        except ValueError:
-            continue
-    return None
+            return datetime.fromtimestamp(float(value), tz=timezone.utc).replace(tzinfo=None)
+        except (ValueError, OverflowError, OSError):
+            return None
+    parsed = try_parse_utc(value)
+    return parsed.replace(tzinfo=None) if parsed is not None else None
 
 
 def _bucket_rows(bucket: dict[str, int], label_key: str, limit: int) -> list[dict[str, Any]]:

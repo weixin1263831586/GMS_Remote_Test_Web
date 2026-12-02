@@ -46,6 +46,11 @@ async function initializeRedmineAnalysisView() {
   try {
     if (!runId || !Number.isSafeInteger(issueId) || issueId <= 0) throw new Error('分析任务标识无效。');
     await openLinkedRedmineAnalysis(runId, issueId);
+    if (closed) {
+      var reader = ModalLifecycle.findGroup('redmine-analysis-reader');
+      if (reader) removeDynamicModal(reader.id);
+      return;
+    }
     loading?.remove();
     observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
     // Reveal only after the original modal is laid out.

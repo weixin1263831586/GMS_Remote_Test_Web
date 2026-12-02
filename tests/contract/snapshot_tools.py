@@ -39,9 +39,14 @@ def _shell_template_sources(relative: str, parents: tuple[Path, ...] = ()) -> tu
     return text, list(dict.fromkeys(paths))
 
 
+def read_shell_fragment(relative: str) -> str:
+    """Read a Shell fragment with declared includes expanded."""
+    return _shell_template_sources(relative)[0]
+
+
 def read_shell_template() -> str:
     """Expand declared Jinja includes while retaining runtime template expressions."""
-    return _shell_template_sources('shell.html')[0]
+    return read_shell_fragment('shell.html')
 
 
 def shell_template_paths() -> list[Path]:

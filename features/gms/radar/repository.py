@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from foundation.database import ensure_schema
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.timestamps import as_utc, parse_utc, utc_iso
 
 from .models import RadarConfig, next_scan, utc_now
 from .periods import aggregate_period, closed_periods, period_bounds
@@ -115,7 +116,7 @@ class RadarStore:
             slot = None
             if trigger == 'schedule':
                 due = row['next_run_at']
-                if not config['enabled'] or not due or due > now.isoformat():
+                if not config['enabled'] or not due or parse_utc(due) > as_utc(now):
                     return None
                 slot = due
                 owner_id, username = row['owner_id'], row['username']
@@ -127,7 +128,7 @@ class RadarStore:
             cursor = conn.execute('''INSERT INTO radar_runs
                 (trigger,slot,status,started_at,config,owner_id,username)
                 VALUES(?,?,'running',?,?,?,?)''',
-                (trigger, slot, now.isoformat(), json.dumps(config), owner_id, username))
+                (trigger, slot, utc_iso(now, timespec="auto", zulu=False), json.dumps(config), owner_id, username))
             return int(cursor.lastrowid)
 
     def finish(self, run_id, status, summary, changes, *, now=None):
@@ -152,7 +153,7 @@ class RadarStore:
                   json.dumps(item['before'], ensure_ascii=False), json.dumps(item['after'], ensure_ascii=False))
                  for item in changes])
             conn.execute('UPDATE radar_runs SET status=?,summary=?,finished_at=? WHERE id=?',
-                         (status, json.dumps(summary, ensure_ascii=False), now.isoformat(), run_id))
+                         (status, json.dumps(summary, ensure_ascii=False), utc_iso(now, timespec="auto", zulu=False), run_id))
             # 清理同时超出每日保留天数及保留数量的终态记录与孤儿明细。
             conn.execute('''DELETE FROM radar_runs WHERE trigger IN ('manual','schedule')
                 AND status!='running' AND julianday(finished_at)<=julianday(?) AND id NOT IN (
@@ -205,7 +206,7 @@ class RadarStore:
                     (trigger,slot,status,started_at,finished_at,config,owner_id,username,summary)
                     VALUES(?,?,?,?,?,?,?,?,?)""",
                     (kind, slot, 'completed' if summary['period']['complete'] else 'partial',
-                     begin.isoformat(), now.isoformat(), json.dumps(config), setting['owner_id'],
+                     begin.isoformat(), utc_iso(now, timespec="auto", zulu=False), json.dumps(config), setting['owner_id'],
                      setting['username'], json.dumps(summary, ensure_ascii=False)))
                 run_id = int(cursor.lastrowid)
                 conn.executemany("""INSERT INTO radar_changes
@@ -270,7 +271,7 @@ class RadarStore:
             conn = stack.enter_context(self.connect())
             stack.enter_context(conn)
             conn.execute("""UPDATE radar_runs SET status='interrupted',finished_at=?
-                WHERE status='running'""", (utc_now().isoformat(),))
+                WHERE status='running'""", (utc_iso(timespec="auto", zulu=False),))
             conn.execute("""UPDATE radar_runs SET
                 email_status=CASE WHEN email_status='sending' THEN 'unknown' ELSE 'failed' END,
                 email_error='服务重启；请核对邮件台账后重发本次汇总'

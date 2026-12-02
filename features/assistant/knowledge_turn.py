@@ -7,6 +7,7 @@ import re
 
 from features.retrieval import collect_answer_evidence, parse_grounded_answer
 
+from .knowledge_answer import format_knowledge_answer
 from .session_log import _append_message, _append_step
 from .session_registry import _now_iso
 
@@ -23,6 +24,8 @@ _OPERATION = re.compile(
     r"测试报告|测试结果|跑.{0,30}(?:CTS|GTS|VTS|STS)|确认计划",
     re.IGNORECASE,
 )
+_PUBLIC_CDD = re.compile(r"\bCDD\b|source\.android\.com/docs/compatibility", re.I)
+_EXECUTION = re.compile(r"(?:请|帮我|立即|现在)\s*(?:执行|开始|启动|停止|取消|删除|修改|下载|烧写|刷机)|跑.{0,30}(?:CTS|GTS|VTS|STS)", re.I)
 
 
 def knowledge_route(message):
@@ -30,7 +33,7 @@ def knowledge_route(message):
     text = str(message or "").strip()
     # Explicit official-standard questions belong to the public source
     # route, never a personal-document-only lookup.
-    if re.search(r"\bCDD\b|source\.android\.com/docs/compatibility", text, re.IGNORECASE):
+    if _PUBLIC_CDD.search(text):
         return None
     if not text or len(text) > 300 or _OPERATION.search(text):
         return None
@@ -41,6 +44,14 @@ def knowledge_route(message):
     if _EXPLICIT.search(text):
         return "overview"
     return None
+
+
+def is_read_only_knowledge(question):
+    return bool(knowledge_route(question) or is_public_cdd_question(question))
+
+
+def is_public_cdd_question(question):
+    return bool(_PUBLIC_CDD.search(question) and not _EXECUTION.search(question))
 
 
 def command_direction(question):
@@ -83,14 +94,9 @@ async def run_knowledge_turn(session, request, req, *, execute, infer):
     data = result.data if isinstance(result.data, dict) else {}
     evidence = collect_answer_evidence(data.get("items") or [])
     if not result.success or not data.get("topic_matched") or not evidence:
-        # Informational queries must not silently become device operations.
-        if not (_OVERVIEW.search(question) or _TECH_TOPIC.fullmatch(question)
-                or _EXPLICIT.search(question) or re.search(r"命令|地址|服务器|路径|含义", question)):
-            return False
         if session.get("status") != "cancelled":
             _append_step(session, "知识证据检索", "warning", "未取得足够匹配的授权原文。", started_at=started)
-            _append_message(session, "assistant", "知识空间暂未找到足以回答该问题的原文。可补充文档名称或具体技术术语；本轮未发起设备操作。")
-        return True
+        return False
     if session.get("status") == "cancelled":
         return True
     _append_step(session, "知识证据检索", "done", f"已取得 {len(evidence)} 个原文片段。",
@@ -125,6 +131,8 @@ async def run_knowledge_turn(session, request, req, *, execute, infer):
     model_metrics = {}
     if direct:
         claims, gaps = [(direct.text.strip(), [(direct, direct.text)])], []
+    elif infer is None:
+        claims, gaps = [], []
     else:
         model_calls = 1
         try:
@@ -159,24 +167,19 @@ async def run_knowledge_turn(session, request, req, *, execute, infer):
         return True
     accepted = [(statement, citations) for statement, citations in claims
                 if all(item.reference in valid for item, _ in citations)]
-    sources = {}
-    for _, citations in accepted:
-        for item, _ in citations:
-            sources.setdefault(item.reference, item)
+    metadata = {"knowledge_route": mode}
     if accepted:
-        numbers = {ref: i for i, ref in enumerate(sources, 1)}
-        body = "\n\n".join(statement + ("\n\n" if statement.rstrip().endswith(("|", "```")) else " ") + " ".join(
-            f"[{n}]" for n in dict.fromkeys(numbers[item.reference] for item, _ in citations)
-        ) for statement, citations in accepted)
         if len(accepted) != len(claims):
             gaps.append("部分原文已变化，未展示对应结论。")
-        if gaps:
-            body += "\n\n**待确认：** " + "；".join(gaps)
+        body, metadata = format_knowledge_answer(accepted, gaps)
+        metadata["knowledge_route"] = mode
         status = "done"
     elif not claims and not direction and evidence[0].reference in valid:
         item = evidence[0]
-        sources[item.reference] = item
-        body = "暂未生成可核对的回答，以下是相关原文（尚未综合确认）：\n\n" + item.text
+        quoted = "\n".join(f"> {line}" for line in item.text.splitlines())
+        body, metadata = format_knowledge_answer([("暂未生成可核对的回答。相关原文如下。\n\n" + quoted,
+                                                   [(item, item.text)])], [])
+        metadata["knowledge_route"] = mode
         status = "warning"
     else:
         body = "未取得可核对的有效结论，或原文已发生变化。请重新查询。"
@@ -184,20 +187,9 @@ async def run_knowledge_turn(session, request, req, *, execute, infer):
     _append_step(session, "知识回答与引用核对", status,
                  "已核对原文引用。" if accepted else "未生成可核对的结论。",
                  data={"kind": "knowledge_answer", "model_calls": model_calls,
-                       "citation_check": "literal", "independent_verification": False,
+                       "citation_check": "literal_and_values", "independent_verification": False,
                        **model_metrics},
                  started_at=model_start)
     session["agent_backend"] = {"mode": "kkagent", "state": "ready" if accepted else "failed"}
-    if sources:
-        body += "\n\n**来源**\n" + "\n".join(
-            f"- [{i}] {item.title} · {item.heading}" for i, item in enumerate(sources.values(), 1)
-        )
-    # Never expose the internal marker in the conversational presentation.
-    body = re.sub(r"\*{0,3}REDACTED\*{0,3}", "请查阅授权原文", body)
-    _append_message(session, "assistant", body, data={
-        "knowledge_sources": [{"doc_id": item.document_id, "title": item.title,
-                               "heading": item.heading.removeprefix(item.title + " / "), "reference": item.reference,
-                               "revision": item.revision} for item in sources.values()],
-        "knowledge_route": mode,
-    })
+    _append_message(session, "assistant", body, data=metadata)
     return True

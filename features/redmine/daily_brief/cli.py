@@ -19,7 +19,8 @@ import fcntl
 import logging
 import os
 import sys
-from datetime import datetime
+
+from foundation.timestamps import local_clock
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -90,7 +91,7 @@ def _run_mode(mode: str, owner_ids: list[str]) -> int:
 
     # 两类定时入口每分钟调用一次，因此无 --owner 时只投递当前分钟配置的
     # owner。显式 --owner 是人工试跑，必须不受时刻筛选影响。
-    due_time = datetime.now().strftime("%H:%M") if not owner_ids else None
+    due_time = local_clock().strftime("%H:%M") if not owner_ids else None
     owners = owner_ids or _enabled_owner_ids(trigger_time=due_time, mode=mode)
     if not owners:
         logger.warning("no enabled daily-brief owners; nothing to do")

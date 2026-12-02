@@ -81,7 +81,7 @@ class AuthDialogTests(RuntimeUiHarness):
                     capture('login', 'form.auth-panel')
                     if viewport['width'] >= 768 and viewport['height'] >= 720:
                         login_box = page.locator('form.auth-panel').bounding_box()
-                        self.assertAlmostEqual(login_box['width'], 540, delta=1)
+                        self.assertAlmostEqual(login_box['width'], 500, delta=1)
                         self.assertLess(login_box['height'], 420)
                 with self.subTest(mode='setup', viewport=viewport):
                     page.evaluate('state.authBootstrapTokenRequired = true; showAuthGate(true)')
@@ -95,7 +95,7 @@ class AuthDialogTests(RuntimeUiHarness):
                     capture('setup', 'form.auth-panel')
                     if viewport['width'] >= 768 and viewport['height'] >= 720:
                         setup_box = page.locator('form.auth-panel').bounding_box()
-                        self.assertAlmostEqual(setup_box['width'], 440, delta=1)
+                        self.assertAlmostEqual(setup_box['width'], 500, delta=1)
                         self.assertLess(setup_box['height'], 460)
                     fields = [
                         page.locator(selector).bounding_box()
@@ -382,6 +382,65 @@ class AuthDialogTests(RuntimeUiHarness):
         finally:
             page.close()
 
+
+    def test_setup_gate_is_exclusive_and_repeated_requests_preserve_fields(self):
+        page = self.login_page()
+        try:
+            page.evaluate("""() => {
+                hideAuthGate();
+                ModalManager.open('elevate-modal');
+                state.authSetupRequired = true;
+                state.authBootstrapTokenRequired = true;
+                showAuthGate(true);
+            }""")
+            expect(page.locator('#auth-gate')).to_be_visible()
+            expect(page.locator('#elevate-modal')).to_be_hidden()
+            page.locator('#auth-password').fill('isolated-render-fixture')
+            page.locator('#auth-bootstrap-token').fill('test-bootstrap-token')
+            page.evaluate("""() => {
+                document.getElementById('auth-message').textContent = 'fixture error';
+                showAuthGate(false);
+                showAuthGate(true);
+                ModalManager.open('username-detect-modal');
+            }""")
+            expect(page.locator('#auth-title')).to_have_text('初始化管理员账户')
+            expect(page.locator('#auth-gate > .auth-panel:visible')).to_have_count(1)
+            expect(page.locator('.modal.show')).to_have_count(0)
+            expect(page.locator('#auth-password')).to_have_value('isolated-render-fixture')
+            expect(page.locator('#auth-bootstrap-token')).to_have_value('test-bootstrap-token')
+            expect(page.locator('#auth-message')).to_have_text('fixture error')
+            page.evaluate("hideAuthGate()")
+            self.assertFalse(page.evaluate("document.body.classList.contains('auth-gate-open')"))
+        finally:
+            page.close()
+
+    def test_embedded_auth_required_document_uses_only_outer_gate(self):
+        page = self.login_page()
+        try:
+            page.route('**/api/auth/status', lambda route: route.fulfill(json={
+                'auth_required': True, 'authenticated': False,
+                'setup_required': True, 'bootstrap_token_required': True,
+            }))
+            page.route('**/cluster?auth-fixture=1', lambda route: route.fulfill(
+                status=401, content_type='text/html',
+                body='<!doctype html><html data-gms-auth-required><body>请登录</body></html>',
+            ))
+            page.evaluate("""() => {
+                hideAuthGate();
+                state.authGateDismissed = false;
+                setLazyFrameSource(document.getElementById('cluster-frame'), '/cluster?auth-fixture=1');
+            }""")
+            expect(page.locator('#auth-title')).to_have_text('初始化管理员账户')
+            expect(page.locator('#auth-gate > .auth-panel:visible')).to_have_count(1)
+            child = page.frame_locator('#cluster-frame')
+            expect(child.locator('html')).to_have_attribute('data-gms-auth-required', '')
+            expect(child.locator('#auth-gate')).to_have_count(0)
+            expect(page.locator('#cluster-frame').locator('..')).to_have_attribute('data-frame-state', 'error')
+            self.assertTrue(page.evaluate("""() => getComputedStyle(
+                document.querySelector('#page-cluster .embedded-frame-loading')
+            ).visibility === 'hidden'"""))
+        finally:
+            page.close()
 
     def test_compact_setup_still_displays_authentication_errors(self):
         page = self.login_page()

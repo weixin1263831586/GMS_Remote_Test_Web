@@ -1,7 +1,6 @@
 """Approval login accepts the resource owner and distinguishes missing requests."""
 
 import json
-import time
 
 from tests.runtime_ui.harness import RuntimeUiHarness
 
@@ -12,6 +11,7 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
             for initial_status in (401, 403, 404):
                 with self.subTest(kind=kind, initial_status=initial_status):
                     page = self.new_page()
+                    page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride', {'timezoneId': 'Asia/Shanghai'})
                     role = {401: "admin", 403: "user", 404: "device_operator"}[initial_status]
                     username = "ui-admin" if role == "admin" else f"ui-owner-{kind}-{initial_status}"
                     if role != "admin":
@@ -51,13 +51,13 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
                             return
                         item = {"filename": "fixture.apk", "package": "com.example.app", "signers": ["b" * 64],
                                 "worker_id": "worker", "serial": "SERIAL", "sha256": "c" * 64,
-                                "expires_at": time.time() + 300,
+                                "expires_at": 1796177561,
                                 "status": ("completed" if kind == "deployments" else "active") if state["approvals"] else "pending",
                                 "replace_existing": True, "actor_id": "agent:a", "baseline_sha256": "c" * 64,
                                 "operations": ["stop"], "duration_minutes": 60}
                         route.fulfill(content_type="application/json", body=json.dumps({
                             "success": True, "deployment" if kind == "deployments" else "session": item,
-                            "operations": [],
+                            "operations": [{"started_at": 1796169598, "action": "stop", "status": "completed"}],
                         }))
 
                     page.on("response", login_response)
@@ -92,6 +92,9 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
                             self.fail(f"login state={state}, error={page.locator('#review-login-error').inner_text()}, status={page.locator('#status').inner_text()}")
                         page.wait_for_function("!document.getElementById('approve').disabled")
                         self.assertEqual(page.url, self.base_url + path + "/review")
+                        self.assertIn("2026-12-02 10:12:41", page.locator("#details").inner_text())
+                        if kind == "debug-sessions":
+                            self.assertIn("2026-12-02 07:59:58", page.locator("#operations").inner_text())
                         self.assertEqual(page.locator("#review-login-password").input_value(), "")
                         self.assertIsNone(state["switch_target"])
                         self.assertEqual(page.request.get(self.base_url + "/api/auth/status").json()["user"]["role"], role)
@@ -102,6 +105,49 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
                         self.assertEqual(errors, [])
                     finally:
                         page.close()
+
+    def test_review_timestamps_follow_browser_timezone(self):
+        for kind in ("deployments", "debug-sessions"):
+            page = self.new_page()
+            errors = []
+            page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
+            path = "/api/devices/" + kind + "/" + "a" * 32
+            item = {
+                "filename": "fixture.apk", "package": "com.example.app", "signers": [],
+                "worker_id": "worker", "serial": "SERIAL", "sha256": "c" * 64,
+                "expires_at": 1796177561, "status": "pending", "actor_id": "agent:a",
+                "baseline_sha256": "c" * 64, "operations": ["stop"], "duration_minutes": 60,
+            }
+
+            def handle(route, kind=kind, item=item):
+                if route.request.url.endswith("/review"):
+                    route.continue_()
+                    return
+                route.fulfill(content_type="application/json", body=json.dumps({
+                    "success": True, "deployment" if kind == "deployments" else "session": item,
+                    "operations": [{"started_at": 1796169598, "action": "stop", "status": "completed"}],
+                }))
+
+            page.route("**" + path + "**", handle)
+            try:
+                cdp = page.context.new_cdp_session(page)
+                for zone, expiry, history in (
+                    ("UTC", "2026-12-02 02:12:41", "2026-12-01 23:59:58"),
+                    ("Asia/Shanghai", "2026-12-02 10:12:41", "2026-12-02 07:59:58"),
+                    ("America/Los_Angeles", "2026-12-01 18:12:41", "2026-12-01 15:59:58"),
+                    ("Asia/Tokyo", "2026-12-02 11:12:41", "2026-12-02 08:59:58"),
+                    ("Asia/Kolkata", "2026-12-02 07:42:41", "2026-12-02 05:29:58"),
+                ):
+                    with self.subTest(kind=kind, zone=zone):
+                        cdp.send("Emulation.setTimezoneOverride", {"timezoneId": zone})
+                        page.goto(self.base_url + path + "/review")
+                        page.wait_for_function("!document.getElementById('approve').disabled")
+                        self.assertIn(expiry, page.locator("#details").inner_text())
+                        if kind == "debug-sessions":
+                            self.assertIn(history, page.locator("#operations").inner_text())
+                self.assertEqual(errors, [])
+            finally:
+                page.close()
 
     def test_successful_login_with_missing_or_other_owner_request_stops_prompting(self):
         for kind in ("deployments", "debug-sessions"):

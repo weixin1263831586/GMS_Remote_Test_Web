@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from foundation.timestamps import utc_iso
+from foundation.timestamps import as_utc, next_wall_occurrence, utc_iso
 
 
 def utc_text(value: datetime) -> str:
@@ -46,27 +46,18 @@ class PlanSchedule(BaseModel):
         return self
 
     def next_after(self, now: datetime) -> str:
-        if now.tzinfo is None:
+        if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError('Schedule requires a timezone-aware clock')
         if self.kind == 'manual':
             return ''
         if self.kind == 'interval':
-            return utc_text(now + timedelta(minutes=self.interval_minutes))
-        zone = ZoneInfo(self.timezone)
-        local = now.astimezone(zone)
+            return utc_text(as_utc(now) + timedelta(minutes=self.interval_minutes))
         hour, minute = map(int, self.time.split(':'))
-        for offset in range(9):
-            day = local.date() + timedelta(days=offset)
-            if self.kind == 'weekly' and day.weekday() not in self.weekdays:
-                continue
-            candidate = datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone, fold=0)
-            utc_candidate = candidate.astimezone(timezone.utc)
-            # Nonexistent spring-forward times are skipped; fall-back uses fold 0 once.
-            if utc_candidate.astimezone(zone).replace(tzinfo=None) != candidate.replace(tzinfo=None):
-                continue
-            if utc_candidate > now:
-                return utc_text(utc_candidate)
-        raise ValueError('No schedule occurrence found')
+        return utc_text(next_wall_occurrence(
+            now, zone=ZoneInfo(self.timezone), clock=time(hour, minute),
+            weekdays=self.weekdays if self.kind == 'weekly' else None,
+            gap_policy='skip',
+        ))
 
 
 class PlanSettingsRequest(BaseModel):

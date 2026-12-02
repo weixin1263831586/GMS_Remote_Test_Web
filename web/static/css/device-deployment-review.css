@@ -6,8 +6,6 @@ dd{margin:0;overflow-wrap:anywhere}
 button{padding:12px 20px;border:0;border-radius:8px;background:var(--primary-gradient);color:white;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}a{margin-left:20px;color:var(--primary-light)}
 @media(max-width:600px){main{padding:20px}dl{grid-template-columns:1fr;gap:4px}dd{margin-bottom:12px}}
-#review-login-modal .modal-content{box-sizing:border-box;padding:28px;overflow:auto}
-#review-login-modal .modal-content h2{margin-top:0}#review-login-modal .modal-content label{display:block;margin-top:12px}
-#review-login-modal .modal-content input{box-sizing:border-box;width:100%;padding:10px;border:1px solid var(--border-color);border-radius:8px;background:var(--darker-bg);color:var(--text-primary)}
-#review-login-error{color:var(--danger-color);min-height:1.6em}#review-login-cancel{background:var(--lighter-bg);color:var(--text-primary)}
-body.modal-open{overflow:hidden}#review-login-open{margin:12px 0;background:var(--lighter-bg);color:var(--text-primary)}
+#review-login-error{color:var(--danger-color);margin:0}
+#review-login-error:empty{display:none}
+#review-login-open{margin:12px 0;background:var(--lighter-bg);color:var(--text-primary)}

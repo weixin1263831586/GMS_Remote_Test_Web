@@ -4,6 +4,8 @@ import json
 from datetime import datetime, timedelta
 from typing import Any
 
+from foundation.timestamps import as_utc, instant_order_key, try_parse_utc
+
 from ..users import (
     NON_ACTIONABLE_STATUS_NAMES,
     RESOLVED_STATUS_NAMES,
@@ -11,7 +13,6 @@ from ..users import (
     _looks_like_rk_actor,
     _name_matches_keys,
     _now,
-    _parse_dt,
     _sorted_slice,
     _time_key,
     name_keys,
@@ -128,12 +129,12 @@ class RepositoryQueryMixin:
         *,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """Full decoded issues closed in ``[start_iso, end_iso)`` (string compare).
+        """Full decoded issues closed in ``[start_iso, end_iso)`` (instant comparison).
 
         ``owner_names`` is matched loosely against ``assigned_to_name`` via
         ``name_keys`` (handles spacing/aliasing variants); ``None``/empty means
-        no owner filter. ``closed_on`` may be a bare date or full ISO timestamp,
-        hence the string-range compare ``>= start AND < end``. Used by the weekly
+        no owner filter. Calendar query boundaries use Controller local
+        time; stored timestamps compare by instant. Used by the weekly
         report's "resolved this period" list and the AI representative-issue gather.
         """
         owner_keys: set = set()
@@ -142,14 +143,14 @@ class RepositoryQueryMixin:
         base = (
             "FROM redmine_agent_issues "
             "WHERE is_resolved = 1 AND closed_on IS NOT NULL AND closed_on != '' "
-            "AND closed_on >= ? AND closed_on < ?"
+            "AND instant_key(closed_on) >= calendar_boundary_key(?) AND instant_key(closed_on) < calendar_boundary_key(?)"
         )
         params: list[Any] = [start_iso, end_iso]
         if owner_keys:
             like_clauses = " OR ".join(["assigned_to_name LIKE ?"] * len(owner_keys))
             base += f" AND ({like_clauses})"
             params += [f"%{k}%" for k in owner_keys]
-        sql = f"SELECT * {base} ORDER BY closed_on DESC LIMIT ?"
+        sql = f"SELECT * {base} ORDER BY instant_key(closed_on) DESC, issue_id DESC LIMIT ?"
         params.append(limit)
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
@@ -176,6 +177,8 @@ class RepositoryQueryMixin:
         where, params = self._build_issue_where(status, priority, category, search, assignee_names=assignee_names)
         allowed_sorts = {"updated_on", "created_on", "priority_name", "issue_id", "subject", "analysis_status"}
         sort_col = sort if sort in allowed_sorts else "updated_on"
+        if sort_col in {"updated_on", "created_on"}:
+            sort_col = f"instant_key({sort_col})"
         order_dir = "DESC" if order.lower() == "desc" else "ASC"
         with self.connect() as conn:
             rows = conn.execute(
@@ -269,9 +272,9 @@ class RepositoryQueryMixin:
         owner_keys = set()
         for name in owner_names or []:
             owner_keys.update(name_keys(name))
-        stale_after = datetime.now() - timedelta(days=max(1, int(stale_days or 1)))
+        now = as_utc(datetime.now(), naive_timezone=None)
+        stale_after = now - timedelta(days=max(1, int(stale_days or 1)))
         list_limit = max(1, min(int(list_limit or 30), 100))
-        now = datetime.now()
         window_cutoff = now - timedelta(days=int(window_days)) if int(window_days or 0) > 0 else None
 
         with self.connect() as conn:
@@ -290,7 +293,7 @@ class RepositoryQueryMixin:
                        is_resolved, last_scanned_at
                 FROM redmine_agent_issues
                 {where}
-                ORDER BY COALESCE(updated_on, created_on) DESC, issue_id DESC
+                ORDER BY COALESCE(instant_key(updated_on), instant_key(created_on)) DESC, issue_id DESC
                 """
             if matching is None:
                 rows = conn.execute(statement.format(where="")).fetchall()
@@ -348,11 +351,11 @@ class RepositoryQueryMixin:
             if reply_info.get("waiting"):
                 summary = self._issue_summary(issue, reply_info=reply_info)
                 waiting_my_reply.append(summary)
-                last_dt = _parse_dt(reply_info.get("last_external_reply_at"))
+                last_dt = try_parse_utc(reply_info.get("last_external_reply_at"))
                 if last_dt and last_dt <= stale_after:
                     in_window = True
                     if window_cutoff:
-                        issue_updated = _parse_dt(issue.get("updated_on"))
+                        issue_updated = try_parse_utc(issue.get("updated_on"))
                         if not issue_updated or issue_updated < window_cutoff:
                             in_window = False
                     if in_window:
@@ -360,11 +363,11 @@ class RepositoryQueryMixin:
             elif reply_info.get("waiting_customer"):
                 summary = self._issue_summary(issue, reply_info=reply_info)
                 waiting_customer_reply.append(summary)
-                last_dt = _parse_dt(reply_info.get("last_owner_reply_at"))
+                last_dt = try_parse_utc(reply_info.get("last_owner_reply_at"))
                 if last_dt and last_dt <= stale_after:
                     in_window = True
                     if window_cutoff:
-                        issue_updated = _parse_dt(issue.get("updated_on"))
+                        issue_updated = try_parse_utc(issue.get("updated_on"))
                         if not issue_updated or issue_updated < window_cutoff:
                             in_window = False
                     if in_window:
@@ -375,12 +378,12 @@ class RepositoryQueryMixin:
             if self._is_missing_test_report(issue):
                 missing_test_report.append(self._issue_summary(issue))
 
-        waiting_my_reply.sort(key=lambda item: item.get("last_external_reply_at") or item.get("updated_on") or "", reverse=True)
-        stale_my_reply.sort(key=lambda item: item.get("last_external_reply_at") or item.get("updated_on") or "")
-        waiting_customer_reply.sort(key=lambda item: item.get("last_owner_reply_at") or item.get("updated_on") or "", reverse=True)
-        stale_customer_reply.sort(key=lambda item: item.get("last_owner_reply_at") or item.get("updated_on") or "")
-        stale_rk_colleague_reply.sort(key=lambda item: item.get("last_external_reply_at") or item.get("updated_on") or "")
-        missing_test_report.sort(key=lambda item: item.get("updated_on") or "", reverse=True)
+        waiting_my_reply.sort(key=lambda item: instant_order_key(item.get("last_external_reply_at") or item.get("updated_on")), reverse=True)
+        stale_my_reply.sort(key=lambda item: instant_order_key(item.get("last_external_reply_at") or item.get("updated_on")))
+        waiting_customer_reply.sort(key=lambda item: instant_order_key(item.get("last_owner_reply_at") or item.get("updated_on")), reverse=True)
+        stale_customer_reply.sort(key=lambda item: instant_order_key(item.get("last_owner_reply_at") or item.get("updated_on")))
+        stale_rk_colleague_reply.sort(key=lambda item: instant_order_key(item.get("last_external_reply_at") or item.get("updated_on")))
+        missing_test_report.sort(key=lambda item: instant_order_key(item.get("updated_on")), reverse=True)
 
         return {
             "total_owned": len(owned_issues),
@@ -524,7 +527,7 @@ class RepositoryQueryMixin:
         ]
         if not activity_journals:
             return {}
-        return max(activity_journals, key=lambda item: _parse_dt(item.get("created_on")) or datetime.min)
+        return max(activity_journals, key=lambda item: instant_order_key(item.get("created_on")))
 
     # 助理/客服的程序性催办模板（如「客户，您好！请更新目前最新状况，
     # 若问题已解决或无需继续跟进，请将状态改为Closed，谢谢！」）：这类
@@ -575,7 +578,7 @@ class RepositoryQueryMixin:
         """最新一条「实质」日志：跳过程序性日志（助理模板/他人纯状态变更）。"""
         journals = sorted(
             (j for j in issue.get("journals_json") or []),
-            key=lambda item: _parse_dt(item.get("created_on")) or datetime.min,
+            key=lambda item: instant_order_key(item.get("created_on")),
         )
         for journal in reversed(journals):
             if not cls._is_procedural_journal(journal, owner_keys):

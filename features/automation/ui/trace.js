@@ -96,8 +96,9 @@ function jumpToBuildLog(jobId) {
 }
 
 function openTrace() {
-    window.atsTraceFocusOrigin = document.activeElement;
     const drawer = qs('ats-trace-drawer');
+    if (drawer.classList.contains('open')) return;
+    window.atsTraceFocusOrigin = document.activeElement;
     drawer.classList.add('open');
     if (qs('workflow-pane-events').classList.contains('show')) qs('workflow-pane-events').inert = true;
     qs('ats-trace-backdrop').classList.add('open');

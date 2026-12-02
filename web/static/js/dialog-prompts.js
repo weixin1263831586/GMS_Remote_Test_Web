@@ -1,12 +1,17 @@
 // Content-aware async forms and confirmations; user text is assigned through DOM APIs.
 (function () {
     'use strict';
-    let sequence = 0;
     const frame = `<svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>`;
     const titleIcon = `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#edit"></use></svg>`;
     function openPrompt(title, fields, options = {}) {
+        const key = JSON.stringify([title, options.message, options.submitLabel, options.danger, fields]);
+        return ModalLifecycle.serialize('form-prompt', key,
+            () => renderPrompt(title, fields, options), null);
+    }
+
+    function renderPrompt(title, fields, options) {
         return new Promise(resolve => {
-            const id = `gms-input-dialog-${++sequence}`;
+            const id = ModalLifecycle.nextId('gms-input-dialog');
             const owner = typeof ModalManager !== 'undefined' ? ModalManager : window.EmbeddedModalController;
             const modal = document.createElement(owner ? 'div' : 'dialog');
             modal.id = id;
@@ -50,16 +55,15 @@
                 inputs.set(field.name, input);
             });
             let settled = false;
-            const observer = new MutationObserver(() => {
-                if (owner && !modal.classList.contains('show')) finish(null);
-            });
-            function finish(value) {
+            function finish(value, fromOwner = false) {
                 if (settled) return;
                 settled = true;
-                observer.disconnect();
-                if (owner) owner.close(id);
-                else modal.close();
-                modal.remove();
+                if (owner) {
+                    if (!fromOwner) owner.close(id);
+                } else {
+                    ModalLifecycle.closeNative(modal);
+                    modal.remove();
+                }
                 resolve(value);
             }
             modal.querySelector('form').addEventListener('submit', event => {
@@ -72,12 +76,11 @@
             modal.addEventListener('keydown', event => { if (!owner) event.stopPropagation(); });
             modal.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
             modal.addEventListener('close', () => finish(null));
-            document.body.append(modal);
             if (owner) {
-                owner.open(id);
-                observer.observe(modal, {attributes: true, attributeFilter: ['class']});
+                owner.registerDynamic(modal, {onClose: () => finish(null, true)});
             } else {
-                modal.showModal();
+                ModalLifecycle.mount(modal);
+                ModalLifecycle.openNative(modal);
                 (modal.querySelector('input,textarea') || modal.querySelector('[data-cancel]')).focus();
             }
         });

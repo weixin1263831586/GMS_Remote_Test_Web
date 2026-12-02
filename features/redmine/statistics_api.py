@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError, record_internal_error
-from foundation.timestamps import utc_iso
+from foundation.timestamps import local_calendar_date, utc_iso
 
 from .api import (
     _DEPARTMENT_OVERDUE_CACHE,
@@ -40,7 +40,7 @@ from .repository import (
     owner_user_map_path,
     refresh_assignee_issue_snapshots,
 )
-from .utils import bounded_stale_days
+from .utils import bounded_stale_days, to_iso8601
 
 
 logger = logging.getLogger(__name__)
@@ -464,9 +464,9 @@ async def get_resolved_issues_by_date(
             "status_name": i.get("status_name"),
             "priority_name": i.get("priority_name"),
             "assigned_to_name": i.get("assigned_to_name"),
-            "closed_on": (i.get("resolved_on") or i.get("closed_on") or "")[:10],
-            "resolved_on": (i.get("resolved_on") or i.get("closed_on") or "")[:19],
-            "updated_on": (i.get("updated_on") or "")[:19],
+            "closed_on": local_calendar_date(i.get("resolved_on") or i.get("closed_on")),
+            "resolved_on": to_iso8601(i.get("resolved_on") or i.get("closed_on")),
+            "updated_on": to_iso8601(i.get("updated_on")),
             "tracker_name": i.get("tracker_name"),
             "category": i.get("category"),
         }

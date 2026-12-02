@@ -77,7 +77,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
 
         def start(route):
             requests.append((route.request.method, route.request.url))
-            scan.update(running=True, state="running")
+            scan.update(running=True, state="running", sources=[{"source_key": "gms_requirements", "state": "running", "progress_done": 0, "progress_total": 0}])
             reply(route, {"status": scan})
 
         try:
@@ -92,15 +92,27 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             expect(row.locator("td").nth(3)).to_have_text("0")
             expect(row.locator("td").nth(4)).to_have_text("同步失败")
             row.get_by_role("button", name="同步", exact=True).click()
-            expect(row.locator("td").nth(4)).to_have_text("同步中")
+            expect(row.locator("td").nth(4)).to_have_text("同步中 0%")
             expect(row.get_by_role("button", name="同步", exact=True)).to_be_disabled()
             self.assertEqual(len(requests), 1)
             self.assertEqual(requests[0][0], "POST")
+            scan["sources"][0].update(fetched=1, progress_percent=10, progress_phase="preparing")
+            expect(row.locator("td").nth(4)).to_have_text("同步中 10%", timeout=10000)
+            scan["sources"][0].update(progress_done=45, progress_total=100,
+                                      progress_percent=50, progress_phase="parsing")
+            expect(row.locator("td").nth(4)).to_have_text("同步中 50%", timeout=10000)
+            # Another source may become the top-level run; use the matching active run.
+            partner_run = {**scan}
+            scan.update(source=["cts_downloads"], sources=[], busy_sources=["cts_downloads", "gms_requirements"],
+                        active_runs=[partner_run])
+            partner_run["sources"][0].update(progress_done=100, progress_percent=99, progress_phase="publishing")
+            expect(row.locator("td").nth(4)).to_have_text("同步中 99%", timeout=10000)
             current.update(coverage={"clause_candidates": 8, "sections": 3, "table_rows": 4},
                            index_consistent=True, latest_confirmed=True, latest_scan={"state": "ready"},
                            selector_coverage={"indexed": 12, "observed": 12, "by_label": {"CHIPSET-17": 2}})
-            scan.update(running=False, state="completed")
-            page.locator('#page-notes [data-kb-refresh]').click()
+            partner_run.update(running=False, state="completed")
+            partner_run["sources"][0].update(state="ready", progress_percent=100, progress_phase="completed")
+            scan.update(running=True, busy_sources=["cts_downloads"], active_runs=[], runs=[partner_run])
             expect(row.locator("td").nth(3)).to_have_text("8")
             expect(row.locator("td").nth(4)).to_have_text("已同步（待核验）")
             expect(row.locator("td").nth(2)).to_have_text("12/12 面板")

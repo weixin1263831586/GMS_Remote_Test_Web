@@ -137,7 +137,7 @@ jobs:
               --exclude-rule python.lang.security.use-defused-xml.use-defused-xml \
               --exclude-rule gitlab.bandit.B101 \
               --json --output artifacts/semgrep.json \
-              --metrics=off --strict
+              --metrics=off --strict --timeout 60
           code=$?
           set -e
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
@@ -314,6 +314,9 @@ jobs:
       GMS_WIKI_PINNED_REVISION: "64a3963aedee5a5961ef25963520b991f14b51a1"
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          # audit_personal_rag reads the guides from a pinned Git revision.
+          fetch-depth: 0
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: "3.10"
@@ -572,6 +575,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  time-contract:
+    name: time-contract (${{ matrix.tz }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: [UTC, Asia/Shanghai, America/Los_Angeles, Asia/Tokyo, Asia/Kolkata]
+    env:
+      TZ: ${{ matrix.tz }}
+      GMS_SKIP_RUNTIME_ENV: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.10"
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Verify real business timezone contracts
+        run: |
+          python -m pytest tests/test_timestamp_contract.py \
+            tests/architecture/test_timestamp_ownership.py \
+            features/automation/tests/test_planning.py::test_schedules_use_local_timezone_and_skip_dst_gap \
+            features/gms/tests/test_update_radar.py -k "not runtime_ui" \
+            features/redmine/tests/dashboard/test_dashboard_stats.py::RedmineDashboardStatsTests::test_mixed_offset_issue_order_and_closed_range -q
+
   release-ready:
     name: release-ready
     runs-on: ubuntu-latest
@@ -581,7 +612,7 @@ jobs:
       unit-foundation, unit-feature-auth-system, unit-feature-devices-firmware,
       unit-feature-test-execution, unit-feature-assistant-reports,
       knowledge-quality, diagnosis-holdout,
-      worker-agent,
+      worker-agent, time-contract,
       security, agent-package, browser-e2e, docs-snapshots-scripts,
     ]
     if: always()

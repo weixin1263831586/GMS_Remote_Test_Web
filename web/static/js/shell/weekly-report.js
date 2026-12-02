@@ -299,7 +299,7 @@ function buildWeeklyReportMarkdown(data) {
     lines.push(`# 周报 · ${data.name || ''}`);
     lines.push('');
     lines.push(`**周期**：${r.start} ~ ${r.end}（${r.label || '自定义'}）`);
-    lines.push(`**生成时间**：${data.generated_at || ''}`);
+    lines.push(`**生成时间**：${formatLocalTimestamp(data.generated_at)}`);
     lines.push('');
 
     // AI 总结（若有，置于最前）

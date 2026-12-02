@@ -10,7 +10,7 @@ from .update_records import init_db as init_updates
 
 
 DB_PATH = settings.data_root / 'gms_update.sqlite3'
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def init_db(conn):
@@ -47,6 +47,10 @@ def init_db(conn):
         parsed INTEGER NOT NULL DEFAULT 0, fingerprint TEXT NOT NULL DEFAULT '',
         error TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT '',
         PRIMARY KEY(run_id, source_key))''')
+    columns = {r[1] for r in conn.execute('PRAGMA table_info(gms_update_source_results)')}
+    for name in ('progress_done', 'progress_total'):
+        if name not in columns:
+            conn.execute(f'ALTER TABLE gms_update_source_results ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
     conn.execute('''CREATE TABLE IF NOT EXISTS gms_update_documents (
         run_id INTEGER NOT NULL, source_key TEXT NOT NULL, url TEXT NOT NULL,
         status_code INTEGER NOT NULL, content_hash TEXT NOT NULL, state TEXT NOT NULL,

@@ -18,8 +18,9 @@ const MODAL_FOCUSABLE_SELECTOR = [
 
 function showModalError(modal, message) {
     modal.querySelector('.modal-title').textContent = '❌ 分析失败';
-    modal.querySelector('.modal-body').textContent = message;
-    modal.querySelector('.modal-body').style.cssText = 'color: var(--danger-color); padding: 20px; text-align: center;';
+    const body = modal.querySelector('.modal-body');
+    body.textContent = message;
+    body.classList.add('modal-analysis-error');
 }
 
 function buildAnalysisModal(modalId, title, loadingMessage) {
@@ -27,7 +28,7 @@ function buildAnalysisModal(modalId, title, loadingMessage) {
     modal.id = modalId;
     modal.className = 'modal';
     modal.innerHTML = `
-        <div class="modal-content modal-m tech-dialog tech-dialog--dynamic-analysis"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-m tech-dialog tech-dialog--dynamic-analysis modal-pin modal-pin-standard"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
             <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span>
             <span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
             <div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
@@ -42,7 +43,7 @@ function buildAnalysisModal(modalId, title, loadingMessage) {
             <div class="modal-body">
                 <div class="tech-analysis-state">
                     <svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#search"></use></svg>
-                    <div class="modal-loading-message" style="color: var(--text-secondary); margin-bottom: 12px;"></div>
+                    <div class="modal-loading-message"></div>
                 </div>
             </div>
         </div>
@@ -63,10 +64,9 @@ function buildAnalysisModal(modalId, title, loadingMessage) {
 }
 
 function createAnalysisModal(type, title, loadingMessage) {
-    const modalId = `${type}-modal-${Date.now()}`;
+    const modalId = ModalLifecycle.nextId(`${type}-modal`);
     const modal = buildAnalysisModal(modalId, title, loadingMessage);
-    document.body.appendChild(modal);
-    ModalManager.open(modalId);
+    ModalManager.registerDynamic(modal, {group: `analysis:${type}`});
     return { modal, modalId };
 }
 
@@ -85,6 +85,12 @@ const ModalManager = {
     open(modalId) {
         const modal = document.getElementById(modalId);
         if (!modal) {
+            return;
+        }
+        if (document.body.classList.contains('auth-gate-open')) {
+            // Resolve registered cancellation callbacks instead of stacking
+            // business prompts beneath the authentication gate.
+            this.close(modalId);
             return;
         }
 
@@ -114,6 +120,7 @@ const ModalManager = {
         }
         const modal = document.getElementById(modalId);
         if (modal) {
+            ModalLifecycle.invalidateRequests(modal);
             modal.classList.remove('show');
             if (modal.classList.contains('modal')) {
                 modal.style.display = 'none';
@@ -161,19 +168,25 @@ const ModalManager = {
         return modal ? modal.classList.contains('show') : false;
     },
 
-    registerDynamic(modalElement) {
-        if (!modalElement.id) {
-            throw new Error('Dynamic modal must have an id');
+    registerDynamic(modalElement, {group, onClose} = {}) {
+        const id = modalElement.id;
+        if (!id) throw new Error('Dynamic modal must have an id');
+        const existing = document.getElementById(id);
+        if (existing && existing !== modalElement) {
+            if (!this._dynamicModals.has(id)) throw new Error('Duplicate modal id: ' + id);
+            this.unregisterDynamic(id);
         }
-        document.body.appendChild(modalElement);
-        this._dynamicModals.add(modalElement.id);
-        this.open(modalElement.id);
+        ModalLifecycle.mount(modalElement, {group, close: previous => this.close(previous)});
+        this._dynamicModals.add(id);
+        if (typeof onClose === 'function') this.onClose(id, onClose);
+        this.open(id);
         return modalElement;
     },
 
     unregisterDynamic(modalId) {
         const modal = document.getElementById(modalId);
         if (modal) {
+            ModalLifecycle.invalidateRequests(modal);
             this._restoreZIndex(modalId, modal);
             modal.remove();
         }
@@ -226,35 +239,8 @@ const ModalManager = {
             // 焦点不得落到被 inert 的背景页面（删除/烧写/停止任务等
             // 破坏性操作所在的页面尤其重要）。
             this._trapListener = (event) => {
-                if (event.key !== 'Tab' || this._activeModals.length === 0) {
-                    return;
-                }
-                const topModalId = this._activeModals[this._activeModals.length - 1];
-                const modal = document.getElementById(topModalId);
-                if (!modal) {
-                    return;
-                }
-                const focusables = Array.from(
-                    modal.querySelectorAll(MODAL_FOCUSABLE_SELECTOR)
-                ).filter(el => this._isVisibleFocusTarget(el));
-                if (focusables.length === 0) {
-                    event.preventDefault();
-                    modal.focus({ preventScroll: true });
-                    return;
-                }
-                const active = document.activeElement;
-                const inside = modal.contains(active);
-                const first = focusables[0];
-                const last = focusables[focusables.length - 1];
-                if (event.shiftKey) {
-                    if (!inside || active === first) {
-                        event.preventDefault();
-                        last.focus({ preventScroll: true });
-                    }
-                } else if (!inside || active === last) {
-                    event.preventDefault();
-                    first.focus({ preventScroll: true });
-                }
+                const modal = document.getElementById(this._activeModals[this._activeModals.length - 1]);
+                ModalLifecycle.trapFocus(event, modal, MODAL_FOCUSABLE_SELECTOR);
             };
             document.addEventListener('keydown', this._trapListener);
         }
@@ -285,73 +271,20 @@ const ModalManager = {
             return Boolean(modal && modal.classList.contains('show'));
         });
 
-        const topIndex = this._activeModals.length - 1;
-        this._activeModals.forEach((modalId, index) => {
-            const modal = document.getElementById(modalId);
-            if (!modal) {
-                return;
-            }
-            modal.style.zIndex = String(this._baseZIndex + index * this._stackStep);
-            modal.inert = index !== topIndex;
-            modal.setAttribute('aria-hidden', index === topIndex ? 'false' : 'true');
-            if (index === topIndex) {
-                modal.setAttribute('aria-modal', 'true');
-            } else {
-                modal.removeAttribute('aria-modal');
-            }
-        });
-        document.body.classList.toggle('modal-open', this._activeModals.length > 0);
         this._syncBackgroundInert();
+        ModalLifecycle.applyStack(
+            this._activeModals.map(id => document.getElementById(id)),
+            this._baseZIndex, this._stackStep
+        );
+        document.body.classList.toggle('modal-open', this._activeModals.length > 0);
     },
 
     _syncBackgroundInert() {
-        // 背景 inert：modal 打开期间，body 下除 modal 顶层祖先之外的
-        // 所有内容一律不可聚焦/不可交互（主页面本身此前没有 inert，
-        // Tab 可以逃出 modal 落到背景按钮上）。只记录本管理器置过的
-        // inert，避免误清页面自身的 inert 状态。
-        const modalRoots = new Set();
-        for (const modalId of this._activeModals) {
-            const modal = document.getElementById(modalId);
-            if (!modal) continue;
-            let node = modal;
-            while (node.parentElement && node.parentElement !== document.body) {
-                node = node.parentElement;
-            }
-            if (node.parentElement === document.body) {
-                modalRoots.add(node);
-            }
-        }
-        for (const el of [...this._inertedRoots]) {
-            if (!modalRoots.has(el) || this._activeModals.length === 0) {
-                el.inert = false;
-                this._inertedRoots.delete(el);
-            }
-        }
-        if (this._activeModals.length === 0) {
-            return;
-        }
-        for (const child of Array.from(document.body.children)) {
-            if (modalRoots.has(child) || this._inertedRoots.has(child)) {
-                continue;
-            }
-            const tag = child.tagName;
-            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK'
-                || tag === 'TEMPLATE' || tag === 'NOSCRIPT') {
-                continue;
-            }
-            if (child.id === 'toast' || child.id === 'snackbar-container'
-                || child.hasAttribute('aria-live')) {
-                continue;
-            }
-            // 只接管"由本管理器置为 inert"的元素：页面/嵌套组件可能本来
-            // 就把自己的根置为 inert（另一种 UI 状态），关闭 modal 时只
-            // 释放自己的 inert，绝不能把别人的状态强制清成 false。
-            if (child.inert) {
-                continue;
-            }
-            child.inert = true;
-            this._inertedRoots.add(child);
-        }
+        ModalLifecycle.syncBackgroundInert(
+            this._activeModals.map(id => document.getElementById(id)),
+            this._inertedRoots,
+            child => child.id === 'toast' || child.id === 'snackbar-container' || child.hasAttribute('aria-live')
+        );
     },
 
     _restoreZIndex(modalId, modal) {
@@ -368,52 +301,7 @@ const ModalManager = {
     },
 
     _initialFocusTarget(modal) {
-        // 标题栏关闭按钮通常排在 DOM 最前面，但不应成为表单弹框的
-        // 默认焦点。页面可显式指定目标；否则优先首个表单控件，再选
-        // 正文中的其他操作；关闭控件始终被排除，最终兜底由
-        // _focusModal 落到 modal 内容容器。
-        const firstVisible = selector => Array.from(
-            modal.querySelectorAll(selector)
-        ).find(element => this._isVisibleFocusTarget(element));
-        const explicit = firstVisible('[data-modal-initial-focus]');
-        if (explicit) return explicit;
-        const autofocus = firstVisible('[autofocus]');
-        if (autofocus) return autofocus;
-        const formControl = firstVisible([
-            'input:not([type="hidden"])',
-            'select',
-            'textarea',
-            '[contenteditable="true"]'
-        ].join(', '));
-        if (formControl) return formControl;
-        const nonCloseControl = Array.from(
-            modal.querySelectorAll(MODAL_FOCUSABLE_SELECTOR)
-        ).find(element => (
-            this._isVisibleFocusTarget(element) && !this._isCloseControl(element)
-        ));
-        return nonCloseControl || null;
-    },
-
-    _isVisibleFocusTarget(element) {
-        if (!element || element.disabled || element.hidden
-            || element.getAttribute('tabindex') === '-1'
-            || element.getAttribute('aria-hidden') === 'true'
-            || element.getAttribute('aria-disabled') === 'true'
-            || element.closest('[hidden], [inert]')) {
-            return false;
-        }
-        const style = window.getComputedStyle(element);
-        return style.display !== 'none' && style.visibility !== 'hidden'
-            && element.getClientRects().length > 0;
-    },
-
-    _isCloseControl(element) {
-        const action = `${element.getAttribute('data-click') || ''} ${element.getAttribute('data-action') || ''}`;
-        const text = String(element.textContent || '').trim();
-        return element.classList.contains('modal-close')
-            || element.getAttribute('aria-label') === '关闭'
-            || text === '×' || text === '关闭'
-            || /close|hide|remove/i.test(action);
+        return ModalLifecycle.initialFocusTarget(modal, MODAL_FOCUSABLE_SELECTOR);
     },
 
     _focusModal(modalId) {

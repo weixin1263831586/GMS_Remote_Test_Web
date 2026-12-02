@@ -449,13 +449,12 @@ function renderAdbProxyAssignments() {
 }
 
 async function showAdbProxyDiagnostics(assignment) {
-    const {modal, modalId} = createAnalysisModal(
+    const {modal} = createAnalysisModal(
         'adb-proxy-diagnostics',
         'ADB Proxy 诊断',
         '正在读取双端状态和最近日志...'
     );
-    // 须在首个 await 前注册：加载期间关闭时 close() 才能移除弹窗节点。
-    ModalManager.onClose(modalId, () => modal.remove());
+    if (!modal.isConnected) return;
     try {
         const workers = Array.from(new Set([
             assignment.source_worker_id,
@@ -465,6 +464,7 @@ async function showAdbProxyDiagnostics(assignment) {
             '/api/adb-forward/logs?worker_id=' + encodeURIComponent(workerId),
             'GET'
         )));
+        if (!modal.isConnected) return;
         const body = modal.querySelector('.modal-body');
         body.replaceChildren();
         const status = document.createElement('pre');
@@ -488,7 +488,7 @@ async function showAdbProxyDiagnostics(assignment) {
             body.append(heading, output);
         });
     } catch (error) {
-        showModalError(modal, error.message);
+        if (modal.isConnected) showModalError(modal, error.message);
     }
 }
 

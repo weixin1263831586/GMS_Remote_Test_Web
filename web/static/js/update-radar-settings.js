@@ -21,6 +21,7 @@
         const total = tasks().length;
         field('all-tasks').checked = count === total && total > 0;
         field('all-tasks').indeterminate = count > 0 && count < total;
+        field('all-tasks-label').textContent = `全部监听（${total}项）`;
         field('task-count').textContent = `已选择 ${count} / ${total} 项`;
     }
     async function open() {
@@ -45,8 +46,8 @@
             const response = await fetch('/api/email/smtp');
             const data = await response.json();
             field('smtp-status').textContent = response.ok && data.data?.smtp_host
-                ? `复用全局 SMTP：${data.data.smtp_host}${data.data.enabled === false ? '（邮件总开关已关闭）' : ''}。配置入口：测试执行 → 系统设置 → 邮件发送方。`
-                : '尚未配置 SMTP：请在「测试执行 → 系统设置 → 邮件发送方」配置。扫描记录会独立保留。';
+                ? `复用全局 SMTP：${data.data.smtp_host}${data.data.enabled === false ? '（邮件总开关已关闭）' : ''}。配置入口：导航设置与使用帮助 → 系统配置 → 邮件发送方。`
+                : '尚未配置 SMTP：请在「导航设置与使用帮助 → 系统配置 → 邮件发送方」配置。扫描记录会独立保留。';
         } catch (_) { /* Optional SMTP status; settings remain editable. */ }
     }
     async function save(event) {

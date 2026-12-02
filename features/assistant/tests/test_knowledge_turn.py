@@ -97,14 +97,15 @@ async def test_stale_evidence_and_execution_do_not_use_fast_answer():
 
 
 @pytest.mark.asyncio
-async def test_informational_miss_never_becomes_operational_planning():
+async def test_informational_miss_defers_to_read_only_retrieval():
     execute = AsyncMock(return_value=outcome([], topic_matched=False))
     infer = AsyncMock()
     current = session()
-    assert await knowledge_turn.run_knowledge_turn(
+    assert not await knowledge_turn.run_knowledge_turn(
         current, object(), req("设备锁定命令"), execute=execute, infer=infer)
     infer.assert_not_awaited()
-    assert "未发起设备操作" in current["messages"][-1]["content"]
+    assert current["steps"][-1]["status"] == "warning"
+    assert not current["messages"]
 
 
 def test_lock_direction_rejects_opposite_command_but_keeps_platform_variant():

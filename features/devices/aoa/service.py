@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -26,6 +25,7 @@ from typing import Any
 from foundation import aoa_profile
 from foundation.database import open_initialized_sqlite
 from foundation.error_model import ApiError
+from foundation.timestamps import utc_iso
 
 
 class AoaProfileStore:
@@ -132,7 +132,7 @@ class AoaProfileStore:
                        commands: list[str], wait_adb_seconds: int = 0, *, metadata: dict | None = None) -> dict[str, Any]:
         commands = [str(item or "").strip() for item in commands or [] if str(item or "").strip()]
         self.validate_commands(commands)
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        now = utc_iso()
         profile_id = uuid.uuid4().hex
         metadata_json = self._metadata_json(metadata if metadata is not None else {}, commands)
         with self._lock, self.connect() as conn:
@@ -169,7 +169,7 @@ class AoaProfileStore:
             self._metadata_json(current["metadata"], cleaned)
         if not updates:
             return current
-        updates["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        updates["updated_at"] = utc_iso()
         assignments = ", ".join(f"{key}=?" for key in updates)
         with self._lock, self.connect() as conn:
             conn.execute(

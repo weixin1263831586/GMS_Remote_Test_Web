@@ -42,7 +42,7 @@ function renderDashboard(){
  if(hasECharts)updateDashTrend();
  else renderDashboardFallback();
  const updateEl=document.querySelector('#dash-last-update');
- if(updateEl)updateEl.textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+ if(updateEl)updateEl.textContent='更新于 '+formatLocalTimestamp(new Date(),{precision:'time'});
  // 5. Active tests across all workers, grouped by host
  const testsEl=document.querySelector('#dashboard-tests');
  if(testsEl){

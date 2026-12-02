@@ -58,7 +58,7 @@
                 ['设备身份核验', precheck?.status === 'verified' ? '审批时已核验' : '将在批准时锁定设备并核验'],
                 ['SHA256', d.sha256], ['Worker', d.worker_id],
                 ['设备', d.serial], ['安装方式', d.replace_existing ? '覆盖安装，保留应用数据（-r）' : '首次安装'],
-                ['有效至', new Date(d.expires_at * 1000).toLocaleString()]];
+                ['有效至', formatLocalTimestamp(new Date(d.expires_at * 1000), {fallback: '-'})]];
             entries.forEach(([label, value]) => {
                 const term = document.createElement('dt');
                 const description = document.createElement('dd');

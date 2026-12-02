@@ -26,7 +26,7 @@ from features.redmine.repository import (
 )
 from features.redmine.utils import detect_android_version, detect_soc_platform, to_iso8601
 from foundation.config import settings
-from foundation.timestamps import as_utc, utc_iso
+from foundation.timestamps import as_utc, local_clock, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -381,8 +381,8 @@ class RedmineAgent:
         _cap = _load_agent_config()["max_issues_per_run"]
         max_issues = max(1, min(int(max_issues or 20), _cap))
         run_id = run_id or self._generate_run_id()
-        window_end_dt = datetime.now()
-        window_start_dt = window_end_dt - timedelta(hours=max(1, int(hours or 24)))
+        window_end_dt = local_clock()
+        window_start_dt = (as_utc(window_end_dt) - timedelta(hours=max(1, int(hours or 24)))).astimezone()
         created_from = window_start_dt.strftime("%Y-%m-%d")
         created_to = window_end_dt.strftime("%Y-%m-%d")
         self.db.create_run(run_id, mode, utc_iso(window_start_dt, naive_timezone=None),
@@ -559,7 +559,7 @@ class RedmineAgent:
 
     @staticmethod
     def _generate_run_id(prefix: str = "") -> str:
-        return datetime.now().strftime("%Y%m%d%H%M%S") + "-" + prefix + uuid.uuid4().hex[:8]
+        return local_clock().strftime("%Y%m%d%H%M%S") + "-" + prefix + uuid.uuid4().hex[:8]
 
     @staticmethod
     def _stub_to_dict(issue_stub: Any, run_id: str = "") -> dict[str, Any]:
@@ -610,5 +610,5 @@ class RedmineAgent:
     def _issue_created_in_window(issue: Any, start: datetime, end: datetime) -> bool:
         created = getattr(issue, "created_on", None)
         if isinstance(created, datetime):
-            return as_utc(start, naive_timezone=None) <= as_utc(created, naive_timezone=None) <= as_utc(end, naive_timezone=None)
+            return as_utc(start, naive_timezone=None) <= as_utc(created) <= as_utc(end, naive_timezone=None)
         return True

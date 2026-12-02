@@ -1,26 +1,7 @@
 /* Radar settings contains a long, dynamic form. The shell owns the header
    and fixed bottom action bar; only .modal-body scrolls. 430px and a sticky
    footer inside the form previously covered task checkboxes before scrolling. */
-#radar-settings-modal > .modal-content {
-  height: min(680px, calc(100dvh - 32px));
-  max-height: calc(100dvh - 32px);
-  min-height: 0;
-}
-#radar-settings-modal > .modal-content > .modal-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-}
-#radar-settings-modal > .modal-content > .radar-settings-actions {
-  flex: 0 0 auto;
-  position: relative;
-  inset: auto;
-  justify-content: flex-end;
-  margin: 0;
-}
-#radar-settings-modal .radar-hint{color:var(--text-secondary);line-height:1.6;margin:0 0 12px}
+#radar-settings-modal .radar-hint{color:var(--text-secondary);line-height:1.5;margin:0 0 8px}
 #radar-settings-form,#radar-settings-fields{display:grid;gap:var(--ui-spacing-md);margin:0;border:0;padding:0;min-width:0}
 #radar-settings-form label{display:grid;gap:var(--ui-spacing-xs);color:var(--text-primary);min-width:0}
 #radar-settings-modal .radar-check{display:flex;align-items:center;gap:8px;cursor:pointer}
@@ -31,22 +12,10 @@
 #radar-settings-modal .radar-form-row>label{align-content:start}
 #radar-settings-modal .radar-task-fieldset{border:1px solid var(--border-color);border-radius:var(--ui-radius-control);min-width:0;padding:10px 12px;margin:0}
 #radar-settings-form legend{padding:0 5px}
-#radar-settings-modal .radar-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+#radar-settings-modal .radar-task-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 /* Footer is a modal-content sibling of the only scrollable form body. */
 #radar-settings-save{background:var(--primary-gradient)!important}
 #radar-settings-feedback{margin:0;color:var(--danger-color);white-space:pre-wrap}
 #radar-settings-form button:disabled{opacity:.45;cursor:default}
 @media(max-width:560px){#radar-settings-modal .radar-form-row,#radar-settings-modal .radar-task-grid{grid-template-columns:1fr}#radar-settings-form input:not([type=checkbox]),#radar-settings-form select{min-height:var(--ui-touch-target-height)}}
 
-@media (max-height: 560px) {
-  #radar-settings-modal > .modal-content {
-    height: calc(100dvh - 16px);
-    max-height: calc(100dvh - 16px);
-  }
-}
-@media (max-width: 560px) {
-  #radar-settings-modal > .modal-content {
-    height: min(680px, calc(100dvh - 16px));
-    max-height: calc(100dvh - 16px);
-  }
-}

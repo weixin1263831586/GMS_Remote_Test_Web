@@ -26,6 +26,7 @@ from features.redmine import (
 )
 from foundation.config import config_manager
 from foundation.redaction import redact_sensitive_text
+from foundation.timestamps import local_calendar_date
 
 from .response import ToolResult, http_error_result, internal_error_result
 from .response import (
@@ -920,7 +921,7 @@ class ActionExecutor:
         events = data.get("records") or []
         lines = [f"安全审计日志 {len(events)} 条："]
         for ev in events[:10]:
-            ts = str(ev.get("timestamp") or "")[:19]
+            ts = str(ev.get("timestamp") or "-")
             who = ev.get("username") or ev.get("source") or "-"
             act = ev.get("operation") or ev.get("action_type") or ev.get("path") or "-"
             lines.append(f"- [{ts}] {who} | {act}")
@@ -1181,7 +1182,7 @@ class ActionExecutor:
             subject = str(item.get("subject") or "-")
             if len(subject) > 42:
                 subject = subject[:42] + "..."
-            time_text = (item.get("last_external_reply_at") or item.get("updated_on") or "")[:10]
+            time_text = local_calendar_date(item.get("last_external_reply_at") or item.get("updated_on"))
             parts.append(f"#{issue_id} {subject}" + (f" ({time_text})" if time_text else ""))
         return f"- {label}: " + "；".join(parts)
 

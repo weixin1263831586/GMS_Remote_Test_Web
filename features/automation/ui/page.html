@@ -8,20 +8,21 @@
     <style>
 {{AUTOMATION_CSS}}
     </style>
-<link rel="stylesheet" href="/static/css/modal.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
 <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
 <link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
-<script src="/static/js/password-controls.js?v=20261130-functional-review" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261201-compact-table-cells">
+<script src="/static/js/password-controls.js?v=20261202-modal-residue-final" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-modal-residue-static">
 <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells">
 <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261201-compact-table-cells">
 <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
-<script src="/static/js/workspace-tabs.js?v=20261130-functional-review" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261130-functional-review"></script>
-<script src="/static/js/dialog-frame.js?v=20261130-functional-review"></script>
+<script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
+<script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final"></script>
+  <script src="/static/js/dialog-prompts.js?v=20261202-modal-residue-final"></script>
+<script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final"></script>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261201-compact-table-cells">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-modal-residue-final">
 </head>
 <body class="ui-standalone-controls" data-automation-ready="false">
     <main class="ats-shell">
@@ -154,8 +155,8 @@
     <svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-plan-editor-title">定时计划</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body ats-modal-body"><form class="ats-plan-form" id="test-plan-form" data-submit="saveTestPlan" data-prevent>
-                    <div class="history-filters">
-                        <label class="history-search" data-plan-single>计划名称<input id="test-plan-name" maxlength="100" required placeholder="例如 RK3576 每夜兼容性回归"></label>
+                    <div class="tech-form-grid ats-plan-fields">
+                        <label data-plan-single>计划名称<input id="test-plan-name" maxlength="100" required placeholder="例如 RK3576 每夜兼容性回归"></label>
                         <label>计划标签（逗号分隔）<input id="test-plan-labels" maxlength="1000" placeholder="rk3576, Android15, nightly"></label>
                         <label>执行方式<select id="test-plan-kind" data-change="syncTestPlanSchedule"><option value="manual">手动执行</option><option value="interval">固定间隔</option><option value="daily">每日</option><option value="weekly">每周</option></select></label>
                         <label>时区<input id="test-plan-timezone" value="Asia/Shanghai" maxlength="64" required></label>
@@ -181,7 +182,7 @@
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-plan-history-title">计划执行历史</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body ats-modal-body"><div id="test-plan-batches" class="run-list" aria-live="polite"></div></div></div></div>
 <div id="workflow-pane-create" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="workflow-pane-create-title">
-  <div class="modal-content modal-xl tech-dialog">
+  <div class="modal-content modal-xl tech-dialog modal-pin">
     <svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header"><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon"><use href="/static/icons/ui.svg#edit"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title" id="workflow-pane-create-title">新建自动化任务</h2></div><button type="button" class="modal-close" data-click="closeAtsDialog" aria-label="关闭">×</button><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
     <div class="modal-body ats-modal-body"><nav class="ui-segmented task-wizard-steps" aria-label="任务创建步骤"><button type="button" class="btn-xs active" aria-current="step" data-click="setTaskWizardStep" data-a0="1">1 任务类型</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="2">2 测试配置</button><button type="button" class="btn-xs" data-click="setTaskWizardStep" data-a0="3" disabled>3 执行确认</button></nav><section class="task-wizard" data-wizard-step="1">
@@ -469,13 +470,13 @@
         </div>
     </aside>
 
-    <script src="/static/js/utils.js?v=20261130-functional-review"></script>
-    <script src="/static/js/shell/act-bridge.js?v=20261130-functional-review" defer></script>
-    <script src="/static/js/embedded-workspace.js?v=20261130-functional-review"></script>
+    <script src="/static/js/utils.js?v=20261202-modal-residue-final"></script>
+    <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
+    <script src="/static/js/embedded-workspace.js?v=20261202-modal-residue-final"></script>
     <script src="/automation/state.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/patch-utils.js"></script>
     <script src="/automation/view-restore.js"></script>
-    <script src="/automation/build-config.js?v=20261201-ats-task-dialog"></script>
+    <script src="/automation/build-config.js?v=20261202-modal-final"></script>
     <script src="/automation/devices.js?v=20261125-suite-options"></script>
     <script src="/automation/runs.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/events.js"></script>
@@ -483,7 +484,7 @@
     <script src="/automation/run-launch.js?v=20261125-run-consolidation"></script>
     <script src="/automation/plans.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/ops-panel.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/trace.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/page.js?v=20261201-ats-task-dialog"></script>
+    <script src="/automation/trace.js?v=20261202-modal-final"></script>
+    <script src="/automation/page.js?v=20261202-modal-final"></script>
 </body>
 </html>

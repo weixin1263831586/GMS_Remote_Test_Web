@@ -173,7 +173,9 @@
                 el.classList.toggle('active', el.id === 'dcfg-tab-' + tab);
             });
             document.querySelectorAll('#dcfg-tabs .dcfg-tabbtn').forEach(btn => {
-                btn.classList.toggle('active', btn.dataset.tab === tab);
+                const selected = btn.dataset.tab === tab;
+                btn.classList.toggle('active', selected);
+                btn.setAttribute('aria-pressed', String(selected));
             });
             const title = document.getElementById('device-config-minimized-title');
             if (title && dcfgDeviceSerial) title.textContent = `${dcfgContextLabel()} · ${tab}`;

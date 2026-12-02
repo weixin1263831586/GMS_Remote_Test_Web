@@ -90,15 +90,25 @@ def _domain_in_scope(host: str) -> bool:
 
 
 def _read_sqlite_rows(db_path: Path, sql: str) -> list[sqlite3.Row]:
-    with tempfile.TemporaryDirectory(prefix='browser-cookies-') as tmp_dir:
-        snapshot = Path(tmp_dir) / 'cookies.sqlite'
-        shutil.copy2(db_path, snapshot)
-        conn = sqlite3.connect(f'file:{snapshot}?mode=ro', uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            return list(conn.execute(sql))
-        finally:
-            conn.close()
+    # Read the store in place; credentials are never copied elsewhere. A
+    # running browser holds it exclusively, so a locked read falls back to
+    # the checkpointed pages, i.e. the rows a snapshot copy would see.
+    uri = db_path.resolve().as_uri()
+    try:
+        return _query_sqlite(uri + '?mode=ro', sql, timeout=2)
+    except sqlite3.OperationalError as exc:
+        if 'locked' not in str(exc) and 'busy' not in str(exc):
+            raise
+    return _query_sqlite(uri + '?mode=ro&immutable=1', sql)
+
+
+def _query_sqlite(uri: str, sql: str, *, timeout: float = 0) -> list[sqlite3.Row]:
+    conn = sqlite3.connect(uri, uri=True, timeout=timeout)
+    conn.row_factory = sqlite3.Row
+    try:
+        return list(conn.execute(sql))
+    finally:
+        conn.close()
 
 
 def _load_firefox_cookies(session: requests.Session, db_path: Path) -> int:
@@ -113,9 +123,11 @@ def _load_firefox_cookies(session: requests.Session, db_path: Path) -> int:
         """,
     )
     count = 0
+    now = int(time.time())
     for row in rows:
         host = row['host']
-        if not host or not _domain_in_scope(host):
+        expires = int(row['expiry'] or 0)
+        if not host or not row['value'] or not _domain_in_scope(host) or (expires and expires <= now):
             continue
         session.cookies.set(
             row['name'],
@@ -123,7 +135,7 @@ def _load_firefox_cookies(session: requests.Session, db_path: Path) -> int:
             domain=host,
             path=row['path'] or '/',
             secure=bool(row['isSecure']),
-            expires=int(row['expiry']) if row['expiry'] else None,
+            expires=expires or None,
         )
         count += 1
     return count

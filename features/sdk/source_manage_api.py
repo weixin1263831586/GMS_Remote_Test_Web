@@ -34,7 +34,6 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +48,7 @@ from foundation.config import settings
 from foundation.config_paths import build_servers_path
 from foundation.error_model import API_ERROR_CODES, ApiError
 from foundation.errors import handle_api_errors
+from foundation.timestamps import parse_utc
 
 from .source_provider import reload_source_runtime, user_source_store
 from .source_user_store import (
@@ -974,9 +974,7 @@ def list_user_sdk_sources(request: Request, verify: str = "auto"):
         age: float | None = None
         if verified_at:
             try:
-                age = now - datetime.strptime(
-                    verified_at, "%Y-%m-%dT%H:%M:%SZ"
-                ).replace(tzinfo=timezone.utc).timestamp()
+                age = now - parse_utc(verified_at).timestamp()
             except ValueError:
                 age = None
         if age is None:

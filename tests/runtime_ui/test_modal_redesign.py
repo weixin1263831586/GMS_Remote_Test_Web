@@ -181,6 +181,11 @@ class ModalRedesignTests(RuntimeUiHarness):
                         "#test-results-modal .tech-dialog--test-results > .modal-header"
                     )
                     expect(header).to_be_visible()
+                    page.wait_for_function("""() => {
+                        const svg = document.querySelector('#test-results-modal .tech-header-rule');
+                        return svg?.dataset.frameReady === 'true' &&
+                            Math.abs(svg.viewBox.baseVal.width - svg.getBoundingClientRect().width) < 1;
+                    }""")
                     bounds = header.evaluate("""header => {
                         const box = el => el.getBoundingClientRect();
                         const outer = box(header.closest('.modal-content'));
@@ -188,9 +193,8 @@ class ModalRedesignTests(RuntimeUiHarness):
                         const min = box(header.querySelector('.test-results-minimize'));
                         const close = box(header.querySelector('.test-results-header-actions > .modal-close'));
                         const svg = header.querySelector(':scope > .tech-header-rule');
-                        const ruleRect = box(svg);
-                        const line = svg.querySelector('path').getBBox();
-                        const lineEnd = ruleRect.left + (line.x + line.width) * ruleRect.width / 1000;
+
+                        const lineEnd = svg.querySelector('path').getBoundingClientRect().right;
                         return {
                             minimizeWidth: min.width,
                             minimizeHeight: min.height,
@@ -227,6 +231,88 @@ class ModalRedesignTests(RuntimeUiHarness):
             page.evaluate("restoreTestResultsModal()")
             expect(page.locator("#test-results-modal")).to_be_visible()
             expect(page.locator("#test-results-minimized")).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_six_workspace_dialogs_share_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            for viewport in ({"width": 1920, "height": 920},
+                             {"width": 1280, "height": 720},
+                             {"width": 390, "height": 844}):
+                page.set_viewport_size(viewport)
+                dimensions = []
+                for modal_id in ("weekly-report-modal", "firmware-share-modal",
+                                 "test-results-modal", "device-config-modal",
+                                 "sidebar-visibility-modal", "ui-control-modal"):
+                    with self.subTest(viewport=viewport, modal=modal_id):
+                        page.evaluate("(id) => ModalManager.open(id)", modal_id)
+                        content = page.locator(f"#{modal_id} > .modal-content")
+                        expect(content).to_be_visible()
+                        self.assertTrue(content.evaluate("el => el.classList.contains('modal-workspace')"))
+                        bounds = content.bounding_box()
+                        dimensions.append((round(bounds["width"], 1), round(bounds["height"], 1)))
+                        page.evaluate("(id) => ModalManager.close(id)", modal_id)
+                self.assertEqual(len(set(dimensions)), 1, dimensions)
+        finally:
+            page.close()
+
+    def test_results_workspace_fits_all_tradefed_columns(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            for viewport in (
+                {"width": 1920, "height": 920},
+                {"width": 1280, "height": 720},
+                {"width": 920, "height": 680},
+            ):
+                with self.subTest(viewport=viewport):
+                    page.set_viewport_size(viewport)
+                    page.evaluate("""() => {
+                        ModalManager.open('test-results-modal');
+                        renderTestResults(Array.from({length: 50}, (_, session) => ({
+                            session, pass: 12345678, fail: 12345678, warning: 12345678,
+                            modules: 1106, modules_total: 1110,
+                            result_directory: '2026.11.26_15.38.54.930_5361',
+                            test_plan: 'cts', device_serial: 'RK3566EVB2GMS01',
+                            build_id: 'CP2A.260605.016',
+                            product: 'ssi_17_arm64_release_with_long_identifier',
+                            project: 'RK3566 fixture'
+                        })), ['Session', 'Pass', 'Fail', 'Warning', 'Modules Complete',
+                              'Result Directory', 'Test Plan', 'Device serial(s)', 'Build ID', 'Product']);
+                    }""")
+                    panel = page.locator("#test-results-list")
+                    expect(panel.locator("thead th")).to_have_count(11)
+                    expect(panel.locator("tbody tr")).to_have_count(50)
+                    expect(panel.locator("thead th").last).to_have_text("Project")
+                    expect(panel.locator("tbody tr").first).to_contain_text(
+                        "2026.11.26_15.38.54.930_5361"
+                    )
+                    bounds = panel.evaluate("""panel => {
+                        const table = panel.querySelector('table');
+                        const row = table.tBodies[0].rows[0];
+                        const modal = panel.closest('.modal-content');
+                        return {
+                            width: modal.getBoundingClientRect().width,
+                            horizontalOverflow: panel.scrollWidth - panel.clientWidth,
+                            verticalOverflow: panel.scrollHeight - panel.clientHeight,
+                            lastColumnInside: row.cells[row.cells.length - 1]
+                                .getBoundingClientRect().right <=
+                                panel.getBoundingClientRect().right + 1,
+                            clippedCells: [...row.cells].filter(cell =>
+                                cell.scrollWidth > cell.clientWidth + 1).length
+                        };
+                    }""")
+                    if viewport["width"] == 1920:
+                        self.assertGreaterEqual(bounds["width"], 1450, bounds)
+                    self.assertLessEqual(bounds["horizontalOverflow"], 1, bounds)
+                    self.assertGreater(bounds["verticalOverflow"], 0, bounds)
+                    self.assertTrue(bounds["lastColumnInside"], bounds)
+                    self.assertEqual(bounds["clippedCells"], 0, bounds)
+                    page.evaluate("ModalManager.close('test-results-modal')")
         finally:
             page.close()
 

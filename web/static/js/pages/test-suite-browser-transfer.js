@@ -36,7 +36,7 @@ window.downloadTestSuite = async function downloadTestSuite() {
 
     const log = (msg) => {
         if (logDiv) {
-            const time = new Date().toLocaleTimeString();
+            const time = formatLocalTimestamp(new Date(), {precision: 'time'});
             // msg 可能携带服务端返回的 error/archive_path 等远端数据,
             // 必须转义后插入(与页面其余 escapeHtml 用法一致)。
             logDiv.innerHTML += `[${time}] ${escapeHtml(msg)}\n`;
@@ -176,7 +176,7 @@ async function pollDownloadProgress(taskId) {
 
         const sizeMb = ((completedTask.downloaded_size || 0) / 1024 / 1024).toFixed(2);
         if (logDiv) {
-            const time = new Date().toLocaleTimeString();
+            const time = formatLocalTimestamp(new Date(), {precision: 'time'});
             logDiv.innerHTML += `[${time}] ✅ 下载完成：${escapeHtml(completedTask.archive_path)}\n`;
             logDiv.innerHTML += `[${time}] 📦 文件大小：${sizeMb} MB\n`;
         }
@@ -417,7 +417,7 @@ window.submitExtractSuite = async function submitExtractSuite() {
 
         if (logDiv) {
             logDiv.style.display = 'block';
-            const time = new Date().toLocaleTimeString();
+            const time = formatLocalTimestamp(new Date(), {precision: 'time'});
             logDiv.innerHTML += `[${time}] 开始解压：${escapeHtml(archivePath)}\n`;
         }
 
@@ -459,7 +459,7 @@ window.submitExtractSuite = async function submitExtractSuite() {
                     completedLabel: '✅ 解压完成', activeLabel: '正在解压...'});
             }
             if (logDiv) {
-                const time = new Date().toLocaleTimeString();
+                const time = formatLocalTimestamp(new Date(), {precision: 'time'});
                 logDiv.innerHTML += `[${time}] ✅ 解压完成：${escapeHtml(completedTask.extracted_path)}\n`;
             }
             notifyOperationResult(
@@ -474,7 +474,7 @@ window.submitExtractSuite = async function submitExtractSuite() {
             await refreshTestSuiteBrowser(completedTask.extracted_path || '');
         } else {
             if (logDiv) {
-                const time = new Date().toLocaleTimeString();
+                const time = formatLocalTimestamp(new Date(), {precision: 'time'});
                 logDiv.innerHTML += `[${time}] ❌ 解压失败：${escapeHtml(result2.error)}\n`;
             }
             notifyOperationResult(
@@ -487,7 +487,7 @@ window.submitExtractSuite = async function submitExtractSuite() {
         }
     } catch (error) {
         if (logDiv) {
-            const time = new Date().toLocaleTimeString();
+            const time = formatLocalTimestamp(new Date(), {precision: 'time'});
             logDiv.innerHTML += `[${time}] ❌ 错误：${escapeHtml(error.message)}\n`;
         }
         notifyOperationResult(

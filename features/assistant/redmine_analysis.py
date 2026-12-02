@@ -318,6 +318,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
                     finish_run_state(session, "idle")
                     _append_message(session, "assistant", _summary(payload, issue_id), data={
                         "redmine_run_id": run_id, "redmine_issue_id": issue_id,
+                        "redmine_analysis_final": step_status == "done",
                         "quick_actions": [{"label": "查看 Redmine 分析", "page": "redmine-agent",
                                        "params": {"tab": "daily-brief", "analysis_run_id": run_id, "analysis_issue_id": issue_id}}],
                     })

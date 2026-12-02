@@ -17,20 +17,22 @@ async function redeployWorker(id,presetHost){
 let configWorkerId=null;
 async function openWorkerConfig(id){
  const modal=document.querySelector('#worker-config-modal');if(!modal)return;
+ const token=ModalLifecycle.beginRequest(modal);
  configWorkerId=id;
  document.querySelector('#config-worker-name').textContent=id;
  document.querySelector('#config-error').hidden=true;document.querySelector('#config-error').textContent='';
  const input=document.querySelector('#config-max-jobs');input.value='';input.disabled=true;input.placeholder='加载中…';
  modal.hidden=false;
- try{const d=await api(`/api/cluster/workers/${encodeURIComponent(id)}/config`);const cfg=d.config||{};input.value=cfg.max_jobs??'';input.disabled=false;input.placeholder=window.GMS_CLUSTER_DEFAULT_MAX_JOBS||'';input.focus({preventScroll:true})}
- catch(e){document.querySelector('#config-error').hidden=false;document.querySelector('#config-error').textContent=e.message}
+ try{const d=await api(`/api/cluster/workers/${encodeURIComponent(id)}/config`);if(!ModalLifecycle.isCurrentRequest(modal,token)||modal.hidden)return;const cfg=d.config||{};input.value=cfg.max_jobs??'';input.disabled=false;input.placeholder=window.GMS_CLUSTER_DEFAULT_MAX_JOBS||'';if(!modal.inert)input.focus({preventScroll:true})}
+ catch(e){if(!ModalLifecycle.isCurrentRequest(modal,token)||modal.hidden)return;document.querySelector('#config-error').hidden=false;document.querySelector('#config-error').textContent=e.message}
 }
 async function saveWorkerConfig(){
- if(!configWorkerId)return;const input=document.querySelector('#config-max-jobs');const btn=document.querySelector('#save-worker-config');const errEl=document.querySelector('#config-error');
+ if(!configWorkerId)return;const modal=document.querySelector('#worker-config-modal');const workerId=configWorkerId;const token=ModalLifecycle.requestToken(modal);const input=document.querySelector('#config-max-jobs');const btn=document.querySelector('#save-worker-config');const errEl=document.querySelector('#config-error');
+ if(input.disabled||btn.disabled||!ModalLifecycle.isCurrentRequest(modal,token))return;
  const maxJobs=parseInt(input.value,10);if(!maxJobs||maxJobs<1||maxJobs>32){errEl.hidden=false;errEl.textContent='max_jobs 必须是 1-32 的整数';return}
  errEl.hidden=true;errEl.textContent='';btn.disabled=true;btn.textContent='保存中…';
- try{await api(`/api/cluster/workers/${encodeURIComponent(configWorkerId)}/config`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({max_jobs:maxJobs})});toast(`${configWorkerId} 配置已保存并生效`);document.querySelector('#worker-config-modal').hidden=true;await refresh()}
- catch(e){errEl.hidden=false;errEl.textContent=e.message;toast(e.message)}
+ try{await api(`/api/cluster/workers/${encodeURIComponent(workerId)}/config`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({max_jobs:maxJobs})});toast(`${workerId} 配置已保存并生效`);if(ModalLifecycle.isCurrentRequest(modal,token))modal.hidden=true;await refresh()}
+ catch(e){if(ModalLifecycle.isCurrentRequest(modal,token)){errEl.hidden=false;errEl.textContent=e.message}toast(e.message)}
  finally{btn.disabled=false;btn.textContent='保存配置'}
 }
 function normalizedWorkerId(value){return String(value||'').trim().toLowerCase().replace(/[^a-z0-9._-]+/g,'-').replace(/^-+|-+$/g,'')}

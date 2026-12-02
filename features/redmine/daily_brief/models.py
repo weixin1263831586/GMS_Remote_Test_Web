@@ -130,8 +130,8 @@ def derive_data_quality(
         return "unknown"
     try:
         # Legacy snapshots were generated in the Controller's local time.
-        generated = parse_utc(str(snapshot_at), naive_timezone=None)
-        current = as_utc(now, naive_timezone=None) if now is not None else utc_now()
+        generated = parse_utc(str(snapshot_at))
+        current = as_utc(now) if now is not None else utc_now()
         age = (current - generated).total_seconds()
     except (TypeError, ValueError):
         return "unknown"

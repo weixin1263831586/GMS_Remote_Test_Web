@@ -8,7 +8,7 @@ import sqlite3
 from typing import Any
 
 from foundation.private_config import write_atomic_text
-from foundation.timestamps import normalize_legacy_host_fields, utc_iso
+from foundation.timestamps import calendar_boundary_key, instant_order_key, instant_time_key, utc_iso
 
 from ..users import (
     name_keys,
@@ -47,7 +47,7 @@ class RepositoryStorageMixin:
                     """
                     SELECT * FROM redmine_agent_issues
                     WHERE subject LIKE ? OR description LIKE ? OR summary LIKE ? OR error_info LIKE ?
-                    ORDER BY updated_on DESC
+                    ORDER BY instant_key(updated_on) DESC
                     LIMIT ?
                     """,
                     (like, like, like, like, limit),
@@ -64,7 +64,7 @@ class RepositoryStorageMixin:
         """查询某日期范围（按 closed_on，闭区间 [start, end)）内已解决的 issue。
 
         owner_names 为空时不过滤指派人。用于趋势柱状图点击查看该天/周解决的问题单明细。
-        日期范围用 closed_on 的字符串前缀比较（ISO 格式可字典序排序）。
+        日期边界按 Controller 本地日历解释，带时区记录按绝对时刻比较。
         """
         owner_keys = set()
         for name in owner_names or []:
@@ -74,26 +74,27 @@ class RepositoryStorageMixin:
                 """
                 SELECT * FROM redmine_agent_issues
                 WHERE is_resolved = 1
-                ORDER BY COALESCE(closed_on, updated_on, created_on) DESC, issue_id DESC
+                ORDER BY COALESCE(instant_key(closed_on), instant_key(updated_on), instant_key(created_on)) DESC, issue_id DESC
                 """
             ).fetchall()
         issues = [self._decode_row(row) for row in rows]
         result: list[dict[str, Any]] = []
         max_items = max(1, min(int(limit or 500), 2000))
+        start_key = calendar_boundary_key(start)
+        end_key = calendar_boundary_key(end)
         for issue in issues:
             if owner_keys and not owner_keys.intersection(name_keys(issue.get("assigned_to_name"))):
                 continue
             resolved_on = issue.get("closed_on") or self._resolved_at_from_journals(issue)
-            if start and resolved_on < start:
+            resolved_key = instant_time_key(resolved_on)
+            if start and (start_key is None or resolved_key is None or resolved_key < start_key):
                 continue
-            if end and resolved_on >= end:
+            if end and (end_key is None or resolved_key is None or resolved_key >= end_key):
                 continue
             issue["resolved_on"] = resolved_on
             result.append(issue)
-            if len(result) >= max_items:
-                break
-        result.sort(key=lambda item: (item.get("resolved_on") or "", item.get("issue_id") or 0), reverse=True)
-        return result
+        result.sort(key=lambda item: (instant_order_key(item.get("resolved_on")), item.get("issue_id") or 0), reverse=True)
+        return result[:max_items]
 
     def search_similar(self, query: str, exclude_issue_id: int, limit: int = 5) -> list[dict[str, Any]]:
         query = (query or "").strip()
@@ -120,7 +121,7 @@ class RepositoryStorageMixin:
                     SELECT *
                     FROM redmine_agent_issues
                     WHERE issue_id != ? AND (subject LIKE ? OR description LIKE ? OR summary LIKE ? OR doc_content LIKE ?)
-                    ORDER BY updated_on DESC
+                    ORDER BY instant_key(updated_on) DESC
                     LIMIT ?
                     """,
                     (exclude_issue_id, like, like, like, like, limit),
@@ -240,7 +241,7 @@ class RepositoryStorageMixin:
                     SELECT * FROM redmine_agent_issues
                     WHERE issue_id != ? AND (subject LIKE ? OR description LIKE ?
                        OR summary LIKE ? OR solution LIKE ? OR doc_content LIKE ?){resolved_filter.replace("i.", "")}
-                    ORDER BY updated_on DESC
+                    ORDER BY instant_key(updated_on) DESC
                     LIMIT ?
                     """,
                     (exclude, like, like, like, like, like, limit * 3),
@@ -252,7 +253,7 @@ class RepositoryStorageMixin:
             # IDF 加权重排：命中高 idf（区分）词权重高的文档在前，其次比对
             # 上区分度阈值的词数、总命中词数；bm25 rank 作为尾序稳定项。
             # 四元组统一升序 = 最相关在前。stats 为空（LIKE 降级）时退化为
-            # 原有 updated_on 序（此处 sort 稳定，不改相对顺序）。
+            # 原有更新时间序（此处 sort 稳定，不改相对顺序）。
             item["_sort"] = (
                 -sum(stats[token]["idf"] for token in item["matched_terms"]),
                 -len(distinctive),
@@ -409,7 +410,7 @@ class RepositoryStorageMixin:
 
     @staticmethod
     def _decode_row(row: sqlite3.Row) -> dict[str, Any]:
-        item = normalize_legacy_host_fields(dict(row), 'started_at', 'finished_at', 'created_at')
+        item = dict(row)
         for key in ("summary_json", "journals_json", "attachments_json", "failures_json", "references_json", "ai_json", "match_details_json"):
             if key in item:
                 try:

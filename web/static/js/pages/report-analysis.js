@@ -8,13 +8,13 @@ function safeReportExternalUrl(value) {
 }
 
 function selectReportSource() {
+    if (ModalManager.isOpen('report-source-modal')) return;
     const modal = document.createElement('div');
     modal.id = 'report-source-modal';
     modal.className = 'modal';
-    modal.style.cssText = 'z-index: 10000;';
     modal.innerHTML = `
-        <div class="modal-content modal-xs tech-dialog tech-dialog--report-source"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-            <div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-l tech-dialog tech-dialog--report-source">${window.DialogFrameMarkup.perimeter}
+            <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">选择上传方式</span></div>
                 <button type="button" class="modal-close" aria-label="关闭" data-click="closeReportSourceModal">&times;</button>
             </div>
@@ -34,8 +34,6 @@ function selectReportSource() {
             </div>
         </div>
     `;
-    document.body.appendChild(modal);
-
     ModalManager.registerDynamic(modal);
 
     // 点击背景关闭
@@ -309,10 +307,9 @@ function showRedmineAuthDialog(url, uploadZone, content, progress, progressFill,
     const modal=document.createElement('div');
     modal.id='redmine-auth-modal';
     modal.className = 'modal';
-    modal.style.cssText = 'z-index: 10000;';
     modal.innerHTML = `
-        <div class="modal-content modal-xs tech-dialog tech-dialog--redmine-auth"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-            <div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-xs tech-dialog tech-dialog--redmine-auth">${window.DialogFrameMarkup.perimeter}
+            <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">Redmine 认证</span></div>
                 <button type="button" class="modal-close" aria-label="关闭" data-click="_actCloseRedmineAuthModal">&times;</button>
             </div>
@@ -1666,7 +1663,7 @@ function extractClassNames(testName, errorMessage) {
  * @param {string} errorMessage - 错误消息
  */
 function displayAIAnalysis(data, testName, errorMessage = '') {
-    const modalId = 'ai-analysis-modal-' + Date.now();
+    const modalId = ModalLifecycle.nextId('ai-analysis-modal');
     const modal = document.createElement('div');
     modal.id = modalId;
     modal.className = 'modal';
@@ -1674,8 +1671,8 @@ function displayAIAnalysis(data, testName, errorMessage = '') {
     // 这里不得写 style.display 覆盖其所有权。
 
     let html = `
-        <div class="modal-content modal-xl tech-dialog tech-dialog--report-ai"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-            <div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-xl tech-dialog tech-dialog--report-ai">${window.DialogFrameMarkup.perimeter}
+            <div class="modal-header tech-dialog-header">${window.DialogFrameMarkup.headerRule}
                 <div class="tech-title-group"><span class="tech-title-glyph"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><h2 class="modal-title">报错分析</h2></div>
                 <div style="display: flex; align-items: center; gap: 10px;">
                     ${data.source_code_fetched ? '<span class="ai-report-chip ui-status is-success">✓ 源码已获取</span>' : ''}
@@ -1768,9 +1765,7 @@ function displayAIAnalysis(data, testName, errorMessage = '') {
     `;
 
     modal.innerHTML = html;
-    document.body.appendChild(modal);
-
-    ModalManager.registerDynamic(modal);
+    ModalManager.registerDynamic(modal, {group: 'report-ai-analysis'});
 
     modal.addEventListener('click', (e) => {
         if (e.target === modal) {

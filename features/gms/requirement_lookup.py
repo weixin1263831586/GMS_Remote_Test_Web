@@ -38,7 +38,12 @@ _FEATURE_WORD = r"android\.(?:software|hardware)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*"
 _FEATURE_FLAG = re.compile(rf"(?<![A-Za-z0-9_.]){_FEATURE_WORD}(?![A-Za-z0-9_]|\.[A-Za-z0-9_])", re.I)
 _FEATURE_QUERY = re.compile(rf"section:feature:({_FEATURE_WORD})(?:;android=(\d{{2}}))?(?:;chipset=(\d{{1,2}}))?", re.I)
 _POLICY_VERSION = r"\d{1,2}(?:\.\d{1,2}|L)?"
-_TOPIC_QUERY = re.compile(rf"section:topic:([^;]{{1,160}})(?:;android=({_POLICY_VERSION}(?:,{_POLICY_VERSION})*))?", re.I)
+_TOPIC_QUERY = re.compile(rf"section:topic:([^;]{{1,160}})(?:;android=({_POLICY_VERSION}(?:,{_POLICY_VERSION})*))?(?:;chipset=(\d{{1,2}}))?", re.I)
+_ANDROID_VERSIONS = re.compile(rf"\bAndroid\s*({_POLICY_VERSION}(?:\s*[/、,，]\s*{_POLICY_VERSION})*)(?!\w|\.\d)", re.I | re.ASCII)
+_SCOPE_FOLLOWUP = re.compile(
+    rf"(?:那(?:么)?|以及|再看|换成|what about)?\s*(?:Android\s*(?P<version>{_POLICY_VERSION})|CHIPSET[-\s]+(?P<chipset>\d{{1,2}}))"
+    r"\s*(?:呢|怎么样|如何|的要求)?\s*[？?。.]?", re.I,
+)
 _APPROVAL_TOPIC = re.compile(
     r"(?:approval|certification|launch)\s+(?:windows?|deadlines?|expiration|expiry)"
     r"|(?:认证|审批|批准|准入).{0,18}(?:窗口|截止|过期|到期|有效期|何时结束|什么时候结束)"
@@ -61,14 +66,17 @@ _TOPIC_STOPWORDS = {
 }
 
 
+def policy_android_versions(message):
+    return list(dict.fromkeys(item.upper() for group in _ANDROID_VERSIONS.findall(message)
+                              for item in re.split(r"\s*[/、,，]\s*", group)))[:8]
+
+
 def _topic_query(message, term):
-    versions = {
-        item.upper() for group in re.findall(
-            rf"\bAndroid\s*({_POLICY_VERSION}(?:\s*[/、,，]\s*{_POLICY_VERSION})*)(?!\w|\.\d)",
-            message, re.I | re.ASCII,
-        ) for item in re.split(r"\s*[/、,，]\s*", group)
-    }
-    suffix = ";android=" + ",".join(sorted(versions)[:8]) if versions else ""
+    versions = sorted(policy_android_versions(message))
+    suffix = ";android=" + ",".join(versions) if versions else ""
+    chipsets = set(CHIPSET_LABEL.findall(message))
+    if len(chipsets) == 1:
+        suffix += ";chipset=" + next(iter(chipsets))
     return "section:topic:" + term + suffix
 
 
@@ -84,6 +92,29 @@ def is_partner_policy_question(message: str) -> bool:
         and re.search(r"认证|合规|规范|政策|条款|要求|certification|policy|requirements?", message, re.I)
         and not re.search(r"\bCDD\b|要多久|需要多久|耗时|执行多久", message, re.I)
     )
+
+
+def policy_followup_target(previous, message):
+    """Apply an explicit new scope to a known, version-aware policy query."""
+    followup = _SCOPE_FOLLOWUP.fullmatch(message.strip())
+    if not followup or not isinstance(previous, str):
+        return ""
+    version, chipset = followup.groups()
+    if feature := _FEATURE_QUERY.fullmatch(previous):
+        flag = feature.group(1)
+        if version and not re.fullmatch(r"\d{2}", version):
+            return ""
+        return "section:feature:" + flag + (";android=" + version if version else "") + (
+            ";chipset=" + chipset if chipset else "")
+    base = previous.split(";", 1)[0]
+    if chipset and _TOPIC_QUERY.fullmatch(previous):
+        return base + ";chipset=" + chipset
+    if chipset and base.startswith("section:VSR-") and CLAUSE_ID.fullmatch(base.removeprefix("section:")):
+        return base + ";chipset=" + chipset
+    if version and (_TOPIC_QUERY.fullmatch(previous) or (
+            re.fullmatch(r"section:Low RAM(?:;android=\d{2})?", previous, re.I) and version.isdigit())):
+        return base + ";android=" + version.upper()
+    return ""
 
 
 def policy_lookup_target(message: str) -> str:
@@ -175,15 +206,23 @@ def _topic_paths(conn, term):
     if not words:
         return [], "heading"
     matches = []
+    candidates = []
     for row in conn.execute(
         "SELECT title,path,level FROM gms_update_requirement_sections WHERE source_key=?", (SOURCE,),
     ):
         title_words = set(re.findall(r"[^\W_]+", row["title"].casefold()))
-        if all(word in title_words or (len(word) >= 4 and any(token.startswith(word)
-               for token in title_words)) for word in words):
-            matches.append((-sum(word in title_words for word in words), row["level"], row["path"]))
+        matched = {word for word in words if word in title_words or (len(word) >= 4 and any(
+            token.startswith(word) for token in title_words))}
+        score = (-len(matched), -sum(word in title_words for word in matched), row["level"], row["path"])
+        if len(matched) == len(words):
+            matches.append(score)
+        elif len(matched - {"level", "support", "overview"}) >= 2 and 3 * len(matched) >= 2 * len(words):
+            candidates.append(score)
     if matches:
-        return list(dict.fromkeys(path for _, _, path in sorted(matches)))[:MAX_SECTIONS], "heading"
+        return list(dict.fromkeys(row[-1] for row in sorted(matches)))[:MAX_SECTIONS], "heading"
+    if candidates:
+        ranked = sorted(candidates)
+        return list(dict.fromkeys(row[-1] for row in ranked if row[0] == ranked[0][0]))[:MAX_SECTIONS], "heading_candidate"
 
     if len([word for word in words if len(word) >= 4]) < 2:
         return [], "heading"
@@ -415,8 +454,9 @@ def read_requirement_index_status(conn):
         "SELECT * FROM gms_update_requirement_coverage WHERE source_key=?", (SOURCE,),
     ).fetchone()
     latest = conn.execute(
-        "SELECT run_id,state,discovered,fetched,parsed FROM gms_update_source_results "
-        "WHERE source_key=? ORDER BY run_id DESC LIMIT 1", (SOURCE,),
+        "SELECT r.run_id,r.state,r.discovered,r.fetched,r.parsed,EXISTS (SELECT 1 FROM gms_update_documents d "
+        "WHERE d.run_id=r.run_id AND d.source_key=r.source_key AND d.state='partner_session_unverified') AS session_unverified "
+        "FROM gms_update_source_results r WHERE r.source_key=? ORDER BY r.run_id DESC LIMIT 1", (SOURCE,),
     ).fetchone()
     coverage = json.loads(row["coverage_json"]) if row else None
     consistent = requirement_index_consistent(conn, coverage)
@@ -429,6 +469,9 @@ def read_requirement_index_status(conn):
             "by_label": dict(sorted(Counter(item["label"] for item in panels.values()).items())),
             "complete_for_response": consistent and observed == len(panels),
         }
+    scan = dict(latest) if latest else None
+    refresh_status = "partner_session_unverified" if scan and scan.pop("session_unverified") else (
+        scan["state"] if scan else "not_scanned")
     return {
         "coverage": coverage,
         "selector_coverage": selector_coverage,
@@ -438,7 +481,7 @@ def read_requirement_index_status(conn):
         "coverage_complete": False,
         "indexed_run_id": row["run_id"] if row else None,
         "indexed_at": row["indexed_at"] if row else None,
-        "latest_scan": dict(latest) if latest else None,
+        "latest_scan": scan, "refresh_status": refresh_status,
     }
 
 
@@ -458,19 +501,30 @@ def _feature_clauses(conn, revision, flag, android_version, chipset):
     """Select definitions mentioning the exact feature, preserving their scopes."""
     boundary = re.compile(rf"(?<![A-Za-z0-9_.]){re.escape(flag)}(?![A-Za-z0-9_]|\.[A-Za-z0-9_])", re.I)
     rows = conn.execute(
-        "SELECT clause_key,section_key,change_version,original_text,scope_json "
+        "SELECT clause_key,section_key,change_version,change_kind,context_text,original_text,scope_json "
         "FROM gms_update_requirement_clauses "
         "WHERE source_key=? AND source_revision=? AND instr(lower(original_text),?)>0 "
         "ORDER BY requirement_id,clause_key", (SOURCE, revision, flag),
     )
-    matches = [row for row in rows if boundary.search(row["original_text"])
-               and (not chipset or chipset in json.loads(row["scope_json"]))]
+    matches = [(row, {scope.upper() for scope in json.loads(row["scope_json"])}) for row in rows
+               if boundary.search(row["original_text"])]
+    matches = [(row, scopes) for row, scopes in matches if not chipset or chipset in scopes]
     requested_marker = f"Android {android_version}" if android_version is not None else ""
-    marked = [row for row in matches if requested_marker and row["change_version"] == requested_marker]
+    device_scope = re.compile(rf"(?<![a-z])(?:launch(?:ed|ing)\s+with|running(?:\s+on)?)\s+{requested_marker}(?![0-9A-Z]|\.\d)", re.I)
+    bases = {}
+    if requested_marker:
+        for row, scopes in matches:
+            if row["change_kind"] == "removed":
+                continue
+            if row["change_version"] == requested_marker:
+                bases[row["clause_key"]] = "revision_marker"
+            elif "DEVICE" in scopes and device_scope.search(row["context_text"]):
+                bases[row["clause_key"]] = "scope_condition"
     by_section = {}
-    for row in marked or matches:
-        by_section.setdefault(row["section_key"], []).append(row["clause_key"])
-    return by_section, len(marked), len(matches)
+    for row, _ in matches:
+        if not bases or row["clause_key"] in bases:
+            by_section.setdefault(row["section_key"], []).append(row["clause_key"])
+    return by_section, bases, len(matches)
 
 
 def lookup_requirement_sections(conn, query):
@@ -478,10 +532,11 @@ def lookup_requirement_sections(conn, query):
     status = read_requirement_index_status(conn)
     coverage = status["coverage"]
     latest = status["latest_scan"]
+    refresh_status = status["refresh_status"]
     if coverage is None:
         return {"status": "scan_failed" if latest and latest["state"] == "failed" else "not_indexed",
                 "sections": [], "coverage_complete": False,
-                "latest_scan": latest, "latest_scan_confirmed": False}
+                "latest_scan": latest, "latest_scan_confirmed": False, "refresh_status": refresh_status}
     revision = coverage.get("source_revision") or ""
     if not revision:
         return {"status": "revision_missing", "sections": [], "coverage_complete": False,
@@ -500,6 +555,8 @@ def lookup_requirement_sections(conn, query):
     requested_feature = feature_match.group(1).lower() if feature_match else ""
     chipset_match = re.fullmatch(r"(section:[^;]+);chipset=(\d{1,2})", query.strip(), re.I)
     requested_chipset = ""
+    if topic and topic.group(3):
+        requested_chipset = "CHIPSET-" + topic.group(3)
     if chipset_match and CLAUSE_ID.fullmatch(chipset_match.group(1).removeprefix("section:")):
         query = chipset_match.group(1)
         requested_chipset = "CHIPSET-" + chipset_match.group(2)
@@ -521,7 +578,8 @@ def lookup_requirement_sections(conn, query):
     order = "level DESC, section_key"
     order_params = []
     feature_by_section = {}
-    marked_features = feature_matches = 0
+    feature_bases = {}
+    feature_matches = 0
     if parsed:
         if (parsed.scheme != "https" or parsed.netloc != "docs.partner.android.com"
                 or parsed.path.rstrip("/") != urlsplit(SOURCE_URL).path or not parsed.fragment):
@@ -546,13 +604,26 @@ def lookup_requirement_sections(conn, query):
     elif topic:
         paths, topic_match = _topic_paths(conn, topic.group(1))
         # A heading match owns descendants, while prose hits are individual candidates.
-        path_test = '(path=? OR path LIKE ? ESCAPE "\\")' if topic_match == "heading" else "path=?"
+        heading_match = topic_match in {"heading", "heading_candidate"}
+        path_test = '(path=? OR path LIKE ? ESCAPE "\\")' if heading_match else "path=?"
         predicate = " OR ".join(path_test for _ in paths)
         predicate = "(" + predicate + ")" if predicate else "0=1"
         for path in paths:
             params.append(path)
-            if topic_match == "heading":
+            if heading_match:
                 params.append(escape_like(path + " / ") + "%")
+        # Select the requested panels before applying the result limit. Other
+        # policies can cover several Android releases without a chipset panel.
+        if requested_chipset:
+            prefix = "% / " + requested_chipset
+            predicate += " AND (upper(path) LIKE ? OR upper(path) LIKE ?)"
+            params.extend((prefix, prefix + " / %"))
+        elif requested_versions and all(version.isdecimal() for version in requested_versions):
+            choices = ' OR '.join("upper(path) LIKE ? OR upper(path) LIKE ?" for _ in requested_versions)
+            predicate += " AND (instr(upper(path),' / CHIPSET-')=0 OR " + choices + ")"
+            for version in requested_versions:
+                prefix = "% / CHIPSET-" + version
+                params.extend((prefix, prefix + " / %"))
         order = "path, section_key"
     elif query.strip().casefold() == "section:low ram":
         # The certification memory intent refers to the declaration rule, not
@@ -574,7 +645,7 @@ def lookup_requirement_sections(conn, query):
                      "WHERE source_key=? AND source_revision=? AND requirement_id=? COLLATE NOCASE" + scope_filter + ")")
         params.extend([SOURCE, revision, exact_clause, *scope_params])
     elif requested_feature:
-        feature_by_section, marked_features, feature_matches = _feature_clauses(
+        feature_by_section, feature_bases, feature_matches = _feature_clauses(
             conn, revision, requested_feature, android_version, requested_chipset,
         )
         keys = list(feature_by_section)[:section_limit + 1]
@@ -613,6 +684,9 @@ def lookup_requirement_sections(conn, query):
             "ORDER BY table_index,row_index LIMIT ?", (SOURCE, key, MAX_ROWS + 1)
         ).fetchall()
         text = section["text_excerpt"]
+        panel = (coverage.get("selector_panels") or {}).get(key)
+        if topic and panel and panel["label"].casefold().startswith("hide ") and not (clauses or rows):
+            continue
         bounded = len(clauses) > MAX_ROWS or len(rows) > MAX_ROWS
         context_limited = False
         if requested_feature:
@@ -670,9 +744,11 @@ def lookup_requirement_sections(conn, query):
         result.append({
             "context_limited": context_limited, "version_rows": version_rows,
             "section_key": key, "title": section["path"], "source_url": url,
-            "selector_panel": (coverage.get("selector_panels") or {}).get(key),
+            "selector_panel": panel,
             "source_revision": revision, "text": text[:MAX_TEXT],
-            "clauses": [_policy_clause(item, revision) for item in clauses[:MAX_ROWS]],
+            "clauses": [{**_policy_clause(item, revision), **(
+                {"version_match_basis": feature_bases[item["clause_key"]]} if item["clause_key"] in feature_bases else {})}
+                for item in clauses[:MAX_ROWS]],
             "table_rows": table_rows,
             "structured_evidence": _section_evidence(coverage, key, section["text_excerpt"],
                                                      clauses[:MAX_ROWS], rows[:MAX_ROWS], context_limited),
@@ -688,7 +764,8 @@ def lookup_requirement_sections(conn, query):
             "requested_android_version": android_version,
             "requested_chipset": requested_chipset or None,
             "requested_feature": requested_feature or None,
-            "feature_marked_matches": marked_features,
+            "feature_marked_matches": sum(basis == "revision_marker" for basis in feature_bases.values()),
+            "feature_applicability_matches": sum(basis == "scope_condition" for basis in feature_bases.values()),
             "feature_total_matches": feature_matches,
             "lookup_scope": ("policy_topic" if topic else
                              "low_ram_declaration" if ram_scope else "feature_flag" if requested_feature else "section"),
@@ -699,7 +776,7 @@ def lookup_requirement_sections(conn, query):
             "revision_text_scope": coverage.get("revision_text_scope", "unknown"),
             "historical_applicability_verified": False,
             "index_consistent": status["index_consistent"],
-            "latest_scan": latest,
+            "latest_scan": latest, "refresh_status": refresh_status, "indexed_run_id": status["indexed_run_id"],
             "latest_scan_confirmed": status["latest_confirmed"],
             "truncated": len(sections) > section_limit or any(item["truncated"] for item in result),
             "coverage_complete": False, "applicability_verified": False,

@@ -2,7 +2,8 @@
    Visibility stays with each document's controller (ModalManager,
    EmbeddedModalController, or the cluster hidden-attribute controller).
    Widths: xs 420, s 500, m 620, l 760, xl 1100, workspace min(1500px, 96vw) x 92vh.
-   modal-pin freezes height for dialogs whose body loads asynchronously. */
+   modal-pin freezes height for asynchronous dialogs; modal-fill is the
+   shared host-owned reading surface for embedded/full-page workspaces. */
 
 .modal,
 .modal-backdrop {
@@ -43,9 +44,12 @@
     color: var(--text-primary);
     border: 1px solid var(--border-color);
     border-radius: 6px;
-    width: min(500px, 96vw);
-    max-width: min(500px, 96vw);
-    max-height: min(80vh, calc(100dvh - 16px));
+    --modal-tier-width: 500px;
+    --modal-viewport-width: 96vw;
+    --modal-auto-cap: 88vh;
+    width: min(var(--modal-tier-width), var(--modal-viewport-width));
+    max-width: min(var(--modal-tier-width), var(--modal-viewport-width));
+    max-height: min(var(--modal-auto-cap), calc(100dvh - 16px));
     min-width: 0;
     min-height: 0;
     display: flex;
@@ -55,34 +59,25 @@
 }
 
 .modal-content.modal-xs {
-    width: min(420px, 96vw);
-    max-width: min(420px, 96vw);
-    min-height: 180px;
+    --modal-tier-width: 420px;
 }
 
 .modal-content.modal-s {
-    width: min(500px, 96vw);
-    max-width: min(500px, 96vw);
-    min-height: 240px;
+    --modal-tier-width: 500px;
 }
 
 .modal-content.modal-m {
-    width: min(620px, 96vw);
-    max-width: min(620px, 96vw);
-    min-height: 280px;
-    max-height: min(620px, 85vh, calc(100dvh - 16px));
+    --modal-tier-width: 620px;
+    --modal-auto-cap: 85vh;
 }
 
 .modal-content.modal-l {
-    width: min(760px, 96vw);
-    max-width: min(760px, 96vw);
-    max-height: min(85vh, calc(100dvh - 16px));
+    --modal-tier-width: 760px;
+    --modal-auto-cap: 85vh;
 }
 
 .modal-content.modal-xl {
-    width: min(1100px, 96vw);
-    max-width: min(1100px, 96vw);
-    max-height: min(88vh, calc(100dvh - 16px));
+    --modal-tier-width: 1100px;
 }
 
 .modal-embedded-frame {
@@ -103,8 +98,10 @@
 
 .modal-content.modal-workspace,
 .modal-embedded-frame.modal-workspace {
-    width: min(1500px, 96vw);
-    max-width: min(1500px, 96vw);
+    --modal-tier-width: 1500px;
+    --modal-viewport-width: 96vw;
+    width: min(var(--modal-tier-width), var(--modal-viewport-width));
+    max-width: min(var(--modal-tier-width), var(--modal-viewport-width));
     height: min(92vh, calc(100dvh - 16px));
     max-height: min(92vh, calc(100dvh - 16px));
     min-height: 0;
@@ -123,20 +120,34 @@
     --stage: min(46vh, 46vw, 420px);
 }
 
-.modal-content.modal-pin {
-    height: min(560px, 72vh);
-    max-height: min(560px, 72vh);
-}
-
-.modal-content.modal-m.modal-pin {
-    height: min(540px, 85vh, calc(100dvh - 16px));
-    max-height: min(540px, 85vh, calc(100dvh - 16px));
+/* A host-owned workspace fills its containing overlay, not the viewport.
+   It is an explicit presentation mode, not a seventh width tier. */
+.modal-content.modal-fill {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
     min-height: 0;
 }
 
-.modal-content.modal-xl.modal-pin {
-    height: min(80vh, calc(100dvh - 16px));
-    max-height: min(80vh, calc(100dvh - 16px));
+/* Stable height is independent of the six width tiers. Choose the smallest
+   suitable profile in the template before opening; never measure loading
+   content or resize the outer frame when asynchronous data arrives. */
+.modal-content.modal-pin {
+    --modal-pin-height: 80dvh;
+    height: min(var(--modal-pin-height), 80dvh, calc(100dvh - 16px));
+    max-height: min(var(--modal-pin-height), 80dvh, calc(100dvh - 16px));
+    min-height: 0;
+}
+.modal-content.modal-pin-compact {
+    --modal-pin-height: 420px;
+}
+.modal-content.modal-pin-standard {
+    --modal-pin-height: 600px;
+}
+.modal-content.modal-pin > .modal-body {
+    min-height: 0;
+    scrollbar-gutter: stable;
 }
 
 .modal-header {
@@ -203,6 +214,25 @@
     overflow-wrap: anywhere;
 }
 
+/* Optional content layout recipes. Business templates select a recipe rather
+   than redefining the unscoped modal body in their feature stylesheet. */
+.modal-body.modal-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-spacing-sm);
+}
+.modal-body.modal-grid {
+    display: grid;
+    gap: var(--ui-spacing-sm);
+    align-content: start;
+}
+.modal-body.modal-stack :is(input:not([type=checkbox]):not([type=radio]), select, textarea),
+.modal-body.modal-grid :is(input:not([type=checkbox]):not([type=radio]), select, textarea) {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+}
+
 .modal-body > *,
 .modal-header > *,
 .modal-buttons > *,
@@ -218,7 +248,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--ui-spacing-sm, 8px);
     justify-content: flex-end;
     flex-shrink: 0;
     margin-top: 16px;
@@ -239,7 +269,10 @@ body.modal-open {
 }
 
 @media (max-width: 700px) {
-    .modal-content.modal-workspace,
+    .modal-content:not(.modal-fill) {
+        --modal-viewport-width: calc(100vw - 16px);
+    }
+    .modal-content.modal-workspace:not(.modal-fill),
     .modal-embedded-frame.modal-workspace,
     .modal .modal-content.modal-embedded-loading {
         width: calc(100vw - 16px);
@@ -255,7 +288,160 @@ body.modal-open {
         align-items: stretch;
     }
 
-    .modal-content {
+    .modal-content:not(.modal-fill) {
         max-height: calc(100dvh - 16px);
     }
+}
+
+/* Workspace and content state recipes. Outer dimensions remain owned by size tiers. */
+.modal-body.modal-workarea {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-spacing-sm);
+    overflow: hidden;
+}
+.modal-scroll-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+.modal-inline-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-sm);
+    min-width: 0;
+    flex-shrink: 0;
+}
+.modal-inline-field {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-spacing-xs);
+    min-width: 0;
+}
+.modal-check-field { cursor: pointer; }
+.modal-muted, .modal-empty-state, .modal-empty-cell { color: var(--text-secondary); }
+.modal-empty-state { padding: var(--ui-spacing-lg); text-align: center; }
+.modal-empty-cell { text-align: center; }
+.modal-error-text { color: var(--danger-color); }
+
+.modal-inline-action { margin-inline-start: var(--ui-spacing-sm); }
+.modal-state-error, [data-modal-status="error"] { color: var(--danger-color); }
+.modal-state-success, [data-modal-status="success"] { color: var(--success-color); }
+[data-modal-status="info"] { color: var(--text-secondary); }
+
+/* Shared minimized window dock and content recipes. */
+.modal-minimized-dock {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 10001;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--ui-spacing-sm);
+    pointer-events: none;
+}
+.modal-minimized-chip {
+    pointer-events: auto;
+    align-items: center;
+    gap: 10px;
+    max-width: min(520px, calc(100vw - 36px));
+    padding: 10px 12px;
+    background: var(--bg-color, var(--light-bg));
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-card);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.32);
+}
+
+.modal-minimized-title {
+    min-width: 0;
+
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ==================== Modal Form ==================== */
+.modal-form-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-spacing-sm);
+    min-width: 0;
+    margin-bottom: 8px;
+}
+
+.modal-form-row label {
+    min-width: 50px;
+    color: var(--text-secondary);
+
+}
+
+
+.modal-form-row input[type="text"],
+.modal-form-row input[type="password"],
+.modal-form-row input[type="number"],
+.modal-form-row input[type="search"],
+.modal-form-row input[type="url"],
+.modal-form-row select,
+.modal-form-row textarea {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+    padding: 8px 10px;
+    background: var(--darker-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-primary);
+
+}
+
+.modal-form-row input:focus {
+    outline: none;
+    border-color: var(--primary-color);
+}
+
+.modal-form-row input.readonly {
+    background: var(--darker-bg);
+    color: var(--text-muted);
+    cursor: not-allowed;
+}
+
+.modal-buttons button:not([data-busy-size]) {
+    min-width: var(--ui-action-width-plain);
+}
+
+.modal-info-text {
+    padding: 10px;
+    background: rgba(255, 152, 0, 0.1);
+    border-left: 3px solid var(--warning-color);
+    border-radius: 4px;
+    color: var(--warning-color);
+
+    margin-top: 10px;
+    overflow-wrap: anywhere;
+}
+
+/* 中性说明文案：与 .modal-info-text(警告)区分，用于帮助/上下文提示 */
+.modal-hint-text {
+    padding: 8px 10px;
+    background: rgba(127, 127, 127, 0.08);
+    border-left: 3px solid var(--border-light);
+    border-radius: 4px;
+    color: var(--text-secondary);
+
+    margin-top: 10px;
+    overflow-wrap: anywhere;
+}
+
+/* Shared field grouping. */
+.modal-fieldset {
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 10px 12px 8px;
+    margin-top: 10px;
 }

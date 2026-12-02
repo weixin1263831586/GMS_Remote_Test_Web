@@ -279,13 +279,14 @@
         state.refreshTimer = setInterval(() => void loadPorts(true), 3000);
     }
 
-    async function loadBindingDeviceOptions(selectedDevice, editingKey) {
+    async function loadBindingDeviceOptions(selectedDevice, editingKey, token) {
+        const current = () => state.editingKey === editingKey && ModalLifecycle.isCurrentRequest($('binding-modal'), token);
         const select = $('binding-label');
         select.disabled = true;
         select.replaceChildren(new Option('正在加载设备…', ''));
         try {
             const data = await api('/api/devices/management');
-            if (state.editingKey !== editingKey) return;
+            if (!current()) return;
             const devices = data.source === 'local' && Array.isArray(data.devices) ? data.devices : [];
             const options = new Map();
             devices.forEach(device => {
@@ -314,22 +315,23 @@
                 notice('当前设备清单来自远端主机，不能与 Controller 本机串口绑定', 'error');
             }
         } catch (error) {
-            if (state.editingKey !== editingKey) return;
+            if (!current()) return;
             select.replaceChildren(new Option('设备列表加载失败，可不关联设备直接保存', ''));
             if (selectedDevice) select.add(new Option(`${selectedDevice} · 当前绑定`, selectedDevice));
             select.value = selectedDevice || '';
             notice(`设备列表加载失败：${error.message}`, 'error');
         } finally {
-            if (state.editingKey === editingKey) select.disabled = false;
+            if (current()) select.disabled = false;
         }
     }
 
     function openBinding(port) {
-        state.modalReturnFocus = document.activeElement;
+        if ($('binding-modal').hidden) state.modalReturnFocus = document.activeElement;
+        const token = ModalLifecycle.beginRequest($('binding-modal'));
         state.editingKey = port.port_key;
         const binding = port.binding || {};
         $('binding-port').textContent = `${port.devname || '离线端口'} · ${port.port_key}`;
-        loadBindingDeviceOptions(binding.device_id || binding.label || '', port.port_key);
+        loadBindingDeviceOptions(binding.device_id || binding.label || '', port.port_key, token);
         $('binding-note').value = binding.note || '';
         $('binding-baudrate').value = binding.baudrate || 1500000;
         $('binding-newline').value = binding.newline || 'cr';
@@ -340,6 +342,7 @@
     }
 
     function closeBinding() {
+        ModalLifecycle.invalidateRequests($('binding-modal'));
         $('binding-modal').hidden = true;
         state.editingKey = '';
         state.modalReturnFocus?.focus?.();
@@ -350,6 +353,8 @@
         event.preventDefault();
         const key = state.editingKey;
         if (!key) return;
+        const token = ModalLifecycle.requestToken($('binding-modal'));
+        if (!ModalLifecycle.isCurrentRequest($('binding-modal'), token)) return;
         try {
             await api(`/api/devices/console/bindings/${encodeURIComponent(key)}`, {
                 method: 'PUT',
@@ -363,7 +368,7 @@
                     capture_enabled: $('binding-capture').checked,
                 },
             });
-            closeBinding();
+            if (ModalLifecycle.isCurrentRequest($('binding-modal'), token)) closeBinding();
             notice('串口绑定已保存', 'success');
             await loadPorts(true);
         } catch (error) {
@@ -373,10 +378,13 @@
 
     async function deleteBinding() {
         const key = state.editingKey;
-        if (!key || !await GmsDialogs.confirm('删除串口绑定', '删除此串口绑定？历史日志不会自动删除。')) return;
+        if (!key) return;
+        const token = ModalLifecycle.requestToken($('binding-modal'));
+        if (!await GmsDialogs.confirm('删除串口绑定', '删除此串口绑定？历史日志不会自动删除。')) return;
+        if (!ModalLifecycle.isCurrentRequest($('binding-modal'), token)) return;
         try {
             await api(`/api/devices/console/bindings/${encodeURIComponent(key)}`, {method: 'DELETE'});
-            closeBinding();
+            if (ModalLifecycle.isCurrentRequest($('binding-modal'), token)) closeBinding();
             const session = sessionByKey(key);
             if (session) closeConsole(key);
             notice('串口绑定已删除', 'success');

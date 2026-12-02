@@ -1,7 +1,7 @@
 """Browser regressions for Redmine analysis timelines and reader modals."""
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
@@ -424,8 +424,8 @@ class DailyBriefTimelineUiTests(RuntimeUiHarness):
     def test_report_modal_offers_execution_history_entry_within_retention(self):
         """报告弹框入口：30 天内终态 run 可回看过程，超期按钮禁用。"""
         page = self.new_page()
-        recent_finished = (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds")
-        expired_finished = (datetime.now() - timedelta(days=40)).isoformat(timespec="seconds")
+        recent_finished = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        expired_finished = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat(timespec="seconds")
 
         def respond(route):
             url = route.request.url

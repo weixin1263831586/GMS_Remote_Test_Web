@@ -8,6 +8,12 @@ function updateConnectionStatus(connected) {
 
 // 统一确认对话框
 function showConfirmDialog(title, message, onConfirm, onCancel) {
+    const key = JSON.stringify([title, message]);
+    return ModalLifecycle.serialize('shell-confirm', key,
+        () => openConfirmDialog(title, message, onConfirm, onCancel), false, onCancel);
+}
+
+function openConfirmDialog(title, message, onConfirm, onCancel) {
     return new Promise((resolve) => {
         const modal = document.getElementById('confirm-modal');
         const titleEl = document.getElementById('confirm-title');

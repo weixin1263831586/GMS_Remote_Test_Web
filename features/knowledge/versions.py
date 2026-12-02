@@ -5,7 +5,7 @@ import sqlite3
 import uuid
 from typing import Any
 
-from foundation.timestamps import normalize_legacy_host_fields, utc_iso
+from foundation.timestamps import utc_iso
 
 
 def _id() -> str:
@@ -51,7 +51,7 @@ class KnowledgeVersionMixin:
                    ORDER BY version_no DESC LIMIT ?""",
                 (user_id, doc_id, max(1, min(int(limit), 500))),
             ).fetchall()
-        return [normalize_legacy_host_fields(dict(row), 'created_at') for row in rows]
+        return [dict(row) for row in rows]
 
     def restore_version(self, user_id: str, doc_id: str, version_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:

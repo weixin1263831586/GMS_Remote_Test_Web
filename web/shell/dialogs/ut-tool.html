@@ -1,38 +1,38 @@
 <div id="ut-tool-modal" class="modal" style="display: none;">
-            <div class="modal-content modal-m tech-dialog tech-dialog--ut-tool"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+            <div class="modal-content modal-m tech-dialog tech-dialog--ut-tool">{% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
                 <div class="modal-header tech-dialog-header">
                     <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#tool"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title" id="ut-tool-modal-title">添加工具</span></div>
                     <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="ut_closeToolModal">&times;</button>
-                <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+                {% include 'components/modal-header-rule.html' %}</div>
                 <div class="modal-body">
 <p class="tech-intro">设置分类、名称与执行文件位置。</p>
                     <section class="tech-form-section tech-form-section--ut-tool tech-aligned-fields" aria-label="工具信息"><h3 class="tech-section-title"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#package"></use></svg>工具信息</h3><div class="modal-form-row tech-structured-row tech-field-card">
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#grid"></use></svg></span>
                         <label for="ut-tool-category">分类:</label>
-                        <select id="ut-tool-category" style="width: 100%; padding: 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary);" data-ui-type-size="body">
+                        <select id="ut-tool-category" data-ui-type-size="body">
                         </select>
                     </div>
                     <div class="modal-form-row tech-structured-row tech-field-card">
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#edit"></use></svg></span>
                         <label for="ut-tool-title">工具名称:</label>
-                        <input type="text" id="ut-tool-title" placeholder="例如：Gerrit Patch工具" maxlength="30" style="width: 100%; padding: 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary);" data-ui-type-size="body" />
+                        <input type="text" id="ut-tool-title" placeholder="例如：Gerrit Patch工具" maxlength="30" data-ui-type-size="body" />
                     </div>
                     <div class="modal-form-row tech-structured-row tech-field-card">
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#star"></use></svg></span>
                         <label for="ut-tool-icon">图标 (Emoji):</label>
-                        <input type="text" id="ut-tool-icon" placeholder="例如：📦" maxlength="4" style="width: 100%; padding: 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary);" data-ui-type-size="body" />
+                        <input type="text" id="ut-tool-icon" placeholder="例如：📦" maxlength="4" data-ui-type-size="body" />
                     </div>
                     <div class="modal-form-row tech-structured-row tech-field-card">
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#info"></use></svg></span>
                         <label for="ut-tool-desc">说明:</label>
-                        <textarea id="ut-tool-desc" placeholder="工具的功能说明，鼠标悬停时显示" rows="3" style="width: 100%; padding: 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary);  resize: vertical;" data-ui-type-size="body"></textarea>
+                        <textarea id="ut-tool-desc" placeholder="工具的功能说明，鼠标悬停时显示" rows="3" data-ui-type-size="body"></textarea>
                     </div>
                     <div class="modal-form-row tech-structured-row tech-field-card">
                         <span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#folder"></use></svg></span>
                         <label for="ut-tool-filepath">文件路径 (tools/):</label>
-                        <div style="display: flex; gap: 6px; align-items: center;">
-                            <input type="text" id="ut-tool-filepath" placeholder="例如：gerrit-patch（可下载工具的稳定 ID）" style="flex: 1; padding: 8px; background: var(--darker-bg); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary);" data-ui-type-size="body" />
+                        <div class="input-with-btn">
+                            <input type="text" id="ut-tool-filepath" placeholder="例如：gerrit-patch（可下载工具的稳定 ID）" data-ui-type-size="body" />
                             <button class="btn-xs" type="button" data-click="ut_browseFiles">浏览</button>
                         </div>
                     </div></section>

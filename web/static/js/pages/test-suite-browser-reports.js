@@ -8,11 +8,7 @@ function setReportCopyStatus(message, kind = 'info') {
     const status = $('report-copy-status');
     if (!status) return;
     status.style.display = message ? 'block' : 'none';
-    status.style.color = kind === 'error'
-        ? 'var(--danger-color, #e53935)'
-        : kind === 'success'
-            ? 'var(--success-color, #43a047)'
-            : 'var(--text-secondary)';
+    status.dataset.modalStatus = ['error', 'success'].includes(kind) ? kind : 'info';
     status.textContent = message || '';
 }
 
@@ -457,12 +453,12 @@ async function loadTestResults(force = false, showSpinner = true) {
     }
 
     if (!suitePath) {
-        if (listEl) listEl.innerHTML = '<div style="padding: 20px; color: var(--text-secondary); text-align: center;">请先选择测试套件</div>';
+        if (listEl) listEl.innerHTML = '<div class="modal-empty-state">请先选择测试套件</div>';
         return;
     }
 
     if (showSpinner) {
-        if (listEl) listEl.innerHTML = '<div style="padding: 20px; color: var(--text-secondary); text-align: center;">查询 tradefed list results 中...</div>';
+        if (listEl) listEl.innerHTML = '<div class="modal-empty-state">查询 tradefed list results 中...</div>';
         if (statusEl) statusEl.textContent = '正在执行 tradefed list results，可能需要数秒...';
     }
 
@@ -478,7 +474,7 @@ async function loadTestResults(force = false, showSpinner = true) {
             : await apiCall(`/api/test/suites/result${forceParam}`, 'POST', {suite_path: suitePath});
         if (!payload || !payload.success) {
             const msg = (payload && (payload.error || payload.message)) || '查询失败';
-            if (listEl) listEl.innerHTML = `<div style="padding: 20px; color: var(--danger-color, #e53935); text-align: center;">查询失败: ${escapeHtml(msg)}</div>`;
+            if (listEl) listEl.innerHTML = `<div class="modal-empty-state modal-state-error">查询失败: ${escapeHtml(msg)}</div>`;
             if (statusEl) statusEl.textContent = '查询失败';
             return;
         }
@@ -492,7 +488,7 @@ async function loadTestResults(force = false, showSpinner = true) {
         const cacheTag = payload.cached ? ' · 缓存' : '';
         if (statusEl) statusEl.textContent = `共 ${payload.count || 0} 条结果 · 点击行跳转目录${cacheTag}`;
     } catch (error) {
-        if (listEl) listEl.innerHTML = `<div style="padding: 20px; color: var(--danger-color, #e53935); text-align: center;">加载失败: ${escapeHtml(error.message || String(error))}</div>`;
+        if (listEl) listEl.innerHTML = `<div class="modal-empty-state modal-state-error">加载失败: ${escapeHtml(error.message || String(error))}</div>`;
         if (statusEl) statusEl.textContent = '加载失败';
     }
 }
@@ -501,45 +497,34 @@ async function loadTestResults(force = false, showSpinner = true) {
 // 返回的原始表头 columns 动态渲染，列名与 tradefed 输出完全一致。
 const RESULT_COLUMN_RENDERERS = {
     'session': r => ({ text: escapeHtml(String(r.session ?? '-')) }),
-    'pass': r => ({ text: escapeHtml(String(r.pass ?? '-')), style: 'text-align: right; color: var(--success-color, #43a047);' }),
+    'pass': r => ({ text: escapeHtml(String(r.pass ?? '-')), className: 'test-results-number modal-state-success' }),
     'fail': r => {
         const failNum = Number(r.fail) || 0;
-        return { text: escapeHtml(String(r.fail ?? '-')), style: `text-align: right;${failNum > 0 ? ' color: var(--danger-color, #e53935); font-weight: var(--ui-type-weight-semibold);' : ''}` };
+        return { text: escapeHtml(String(r.fail ?? '-')), className: failNum > 0 ? 'test-results-number test-results-failed modal-state-error' : 'test-results-number' };
     },
-    'warning': r => ({ text: escapeHtml(String(r.warning ?? '-')), style: 'text-align: right;' }),
+    'warning': r => ({ text: escapeHtml(String(r.warning ?? '-')), className: 'test-results-number' }),
     'modules complete': r => ({
         text: (r.modules || r.modules_total)
             ? `${escapeHtml(String(r.modules ?? '-'))}${r.modules_total ? ` of ${escapeHtml(String(r.modules_total))}` : ''}`
-            : '<span style="color: var(--text-secondary);">-</span>',
+            : '<span class="modal-muted">-</span>',
     }),
     'result directory': r => ({
-        text: r.result_directory ? `📁 ${escapeHtml(String(r.result_directory))}` : '<span style="color: var(--text-secondary);">-</span>',
+        text: r.result_directory ? `📁 ${escapeHtml(String(r.result_directory))}` : '<span class="modal-muted">-</span>',
     }),
     'test plan': r => ({ text: escapeHtml(String(r.test_plan ?? '-')) }),
-    'device serial(s)': r => {
-        const v = String(r.device_serial ?? '-');
-        return {
-            text: `<span title="${escapeHtml(v)}" style="display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;">${escapeHtml(v)}</span>`,
-        };
-    },
-    'build id': r => {
-        const v = String(r.build_id ?? '-');
-        return {
-            text: `<span title="${escapeHtml(v)}" style="display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;">${escapeHtml(v)}</span>`,
-        };
-    },
+    'device serial(s)': r => ({ text: escapeHtml(String(r.device_serial ?? '-')) }),
+    'build id': r => ({ text: escapeHtml(String(r.build_id ?? '-')) }),
     'product': r => ({ text: escapeHtml(String(r.product ?? '-')) }),
     'project': r => {
         const project = String(r.project ?? '');
-        if (!project) return { text: '<span style="color: var(--text-secondary);">-</span>' };
-        const palette = ['#1e88e5', '#43a047', '#e53935', '#8e24aa', '#00897b', '#f4511e'];
+        if (!project) return { text: '<span class="modal-muted">-</span>' };
         const hash = Array.from(project).reduce(
             (value, char) => ((value * 31) + char.charCodeAt(0)) >>> 0,
             0,
         );
-        const color = palette[hash % palette.length];
+        const tone = hash % 6;
         return {
-            text: `<span style="background: ${color}22; color: ${color}; padding: 2px 8px; border-radius: 4px; font-weight: var(--ui-type-weight-semibold); font-size: var(--ui-type-size-compact);">${escapeHtml(project)}</span>`,
+            text: `<span class="test-results-project" data-tone="${tone}">${escapeHtml(project)}</span>`,
         };
     },
 };
@@ -549,7 +534,7 @@ function renderTestResults(results, columns) {
     if (!listEl) return;
 
     if (!results.length) {
-        listEl.innerHTML = '<div style="padding: 20px; color: var(--text-secondary); text-align: center;">暂无测试结果</div>';
+        listEl.innerHTML = '<div class="modal-empty-state">暂无测试结果</div>';
         return;
     }
 
@@ -569,18 +554,29 @@ function renderTestResults(results, columns) {
         }
     }
 
+    // 按实际返回的列分配宽度：目录、设备及产品标识优先，数值列保留八位数字空间。
+    const columnWeights = new Map([
+        ['session', 65], ['pass', 90], ['fail', 90], ['warning', 80],
+        ['modules complete', 140], ['result directory', 250], ['test plan', 85],
+        ['device serial(s)', 155], ['build id', 155], ['product', 180], ['project', 130],
+    ]);
+    const weights = cols.map(name => columnWeights.get(name.toLowerCase()) ?? 100);
+    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    const columnGroup = weights.map(weight => `<col style="width: ${weight / totalWeight * 100}%;">`).join('');
+
     // 数值列（Pass/Fail/Warning）表头右对齐，与数据 text-align:right 保持一致，
     // 否则宽列里表头左对齐、数字右对齐会错位。
     const numericCols = new Set(['pass', 'fail', 'warning']);
     const headerCells = cols.map(name => {
-        const align = numericCols.has(name.toLowerCase()) ? 'right' : 'left';
-        return `<th style="text-align: ${align}; white-space: nowrap;">${escapeHtml(name)}</th>`;
+        const numeric = numericCols.has(name.toLowerCase());
+        return `<th class="${numeric ? 'test-results-number' : ''}">${escapeHtml(name)}</th>`;
     }).join('');
 
     listEl.innerHTML = `
-        <table style="width: 100%; border-collapse: collapse;">
-            <thead style="position: sticky; top: 0; z-index: 1;">
-                <tr style="background: var(--darker-bg); border-bottom: 1px solid var(--border-color); ">${headerCells}</tr>
+        <table class="test-results-table">
+            <colgroup>${columnGroup}</colgroup>
+            <thead>
+                <tr>${headerCells}</tr>
             </thead>
             <tbody id="test-results-tbody"></tbody>
         </table>
@@ -589,17 +585,14 @@ function renderTestResults(results, columns) {
     const tbody = $('test-results-tbody');
     results.forEach(r => {
         const tr = document.createElement('tr');
-        tr.style.cssText = 'border-bottom: 1px solid var(--border-color); cursor: pointer; ';
-        tr.onmouseenter = () => { tr.style.background = 'var(--hover-bg, rgba(0,0,0,0.04))'; };
-        tr.onmouseleave = () => { tr.style.background = ''; };
+        tr.className = 'test-results-row';
         tr.title = r.result_directory ? `跳转到目录 results/${r.result_directory}` : '无结果目录';
 
         const cells = cols.map(name => {
             const renderer = RESULT_COLUMN_RENDERERS[name.toLowerCase()];
             const cell = renderer ? renderer(r) : { text: '' };
             const titleAttr = cell.title ? ` title="${escapeHtml(cell.title)}"` : '';
-            // nowrap：每列单行显示，避免内容换行造成视觉错位。
-            return `<td style="white-space: nowrap; ${cell.style || ''}"${titleAttr}>${cell.text}</td>`;
+            return `<td class="${cell.className || ''}"${titleAttr}>${cell.text}</td>`;
         }).join('');
         tr.innerHTML = cells;
 

@@ -186,15 +186,18 @@ async function fetchAllAnalysisTimelineEvents() {
   // limit=200 翻页直到取完（events API 单页上限 200）。返回 null 表示
   // 弹框已被关闭，调用方直接退出。
   var state = analysisTimelineState;
+  var modalId = state.modalId;
+  var runId = state.runId;
+  var issueId = state.issueId;
   var after = 0;
   var events = [];
   var runStatus = '';
   var terminal = false;
   for (var page = 0; page < 25; page += 1) {
-    var data = await api('/api/redmine-agent/daily-brief/runs/' + encodeURIComponent(state.runId)
-      + '/issues/' + encodeURIComponent(state.issueId)
+    var data = await api('/api/redmine-agent/daily-brief/runs/' + encodeURIComponent(runId)
+      + '/issues/' + encodeURIComponent(issueId)
       + '/events?after_sequence=' + after + '&limit=200') || {};
-    if (!document.getElementById(state.modalId)) return null;
+    if (state.modalId !== modalId || !document.getElementById(modalId)) return null;
     var pageEvents = Array.isArray(data.events) ? data.events : [];
     events = events.concat(pageEvents);
     after = Number(data.next_sequence) || after;
@@ -211,6 +214,7 @@ async function loadAnalysisTimelineHistory() {
   if (!state.runId || !document.getElementById(modalId)) { stopAnalysisTimelinePolling(); return; }
   try {
     var result = await fetchAllAnalysisTimelineEvents();
+    if (state.modalId !== modalId) return;
     if (!result || !document.getElementById(modalId)) { stopAnalysisTimelinePolling(); return; }
     if (!result.terminal) {
       // 罕见竞态：历史入口打开瞬间 run 刚被重新分析置回运行态。退回实时
@@ -225,6 +229,7 @@ async function loadAnalysisTimelineHistory() {
     state.runStatus = result.runStatus;
     state.terminal = true;
   } catch (error) {
+    if (state.modalId !== modalId) return;
     if (!document.getElementById(modalId)) { stopAnalysisTimelinePolling(); return; }
     state.terminal = true;
     // 读取失败仍进入终态视图：渲染已取到的部分；空时间线显示「未保存」文案。
@@ -232,6 +237,7 @@ async function loadAnalysisTimelineHistory() {
   // 历史回放同样加载 kkagent 会话轨迹；在同一窗口中，分析结束即
   // 自然成为完整历史会话）。一次性拉全，不再 tail。
   await loadAnalysisTimelineSessionHistory();
+  if (state.modalId !== modalId || !document.getElementById(modalId)) return;
   analysisTimelineSetTitle('timeline', analysisTimelineRunStateLabel(state.runStatus));
   renderAnalysisTimelineBox();
   var meta = document.getElementById(modalId + '-meta');
@@ -294,6 +300,7 @@ async function setAnalysisTimelineView(view) {
   }
   if (!state.events.length) {
     var result = await fetchAllAnalysisTimelineEvents();
+    if (state.modalId !== modalId) return;
     if (!document.getElementById(modalId)) { stopAnalysisTimelinePolling(); return; }
     if (result) {
       state.events = result.events;
@@ -309,9 +316,13 @@ async function setAnalysisTimelineView(view) {
 
 function showAnalysisTimelineModal(runId, issueId, options) {
   var state = analysisTimelineState;
-  stopAnalysisTimelinePolling();
   options = options || {};
-  var modalId = 'analysisTimelineModal-' + Date.now();
+  if (state.modalId && state.runId === String(runId || '') &&
+      state.issueId === (Number(issueId) || 0) &&
+      state.history === Boolean(options.history) &&
+      window.EmbeddedModalController.isOpen(state.modalId)) return;
+  stopAnalysisTimelinePolling();
+  var modalId = ModalLifecycle.nextId('analysisTimelineModal');
   state.modalId = modalId;
   state.runId = String(runId || '');
   state.issueId = Number(issueId) || 0;
@@ -326,8 +337,8 @@ function showAnalysisTimelineModal(runId, issueId, options) {
   var modal = document.createElement('div');
   modal.id = modalId;
   modal.className = 'modal daily-brief-analysis-overlay';
-  modal.innerHTML = '<div class="modal-content modal-workspace daily-brief-modal tech-dialog tech-dialog--analysis-timeline"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>'
-    + '<div class="modal-header tech-dialog-header"><svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg><div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title daily-brief-modal-title">'
+  modal.innerHTML = '<div class="modal-content modal-workspace modal-fill daily-brief-modal tech-dialog tech-dialog--analysis-timeline">' + window.DialogFrameMarkup.perimeter + ''
+    + '<div class="modal-header tech-dialog-header">' + window.DialogFrameMarkup.headerRule + '<div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title daily-brief-modal-title">'
     + '<span id="' + modalId + '-title"><span>'
     + (state.history ? '🕐 执行过程 · #' : analysisTimelineLiveTitlePrefix(state.runStatus)) + esc(state.issueId) + '</span>'
     + (state.history ? '<span class="analysis-timeline-badge ui-status">已结束</span>' : '')

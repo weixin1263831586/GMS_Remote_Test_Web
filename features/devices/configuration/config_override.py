@@ -20,6 +20,7 @@ from pathlib import Path
 
 from foundation.config import settings
 from foundation.processes import run_local_shell_command
+from foundation.timestamps import utc_iso
 
 from ..adb.operations import mount_point_is_rw, reboot_with_runner, root_and_remount
 from .config_explorer import _aapt2_path, _adb_path, _pull_apk, _resolve_package_apk
@@ -468,10 +469,8 @@ class OverrideStore:
 
 
 def _now_iso() -> str:
-    """ISO8601 timestamp. Uses datetime (not available in workflow scripts, but
-    this is a normal module)."""
-    from datetime import datetime, timezone
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Serialize the event clock using the shared UTC contract."""
+    return utc_iso()
 
 
 # Device probing (read-only — never disable-verity / reboot / push)

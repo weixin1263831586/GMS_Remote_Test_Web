@@ -1,20 +1,20 @@
 <div id="ui-control-modal" class="modal">
-        <div class="modal-content modal-xl tech-dialog tech-dialog--ui-control"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg>
+        <div class="modal-content modal-workspace tech-dialog tech-dialog--ui-control">{% include 'components/modal-perimeter.html' %}
         <span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
             <div class="modal-header tech-dialog-header">
                 <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" focusable="false" aria-hidden="true"><use href="/static/icons/ui.svg#layout"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">智能 UI 操控</span><span id="ui-control-serial" class="ui-control-serial"></span></div>
-                <div class="ui-control-header-actions">
+                <div class="tech-header-actions">
                     <button class="btn-xxs" data-click="refreshUiControl" data-busy-size="short">刷新</button>
-                    <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="closeUiControl">&times;</button>
+                    <div class="modal-window-header-actions" role="group" aria-label="智能 UI 操控窗口操作"><button type="button" class="modal-window-minimize" data-click="minimizeUiControl" aria-label="缩小智能 UI 操控" title="缩小智能 UI 操控"><span aria-hidden="true" class="modal-window-minimize-glyph">−</span></button><button type="button" class="modal-close" aria-label="关闭智能 UI 操控" title="关闭智能 UI 操控" data-click="closeUiControl"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#close"></use></svg></button></div>
                 </div>
-            <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
+            {% include 'components/modal-header-rule.html' %}</div>
             <div class="modal-body ui-control-body">
                 <div id="ui-control-status" class="modal-info-text">加载中...</div>
                 <div class="ui-control-workspace">
                     <!-- 左：设备截图 -->
                     <section class="ui-control-screen-panel tech-section">
                         <h3 class="ui-control-panel-title">设备屏幕</h3>
-                        <img id="ui-control-screenshot" alt="设备屏幕截图" />
+                        <div class="ui-control-screen-stage"><img id="ui-control-screenshot" alt="设备屏幕截图" /><div id="ui-control-screen-empty" class="ui-control-empty">正在加载设备截图…</div></div>
                     </section>
                     <!-- 右：可点按元素列表 -->
                     <section class="ui-control-elements-panel tech-section">

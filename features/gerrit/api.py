@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import datetime
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -697,7 +697,7 @@ def _get_cache(cache_key: str, ttl: int, refresh: bool) -> dict[str, Any] | None
     if refresh or ttl <= 0:
         return None
     cached = _STATS_CACHE.get(cache_key)
-    now = datetime.now().timestamp()
+    now = time.monotonic()
     if cached and now - cached.get("cached_at_ts", 0) < ttl:
         return cached.get("data")
     return None
@@ -705,7 +705,7 @@ def _get_cache(cache_key: str, ttl: int, refresh: bool) -> dict[str, Any] | None
 
 def _set_cache(cache_key: str, data: dict[str, Any]) -> None:
     # 仅更新当前键，避免清除其他用户缓存。
-    _STATS_CACHE[cache_key] = {"cached_at_ts": datetime.now().timestamp(), "data": data}
+    _STATS_CACHE[cache_key] = {"cached_at_ts": time.monotonic(), "data": data}
 
 
 @page_router.get("/gerrit-dashboard", response_class=HTMLResponse)

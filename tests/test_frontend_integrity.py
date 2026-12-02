@@ -212,7 +212,9 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         self.assertIn('data-click="showDailyBriefIssue"', page)
         self.assertIn("window.showDailyBriefIssue = showDailyBriefIssue;", page)
-        self.assertIn("showModal(modalId);", page)
+        reader = read_text("features/redmine/ui/core.js")
+        self.assertIn("EmbeddedModalController.registerDynamic(modal,", reader)
+        self.assertIn("showDailyBriefAnalysisModal(modal);", read_text("features/redmine/ui/daily-brief.js"))
 
     def test_admin_elevation_survives_page_and_tab_initialization_until_ttl(self):
         api = read_text("web/static/js/api.js")

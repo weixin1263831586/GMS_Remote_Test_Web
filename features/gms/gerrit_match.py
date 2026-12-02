@@ -14,6 +14,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote, unquote
 
+from foundation.timestamps import utc_iso
+
 
 _COMMIT_URL = re.compile(
     r"https://(?:partner-android|android)\.googlesource\.com/"
@@ -650,7 +652,7 @@ async def match_critical_patches(
     payload = {
         "configured": True,
         "cached": False,
-        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "checked_at": utc_iso(),
         "error": error,
         "items": items,
     }

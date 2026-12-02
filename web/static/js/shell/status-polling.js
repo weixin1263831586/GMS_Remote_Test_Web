@@ -399,7 +399,7 @@ async function checkInitialTestStatus() {
                 buckets[src].forEach(({ message, type, source }) => {
                     const div = document.createElement('div');
                     div.className = `log-entry log-${type}`;
-                    div.textContent = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${message}`;
+                    div.textContent = `[${formatLocalTimestamp(new Date(), {precision: 'time'})}] ${message}`;
                     fragment.appendChild(div);
                 });
                 container.innerHTML = '';

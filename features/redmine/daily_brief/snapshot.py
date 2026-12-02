@@ -15,7 +15,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from foundation.timestamps import elapsed_seconds, utc_iso
+from foundation.timestamps import elapsed_seconds, local_clock, utc_iso
 
 from ..api import get_redmine_service_for_owner
 from ..org_chart import load_redmine_user_map_for_owner
@@ -233,7 +233,7 @@ async def revalidate_issue_pending_for_owner(
 
 
 def brief_date_today(now: datetime | None = None) -> str:
-    return (now or datetime.now()).strftime("%Y-%m-%d")
+    return (now or local_clock()).strftime("%Y-%m-%d")
 
 
 def _canonical_json(payload: Any) -> str:
@@ -316,7 +316,7 @@ def _unreplied_days(entry: dict[str, Any], snapshot_at: datetime) -> float:
     last = str(entry.get("last_external_reply_at") or "").strip()
     if not last:
         return 0.0
-    seconds = elapsed_seconds(last, now=snapshot_at, naive_timezone=None)
+    seconds = elapsed_seconds(last, now=snapshot_at)
     return round(max(0.0, (seconds or 0.0) / 86400.0), 1)
 
 
@@ -382,7 +382,7 @@ async def build_daily_triage_snapshot(
         except Exception:
             logger.warning("daily brief pre-sync failed for %s; using local snapshot", owner_id)
 
-    snapshot_at = datetime.now()
+    snapshot_at = local_clock()
     workload_kwargs = {
         "owner_names": owner_names,
         "stale_days": stale_days,

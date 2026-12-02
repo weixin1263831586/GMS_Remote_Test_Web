@@ -25,6 +25,7 @@
 
     var EmbeddedModalController = {
         _stack: [],
+        _dynamicModals: new Map(),
         _escListener: null,
         _trapListener: null,
         _clickListener: null,
@@ -49,9 +50,25 @@
             window.requestAnimationFrame(function () { self._focusModal(modalId); });
         },
 
+        registerDynamic: function (modal, options = {}) {
+            var self = this;
+            ModalLifecycle.mount(modal, {
+                group: options.group,
+                close: function (id) { self.remove(id); }
+            });
+            this._dynamicModals.set(modal.id, options.onClose);
+            this.open(modal.id);
+            return modal;
+        },
+
         close: function (modalId) {
+            if (this._dynamicModals.has(modalId)) {
+                this.remove(modalId);
+                return;
+            }
             var modal = document.getElementById(modalId);
             if (modal) {
+                ModalLifecycle.invalidateRequests(modal);
                 modal.classList.remove('show');
                 modal.inert = false;
                 modal.setAttribute('aria-hidden', 'true');
@@ -68,12 +85,18 @@
 
         // 动态创建后随取消/关闭从 DOM 移除的 modal（Redmine 弹框模式）。
         remove: function (modalId) {
+            var onClose = this._dynamicModals.get(modalId);
+            this._dynamicModals.delete(modalId);
             var modal = document.getElementById(modalId);
-            if (modal) modal.remove();
+            if (modal) {
+                ModalLifecycle.invalidateRequests(modal);
+                modal.remove();
+            }
             var index = this._stack.indexOf(modalId);
             if (index !== -1) this._stack.splice(index, 1);
             this.sync();
             this._restoreFocus(modalId);
+            if (typeof onClose === 'function') onClose();
         },
 
         closeTopmost: function () {
@@ -86,24 +109,17 @@
         },
 
         sync: function () {
-            var self = this;
             this._stack = this._stack.filter(function (modalId) {
                 var modal = document.getElementById(modalId);
                 return Boolean(modal && modal.classList.contains('show'));
             });
-            var topIndex = this._stack.length - 1;
-            this._stack.forEach(function (modalId, index) {
-                var modal = document.getElementById(modalId);
-                modal.style.zIndex = String(self._baseZIndex + index * self._stackStep);
-                modal.inert = index !== topIndex;
-                modal.setAttribute('role', modal.getAttribute('role') || 'dialog');
-                modal.setAttribute('aria-hidden', index === topIndex ? 'false' : 'true');
-                if (index === topIndex) modal.setAttribute('aria-modal', 'true');
-                else modal.removeAttribute('aria-modal');
-            });
+            this._syncBackgroundInert();
+            ModalLifecycle.applyStack(
+                this._stack.map(function (id) { return document.getElementById(id); }),
+                this._baseZIndex, this._stackStep
+            );
             document.documentElement.classList.toggle('modal-open', this._stack.length > 0);
             document.body.classList.toggle('modal-open', this._stack.length > 0);
-            this._syncBackgroundInert();
             this._maybeCleanupListeners();
         },
 
@@ -134,31 +150,8 @@
                 // Focus trap：Tab/Shift+Tab 只在栈顶 modal 内循环，焦点不得
                 // 落到被 inert 的背景（删除/回复/设置等 modal 同契约）。
                 this._trapListener = function (event) {
-                    if (event.key !== 'Tab' || self._stack.length === 0) return;
                     var modal = document.getElementById(self._stack[self._stack.length - 1]);
-                    if (!modal) return;
-                    var focusables = Array.prototype.filter.call(
-                        modal.querySelectorAll(FOCUSABLE_SELECTOR),
-                        function (el) { return self._isVisibleFocusTarget(el); }
-                    );
-                    if (focusables.length === 0) {
-                        event.preventDefault();
-                        modal.focus({ preventScroll: true });
-                        return;
-                    }
-                    var active = document.activeElement;
-                    var inside = modal.contains(active);
-                    var first = focusables[0];
-                    var last = focusables[focusables.length - 1];
-                    if (event.shiftKey) {
-                        if (!inside || active === first) {
-                            event.preventDefault();
-                            last.focus({ preventScroll: true });
-                        }
-                    } else if (!inside || active === last) {
-                        event.preventDefault();
-                        first.focus({ preventScroll: true });
-                    }
+                    ModalLifecycle.trapFocus(event, modal, FOCUSABLE_SELECTOR);
                 };
                 document.addEventListener('keydown', this._trapListener);
             }
@@ -180,87 +173,13 @@
         },
 
         _syncBackgroundInert: function () {
-            // modal 打开期间，body 下除 modal 顶层祖先之外一律 inert。
-            // 只接管本控制器自己置的 inert：页面/嵌套组件可能本来就处于
-            // inert（另一种 UI 状态），关闭时只释放自己的，不能清别人的。
-            var modalRoots = new Set();
-            var self = this;
-            this._stack.forEach(function (modalId) {
-                var modal = document.getElementById(modalId);
-                if (!modal) return;
-                var node = modal;
-                while (node.parentElement && node.parentElement !== document.body) {
-                    node = node.parentElement;
-                }
-                if (node.parentElement === document.body) modalRoots.add(node);
-            });
-            this._inertedRoots.forEach(function (el) {
-                if (!modalRoots.has(el) || self._stack.length === 0) {
-                    el.inert = false;
-                    self._inertedRoots.delete(el);
-                }
-            });
-            if (this._stack.length === 0) return;
-            Array.from(document.body.children).forEach(function (child) {
-                if (modalRoots.has(child) || self._inertedRoots.has(child)) return;
-                var tag = child.tagName;
-                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK'
-                    || tag === 'TEMPLATE' || tag === 'NOSCRIPT') return;
-                if (child.inert) return;
-                child.inert = true;
-                self._inertedRoots.add(child);
-            });
+            ModalLifecycle.syncBackgroundInert(
+                this._stack.map(id => document.getElementById(id)), this._inertedRoots
+            );
         },
 
         _initialFocusTarget: function (modal) {
-            // 标题栏关闭按钮位于 DOM 前部，但表单弹框应先进入正文。
-            var self = this;
-            function firstVisible(selector) {
-                return Array.prototype.find.call(
-                    modal.querySelectorAll(selector),
-                    function (element) { return self._isVisibleFocusTarget(element); }
-                );
-            }
-            var explicit = firstVisible('[data-modal-initial-focus]');
-            if (explicit) return explicit;
-            var autofocus = firstVisible('[autofocus]');
-            if (autofocus) return autofocus;
-            var formControl = firstVisible([
-                'input:not([type="hidden"])',
-                'select',
-                'textarea',
-                '[contenteditable="true"]'
-            ].join(', '));
-            if (formControl) return formControl;
-            var focusables = modal.querySelectorAll(FOCUSABLE_SELECTOR);
-            for (var i = 0; i < focusables.length; i += 1) {
-                if (this._isVisibleFocusTarget(focusables[i])
-                    && !this._isCloseControl(focusables[i])) {
-                    return focusables[i];
-                }
-            }
-            return null;
-        },
-
-        _isVisibleFocusTarget: function (element) {
-            if (!element || element.disabled || element.hidden
-                || element.getAttribute('tabindex') === '-1'
-                || element.getAttribute('aria-hidden') === 'true'
-                || element.getAttribute('aria-disabled') === 'true'
-                || element.closest('[hidden], [inert]')) return false;
-            var style = window.getComputedStyle(element);
-            return style.display !== 'none' && style.visibility !== 'hidden'
-                && element.getClientRects().length > 0;
-        },
-
-        _isCloseControl: function (element) {
-            var action = (element.getAttribute('data-click') || '') + ' '
-                + (element.getAttribute('data-action') || '');
-            var text = String(element.textContent || '').trim();
-            return element.classList.contains('modal-close')
-                || element.getAttribute('aria-label') === '关闭'
-                || text === '×' || text === '关闭'
-                || /close|hide|remove/i.test(action);
+            return ModalLifecycle.initialFocusTarget(modal, FOCUSABLE_SELECTOR);
         },
 
         _focusModal: function (modalId) {

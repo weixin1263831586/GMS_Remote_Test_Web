@@ -295,7 +295,7 @@
       document.getElementById('critical-detail-title').textContent=record.title;
       document.getElementById('critical-detail-body').innerHTML=record.fields.map(([label,value])=>'<h3>'+esc(label)+'</h3><div class="critical-evidence-record">'+esc(displayValue(value))+'</div>').join('');
       document.getElementById('critical-detail-copy').hidden=false;
-      document.getElementById('critical-detail-dialog').showModal();
+      ModalLifecycle.openNative(document.getElementById('critical-detail-dialog'));
     }
     function showCriticalDetails(key) {
       const item = (criticalItems || []).find(x => criticalKey(x) === key);
@@ -305,10 +305,10 @@
       document.getElementById('critical-detail-copy').hidden = true;
       document.getElementById('critical-detail-title').textContent = 'Critical_Patch · ' + (item.patch_id || '历史公告小节');
       document.getElementById('critical-detail-body').innerHTML = `<h3>公告内容</h3><p>${esc(item.description)}</p><p class="muted">${esc(item.year)} ${esc(item.bulletin_month)} · ${esc(criticalAndroidVersions(item.android_versions))} · ${link(item.bulletin_url,'原始公告')}</p><div class="critical-evidence-record">${esc(item.detail_text || item.detail_excerpt || '暂无正文证据')}</div><h3>关联豁免</h3>${exemptions || '<p class="muted">无关联记录</p>'}${exemptions ? '<p class="muted">Bug ID 关联不代表豁免仍适用，需核对实际版本及官方公告。</p>' : ''}<h3>Gerrit 核对证据</h3>${gerritCell(result)}`;
-      document.getElementById('critical-detail-dialog').showModal();
+      ModalLifecycle.openNative(document.getElementById('critical-detail-dialog'));
     }
     function closeCriticalDetails() {
-      document.getElementById('critical-detail-dialog').close();
+      ModalLifecycle.closeNative(document.getElementById('critical-detail-dialog'));
     }
     document.getElementById('tables-area').addEventListener('click', event => {
       const control = event.target.closest('[data-critical-detail]');

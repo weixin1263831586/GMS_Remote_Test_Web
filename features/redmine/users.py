@@ -9,6 +9,7 @@ from typing import Any
 
 from foundation.config import settings
 from foundation.config_paths import owner_config_path, sanitize_owner_id
+from foundation.timestamps import as_utc, instant_order_key, try_parse_utc, utc_iso
 
 
 DB_PATH = settings.data_root / "redmine/redmine.sqlite3"
@@ -45,7 +46,7 @@ def owner_knowledge_db_path(owner_id: str) -> Path:
 
 
 def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return utc_iso()
 
 
 RESOLVED_STATUS_NAMES = {"已关闭", "Closed", "已解决", "Resolved", "关闭", "解决"}
@@ -76,25 +77,10 @@ REPORT_ATTACHMENT_EXTENSIONS = (".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".
 
 
 def _parse_dt(value: Any) -> datetime | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
-            try:
-                parsed = datetime.strptime(text[:19 if " " in fmt else 10], fmt)
-                break
-            except ValueError:
-                parsed = None
-        if parsed is None:
-            return None
-    if parsed.tzinfo is not None:
-        return parsed.astimezone().replace(tzinfo=None)
-    return parsed
+    # Calendar aggregations retain Controller-local buckets. Absolute comparisons
+    # should use try_parse_utc instead of subtracting naive wall clocks.
+    parsed = try_parse_utc(value)
+    return parsed.astimezone().replace(tzinfo=None) if parsed is not None else None
 
 
 def _time_key(value: Any, granularity: str = "day") -> str:
@@ -393,12 +379,12 @@ async def compute_user_overdue_stats(
     if live_trends:
         workload.update(live_trends)
     overdue = list((workload.get("lists") or {}).get("no_reply_3_days") or [])
-    now = datetime.now()
+    now = as_utc(datetime.now(), naive_timezone=None)
     for item in overdue:
-        last_dt = _parse_dt(item.get("last_external_reply_at"))
+        last_dt = try_parse_utc(item.get("last_external_reply_at"))
         item["unreplied_days"] = max(0, int((now - last_dt).total_seconds() // 86400)) if last_dt else 0
         item["stale"] = True
-    overdue.sort(key=lambda item: (item.get("unreplied_days") or 0, item.get("last_external_reply_at") or ""), reverse=True)
+    overdue.sort(key=lambda item: (item.get("unreplied_days") or 0, instant_order_key(item.get("last_external_reply_at"))), reverse=True)
     return {
         "id": user.get("id"),
         "name": user.get("name") or "",

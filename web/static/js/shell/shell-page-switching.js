@@ -486,6 +486,20 @@
             frame.addEventListener('load', () => {
                 const shell = frame.closest('.embedded-frame-shell');
                 if (!shell) return;
+                // A 401 iframe document is a signal, not another login UI.
+                if (frame.contentDocument?.documentElement?.hasAttribute('data-gms-auth-required')) {
+                    clearTimeout(frame.__surfaceReadyFallbackTimer);
+                    clearTimeout(frame.__surfaceProgressTimer);
+                    shell.dataset.frameState = 'error';
+                    shell.dataset.frameProgress = 'hidden';
+                    setLazyFrameStatus(frame, '请登录后重新打开页面');
+                    void fetchAuthStatus().then(status => {
+                        state.authSetupRequired = Boolean(status.setup_required);
+                        state.authBootstrapTokenRequired = status.bootstrap_token_required;
+                        if (!status.authenticated) showAuthGate(state.authSetupRequired);
+                    }).catch(() => showAuthGate(state.authSetupRequired));
+                    return;
+                }
                 frame.dataset.documentLoaded = 'true';
                 // 子文档已加载（defer 脚本先于 load 执行完毕），此时补发
                 // 页签聚焦消息让 ←/→ 首次进入即可用；无挂起时为空操作。

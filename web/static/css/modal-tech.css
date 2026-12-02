@@ -35,8 +35,8 @@
 }
 
 /* Minimal angled hardware-corner cues without clipping form content. */
-:is(.modal, .modal-backdrop) .modal-content::before,
-:is(.modal, .modal-backdrop) .modal-content::after {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog)::before,
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog)::after {
     content: "";
     position: absolute;
     z-index: 11;
@@ -46,13 +46,13 @@
     border-color: var(--tech-modal-highlight);
     border-style: solid;
 }
-:is(.modal, .modal-backdrop) .modal-content::before {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog)::before {
     top: 0;
     left: 0;
     border-width: 2px 0 0 2px;
     border-radius: 7px 0 0 0;
 }
-:is(.modal, .modal-backdrop) .modal-content::after {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog)::after {
     bottom: 0;
     right: 0;
     border-width: 0 2px 2px 0;
@@ -89,11 +89,11 @@
     letter-spacing: .2px;
     line-height: 1.4;
 }
-:is(.modal, .modal-backdrop):not(#route-check-dialog) .modal-title {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) .modal-title {
     position: relative;
     padding-left: 13px;
 }
-:is(.modal, .modal-backdrop):not(#route-check-dialog) .modal-title::before {
+:is(.modal, .modal-backdrop) .modal-content:not(.tech-dialog) .modal-title::before {
     content: "";
     position: absolute;
     top: 50%;
@@ -211,63 +211,8 @@
     opacity: .55;
 }
 
-/* Two reference dialogs: keep original IDs, handlers, values and control order. */
-#tailscale-info-modal .modal-form-row,
-#username-detect-modal .modal-form-row {
-    gap: 9px;
-    padding: 9px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 7px;
-    background: var(--card-bg);
-}
-#tailscale-info-modal .modal-form-row label {
-    min-width: 102px !important;
-    color: var(--text-primary);
-
-}
-#tailscale-info-modal .modal-form-row > input { flex: 1; min-width: 0; }
-#tailscale-info-modal .modal-form-row > button { flex: 0 0 auto; }
-#username-detect-modal .modal-form-row label {
-    color: var(--text-primary);
-}
-/* This variant already owns four clipped corners and a custom body. */
-#route-check-dialog .route-check-actions .btn-primary {
-    background: var(--tech-modal-accent);
-    border-color: var(--tech-modal-highlight);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--tech-modal-accent) 18%, transparent);
-}
-#route-check-dialog .route-check-actions .btn-primary:hover:not(:disabled) {
-    background: var(--primary-strong);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--tech-modal-accent) 25%, transparent);
-}
-#route-check-dialog .route-check-slashes {
-    background: var(--tech-modal-highlight);
-    width: 2px;
-    height: 11px;
-    transform: skewX(-25deg);
-    box-shadow: 6px 0 0 var(--tech-modal-highlight),
-                12px 0 0 var(--tech-modal-highlight),
-                18px 0 0 var(--tech-modal-highlight);
-}
-#radar-settings-save { background: var(--tech-modal-accent) !important; }
-
-/* Cluster section-header modals should look like standard header modals. */
-.modal-backdrop > .onboarding-modal.modal-content > .section-head {
-    padding-bottom: 12px;
-    margin-bottom: 12px;
-}
-
 /* Responsive and accessibility: preserve width-tier and scrolling contract. */
 @media (max-width: 600px) {
-    #tailscale-info-modal .modal-form-row {
-        flex-wrap: wrap;
-    }
-    #tailscale-info-modal .modal-form-row label {
-        flex: 1 0 100%;
-    }
-    #tailscale-info-modal .modal-form-row input {
-        flex: 1 1 150px;
-    }
     :is(.modal, .modal-backdrop) .modal-content > .modal-header::after {
         width: 72px;
     }

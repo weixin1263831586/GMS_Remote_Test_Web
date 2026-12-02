@@ -623,7 +623,7 @@ function ut_editTool(category, index) {
     const tool = ut_categorizedTools[category][index];
     ut_editingTool = { category, index };
     ut_updateCategorySelect();
-    document.getElementById('ut-tool-modal-title').textContent = '✏️ 编辑工具';
+    document.getElementById('ut-tool-modal-title').textContent = '编辑工具';
     document.getElementById('ut-tool-category').value = category;
     document.getElementById('ut-tool-title').value = tool.title || '';
     document.getElementById('ut-tool-icon').value = tool.icon || '';

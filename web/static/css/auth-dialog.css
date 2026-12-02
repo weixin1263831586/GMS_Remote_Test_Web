@@ -8,19 +8,8 @@
 }
 
 #auth-gate > .auth-panel {
-    width: min(540px, 100%);
-    max-width: min(540px, 100%);
+    --modal-viewport-width: 100%;
     padding: 0;
-}
-
-#auth-gate.setup-mode > form.auth-panel {
-    width: min(440px, 100%);
-    max-width: min(440px, 100%);
-}
-
-#auth-gate > #auth-sshd-guide {
-    width: min(620px, 100%);
-    max-width: min(620px, 100%);
 }
 
 #auth-gate .auth-close {
@@ -229,4 +218,9 @@
         flex-basis: 100%;
         margin-left: 0;
     }
+}
+
+/* Authentication owns the foreground; pending workspace animation is not a second dialog. */
+body.auth-gate-open .embedded-frame-loading {
+    visibility: hidden;
 }

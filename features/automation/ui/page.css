@@ -117,6 +117,8 @@ button.danger { background: rgb(239 68 68 / 18%); border-color: var(--danger); }
     overflow: visible;
 }
 .task-intent-fields { min-width: 0; align-items: start; }
+.task-intent-fields > label { display: grid; align-content: start; gap: var(--ui-spacing-xs); min-width: 0; }
+.task-intent-fields > label > select { width: 100%; min-width: 0; }
 .create-fields .build-panel[hidden] { display: none; }
 .panel {
     background: var(--panel);
@@ -359,7 +361,9 @@ textarea { min-height: 76px; resize: vertical;  }
 .ats-plan-table .ui-table-actions button { flex-shrink: 0; }
 .ats-plan-table input[type="checkbox"] { width: auto; }
 .ats-plan-form { display: grid; gap: var(--ui-spacing-sm); min-width: 0; }
-.ats-plan-form .history-filters, .ats-plan-form .plan-options, .ats-plan-form .plan-weekdays { margin: 0; }
+.ats-plan-form .plan-options, .ats-plan-form .plan-weekdays { margin: 0; }
+.ats-plan-fields > label { display: grid; gap: var(--ui-spacing-xs); min-width: 0; align-content: start; }
+.ats-plan-fields > label > :is(input,select) { width: 100%; min-width: 0; }
 .ats-plan-steps { min-width: 0; }
 .ats-plan-steps > .ats-help { padding: var(--ui-spacing-sm); }
 .ats-plan-steps .plan-draft { margin: 0; padding: 0 var(--ui-spacing-sm) var(--ui-spacing-sm) 28px; }

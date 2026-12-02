@@ -244,7 +244,7 @@ def section_key_from_heading(heading: html.HtmlElement, path: str) -> tuple[str,
     return normalize_key(path or title), number, clean
 
 
-def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSource:
+def parse_gms_requirements(fetched: FetchedDocument, session=None, *, on_progress=None) -> ParsedSource:
     raw_article = article_node(fetched.doc)
     revision = stable_hash(html.tostring(raw_article, encoding='unicode', with_tail=False))
     article, removed_revision_nodes = _active_policy_article(raw_article)
@@ -307,7 +307,15 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
             stable_hash([source, version, kind, section_key, ids_text, value]),
         )
 
-    for event, node, value in _events(article):
+    # The active DOM is finite. Count the same events the parser actually consumes.
+    events = list(_events(article)) if on_progress else _events(article)
+    event_total = len(events) if on_progress else 0
+    report_interval = max(1, event_total // 100)
+    if on_progress:
+        on_progress(0, event_total)
+    for index, (event, node, value) in enumerate(events):
+        if on_progress and index and index % report_interval == 0:
+            on_progress(index, event_total)
         if event == 'panel_start':
             panel = node.getparent()
             group = _selector_group(panel)
@@ -512,6 +520,8 @@ def parse_gms_requirements(fetched: FetchedDocument, session=None) -> ParsedSour
         'limitation': ('Fetched DOM candidates only; table definitions, remote tabs, media content, '
                        'applicability and PDF equivalence require independent verification.'),
     }
+    if on_progress:
+        on_progress(event_total, event_total)
     return ParsedSource(requirement_sections=section_records, requirement_table_rows=rows,
                         requirement_version_tags=list(tags.values()), requirement_clauses=clauses,
                         requirement_coverage=coverage)

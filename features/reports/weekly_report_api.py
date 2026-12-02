@@ -32,7 +32,7 @@ from features.test_execution import (
 from foundation.config import config_manager
 from foundation.error_model import record_internal_error
 from foundation.responses import error_response, success_response
-from foundation.timestamps import utc_iso
+from foundation.timestamps import try_parse_utc, utc_iso
 
 
 logger = logging.getLogger(__name__)
@@ -537,7 +537,7 @@ def _resolved_issues_summary(
 ) -> list[dict[str, Any]]:
     """返回本周已关闭工单的摘要列表（issue_id / subject / closed_on）。
 
-    直接复用仓库公共方法 ``list_resolved_in_range``（已统一 owner 宽匹配 + 字符串
+    直接复用仓库公共方法 ``list_resolved_in_range``（已统一 owner 宽匹配 + 绝对时间
     区间比较语义），这里只投影成摘要三列。
     """
     try:
@@ -1157,8 +1157,4 @@ def parse_datetime(value: Any) -> datetime | None:
         return value
     if isinstance(value, date):
         return datetime.combine(value, datetime.min.time())
-    text = str(value).strip().replace('Z', '+00:00')
-    try:
-        return datetime.fromisoformat(text)
-    except ValueError:
-        return None
+    return try_parse_utc(value)

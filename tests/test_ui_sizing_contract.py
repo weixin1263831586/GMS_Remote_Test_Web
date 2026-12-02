@@ -183,7 +183,7 @@ class UiSizingContractTests(unittest.TestCase):
             "shell/ui-primitives.js", "utils.js", "password-controls.js",
             "shell/act-bridge.js", "dialog-frame.js", "dialog-prompts.js",
             "update-radar-settings.js", "workspace-tabs.js",
-            "embedded-workspace.js", "embedded-ui/modal-controller.js",
+            "embedded-workspace.js", "embedded-ui/modal-controller.js", "modal-lifecycle.js",
         }
         versions = set()
         seen = set()

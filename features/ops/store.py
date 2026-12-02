@@ -19,25 +19,16 @@ import json
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
 from foundation.ops_port import IncidentResult, OpsEvent
-from foundation.timestamps import parse_utc
+from foundation.timestamps import try_parse_utc, utc_now
 from foundation.timestamps import utc_iso as utc_now_iso
 
 
 OPS_FLAG_PAUSED = "advancement_paused"
-
-
-def _parse_iso(value: str) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return parse_utc(value)
-    except ValueError:
-        return None
 
 
 def _retry_delay_seconds(attempts: int) -> int:
@@ -129,7 +120,7 @@ class OpsStore:
                     "SELECT id, created_at, notify_attempts FROM ops_events "
                     "WHERE notify_state='failed' AND notify_attempts > 0"
                 ).fetchall():
-                    attempted = _parse_iso(row["created_at"]) or datetime.now(timezone.utc)
+                    attempted = try_parse_utc(row["created_at"]) or utc_now()
                     retry = attempted + timedelta(seconds=_retry_delay_seconds(row["notify_attempts"]))
                     conn.execute(
                         "UPDATE ops_events SET notify_attempted_at=?, notify_retry_at=? WHERE id=?",
@@ -249,9 +240,9 @@ class OpsStore:
                 (dedup_key,),
             ).fetchone()
             if row is not None:
-                created = _parse_iso(row["created_at"])
+                created = try_parse_utc(row["created_at"])
                 age = (
-                    datetime.now(timezone.utc) - created
+                    utc_now() - created
                     if created is not None
                     else None
                 )
@@ -336,14 +327,14 @@ class OpsStore:
         attempted_at = utc_now_iso() if state in {"sent", "failed"} else ""
         retry_at = ""
         if state == "failed":
-            attempted = _parse_iso(attempted_at)
+            attempted = try_parse_utc(attempted_at)
             delay = _retry_delay_seconds(attempts)
             retry_at = (attempted + timedelta(seconds=delay)).replace(microsecond=0)
             # 秒级存储会截断亚秒部分：若截断让窗口实际缩短（attempted 落在
             # 秒内后段），补一整秒，保证退避窗口不小于声明的延迟。
             if retry_at < attempted + timedelta(seconds=delay):
                 retry_at += timedelta(seconds=1)
-            retry_at = retry_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+            retry_at = utc_now_iso(retry_at)
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
@@ -371,13 +362,13 @@ class OpsStore:
         attempts = int(event.get("notify_attempts") or 0)
         if attempts <= 0:
             return True
-        retry_at = _parse_iso(str(event.get("notify_retry_at") or ""))
+        retry_at = try_parse_utc(str(event.get("notify_retry_at") or ""))
         if retry_at is not None:
-            return datetime.now(timezone.utc) >= retry_at
-        attempted = _parse_iso(str(event.get("notify_attempted_at") or event.get("created_at") or ""))
+            return utc_now() >= retry_at
+        attempted = try_parse_utc(str(event.get("notify_attempted_at") or event.get("created_at") or ""))
         if attempted is None:
             return True
-        age = (datetime.now(timezone.utc) - attempted).total_seconds()
+        age = (utc_now() - attempted).total_seconds()
         return age >= _retry_delay_seconds(attempts)
 
     def open_event_count(self) -> int:

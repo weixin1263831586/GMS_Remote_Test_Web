@@ -1,10 +1,11 @@
 let gmsPolicyDetailGroup = 0;
 
 function matchingGmsFeatureMinimum(result) {
+    const matches = (result.feature_marked_matches || 0) + (result.feature_applicability_matches || 0);
     if (!result.requested_feature || !result.requested_android_version
         || result.index_consistent !== true || result.latest_scan_confirmed !== true
         || result.revision_text_scope !== 'active_markup_only' || result.truncated
-        || !result.feature_marked_matches || !result.sections?.length) return null;
+        || !matches || !result.sections?.length) return null;
 
     // Summarize only the explicit minimum-version form in the source clause.
     const minimumRule = /^\[[\w.-]+\] MUST provide the ([\w.]+) feature flag, with version (\d{1,10}) \((0x[0-9a-f]{1,9}), corresponding to YYYY-MM-DD date (\d{4}-\d{2}-\d{2})\) or higher\.$/i;
@@ -16,13 +17,14 @@ function matchingGmsFeatureMinimum(result) {
             const match = minimumRule.exec(clause.original_text);
             if (!match || match[1].toLowerCase() !== result.requested_feature
                 || Number(match[2]) !== Number(match[3])
-                || !['added', 'changed'].includes(clause.change_kind)
-                || clause.change_version !== 'Android ' + result.requested_android_version) return null;
+                || (clause.version_match_basis !== 'scope_condition' && (
+                    !['added', 'changed'].includes(clause.change_kind)
+                    || clause.change_version !== 'Android ' + result.requested_android_version))) return null;
             clauses.push({section, clause, version: match[2], hex: match[3].toLowerCase(), date: match[4]});
         }
     }
     const first = clauses[0];
-    if (clauses.length !== result.feature_marked_matches || clauses.some(item =>
+    if (clauses.length !== matches || clauses.some(item =>
         item.version !== first.version || item.date !== first.date)) return null;
     clauses.sort((a, b) => Number(b.section.selector_panel?.label === 'DEVICE')
         - Number(a.section.selector_panel?.label === 'DEVICE'));
@@ -101,20 +103,23 @@ function renderPolicyTopic(block, result, addText, addPolicyLink) {
     addText(header, 'h3', 'Google Partner 官方政策');
     addText(header, 'p', result.topic_title || '索引证据');
     if (requested.length) addText(header, 'p', '查询版本：Android ' + requested.join('、'));
+    if (result.requested_chipset) addText(header, 'p', '面板：' + result.requested_chipset);
     if (result.index_consistent !== true) {
         addText(block, 'p', '官方索引目前不可用，请核对同步状态。');
         return;
     }
-    if (result.latest_scan_confirmed === false) {
+    if (result.latest_scan_confirmed === false && result.refresh_status !== 'partner_session_unverified') {
         addText(block, 'p', '当前显示上次成功同步的证据。');
     }
     if (!result.sections?.length) {
-        addText(block, 'p', requested.length ? '官方索引中未找到所查版本的对应证据。'
+        addText(block, 'p', requested.length || result.requested_chipset ? '官方索引中未找到所查范围的对应证据。'
             : '官方索引中未找到匹配章节，请尝试更具体的技术术语或条款编号。');
         return;
     }
     if (result.truncated) addText(block, 'p', '当前结果仅显示匹配章节的一部分。');
-    if (result.topic_match === 'content') addText(block, 'p', '以下为正文关键词命中的候选章节，请核对对应条款。');
+    if (result.topic_match === 'content' || result.topic_match === 'heading_candidate') {
+        addText(block, 'p', '以下为关键词命中的候选章节，请核对对应条款。');
+    }
     const notes = new Map();
     for (const [index, section] of result.sections.entries()) {
         const sectionTitle = section.title?.split(' / ').at(-1) || '匹配章节';
@@ -170,9 +175,9 @@ function renderGmsPolicyEvidence(result) {
         lines.push('特征标志：' + result.requested_feature);
         if (result.requested_android_version) {
             const version = 'Android ' + result.requested_android_version;
-            lines.push(result.feature_marked_matches
-                ? `${version} 新增或变更标记匹配 ${result.feature_marked_matches} 条，请核对各条适用条件。`
-                : `未找到 ${version} 的新增或变更标记，已列出同一特征的已索引候选。`);
+            const matched = (result.feature_marked_matches || 0) + (result.feature_applicability_matches || 0);
+            lines.push(matched ? `${version} 的修订标记或适用条件匹配 ${matched} 条，请核对各条原文。`
+                : `未找到明确对应 ${version} 的条款，以下为同一特征的已索引候选。`);
         }
     }
     if (result.latest_scan) {
@@ -202,6 +207,13 @@ function renderGmsPolicyEvidence(result) {
             link.rel = 'noopener noreferrer';
         } catch (_) { /* Invalid retained URL. */ }
     };
+    if (result.refresh_status === 'partner_session_unverified') {
+        const message = result.indexed_at
+            ? `本次同步未能验证 Google Partner 登录。以下内容来自上次成功索引（${result.indexed_at}）。`
+            : '同步未能验证 Google Partner 登录，目前没有可用的本地索引。';
+        addText(block, 'p', message).className = 'gms-policy-source';
+        addText(block, 'p', '请在 Controller 主机的 Firefox 确认有权限的 Google 账号已登录，再到 GMS 更新中心重试同步。');
+    }
     if (result.lookup_scope === 'policy_topic') {
         renderPolicyTopic(block, result, addText, addPolicyLink);
         return block;
@@ -235,8 +247,9 @@ function renderGmsPolicyEvidence(result) {
             disclosure.setAttribute('aria-label', '查看 ' + clause.requirement_id + ' 原文');
             if (clause.context_text) addText(raw, 'p', clause.context_text);
             addText(raw, 'p', clause.original_text);
-            addText(raw, 'p', section.title + ' · ' + clause.change_version + ' '
-                + (clause.change_kind === 'added' ? '新增' : '变更')).className = 'gms-policy-source';
+            const basis = clause.version_match_basis === 'scope_condition' ? '按原文适用范围匹配'
+                : clause.change_version + ' ' + (clause.change_kind === 'added' ? '新增' : '变更');
+            addText(raw, 'p', section.title + ' · ' + basis).className = 'gms-policy-source';
             addPolicyLink(raw, clause.source_url || section.source_url, '在 Google Partner 查看 ' + clause.requirement_id);
         }
         const source = addText(block, 'details', '');
@@ -433,7 +446,7 @@ function bindAgentPolicyLookup(container, getSessionId) {
             // The policy evidence arrives after the chat reply; settle the step
             // shown in the transcript once the evidence is actually on screen.
             const started = Date.now();
-            const settle = (detail) => markAgentPolicyStepDone(sessionId, detail, started);
+            const settle = (detail) => markAgentPolicyStepDone(sessionId, button.dataset.policyMessageId, detail, started);
             try {
                 const result = await apiCall(
                     '/api/gms-update-center/requirements/clauses?q=' + button.dataset.gmsPolicyQuery,
@@ -449,7 +462,9 @@ function bindAgentPolicyLookup(container, getSessionId) {
                 const evidence = renderGmsPolicyEvidence(data);
                 output.replaceChildren(evidence);
                 if (data.status === 'matched') {
-                    output.parentElement.querySelector(':scope > .agent-answer')?.remove();
+                    if (!button.hasAttribute('data-policy-with-cdd')) {
+                        output.parentElement.querySelector(':scope > .agent-answer')?.remove();
+                    }
                     button.textContent = '重新读取 GMS 政策';
                 }
                 const sections = Array.isArray(data.sections) ? data.sections.length : 0;
@@ -473,10 +488,12 @@ function bindAgentPolicyLookup(container, getSessionId) {
     });
 }
 
-function markAgentPolicyStepDone(sessionId, detail, started) {
+function markAgentPolicyStepDone(sessionId, messageId, detail, started) {
     if (typeof agentCurrentSession === 'undefined' || !agentCurrentSession
         || agentCurrentSession.session_id !== sessionId) return;
-    const step = (agentCurrentSession.steps || []).find(item => item.title === 'GMS 政策来源定位');
+    const steps = agentCurrentSession.steps || [];
+    const step = steps.find(item => item.data?.policy_message_id === messageId && messageId)
+        || steps.findLast(item => item.title === 'GMS 政策来源定位' && !item.data?.policy_message_id);
     if (!step) return;
     step.status = 'done';
     step.detail = detail;

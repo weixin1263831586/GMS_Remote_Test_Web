@@ -3,7 +3,7 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class ModalGlobalConsistencyTests(RuntimeUiHarness):
-    def test_inspection_has_no_empty_400px_workspace(self):
+    def test_inspection_uses_stable_workspace_and_compact_loading_panels(self):
         page = self.new_page()
         try:
             self.goto_shell(page)
@@ -17,7 +17,10 @@ class ModalGlobalConsistencyTests(RuntimeUiHarness):
                     workspace = modal.locator(".ui-control-workspace").bounding_box()
                     screen = modal.locator(".ui-control-screen-panel").bounding_box()
                     items = modal.locator(".ui-control-elements-panel").bounding_box()
-                    self.assertLess(workspace["height"], 400)
+                    content = modal.locator(".modal-content").bounding_box()
+                    self.assertLessEqual(abs(content["height"] - (viewport["height"] - 16 if viewport["width"] <= 700 else viewport["height"] * .92)), 2)
+                    self.assertLess(screen["height"], 400)
+                    self.assertLess(items["height"], 400)
                     if viewport["width"] <= 800:
                         self.assertGreaterEqual(items["y"], screen["y"] + screen["height"] - 1)
                     else:

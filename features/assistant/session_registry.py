@@ -19,7 +19,7 @@ from fastapi import Request
 from features.assistant import session_store
 from features.users import owner_id_from_request
 from foundation.responses import error_response, success_response
-from foundation.timestamps import legacy_host_time_key
+from foundation.timestamps import instant_time_key
 from foundation.timestamps import utc_iso_seconds_offset as _now_iso
 
 
@@ -122,8 +122,8 @@ async def cleanup_sessions() -> None:
         for sid, session in _agent_sessions.items():
             if session.get("agent_image_busy"):
                 continue
-            updated = legacy_host_time_key(session.get("updated_at")) or 0
-            created = legacy_host_time_key(session.get("created_at"))
+            updated = instant_time_key(session.get("updated_at")) or 0
+            created = instant_time_key(session.get("created_at"))
             if created is None:
                 created = updated
             if created < max_lifetime_cutoff or (

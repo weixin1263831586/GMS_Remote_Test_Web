@@ -13,19 +13,20 @@
   <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261128-component-audit">
   <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells">
 <link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
 <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
 <link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
-<script src="/static/js/password-controls.js?v=20261130-functional-review" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261201-compact-table-cells">
+<script src="/static/js/password-controls.js?v=20261202-modal-residue-final" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-modal-residue-static">
 <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
-<script src="/static/js/workspace-tabs.js?v=20261130-functional-review" defer></script>
-<script src="/static/js/dialog-prompts.js?v=20261130-functional-review"></script>
-<script src="/static/js/utils.js?v=20261130-functional-review"></script>
- <script src="/static/js/dialog-frame.js?v=20261130-functional-review"></script>
+<script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
+<script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final"></script>
+  <script src="/static/js/dialog-prompts.js?v=20261202-modal-residue-final"></script>
+<script src="/static/js/utils.js?v=20261202-modal-residue-final"></script>
+ <script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final"></script>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261201-compact-table-cells">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-modal-residue-final">
 </head>
 <body>
 <!-- REDMINE_WORKSPACE_START -->
@@ -69,20 +70,20 @@
 
 <!-- Reset confirmation modal -->
 <div id="resetModal" class="modal">
-  <div class="modal-content modal-xs tech-dialog tech-dialog--redmine-reset"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+  <div class="modal-content modal-s tech-dialog tech-dialog--redmine-reset"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header">
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#warning"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">重置 Redmine 数据</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideResetModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
-      <p class="warning" style="color:#c00">此操作将删除当前用户在本系统内的所有 Redmine 扫描数据、知识库、附件缓存和文档缓存，且不可恢复。确认继续？</p>
+    <div class="modal-body modal-stack">
+      <p class="tech-danger-message" role="note">此操作将删除当前用户在本系统内的所有 Redmine 扫描数据、知识库、附件缓存和文档缓存，且不可恢复。确认继续？</p>
       <label>
         <input type="checkbox" id="resetConfirm"> 我确认删除所有数据
       </label>
     </div>
     <div class="modal-footer tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span>
       <button class="secondary" data-click="hideResetModal">取消</button>
-      <button class="danger" data-click="confirmReset">确认重置</button>
+      <button class="danger btn-danger" data-click="confirmReset">确认重置</button>
     </div>
   </div>
 </div>
@@ -191,12 +192,12 @@
 
 <!-- Add User Modal -->
 <div id="addUserModal" class="modal">
-  <div class="modal-content modal-xs tech-dialog tech-dialog--redmine-user"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+  <div class="modal-content modal-m tech-dialog tech-dialog--redmine-user"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header">
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">添加用户</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddUserModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
+    <div class="modal-body tech-form-grid">
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span>
         <label for="addUserId">Redmine 用户 ID</label>
         <input type="number" id="addUserId" placeholder="例如：8912">
@@ -233,7 +234,7 @@
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#users"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">添加部门</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddDepartmentModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
+    <div class="modal-body modal-stack">
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span>
         <label for="addDepartmentName">部门名称</label>
         <input type="text" id="addDepartmentName" placeholder="例如：系统三部">
@@ -255,12 +256,12 @@
 
 <!-- Add Project Modal -->
 <div id="addProjectModal" class="modal">
-  <div class="modal-content modal-xs tech-dialog tech-dialog--redmine-project"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+  <div class="modal-content modal-m tech-dialog tech-dialog--redmine-project"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header">
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#folder"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">添加项目</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideAddProjectModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
+    <div class="modal-body tech-form-grid">
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#user"></use></svg></span>
         <label for="addProjectName">项目名称</label>
         <input type="text" id="addProjectName" placeholder="例如：RK3572 Android 16 SDK">
@@ -281,21 +282,21 @@
 
 <!-- Trend Start Date Modal -->
 <div id="trendStartModal" class="modal">
-  <div class="modal-content modal-xs tech-dialog tech-dialog--redmine-trend-range"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+  <div class="modal-content modal-m tech-dialog tech-dialog--redmine-trend-range"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header">
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title" id="trendStartModalTitle">设置统计日期范围</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideTrendStartModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
+    <div class="modal-body tech-form-grid">
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span>
-        <label for="trendStartDateInput">起始日期</label>
+        <label for="trendStartDateInput">开始日期</label>
         <input type="date" id="trendStartDateInput">
       </div>
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg></span>
         <label for="trendEndDateInput">结束日期</label>
         <input type="date" id="trendEndDateInput">
-        <div style="color:var(--muted);margin-top:2px" data-ui-type-size="compact">清空后表示不限；仅填一侧日期也可以</div>
       </div>
+      <p class="tech-form-help tech-grid-full">清空后表示不限；仅填一侧日期也可以。</p>
 
     </div>
 
@@ -307,30 +308,30 @@
 </div>
 </div>
 <div id="trendDetailModal" class="modal">
-  <div class="modal-content modal-xl tech-dialog tech-dialog--redmine-trend-detail"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+  <div class="modal-content modal-xl tech-dialog tech-dialog--redmine-trend-detail modal-pin"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header">
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title" id="trendDetailTitle">解决Redmine问题明细</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="trendDetailModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body" id="trendDetailBody"><div class="muted">加载中…</div></div>
+    <div class="modal-body modal-stack" id="trendDetailBody"><div class="muted">加载中…</div></div>
   </div>
 </div>
 
 <!-- REDMINE_WORKSPACE_END -->
-<script src="/static/js/shell/act-bridge.js?v=20261130-functional-review" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20261130-functional-review"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20261130-functional-review"></script>
-<script src="/redmine-agent/assets/core.js?v=20261128-component-audit"></script>
+<script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
+<script src="/static/js/embedded-workspace.js?v=20261202-modal-residue-final"></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=20261202-modal-residue-final"></script>
+<script src="/redmine-agent/assets/core.js?v=20261202-modal-residue"></script>
 <script src="/redmine-agent/assets/settings.js"></script>
 <script src="/redmine-agent/assets/issues.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/statistics.js"></script>
 <script src="/redmine-agent/assets/knowledge.js?v=20261128-component-audit"></script>
-<script src="/redmine-agent/assets/daily-brief-session.js?v=20261128-component-audit"></script>
+<script src="/redmine-agent/assets/daily-brief-session.js?v=20261202-modal-residue"></script>
 <script src="/redmine-agent/assets/daily-brief-timeline.js"></script>
-<script src="/redmine-agent/assets/analysis-timeline.js?v=20261128-component-audit"></script>
-<script src="/redmine-agent/assets/single-issue.js?v=20261116-aligned-corner-path"></script>
-<script src="/redmine-agent/assets/daily-brief.js?v=20261127-component-convergence"></script>
-<script src="/redmine-agent/assets/page.js?v=20261130-embedded-loading"></script>
+<script src="/redmine-agent/assets/analysis-timeline.js?v=20261202-modal-residue"></script>
+<script src="/redmine-agent/assets/single-issue.js?v=20261202-modal-residue"></script>
+<script src="/redmine-agent/assets/daily-brief.js?v=20261202-modal-residue"></script>
+<script src="/redmine-agent/assets/page.js?v=20261202-modal-final"></script>
 <!-- REDMINE_SCRIPTS_END -->
 
 <!-- Batch Import Modal -->
@@ -340,7 +341,7 @@
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">批量导入历史工单到知识库</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="batchImportModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
+    <div class="modal-body modal-stack">
       <div class="muted" style="margin-bottom:8px" data-ui-type-size="compact">粘贴工单号(每行一个,可带#号),或直接导入你名下最近的工单。</div>
       <textarea id="batchImportIds" rows="6" placeholder="633454&#10;635211&#10;636612" style="width:100%;" data-ui-type-font="mono"></textarea>
       <div style="display:flex;gap:16px;margin-top:8px">
@@ -360,12 +361,12 @@
 
 <!-- Knowledge Case Detail / Reply Modal -->
 <div id="knowledgeModal" class="modal">
-  <div class="modal-content modal-xl tech-dialog tech-dialog--redmine-knowledge"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
+  <div class="modal-content modal-xl tech-dialog tech-dialog--redmine-knowledge modal-pin"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
     <div class="modal-header tech-dialog-header">
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#book"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title" id="knowledgeTitle">知识库</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="knowledgeModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body" id="knowledgeBody"><div class="muted">加载中…</div></div>
+    <div class="modal-body modal-stack" id="knowledgeBody"><div class="muted">加载中…</div></div>
     <div class="modal-buttons tech-dialog-actions" id="knowledgeFooter" style="display:none"><span class="tech-footer-decoration" aria-hidden="true"></span>
       <button class="secondary" data-click="hideModal" data-a0="knowledgeModal">关闭</button>
     </div>
@@ -379,7 +380,7 @@
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#link"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">导入参考输出(仅评测,不进自动回复)</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="referenceModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
+    <div class="modal-body modal-stack">
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="referenceSource">来源</label>
         <select id="referenceSource"><option value="gms_assistant">gms_assistant</option><option value="manual">manual</option><option value="imported">imported</option></select>
       </div>
@@ -399,7 +400,7 @@
       <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">创建内部 Redmine 工单</span></div>
       <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="internalCreateModal">&times;</button>
     <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body">
+    <div class="modal-body modal-stack">
       <div class="muted" style="margin-bottom:8px">该操作会在 Redmine 上真实创建工单,请确认信息无误。</div>
       <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="internalProjectId">项目标识</label><input type="text" id="internalProjectId" value="fae"></div>
       <div class="redmine-internal-create-meta-grid">

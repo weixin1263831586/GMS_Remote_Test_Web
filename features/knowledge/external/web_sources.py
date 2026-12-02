@@ -7,7 +7,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -15,6 +15,7 @@ from features.kkagent import model_catalog_fingerprint
 from features.retrieval import fuse_rankings
 from foundation.config import config_manager, settings
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.timestamps import as_utc, parse_utc, utc_iso, utc_now
 
 from .base import KnowledgeHit, ProviderStatus, SourceAnchor, search_terms
 from .document_index import WEB_INDEX_LAYOUT, document_revision, document_title, parse_document
@@ -171,7 +172,7 @@ class WebKnowledgeProvider:
             raise ValueError('Owner, document and configured model catalog required')
         with self._db(write=True) as db:
             db.execute('INSERT OR REPLACE INTO owner_import_grants VALUES (?,?,?,?,?)',
-                       (owner_id, doc_id, content_hash, fingerprint, datetime.now(timezone.utc).isoformat()))
+                       (owner_id, doc_id, content_hash, fingerprint, utc_iso(timespec="auto", zulu=False)))
 
     def approved_imports(self, owner_id, *, model_catalog_hash=None):
         if not owner_id or not self._path().is_file():
@@ -321,7 +322,7 @@ class WebKnowledgeProvider:
         with self._db(write=True) as db:
             db.execute(
                 "INSERT OR REPLACE INTO sync_attempts SELECT id,? FROM sources WHERE id=?",
-                (datetime.now(timezone.utc).isoformat(), source_id),
+                (utc_iso(timespec="auto", zulu=False), source_id),
             )
         try:
             with self._db() as db:
@@ -340,7 +341,7 @@ class WebKnowledgeProvider:
                 raise ValueError("No usable revision")
             clauses = parse_document(body, row["url"], row["kind"], row["android_version"]) if body is not None else []
             title = (document_title(body) or urlsplit(row['url']).hostname or row['url'])[:160] if body is not None and not row['name'] else ''
-            stamp = datetime.now(timezone.utc).isoformat()
+            stamp = utc_iso(timespec="auto", zulu=False)
             with self._db(write=True) as db:
                 db.execute("BEGIN IMMEDIATE")
                 current = db.execute("SELECT generation,revision FROM sources WHERE id=?", (source_id,)).fetchone()
@@ -381,7 +382,7 @@ class WebKnowledgeProvider:
 
     def sync_due(self, *, now=None, max_sources=4):
         """Refresh enabled public sources at most daily; failures retry on the next tick."""
-        now = now or datetime.now(timezone.utc)
+        now = as_utc(now) if now is not None else utc_now()
         outcomes = []
         sources = self.list_sources()
         if not sources or max_sources < 1:
@@ -395,7 +396,7 @@ class WebKnowledgeProvider:
             stamp = source['synced_at']
             if stamp and not source['error']:
                 try:
-                    if now - datetime.fromisoformat(stamp) < timedelta(hours=24):
+                    if now - parse_utc(stamp) < timedelta(hours=24):
                         continue
                 except ValueError:
                     pass
@@ -447,7 +448,7 @@ class WebKnowledgeProvider:
         if descriptor is None:
             return []
         try:
-            now = now or datetime.now(timezone.utc)
+            now = as_utc(now) if now is not None else utc_now()
             with self._db(write=True) as db:
                 attempts = dict(db.execute("SELECT source_id,attempted_at FROM semantic_sync_attempts").fetchall())
 
@@ -455,7 +456,7 @@ class WebKnowledgeProvider:
                 # Persist before inference; committed vectors are the resume cursor.
                 with self._db(write=True) as db:
                     db.execute("INSERT OR REPLACE INTO semantic_sync_attempts VALUES (?,?)",
-                               (source_id, now.isoformat()))
+                               (source_id, utc_iso(now, timespec="auto", zulu=False)))
 
             return run_scheduled_index_batches(jobs, attempts, mark_attempt,
                                                max_sources=max_sources, batch_size=batch_size)

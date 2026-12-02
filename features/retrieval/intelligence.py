@@ -10,6 +10,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .claim_values import claim_values_supported
+from .grounded_answer import commands_supported
 from .service import RetrievalHit, RetrievalResult
 
 
@@ -254,7 +256,13 @@ class IntelligentRAG:
                 if not hit or not isinstance(quote, str) or not 4 <= len(quote) <= 800 or (quote not in hit.text and quote not in str(hit.metadata.get("condition") or "")):
                     break
                 checked.append({"id": cite["id"], "quote": quote})
-            if len(checked) == len(citations):
+            quotes = [cite["quote"] for cite in checked]
+            metadata = [self.hits[cite["id"]].metadata for cite in checked]
+            if (len(checked) == len(citations) and commands_supported(statement, quotes)
+                    and claim_values_supported(statement, quotes,
+                                               conditions=[str(item["condition"]) for item in metadata if item.get("condition")],
+                                               versions=[item["android_version"] for item in metadata if item.get("android_version")],
+                                               policy=any(item.get("source_kind") == "cdd" for item in metadata))):
                 claims.append({"id": f"C{len(claims) + 1}", "statement": statement, "citations": checked})
         return claims
 

@@ -19,6 +19,7 @@ ASSETS = (
     "modal-tech-dialogs.css",
     "modal-tech-cases.css",
     "dialog-frame.js",
+    "modal-lifecycle.js",
 )
 
 

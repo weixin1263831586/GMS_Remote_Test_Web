@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import Response
@@ -12,6 +12,13 @@ from pydantic import BaseModel, Field
 
 from features.assistant.context import record_user_message, update_context
 from features.assistant.executor import executor
+from features.assistant.knowledge_turn import is_read_only_knowledge, run_knowledge_turn
+from features.assistant.policy_turn import (
+    append_policy_reply,
+    comparison_target,
+    is_policy_comparison,
+    session_policy_followup,
+)
 from features.assistant.response import (
     WEBAPP_PAGES,
     generate_capability_overview,
@@ -26,7 +33,6 @@ from features.assistant.session_log import (
     _append_message,
     _append_step,
     _format_params,
-    append_gms_policy_lookup,
     begin_monitor_recovery,
     clear_legacy_monitor_steps,
 )
@@ -104,7 +110,9 @@ from features.assistant.workspace import (
 )
 from features.auth import require_human_principal_when_auth_required
 from features.users import get_client_id_from_request, owner_id_from_request
+from foundation.error_model import ApiError
 from foundation.responses import error_response, success_response
+from foundation.timestamps import utc_iso_seconds_offset
 
 
 logger = logging.getLogger(__name__)
@@ -121,6 +129,10 @@ class AgentChatRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     workspace_context: dict[str, Any] = Field(default_factory=dict)
     images: list[str] = Field(default_factory=list)
+
+
+class AnswerFeedbackRequest(BaseModel):
+    reason: Literal["wrong_source", "missing_evidence", "wrong_scope", "wrong_value", "wrong_diagnosis"]
 
 
 @router.post("/api/agent/chat")
@@ -276,9 +288,12 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
     if not req.action and not req.execute and not session.get("agent_thinking") and session.get("status") != "thinking":
         from features.gms import policy_lookup_target
 
-        target = policy_lookup_target(message)
+        target, compare = session_policy_followup(session, message)
+        if not target:
+            compare = is_policy_comparison(message)
+            target = comparison_target(message) if compare else policy_lookup_target(message)
         if target:
-            append_gms_policy_lookup(session, target)
+            await append_policy_reply(session, request, message, target, execute=executor.execute, compare=compare)
             return success_response({"session": _session_payload(session)}, "Agent updated")
 
     # Model-led discovery covers the project tool catalog; rules remain a fallback.
@@ -290,8 +305,13 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         if not req.action and not req.execute:
             from features.gms import is_partner_policy_question, policy_topic_target
 
-            if is_partner_policy_question(message) and (target := policy_topic_target(message, message)):
-                append_gms_policy_lookup(session, target)
+            compare = is_policy_comparison(message)
+            if (compare or is_partner_policy_question(message)) and (target := policy_topic_target(message, message)):
+                await append_policy_reply(session, request, message, target, execute=executor.execute, compare=compare)
+                return success_response({"session": _session_payload(session)}, "Agent updated")
+            if is_read_only_knowledge(message):
+                if not await run_knowledge_turn(session, request, req, execute=executor.execute, infer=None):
+                    _append_message(session, "assistant", "暂未找到足以确认答案的原文。可补充技术术语、Android 版本或文档名称。")
                 return success_response({"session": _session_payload(session)}, "Agent updated")
 
     # --- 2. Resolve intent through multi-stage router ---
@@ -617,6 +637,29 @@ async def get_agent_session(session_id: str, request: Request):
             session_id, AgentRequestShim(request), active.get("monitor_token"),
         ))
     return success_response({"session": _session_payload(session)})
+
+
+@router.put("/api/agent/sessions/{session_id}/messages/{message_id}/feedback")
+async def record_answer_feedback(session_id: str, message_id: str, request: Request, req: AnswerFeedbackRequest):
+    """Save an owner's review label with the retained answer."""
+    require_human_principal_when_auth_required(request)
+    from features.assistant import session_store
+
+    owner = owner_id_from_request(request)
+    client_id = get_client_id_from_request(request)
+    try:
+        feedback = session_store.save_answer_feedback(session_id, message_id, owner=owner, client_id=client_id,
+                                                      feedback={"reason": req.reason, "recorded_at": utc_iso_seconds_offset()})
+    except OSError as exc:
+        raise ApiError.dependency_unavailable("反馈暂未保存，请重试") from exc
+    if not feedback:
+        raise ApiError.not_found("会话或回答不存在")
+    live = _agent_sessions.get(session_id) or {}
+    if live.get("owner_id") == owner and (owner or live.get("client_id") == client_id):
+        message = next((item for item in live.get("messages", []) if item.get("id") == message_id), None)
+        if message:
+            message.setdefault("data", {})["answer_feedback"] = feedback
+    return success_response({"feedback": feedback})
 
 
 @router.post("/api/agent/sessions/{session_id}/cancel")

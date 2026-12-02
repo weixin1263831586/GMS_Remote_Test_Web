@@ -59,6 +59,21 @@ class ExternalApiTests(unittest.TestCase):
             )
         self.assertEqual(resp.status_code, 422)
 
+    def test_cdd_only_reference_rejects_previous_revision_or_wrong_version(self):
+        token = "POL-0123456789abcdef01234567"
+        row = {"kind": "cdd", "error": "", "revision": "revision", "current_revision": "new",
+               "android_version": 17}
+        provider = SimpleNamespace(read_requirement=lambda _: row)
+        query = {"query": token, "sources": ["web_documents"], "cdd_only": True, "android_api_level": 37}
+        with patch.object(external_api, "require_permission", return_value=_allow), patch.object(
+                external_api, "_federated_provider", return_value=provider), patch.object(
+                external_api, "federated_status", return_value=[]):
+            self.assertEqual(self.client.post("/external/search", json=query).json()["data"]["results"], [])
+            row.update(current_revision="revision", android_version=16)
+            self.assertEqual(self.client.post("/external/search", json=query).json()["data"]["results"], [])
+            resp = self.client.post("/external/search", json={**query, "sources": ["android_internals"]})
+            self.assertEqual(resp.status_code, 422)
+
     def test_search_ok_with_provenance_passthrough(self):
         data = {
             "results": [{

@@ -31,6 +31,7 @@ WORKSPACES = {
     "cluster": ("features/cluster/ui/page.html", "/cluster"),
     "devices": ("features/devices/ui/page.html", "/devices-console"),
     "update-monitor": ("features/gms/ui/page.html", "/gms-update-center"),
+    "automation": ("features/automation/ui/page.html", "/automation"),
 }
 class _ModalDiscovery(HTMLParser):
     def __init__(self):
@@ -38,7 +39,7 @@ class _ModalDiscovery(HTMLParser):
         self.ids = []
 
     def handle_starttag(self, tag, attrs):
-        if tag != "div":
+        if tag not in {"div", "dialog"}:
             return
         attributes = dict(attrs)
         classes = set((attributes.get("class") or "").split())
@@ -126,6 +127,24 @@ GEOMETRY = r"""content => {
           return (cs.overflowY==='auto' || cs.overflowY==='scroll')
              && el.scrollHeight > el.clientHeight + 3;
       });
+  const headerControls = header ? [...header.querySelectorAll('button,[role="button"],a[href],input,select')].filter(active) : [];
+  const decoration = header ? [...header.querySelectorAll('.tech-header-rule path')].filter(el => active(el) && el.getAttribute('d')) : [];
+  const headerControlIssues = headerControls.flatMap(control => {
+    const b = rect(control), h = rect(header), name = control.id || control.getAttribute('aria-label') || control.textContent.trim();
+    const outside = b.left < h.left - 1 || b.right > h.right + 1 || b.top < h.top - 1 || b.bottom > h.bottom + 1;
+    const intersects = decoration.some(path => {
+      const p = rect(path);
+      return Math.min(p.right,b.right) - Math.max(p.left,b.left) > 1 &&
+          Math.min(p.bottom,b.bottom) - Math.max(p.top,b.top) > 1;
+    });
+    return outside || intersects ? [{name, outside, intersects}] : [];
+  });
+  const horizontalOverflow = [content,...content.querySelectorAll('*')].filter(el =>
+      active(el) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2 &&
+      ['auto','scroll','hidden','clip'].includes(getComputedStyle(el).overflowX) &&
+      !el.matches('input,textarea,select,button,svg,svg *'))
+      .map(el => ({element: el.id || String(el.className).slice(0,120) || el.tagName,
+                   pixels: el.scrollWidth - el.clientWidth, mode: getComputedStyle(el).overflowX}));
   const tables = [...content.querySelectorAll('table')].filter(table =>
       active(table) && table.tHead && !table.closest('.md-table,.info-table,.input-table,.aoa-command-table'))
       .map(table => {
@@ -146,7 +165,7 @@ GEOMETRY = r"""content => {
                       Math.abs(rect(c).right - rect(cells[j]).right)))))};
       });
   return {
-    tables,
+    tables, headerControlIssues, horizontalOverflow,
     bounds:outer, viewport:{width:innerWidth,height:innerHeight},
     tech:content.classList.contains('tech-dialog'),
     frame:!!content.querySelector(':scope > .tech-frame'),
@@ -276,13 +295,17 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                 const image = workspace.querySelector('img').getBoundingClientRect();
                 const elements = workspace.querySelector('.ui-control-elements-panel').getBoundingClientRect();
                 return {imageBottom:image.bottom, screenBottom:screen.bottom,
-                    screenRight:screen.right, elementsTop:elements.top, elementsLeft:elements.left};
+                    screenRight:screen.right, screenWidth:screen.width, screenTop:screen.top,
+                    elementsTop:elements.top, elementsLeft:elements.left, elementsWidth:elements.width, elementsBottom:elements.bottom};
             }""")
             self.assertLessEqual(metrics["imageBottom"], metrics["screenBottom"] + 1)
             if page.viewport_size["width"] <= 800:
                 self.assertGreaterEqual(metrics["elementsTop"], metrics["screenBottom"] - 1)
             else:
                 self.assertGreaterEqual(metrics["elementsLeft"], metrics["screenRight"] - 1)
+                self.assertGreater(metrics["elementsWidth"], metrics["screenWidth"])
+                self.assertAlmostEqual(metrics["elementsTop"], metrics["screenTop"], delta=2)
+                self.assertAlmostEqual(metrics["elementsBottom"], metrics["screenBottom"], delta=2)
         elif modal_id == "agent-access-scopes-modal":
             page.evaluate("""() => {
                 const list = document.getElementById('agent-access-token-scope-list');
@@ -332,8 +355,43 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                 self.assertTrue(
                     metrics["glyphHref"].startswith("/static/icons/ui.svg#")
                     or metrics["glyphCustom"] or metrics["glyphEmoji"], key)
+            self.assertEqual(metrics["headerControlIssues"], [], f"{key}: {metrics['headerControlIssues']}")
             self.assertEqual(metrics["leaked"], [], key)
             self.assertEqual(metrics["nestedActions"], [], key)
+            # Regress the real screenshots: same-row fields must align on desktop,
+            # while responsive single-column layouts remain legal.
+            if width >= 1200 and modal_id == "trendStartModal":
+                inputs = content.locator("input[type=date]")
+                self.assertEqual(inputs.count(), 2, key)
+                first, second = [inputs.nth(i).bounding_box() for i in range(2)]
+                self.assertAlmostEqual(first["y"], second["y"], delta=2, msg=key)
+                self.assertAlmostEqual(first["height"], second["height"], delta=1, msg=key)
+            if modal_id in ("adb-proxy-modal", "usbip-attach-modal"):
+                self.assertTrue(content.evaluate("el => el.classList.contains('modal-l')"), key)
+                inventory = content.locator(".device-routing-inventory select")
+                self.assertEqual(inventory.count(), 1, key)
+                self.assertEqual(inventory.get_attribute("size"), "8", key)
+                self.assertGreaterEqual(inventory.bounding_box()["height"], 180, key)
+                if width >= 1200:
+                    fields = content.locator(".device-routing-fields:not(.adb-proxy-host-grid) select")
+                    first, second = [fields.nth(i).bounding_box() for i in range(2)]
+                    self.assertAlmostEqual(first["y"], second["y"], delta=2, msg=key)
+                    self.assertAlmostEqual(first["width"], second["width"], delta=2, msg=key)
+            if modal_id in ("device-config-modal", "ui-control-modal", "test-results-modal"):
+                controls = content.locator(".modal-window-header-actions > button")
+                self.assertEqual(controls.count(), 2, key)
+                for i in range(2):
+                    rect = controls.nth(i).bounding_box()
+                    self.assertAlmostEqual(rect["width"], 30, delta=1, msg=key)
+                    self.assertAlmostEqual(rect["height"], 30, delta=1, msg=key)
+            if modal_id == "worker-config-modal":
+                self.assertEqual(content.locator(".tech-field-card .tech-field-card").count(), 0, key)
+                self.assertEqual(content.locator(":scope > .modal-actions #save-worker-config").count(), 1, key)
+            if modal_id == "resetModal":
+                self.assertEqual(content.locator(".tech-danger-message").count(), 1, key)
+                self.assertEqual(content.locator("#resetConfirm").count(), 1, key)
+            if modal_id == "onboarding":
+                self.assertEqual(content.locator(":scope > .modal-actions #auto-deploy").count(), 1, key)
             for table in metrics["tables"]:
                 self.assertEqual(table["blankVisible"], 0, f"{key}: {table}")
                 self.assertLessEqual(table["maxColumnDelta"], 2, f"{key}: {table}")
@@ -391,7 +449,9 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                         page.evaluate("""id => {
                             const el = document.getElementById(id);
                             if (!el) throw new Error('missing modal: '+id);
-                            if (el.classList.contains('modal-backdrop')) {
+                            if (el instanceof HTMLDialogElement) {
+                                if (!el.open) el.showModal();
+                            } else if (el.classList.contains('modal-backdrop')) {
                                 el.hidden = false;
                                 window.syncClusterModalState?.();
                             } else if (window.EmbeddedModalController?.open) {
@@ -400,7 +460,34 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                                 el.classList.add('show');
                             }
                         }""", modal_id)
+                    frame = page.locator(f"#{modal_id} > .modal-content")
+                    pinned = frame.count() == 1 and frame.evaluate(
+                        "el => el.matches('.modal-pin,.modal-workspace,.modal-fill')")
+                    before = frame.bounding_box() if pinned else None
                     self._prepare_content(page, modal_id)
+                    if before:
+                        after = frame.bounding_box()
+                        for axis in ("x", "y", "width", "height"):
+                            self.assertAlmostEqual(before[axis], after[axis], delta=2,
+                                                   msg=f"{modal_id}: content load changed {axis}")
+                        # Exercise asynchronous growth even for dialogs without
+                        # an existing data fixture; no server mutation or user action.
+                        geometry = frame.evaluate("""el => {
+                            const body = el.querySelector(':scope > .modal-body');
+                            if (!body) return null;
+                            const before = el.getBoundingClientRect();
+                            const probe = document.createElement('div');
+                            probe.style.cssText = 'height:2400px;min-height:2400px;flex:none;pointer-events:none';
+                            body.append(probe);
+                            const after = el.getBoundingClientRect();
+                            probe.remove();
+                            return {before:[before.x,before.y,before.width,before.height],
+                                    after:[after.x,after.y,after.width,after.height]};
+                        }""")
+                        if geometry:
+                            for initial, loaded in zip(geometry["before"], geometry["after"]):
+                                self.assertAlmostEqual(initial, loaded, delta=2,
+                                                       msg=f"{modal_id}: large result resized pinned frame")
                     report = self._record(
                         page, area=area, modal_id=modal_id, viewport=viewport)
                     if report["status"] != "passed":
@@ -421,7 +508,8 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                         else:
                             page.evaluate("""id => {
                                 const el = document.getElementById(id);
-                                if (el?.classList.contains('modal-backdrop')) el.hidden = true;
+                                if (el instanceof HTMLDialogElement) el.close();
+                                else if (el?.classList.contains('modal-backdrop')) el.hidden = true;
                                 else if (window.EmbeddedModalController?.close)
                                     EmbeddedModalController.close(id);
                                 else el?.classList.remove('show');

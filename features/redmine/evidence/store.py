@@ -35,8 +35,7 @@ from typing import Any
 from foundation.files import sha256_file
 from foundation.timestamps import (
     as_utc,
-    legacy_host_time_key,
-    normalize_legacy_host_fields,
+    instant_time_key,
     register_sqlite_time_functions,
     utc_iso,
     utc_now,
@@ -293,7 +292,7 @@ class EvidenceStore:
         for row in rows:
             issue_id = int(row["issue_id"])
             seen_per_issue[issue_id] = seen_per_issue.get(issue_id, 0) + 1
-            created = legacy_host_time_key(row["created_at"])
+            created = instant_time_key(row["created_at"])
             too_old = created is not None and created < cutoff
             beyond_limit = seen_per_issue[issue_id] > policy["keep_per_issue"]
             if too_old or beyond_limit:
@@ -479,7 +478,7 @@ class EvidenceStore:
 
     @staticmethod
     def _snapshot_from_row(row: sqlite3.Row) -> dict[str, Any]:
-        item = normalize_legacy_host_fields(dict(row), 'created_at', 'fetched_at')
+        item = dict(row)
         try:
             item["manifest"] = json.loads(item.pop("manifest_json") or "{}")
         except ValueError:
@@ -621,7 +620,7 @@ class EvidenceStore:
 
     @staticmethod
     def _artifact_from_row(row: sqlite3.Row) -> dict[str, Any]:
-        item = normalize_legacy_host_fields(dict(row), 'created_at')
+        item = dict(row)
         item["text_available"] = bool(item.get("derived_text_path")) or (
             item.get("kind") in {"text", "log"} and item.get("status") in {"ready", "partial"}
         )
