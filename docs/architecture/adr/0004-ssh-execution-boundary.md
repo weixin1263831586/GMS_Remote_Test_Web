@@ -49,3 +49,8 @@ credential/authorization scope and host-key file version, expiry and shutdown.
 The controller's configured machine credentials retain a machine scope;
 interactive terminal and credential-verification flows use fresh connections.
 The command executor remains the only business command execution boundary.
+
+SFTP construction is centralized in `open_sftp_channel` and
+`sftp_session` in the connection boundary. Streaming consumers retain
+ownership until their response finishes; synchronous operations may scope
+channel ownership. PTY acquisition uses cancellation-aware cleanup.

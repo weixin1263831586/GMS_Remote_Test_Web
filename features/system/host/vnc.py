@@ -23,6 +23,7 @@ from foundation.config import config_manager, get_ubuntu_user
 from foundation.networking import is_local_host
 from foundation.novnc import NOVNC_WEB_PORT, novnc_http_ready, novnc_url
 from foundation.processes import command_reports_running, start_detached_process
+from foundation.ssh_connection import sftp_session
 
 from .ssh import ssh_manager
 
@@ -102,10 +103,9 @@ def start_remote_vnc(
             temp_passwd_path = vnc_password_temp_path()
             try:
                 passwd_content = f"{vnc_password}\n{vnc_password}\n"
-                sftp = ssh.open_sftp()
-                with sftp.file(temp_passwd_path, 'w') as f:
-                    f.write(passwd_content)
-                sftp.close()
+                with sftp_session(ssh) as sftp:
+                    with sftp.file(temp_passwd_path, 'w') as f:
+                        f.write(passwd_content)
                 quoted_temp_passwd_path = shlex.quote(temp_passwd_path)
                 create_passwd_cmd = (
                     f"x11vnc -display {VNC_DISPLAY} "

@@ -1,0 +1,12 @@
+flowchart TD
+  Browser["Browser session / account lifecycle"] --> Registry["WebSocket registry"]
+  Registry --> Events["Owner notification / explicit public events"]
+  Registry --> Terminal["PTY / serial / video / noVNC adapters"]
+  Terminal --> Factory["SSH connection factory"]
+  Business["Device / firmware / build / SDK"] --> Pool["Exclusive SSH lease pool"]
+  Pool --> Factory
+  Factory --> Executor["SSHExecutor"]
+  Factory --> SFTP["SFTP channel / scoped session"]
+  Factory --> Remote["Remote host / strict host key"]
+  Executor --> Remote
+  SFTP --> Remote

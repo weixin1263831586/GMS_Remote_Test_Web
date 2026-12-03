@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass
 
 from foundation.networking import parse_host_address, split_host_port
-from foundation.ssh_connection import open_ssh_connection
+from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
 
 from . import runtime
 
@@ -157,7 +157,7 @@ def sftp_mkdir_chain(sftp, remote_dir: str) -> None:
 
 def sftp_upload(ssh, local_path: str, remote_path: str,
                 remote_dir: str) -> None:
-    sftp = ssh.open_sftp()
+    sftp = open_sftp_channel(ssh)
     try:
         sftp_mkdir_chain(sftp, remote_dir)
         sftp.put(local_path, remote_path)
@@ -167,7 +167,7 @@ def sftp_upload(ssh, local_path: str, remote_path: str,
 
 def enqueue_task(ssh, queue_dir: str, task_id: str, firmware: str,
                  device: str = "") -> None:
-    sftp = ssh.open_sftp()
+    sftp = open_sftp_channel(ssh)
     try:
         try:
             sftp.stat(queue_dir)

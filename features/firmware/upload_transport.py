@@ -13,6 +13,7 @@ import time
 import scp
 
 from foundation.error_model import ApiError
+from foundation.ssh_connection import open_sftp_channel
 
 from . import runtime
 
@@ -193,7 +194,7 @@ async def download_remote_firmware(ssh, remote_path: str, local_path: str) -> No
     """Copy a test-host firmware file onto the Controller filesystem."""
 
     def _get() -> None:
-        sftp = ssh.open_sftp()
+        sftp = open_sftp_channel(ssh)
         try:
             with open(local_path, "r+b") as destination:
                 sftp.getfo(remote_path, destination)

@@ -26,7 +26,7 @@ from foundation.error_model import ApiError
 from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
 from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.ssh_connection import open_ssh_connection
+from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
 
 from . import runtime
 
@@ -272,7 +272,7 @@ def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: 
             connect_kwargs["allow_agent"] = False
             connect_kwargs["look_for_keys"] = False
             client = open_ssh_connection(**connect_kwargs)
-        sftp = client.open_sftp()
+        sftp = open_sftp_channel(client)
         try:
             yield sftp, creds
         finally:

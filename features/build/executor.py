@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from foundation.processes import run_local_shell_command
-from foundation.ssh_connection import open_ssh_connection
+from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
 
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -354,7 +354,7 @@ class SshTmuxBuildBackend:
         ssh = None
         try:
             ssh = open_ssh_connection(**self._connect_kwargs(server))
-            sftp = ssh.open_sftp()
+            sftp = open_sftp_channel(ssh)
             try:
                 size = int(sftp.stat(path).st_size or 0)
                 if size <= 0:

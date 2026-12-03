@@ -30,6 +30,7 @@ from features.devices import ssh_connection_failed_response
 from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.responses import ApiResponse
+from foundation.ssh_connection import open_sftp_channel
 
 from . import runtime
 from .models import SuiteApkAnalyzeRequest, SuiteDiagnosisTargetRequest
@@ -425,7 +426,7 @@ async def download_suite_file(suite_path: str = Query(...), path: str = Query(..
                 cancelled = True
             else:
                 cancelled = False
-                sftp = ssh.open_sftp()
+                sftp = open_sftp_channel(ssh)
                 remote_file = sftp.open(info["real_path"], "rb")
         if cancelled:
             manager.return_connection(ssh)
@@ -598,7 +599,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
                     or parts[-1] != "archive.zip" or parts[-2] != operation
                     or not re.fullmatch(r"gms-suite-downloads-[0-9]+", parts[-3])):
                 raise RuntimeError("Remote archive does not belong to this download")
-            sftp = ssh.open_sftp()
+            sftp = open_sftp_channel(ssh)
             sftp.get_channel().settimeout(30)
             remote_file = sftp.open(info["zip_path"], "rb")
 
@@ -725,7 +726,7 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
         os.makedirs(task_dir, exist_ok=True)
         apk_path = runtime.safe_join(task_dir, filename)
 
-        sftp = ssh.open_sftp()
+        sftp = open_sftp_channel(ssh)
         await asyncio.to_thread(sftp.get, info["real_path"], apk_path)
 
         if os.path.getsize(apk_path) > runtime.apk_max_file_size:
