@@ -9,6 +9,10 @@ on:
       - requirements.txt
       - scripts/deployment/install_pdf_runtime.sh
       - tools/scripts/testing/audit_pdf_decoder.py
+      - tests/runtime_ui/test_knowledge_source_status.py
+      - restart_services.sh
+      - install.sh
+      - .github/workflows/audit-transport-validation.yml
       - tools/scripts/maintenance/reparse_pdf_documents.py
       - .github/workflows/onprem-pdf-decoder.yml
   workflow_dispatch:
@@ -42,6 +46,9 @@ jobs:
           umask 077
           scratch=$(mktemp -d "$RUNNER_TEMP/pdf-decoder.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
+          evidence="$RUNNER_TEMP/pdf-evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/head.txt"
           python -m venv "$scratch/venv"
           py="$scratch/venv/bin/python"
           "$py" -m pip install --disable-pip-version-check -r requirements-dev.txt
@@ -61,5 +68,13 @@ jobs:
             --attachments "$controller/data/knowledge/attachments" \
             --owner "public knowledge" --space public_knowledge --verify-index
           "$py" -m playwright install chromium
-          GMS_PDF_LIVE_TEST=1 "$py" -m pytest -q tests/runtime_ui/test_knowledge_source_status.py::RuntimeKnowledgeSourceStatusTests::test_real_pdf_upload_and_markdown_reader --junitxml="$scratch/pdf-browser.xml"
-          "$py" -c 'import sys, xml.etree.ElementTree as ET; root=ET.parse(sys.argv[1]).getroot(); suites=list(root.iter("testsuite")); assert sum(int(s.get("tests", 0)) for s in suites)==1 and all(int(s.get("skipped", 0))==0 for s in suites)' "$scratch/pdf-browser.xml"
+          GMS_PDF_LIVE_TEST=1 "$py" -m pytest -q tests/runtime_ui/test_knowledge_source_status.py::RuntimeKnowledgeSourceStatusTests::test_real_pdf_upload_and_markdown_reader --junitxml="$evidence/pdf-browser.xml"
+          "$py" -c 'import sys, xml.etree.ElementTree as ET; root=ET.parse(sys.argv[1]).getroot(); suites=list(root.iter("testsuite")); assert sum(int(s.get("tests", 0)) for s in suites)==1 and all(int(s.get("skipped", 0))==0 for s in suites)' "$evidence/pdf-browser.xml"
+      - name: Upload PDF validation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pdf-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pdf-evidence-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 7
