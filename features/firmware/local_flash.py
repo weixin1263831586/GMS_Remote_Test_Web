@@ -8,6 +8,7 @@ import re
 import shlex
 
 from features.devices import parse_adb_device_states
+from foundation.websocket_registry import has_notification_target
 from foundation.cluster_port import (
     FirmwareRecoveryResult,
     PreparedFirmwareRecovery,
@@ -106,7 +107,7 @@ async def run_local_firmware_batch(
             if not clean:
                 return
             _buffer.append(clean)
-            if client_id in runtime.global_state.websocket_connections:
+            if has_notification_target(runtime.global_state, client_id):
                 with contextlib.suppress(Exception):
                     await runtime.safe_websocket_send(client_id, {
                         "type": "log_update", "log": f"[{_device}] {clean}",

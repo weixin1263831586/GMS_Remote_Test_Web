@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from features.auth import require_elevated_admin_when_auth_required
 from features.test_execution import get_default_suites_path
+from foundation.websocket_registry import has_notification_target
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.fastboot_workflow import FastbootPreparer, vendor_partition
@@ -202,12 +203,12 @@ async def burn_gsi(
 
                 results = []
 
-                if client_id in runtime.global_state.websocket_connections:
+                if has_notification_target(runtime.global_state, client_id):
                     with contextlib.suppress(Exception):
                         await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Starting GSI burn for {len(online_devices)} devices...", "log_type": "info"})
 
                 for device in online_devices:
-                    if client_id in runtime.global_state.websocket_connections:
+                    if has_notification_target(runtime.global_state, client_id):
                         with contextlib.suppress(Exception):
                             await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Burning device: {device}", "log_type": "info"})
 
@@ -231,7 +232,7 @@ async def burn_gsi(
                             "error": error_msg,
                             "output": error_msg,
                         })
-                        if client_id in runtime.global_state.websocket_connections:
+                        if has_notification_target(runtime.global_state, client_id):
                             with contextlib.suppress(Exception):
                                 await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Device {device} GSI burn failed: {error_msg}", "log_type": "error"})
                         continue
@@ -244,7 +245,7 @@ async def burn_gsi(
                                 clean_line.startswith("Finished.") or
                                 clean_line.startswith("< waiting for")):
                             return
-                        if client_id in runtime.global_state.websocket_connections:
+                        if has_notification_target(runtime.global_state, client_id):
                             with contextlib.suppress(Exception):
                                 # 保留操作名，去掉尾部的 OKAY [x.xxxs]
                                 await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": _FASTBOOT_OKAY_RE.sub("", clean_line), "log_type": "info"})
@@ -284,12 +285,12 @@ async def burn_gsi(
                                 "error": error_msg,
                                 "output": final_output,
                             })
-                            if client_id in runtime.global_state.websocket_connections:
+                            if has_notification_target(runtime.global_state, client_id):
                                 with contextlib.suppress(Exception):
                                     await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Device {device} GSI burn failed: {error_msg}", "log_type": "error"})
                             continue
                         results.append({"device": device, "success": True, "output": final_output})
-                        if client_id in runtime.global_state.websocket_connections:
+                        if has_notification_target(runtime.global_state, client_id):
                             with contextlib.suppress(Exception):
                                 await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Device {device} GSI burn complete", "log_type": "success"})
                     else:
@@ -299,7 +300,7 @@ async def burn_gsi(
                         error_msg = diagnose_gsi_burn_failure(combined_output)
                         results.append({"device": device, "success": False, "error": error_msg,
                                         "output": combined_output, "timed_out": bool(burn_result.timed_out)})
-                        if client_id in runtime.global_state.websocket_connections:
+                        if has_notification_target(runtime.global_state, client_id):
                             try:
                                 await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Device {device} GSI burn failed: {error_msg}", "log_type": "error"})
                             except Exception:
@@ -317,7 +318,7 @@ async def burn_gsi(
                     except Exception as notify_error:
                         logger.warning("[GSI Burn] Failed to store success notification: %s", notify_error)
                     # 设备锁已释放，通知前端刷新 ADB 设备状态
-                    if client_id in runtime.global_state.websocket_connections:
+                    if has_notification_target(runtime.global_state, client_id):
                         with contextlib.suppress(Exception):
                             await runtime.safe_websocket_send(client_id, {"type": "firmware_burn_complete", "devices": online_devices, "success": True})
                     return JSONResponse(content={"success": True, "message": "GSI burn completed successfully", "results": results})

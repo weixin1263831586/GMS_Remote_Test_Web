@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import time
-import uuid
 
 from starlette.requests import HTTPConnection
+
+from foundation.websocket_registry import websocket_registry
 
 from .service import AUTH_COOKIE_NAME, auth_service
 
@@ -20,7 +21,6 @@ class BrowserWebSocketSessionMiddleware:
     def __init__(self, app, *, poll_interval: float = 1.0):
         self.app = app
         self.poll_interval = poll_interval
-        self.connections = {}  # ASGI connection ID -> authenticated actor and route
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "websocket":
@@ -35,7 +35,9 @@ class BrowserWebSocketSessionMiddleware:
         if not token:
             # The endpoint's normal handshake still enforces authentication.
             # Do not change worker/service or explicit anonymous dev protocols.
-            await self.app(scope, receive, send)
+            with websocket_registry.track(None, scope.get("path", "")) as connection_id:
+                connection.state.transport_connection_id = connection_id
+                await self.app(scope, receive, send)
             return
 
         original = await asyncio.to_thread(auth_service.get_user_for_token, token, refresh=False)
@@ -75,7 +77,7 @@ class BrowserWebSocketSessionMiddleware:
             async with send_lock:
                 if not closed:
                     closed = True
-                    await send({"type": "websocket.close", "code": 4401})
+                    await asyncio.wait_for(send({"type": "websocket.close", "code": 4401}), timeout=5)
 
         async def guarded_receive():
             task = asyncio.create_task(receive())
@@ -93,22 +95,28 @@ class BrowserWebSocketSessionMiddleware:
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
-        async def guarded_send(message):
-            nonlocal closed
-            if not await valid():
-                await close()
-                return
-            async with send_lock:
-                if closed:
-                    return
-                await send(message)
-                if message["type"] == "websocket.close":
-                    closed = True
+        pending_sends = 0
 
-        connection_id = uuid.uuid4().hex
-        self.connections[connection_id] = (original.actor_id, scope.get('path', ''))
-        connection.state.transport_connection_id = connection_id
-        try:
+        async def guarded_send(message):
+            nonlocal closed, pending_sends
+            if pending_sends >= 128:
+                await close()
+                raise ConnectionError("WebSocket send backlog exceeded")
+            pending_sends += 1
+            try:
+                async with send_lock:
+                    if closed:
+                        return
+                    if not await valid():
+                        closed = True
+                        await asyncio.wait_for(send({"type": "websocket.close", "code": 4401}), timeout=5)
+                        return
+                    await asyncio.wait_for(send(message), timeout=10)
+                    if message["type"] == "websocket.close":
+                        closed = True
+            finally:
+                pending_sends -= 1
+
+        with websocket_registry.track(original.actor_id, scope.get("path", "")) as connection_id:
+            connection.state.transport_connection_id = connection_id
             await self.app(scope, guarded_receive, guarded_send)
-        finally:
-            self.connections.pop(connection_id, None)

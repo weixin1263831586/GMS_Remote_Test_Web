@@ -132,28 +132,12 @@ async def _periodic_knowledge_sync() -> None:
 
 
 async def _dispatch_usb_events(app) -> None:
-    from starlette.websockets import WebSocketState
+    from foundation.websocket_registry import send_public
 
     while True:
         try:
             event = await app.state.usb_event_queue.get()
-            with global_state.websocket_connections_lock:
-                clients = []
-                for connection in global_state.websocket_connections.values():
-                    # New state stores a set per client; accept the legacy
-                    # single-WebSocket value while deployments roll forward.
-                    if isinstance(connection, (set, list, tuple)):
-                        clients.extend(connection)
-                    elif connection is not None:
-                        clients.append(connection)
-            await asyncio.gather(
-                *(
-                    websocket.send_json(event)
-                    for websocket in clients
-                    if websocket.client_state == WebSocketState.CONNECTED
-                ),
-                return_exceptions=True,
-            )
+            await send_public(global_state, event)
         except asyncio.CancelledError:
             raise
         except Exception:

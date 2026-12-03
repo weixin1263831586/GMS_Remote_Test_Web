@@ -23,6 +23,7 @@ from features.devices import (
 )
 from features.test_execution import get_default_suites_path
 from features.users import get_client_username_from_request
+from foundation.websocket_registry import has_notification_target
 from foundation.cluster_port import (
     release_local_firmware_recovery,
     validate_local_firmware_recovery,
@@ -254,7 +255,7 @@ async def _reject_invalid_firmware(
     firmware_name: str,
     validation: FirmwareValidationResult,
 ):
-    if client_id in runtime.global_state.websocket_connections:
+    if has_notification_target(runtime.global_state, client_id):
         with contextlib.suppress(Exception):
             await runtime.safe_websocket_send(client_id, {
                 "type": "log_update",
@@ -821,7 +822,7 @@ async def burn_firmware(
                         )
 
                     async def _source_log(message: str) -> None:
-                        if client_id in runtime.global_state.websocket_connections:
+                        if has_notification_target(runtime.global_state, client_id):
                             with contextlib.suppress(Exception):
                                 await runtime.safe_websocket_send(client_id, {
                                     "type": "log_update",
@@ -942,7 +943,7 @@ async def burn_firmware(
                             "backend": "source-agent",
                         },
                     )
-                    if client_id in runtime.global_state.websocket_connections:
+                    if has_notification_target(runtime.global_state, client_id):
                         with contextlib.suppress(Exception):
                             await runtime.safe_websocket_send(client_id, {
                                 "type": "firmware_burn_complete",
@@ -1002,7 +1003,7 @@ async def burn_firmware(
                 # ``upgrade_tool uf`` cannot select a serial.  Run a verified
                 # per-device batch so a multi-device request never reports
                 # success for a board that was not actually flashed.
-                if len(devices) > 1 and client_id in runtime.global_state.websocket_connections:
+                if len(devices) > 1 and has_notification_target(runtime.global_state, client_id):
                     with contextlib.suppress(Exception):
                         await runtime.safe_websocket_send(client_id, {
                             "type": "log_update",
@@ -1029,7 +1030,7 @@ async def burn_firmware(
                                 details={"flash_success": True, "results": results},
                                 next_actions=["检查设备当前页面，在 AOA 工作台单独调试；无需重新烧写固件"],
                             ).to_response()
-                    if client_id in runtime.global_state.websocket_connections:
+                    if has_notification_target(runtime.global_state, client_id):
                         with contextlib.suppress(Exception):
                             await runtime.safe_websocket_send(client_id, {
                                 "type": "firmware_progress", "percentage": 100,
@@ -1060,7 +1061,7 @@ async def burn_firmware(
                     )
 
                 detail = batch_error or "Firmware burn failed"
-                if client_id in runtime.global_state.websocket_connections:
+                if has_notification_target(runtime.global_state, client_id):
                     with contextlib.suppress(Exception):
                         await runtime.safe_websocket_send(client_id, {
                             "type": "log_update", "log": detail,

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from foundation.error_model import ApiError
 from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
+from foundation.websocket_registry import notification_targets, send_notification, send_public
 
 from . import runtime
 from .locks import device_lock_manager
@@ -52,22 +53,8 @@ LOGIN_PANEL = '''<div id="review-login-modal" class="modal" aria-hidden="true" a
 
 
 def iter_websocket_targets() -> list[tuple[str, Any]]:
-    """Flatten {client_id: set[socket] | socket} to (client_id, socket).
-
-    Several broadcast paths still iterated ``websocket_connections.items()``
-    and called ``ws.send_json`` on the SET itself — the TypeError was
-    swallowed and every tab silently received nothing, including the
-    single-tab case (a one-element set is still not a socket).
-    """
-    with runtime.global_state.websocket_connections_lock:
-        clients = list(runtime.global_state.websocket_connections.items())
-    targets: list[tuple[str, Any]] = []
-    for cid, connections in clients:
-        if isinstance(connections, set):
-            targets.extend((cid, socket) for socket in connections)
-        else:
-            targets.append((cid, connections))
-    return targets
+    """Snapshot public system-notification subscriptions."""
+    return notification_targets(runtime.global_state)
 
 
 # ==================== 设备锁管理 ====================
@@ -250,12 +237,7 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
         'timestamp': utc_iso(timespec='auto')
     }
 
-    logger.info(f"[Broadcast] Notifying {len(runtime.global_state.websocket_connections)} clients about device change (source: {source})")
-
-    # Each client maps to a SET of live sockets (multi-tab).  Flatten
-    # to per-socket pairs so every tab receives the device change; the old
-    # single-websocket path would crash on sets (AttributeError swallowed
-    # by the per-socket handler) and silently drop all device broadcasts.
+    logger.debug("[Broadcast] Device change source: %s", source)
     sockets = iter_websocket_targets()
 
     notification_level = ''
@@ -305,7 +287,7 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
                 notification = notifications_by_owner.get(owner_id)
                 if notification is not None:
                     client_message['notification'] = notification
-                await socket.send_json(client_message)
+                await send_notification(socket, client_message)
         except Exception as e:
             logger.debug(f"Failed to broadcast to {client_id}: {e}")
 
@@ -393,14 +375,7 @@ async def broadcast_device_lock_update(device_ids: list | None = None):
             {"devices": [item["device_id"] for item in device_updates]},
         )
 
-        async def _send_lock_update(cid, ws):
-            with contextlib.suppress(Exception):
-                await ws.send_json(lock_msg)
-
-        # websocket_connections values are sets of sockets since the
-        # multi-tab migration; sending on the set itself raised inside the
-        # suppressed handler and NO tab got the lock update.
-        await asyncio.gather(*[_send_lock_update(cid, ws) for cid, ws in iter_websocket_targets()])
+        await send_public(runtime.global_state, lock_msg)
 
     except Exception as e:
         logger.error(f"[Broadcast Device Lock] 广播设备锁定更新失败: {e}")

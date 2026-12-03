@@ -22,6 +22,7 @@ from foundation.config import (
 )
 from foundation.networking import split_host_port
 from foundation.timestamps import parse_utc, utc_now
+from foundation.websocket_registry import WebSocketRegistry, websocket_registry
 
 
 logger = logging.getLogger(__name__)
@@ -30,12 +31,13 @@ logger = logging.getLogger(__name__)
 class GlobalState:
     """全局状态管理"""
 
-    def __init__(self):
+    def __init__(self, registry=None):
         self.test_logs = {}      # {client_id: log_entries}
         self.device_cache = {'devices': [], 'timestamp': 0}  # 3秒TTL
         self.device_cache_lock = threading.Lock()
-        self.websocket_connections = {}  # {client_id: websocket}
-        self.websocket_connections_lock = threading.Lock()
+        self.websocket_registry = registry if registry is not None else WebSocketRegistry()
+        self.websocket_connections = self.websocket_registry.subscribers
+        self.websocket_connections_lock = self.websocket_registry.lock
         self.firmware_upload_progress = {}  # {client_id: {'progress': float, 'filename': str, 'uploaded_size': int, 'total_size': int, 'timestamp': float}}
         self.firmware_upload_progress_lock = threading.Lock()
         self.usbip_states = {}  # {client_id: {'connected': bool, 'timestamp': float}}
@@ -173,4 +175,4 @@ class GlobalState:
         ssh_manager.return_connection(ssh)
 
 
-global_state = GlobalState()
+global_state = GlobalState(websocket_registry)

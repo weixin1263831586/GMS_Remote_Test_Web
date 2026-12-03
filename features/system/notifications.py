@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from starlette.websockets import WebSocketState
 
 from features.system.models import NotificationCreateRequest, NotificationReadRequest
 from features.system.state import global_state
@@ -23,7 +22,13 @@ from foundation.config import (
     settings,
 )
 from foundation.errors import handle_api_errors
-from foundation.events import event_bus
+from foundation.events import (
+    EVENT_DEVICE_LOCK_CHANGED,
+    EVENT_WORKER_AVAILABILITY_CHANGED,
+    EVENT_WORKER_UPDATED,
+    event_bus,
+)
+from foundation.websocket_registry import notification_owners, send_to_owner
 from foundation.responses import ApiResponse
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 
@@ -231,51 +236,29 @@ notification_store = NotificationStore(
 
 
 async def safe_websocket_send(client_id: str, message: dict):
-    """线程安全地发送WebSocket消息（带背压检查）。
+    """Send private messages through the shared notification boundary."""
+    await send_to_owner(global_state, client_id, message)
 
-    A client may have several live sockets; deliver to every one so a
-    second tab on the same account stops losing push notifications.
-    """
-    with global_state.websocket_connections_lock:
-        sockets = global_state.websocket_connections.get(client_id)
 
-    if not sockets:
-        return
-    if isinstance(sockets, set):
-        websockets = list(sockets)
-    else:
-        websockets = [sockets]
-    for ws in websockets:
-        try:
-            if ws.client_state == WebSocketState.DISCONNECTED:
-                logger.debug(f"WebSocket {client_id} already disconnected")
-                continue
-
-            if hasattr(ws, '_queue') and ws._queue.qsize() > 100:
-                logger.warning(f"WebSocket buffer full for {client_id}, dropping message")
-                continue
-
-            await ws.send_json(message)
-        except Exception:
-            logger.debug(f"Failed to send WebSocket message to {client_id}")
+_PUBLIC_EVENTS = frozenset({
+    EVENT_WORKER_UPDATED, EVENT_WORKER_AVAILABILITY_CHANGED, EVENT_DEVICE_LOCK_CHANGED,
+})
 
 
 async def broadcast_event(event_type: str, payload: dict[str, Any] | None = None):
-    """Send a resource event to its owner, or globally when it is public."""
+    """Unowned events fail closed except declared public inventory events."""
     public_payload = dict(payload or {})
     target_client_id = str(public_payload.pop("_target_client_id", "") or "")
     message = {"type": "event", "event": event_type, "payload": public_payload}
-    with global_state.websocket_connections_lock:
-        if target_client_id:
-            client_ids = (
-                [target_client_id]
-                if target_client_id in global_state.websocket_connections
-                else []
-            )
-        else:
-            client_ids = list(global_state.websocket_connections.keys())
+    if target_client_id:
+        await safe_websocket_send(target_client_id, message)
+        return
+    if event_type not in _PUBLIC_EVENTS:
+        logger.warning("Dropped unowned WebSocket event: %s", event_type)
+        return
     await asyncio.gather(
-        *(safe_websocket_send(client_id, message) for client_id in client_ids),
+        *(safe_websocket_send(client_id, message)
+          for client_id in notification_owners(global_state)),
         return_exceptions=True,
     )
 

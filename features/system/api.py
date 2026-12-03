@@ -486,6 +486,7 @@ async def handle_tradefed_list_results(
 @router.websocket("/api/system/websocket/{client_id}")
 async def websocket_endpoint(websocket: WebSocket, client_id: str):
     """WebSocket连接端点"""
+    is_notification_socket = not client_id.startswith('terminal_')
     identity = await authorize_websocket_identity(websocket, client_id)
     if identity is None:
         return
@@ -509,15 +510,9 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
             state["client_username"] = username
             state["client_ip"] = client_ip
             state["display_client_id"] = display_client_id
-    with global_state.websocket_connections_lock:
-        # A user may open several tabs; store ALL connections per
-        # client so the second tab no longer silently steals pushes from
-        # the first.  {client_id: set[websocket]}.
-        connections = global_state.websocket_connections.get(client_id)
-        if isinstance(connections, set):
-            connections.add(websocket)
-        else:
-            global_state.websocket_connections[client_id] = {websocket}
+    # PTY traffic is private to its dedicated socket.
+    if is_notification_socket:
+        global_state.websocket_registry.subscribe(client_id, websocket)
     logger.info(f"WebSocket client connected: {client_id} ({display_client_id})")
 
     admin_handlers = {
@@ -572,14 +567,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
     except Exception as e:
         logger.error(f"WebSocket error for {client_id}: {e}")
     finally:
-        # 清理WebSocket连接（按 set 成员移除，不影响同账号其他标签页）
-        with global_state.websocket_connections_lock:
-            connections = global_state.websocket_connections.get(client_id)
-            if isinstance(connections, set):
-                connections.discard(websocket)
-                if not connections:
-                    global_state.websocket_connections.pop(client_id, None)
-            elif connections is websocket:
-                global_state.websocket_connections.pop(client_id, None)
+        if is_notification_socket:
+            global_state.websocket_registry.unsubscribe(client_id, websocket)
 
         close_websocket_terminal(websocket)
