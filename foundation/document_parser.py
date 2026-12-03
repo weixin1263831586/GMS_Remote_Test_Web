@@ -36,6 +36,10 @@ class PdfParseError(ValueError):
     """A PDF cannot safely be used as searchable evidence."""
 
 
+class PdfRuntimeUnavailable(PdfParseError):
+    """The local PDF decoder runtime is unavailable; the input is not at fault."""
+
+
 def has_broken_text(text: str) -> bool:
     """Reject known lossy extraction markers, including a single bad digit."""
     return bool(_CID.search(text)) or any(
@@ -48,7 +52,7 @@ def has_broken_text(text: str) -> bool:
 @lru_cache(maxsize=2)
 def _converter(full_page: bool):
     if sys.version_info < (3, 11):
-        raise PdfParseError("PDF 解析需要独立 Python 3.11+ 环境，请运行 PDF 环境安装脚本")
+        raise PdfRuntimeUnavailable("PDF 解析环境未就绪，请管理员运行 scripts/deployment/install_pdf_runtime.sh")
     from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
@@ -89,12 +93,13 @@ def _page_count(path: Path) -> int:
 
 
 def _convert(path: Path, *, full_page: bool = False, page_range=None):
+    converter = _converter(full_page)
     from docling.datamodel.base_models import ConversionStatus
 
     kwargs = {"max_num_pages": MAX_PDF_PAGES, "max_file_size": MAX_PDF_BYTES}
     if page_range is not None:
         kwargs["page_range"] = page_range
-    result = _converter(full_page).convert(path, **kwargs)
+    result = converter.convert(path, **kwargs)
     if result.status != ConversionStatus.SUCCESS:
         raise PdfParseError("PDF 解析未完整完成")
     return result.document
@@ -155,11 +160,14 @@ def parse_pdf_markdown(path: str | Path) -> str:
 
 
 def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
-    """Use the dedicated decoder environment on Python 3.10 controllers."""
-    if sys.version_info < (3, 11):
-        root = Path(__file__).resolve().parents[1]
-        executable = Path(os.environ.get("GMS_PDF_PYTHON", str(root / ".venv-pdf/bin/python")))
-        if executable.is_file():
+    """Honor the configured decoder on every controller Python version."""
+    root = Path(__file__).resolve().parents[1]
+    configured = os.environ.get("GMS_PDF_PYTHON")
+    executable = Path(configured) if configured else root / ".venv-pdf/bin/python"
+    if configured or executable.is_file():
+        if not executable.is_absolute() or not executable.is_file() or not os.access(executable, os.X_OK):
+            raise PdfRuntimeUnavailable("PDF 解析解释器不可用，请管理员检查 GMS_PDF_PYTHON 或安装独立解析环境")
+        if executable != Path(sys.executable).absolute():
             return _parse_isolated(root, executable, Path(path), include_structure)
     return _parse_local(path, include_structure=include_structure)
 
@@ -176,15 +184,17 @@ def _parse_isolated(root, executable, path, include_structure):
                 timeout=3600, check=False,
             )
             if run.returncode or not output.is_file() or output.stat().st_size > 100 * 1024 * 1024:
-                raise PdfParseError("独立 PDF 解析进程失败或结果超限")
+                raise PdfRuntimeUnavailable("独立 PDF 解析进程失败或结果超限，请管理员检查解析环境及日志")
             result = json.loads(output.read_text(encoding="utf-8"))
             if result.get("error"):
-                raise PdfParseError(result["error"])
+                error_type = PdfRuntimeUnavailable if result.get("runtime_unavailable") else PdfParseError
+                raise error_type(result["error"])
             return ParsedPdf(result["markdown"], result["structure"])
     except PdfParseError:
         raise
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        raise PdfParseError("独立 PDF 解析进程异常，请检查本地解析环境") from exc
+        logger.warning("Isolated PDF decoder failed: %s", type(exc).__name__)
+        raise PdfRuntimeUnavailable("独立 PDF 解析进程异常，请管理员检查本地解析环境") from exc
 
 
 def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
@@ -252,7 +262,8 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
     except PdfParseError:
         raise
     except ImportError as exc:
-        raise PdfParseError("PDF 解析依赖未安装，请检查 Docling / RapidOCR") from exc
+        logger.warning("PDF decoder dependency import failed: %s", exc.name or type(exc).__name__)
+        raise PdfRuntimeUnavailable("PDF 解析依赖未安装或无法导入，请管理员运行 scripts/deployment/install_pdf_runtime.sh") from exc
     except Exception as exc:
         logger.warning("PDF conversion failed: %s", type(exc).__name__)
         raise PdfParseError("PDF 解析失败，请检查文件或本地 OCR 模型") from exc
@@ -268,7 +279,7 @@ def _decoder_main():
         result = _parse_local(path, include_structure=include == "1")
         payload = {"markdown": result.markdown, "structure": result.structure}
     except PdfParseError as exc:
-        payload = {"error": str(exc)}
+        payload = {"error": str(exc), "runtime_unavailable": isinstance(exc, PdfRuntimeUnavailable)}
     Path(output).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return 0
 
