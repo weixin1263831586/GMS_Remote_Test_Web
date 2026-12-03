@@ -130,10 +130,10 @@ function browseLocalFileForFirmware() {
             const target = document.getElementById('firmware-path');
             if (target) {
                 target.value = file.name;  // 只显示文件名
-                const savedName = sessionStorage.getItem('firmwareUploadFileName');
-                const savedSize = parseInt(sessionStorage.getItem('firmwareUploadFileSize') || '0');
-                const savedLastModified = parseInt(sessionStorage.getItem('firmwareUploadLastModified') || '-1');
-                const interrupted = sessionStorage.getItem('firmwareUploadInterrupted') === 'true';
+                const savedName = window.gmsPrivateSessionStorage.getItem('firmwareUploadFileName');
+                const savedSize = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadFileSize') || '0');
+                const savedLastModified = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadLastModified') || '-1');
+                const interrupted = window.gmsPrivateSessionStorage.getItem('firmwareUploadInterrupted') === 'true';
                 if (interrupted && savedName === file.name && savedSize === file.size && savedLastModified === (file.lastModified || 0)) {
                     showToast(`已选择同名固件，将校验内容指纹后续传: ${file.name}`, 'info');
                     addLogEntry(`已选择同名固件，准备校验内容指纹: ${file.name}`, 'info');
@@ -291,7 +291,7 @@ async function submitFirmwareBurn() {
         let uploadResult;
         if (selectedFirmwareFile) {
             const uploadId = firmwareUploadId;
-            const startedAt = parseInt(sessionStorage.getItem('firmwareUploadStartTime') || Date.now());
+            const startedAt = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadStartTime') || Date.now());
             notifyOperationResult('固件上传已启动', '固件分片上传任务已开始', 'info', 'firmware-burn');
             addLogEntry(`固件上传任务已启动，设备: ${devices.join(', ')}`, 'success');
 
@@ -385,7 +385,7 @@ async function submitFirmwareBurn() {
                     reject(new Error('Upload aborted'));
                 });
 
-                xhr.open('POST', `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`);
+                window.gmsOpenApiXhr(xhr, 'POST', `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`);
                 // 烧写请求发出时立即提示已启动。
                 // 否则会被后端烧写完成的通知晚到，导致时序颠倒。
                 notifyOperationResult('固件烧写已启动', '烧写任务已开始', 'info', 'firmware-burn');

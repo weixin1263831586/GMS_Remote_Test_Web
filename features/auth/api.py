@@ -204,11 +204,8 @@ def _authenticate_client_ssh_user(
 async def auth_status(request: Request):
     user = get_authenticated_user(request)
     elevated = is_elevated(request)
-    elevated_until = (
-        auth_service.get_elevated_until(request.cookies.get(AUTH_COOKIE_NAME))
-        if elevated and user and user.role != "admin"
-        else None
-    )
+    grant = getattr(request.state, "elevation_grant", None) if elevated else None
+    elevated_until = grant["elevated_until"] if grant else None
     # principal_type / credential_mode：让
     # gms_rt_auth_status 一次就能看出「现在是 agent token 还是人工会话」，
     # token 文件轮换后不必再对比 CLI/MCP 两端输出猜不一致。
@@ -224,6 +221,7 @@ async def auth_status(request: Request):
         principal_type = ""
         credential_mode = "none"
     return JSONResponse(
+        headers={"Cache-Control": "private, no-store"},
         content={
             "authenticated": user is not None,
             "auth_required": authentication_required(),

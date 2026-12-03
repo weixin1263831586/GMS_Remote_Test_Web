@@ -106,7 +106,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             )
             expect(page.locator("#tab-query")).to_have_class(re.compile(r"\bactive\b"))
             self.assertEqual(
-                page.evaluate("sessionStorage.getItem('gerritCurrentTab')"),
+                page.evaluate("gmsPrivateSessionStorage.getItem('gerritCurrentTab')"),
                 "query",
             )
             self.assertIn("tab=query", page.url)
@@ -117,6 +117,8 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         page = self.new_page()
         cdp = page.context.new_cdp_session(page)
         try:
+            account_id = page.request.get(f"{self.base_url}/api/auth/status").json()["user"]["id"]
+            tab_key = "gerritCurrentTab:user%3A" + account_id
             page.route(
                 "**/api/gerrit-dashboard/**",
                 lambda route: route.fulfill(json={"success": True, "data": {}}),
@@ -129,14 +131,14 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 """(() => {
                     if (window === window.top) localStorage.setItem('gms_username_127.0.0.1', 'ui-admin');
                     if (location.pathname !== '/gerrit-dashboard'
-                        || sessionStorage.getItem('gerritCurrentTab') !== 'department') return;
+                        || sessionStorage.getItem(SCOPED_TAB_KEY) !== 'department') return;
                     const gate = new Promise(resolve => { window.releaseGerritConfig = resolve; });
                     const originalFetch = window.fetch;
                     window.fetch = async (url, options) => {
                         if (url === '/api/gerrit-dashboard/config') await gate;
                         return originalFetch(url, options);
                     };
-                })();"""
+                })();""".replace("SCOPED_TAB_KEY", json.dumps(tab_key))
             )
             self.goto_shell(page)
             for workspace, personal in (("gerrit-dashboard", "personal"), ("redmine-agent", "stats")):
@@ -315,14 +317,12 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                   _statsConfigCacheTs = Date.now();
                   statsConfig.stale_days = 3;
                   window.__originalRedmineApiForStableRefresh = api;
+                  const failedRefresh = new Promise((resolve, reject) => {
+                      window.__rejectStableRedmine = reject;
+                  });
                   api = url => String(url).includes('/statistics/workload')
-                    ? new Promise((resolve, reject) => {
-                        window.__rejectStableRedmine = reject;
-                      })
-                    : String(url).endsWith('/statistics')
-                      ? Promise.resolve({})
-                      : window.__originalRedmineApiForStableRefresh(url);
-                  window.__stableRedminePending = loadStatistics(true);
+                    ? failedRefresh : Promise.resolve({});
+                  void loadStatistics(true);
                 }"""
             )
             expect(page.locator("#statsContent")).to_contain_text(
@@ -334,12 +334,8 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.evaluate(
                 "window.__rejectStableRedmine(new Error('simulated refresh failure'))"
             )
-            page.evaluate(
-                """async () => {
-                  await window.__stableRedminePending;
-                  api = window.__originalRedmineApiForStableRefresh;
-                }"""
-            )
+            expect(page.locator("#statsContent")).to_have_attribute("aria-busy", "false")
+            page.evaluate("api = window.__originalRedmineApiForStableRefresh")
             expect(page.locator("#statsContent")).to_contain_text(
                 "old-redmine-dashboard"
             )
@@ -357,12 +353,12 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                   currentTab = 'personal';
                   config.default_owner = 'ui-admin@example.com';
                   window.__originalGerritApiForStableRefresh = api;
+                  const failedRefresh = new Promise((resolve, reject) => {
+                      window.__rejectStableGerrit = reject;
+                  });
                   api = url => String(url).includes('/statistics/personal')
-                    ? new Promise((resolve, reject) => {
-                        window.__rejectStableGerrit = reject;
-                      })
-                    : window.__originalGerritApiForStableRefresh(url);
-                  window.__stableGerritPending = loadPersonal(true);
+                    ? failedRefresh : Promise.resolve({});
+                  void loadPersonal(true);
                 }"""
             )
             expect(page.locator("#personalContent")).to_contain_text(
@@ -374,12 +370,8 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.evaluate(
                 "window.__rejectStableGerrit(new Error('simulated refresh failure'))"
             )
-            page.evaluate(
-                """async () => {
-                  await window.__stableGerritPending;
-                  api = window.__originalGerritApiForStableRefresh;
-                }"""
-            )
+            expect(page.locator("#personalContent")).to_have_attribute("aria-busy", "false")
+            page.evaluate("api = window.__originalGerritApiForStableRefresh")
             expect(page.locator("#personalContent")).to_contain_text(
                 "old-gerrit-dashboard"
             )

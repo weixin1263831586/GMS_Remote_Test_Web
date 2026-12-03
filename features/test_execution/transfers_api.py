@@ -12,8 +12,8 @@ from fastapi.responses import JSONResponse
 
 from features.auth import (
     require_elevated_admin_when_auth_required,
-    require_identity_context,
     require_human_principal_when_auth_required,
+    require_identity_context,
 )
 from features.devices import ssh_connection_failed_response
 from foundation.archives import (

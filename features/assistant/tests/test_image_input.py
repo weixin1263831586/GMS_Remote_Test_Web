@@ -104,7 +104,7 @@ async def test_image_turn_retains_private_attachments(monkeypatch, tmp_path):
     assert len(current["messages"]) == 2
     assert current["status"] == "idle"
 
-    session_store.drop_transcript(current["session_id"])
+    session_store.drop_transcript(current["session_id"], owner_id="owner-a")
     assert not (tmp_path / current["session_id"]).exists()
     assert session_store.read_session_image(record, image_id, "owner-a") is None
 

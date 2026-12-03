@@ -135,6 +135,9 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    # executescript commits before running its statements. Take the write
+    # lock here so each process checks the columns after prior migrations.
+    conn.execute("BEGIN IMMEDIATE")
     columns = {row[1] for row in conn.execute('PRAGMA table_info(knowledge_docs)')}
     for name in ('original_attachment_id', 'original_sha256', 'attachment_revision'):
         if name not in columns:

@@ -64,7 +64,7 @@ def test_console_tabs_support_multiple_concurrent_sessions():
 
 def test_console_workspace_survives_a_page_refresh_in_the_same_browser_tab():
     assert "gms_serial_console_workspace_v1" in SCRIPT
-    assert "sessionStorage.setItem(WORKSPACE_STORAGE_KEY" in SCRIPT
+    assert "gmsPrivateSessionStorage.setItem(WORKSPACE_STORAGE_KEY" in SCRIPT
     assert "function restoreWorkspace()" in SCRIPT
     assert "workspace.portKeys.forEach" in SCRIPT
     assert "restoreWorkspace();" in SCRIPT

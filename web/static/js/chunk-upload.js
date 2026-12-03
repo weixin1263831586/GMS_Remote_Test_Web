@@ -133,7 +133,7 @@ async function uploadFileInChunks(file, url, options = {}) {
                 });
             });
             xhr.addEventListener('error', () => reject(new Error('Network error while checking upload status')));
-            xhr.open('POST', url);
+            window.gmsOpenApiXhr(xhr, 'POST', url);
             applyHeaders(xhr);
             xhr.send(formData);
         });
@@ -212,7 +212,7 @@ async function uploadFileInChunks(file, url, options = {}) {
                 });
 
                 // 发送请求
-                xhr.open('POST', url);
+                window.gmsOpenApiXhr(xhr, 'POST', url);
                 applyHeaders(xhr);
                 xhr.send(formData);
             });
@@ -377,7 +377,7 @@ async function uploadFileRegular(file, url, options = {}) {
             reject(err);
         });
 
-        xhr.open('POST', url);
+        window.gmsOpenApiXhr(xhr, 'POST', url);
         xhr.send(formData);
     });
 }

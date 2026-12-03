@@ -108,7 +108,7 @@ def test_title_derived_from_first_user_message():
 def test_delete_drops_live_session_and_anchor(monkeypatch):
     saved = dict(api._agent_sessions)
     dropped = []
-    monkeypatch.setattr(session_store, "drop_anchor", lambda sid: dropped.append(sid))
+    monkeypatch.setattr(session_store, "drop_anchor", lambda sid, *, owner_id: dropped.append((sid, owner_id)))
     try:
         _seed("s-del", "client-A", status="monitoring")
         request = _bare_request()
@@ -116,7 +116,7 @@ def test_delete_drops_live_session_and_anchor(monkeypatch):
             result = _json(asyncio.run(api.delete_agent_session("s-del", request)))
         assert result["success"] is True
         assert "s-del" not in api._agent_sessions
-        assert dropped == ["s-del"]
+        assert dropped == [("s-del", "client-A")]
     finally:
         api._agent_sessions.clear()
         api._agent_sessions.update(saved)
@@ -157,7 +157,7 @@ def test_delete_transcript_only_session_after_restart(
     })
     try:
         # The directory includes transcripts even with no live state or anchor.
-        own_entries = api._session_directory("client-old", "owner-a")
+        own_entries = api._session_directory("owner-a")
         assert [item["session_id"] for item in own_entries] == [session_id]
         assert not session_store.load_anchors().get(session_id)
         assert session_id not in api._agent_sessions
@@ -168,7 +168,7 @@ def test_delete_transcript_only_session_after_restart(
         assert _json(response)["success"] is (expected_status == 200)
         if expected_status == 200:
             assert session_store.load_transcript(session_id) is None
-            assert api._session_directory(client_id, owner_id) == []
+            assert api._session_directory(owner_id) == []
         else:
             assert session_store.load_transcript(session_id) is not None
         assert session_id not in api._agent_sessions
@@ -256,7 +256,7 @@ def test_transcript_persist_and_restore_after_restart(tmp_path, monkeypatch):
     api._agent_sessions.update(saved_sessions)
 
     # DELETE 清记录
-    session_store.drop_transcript(session["session_id"], transcripts)
+    session_store.drop_transcript(session["session_id"], transcripts, owner_id="client-A")
     assert session_store.load_transcript(session["session_id"], transcripts) is None
 
 
@@ -296,7 +296,7 @@ def test_directory_includes_transcript_only_sessions(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(session_store, "load_transcripts", lambda: {session_id: record})
     try:
-        entries = api._session_directory("client-A", "client-A")
+        entries = api._session_directory("client-A")
         assert [e["session_id"] for e in entries] == [session_id]
         assert entries[0]["title"] == "重启前会话"
         assert entries[0]["active"] is False
@@ -312,7 +312,7 @@ def test_transcript_rejects_non_uuid_session_id(tmp_path):
     session_store.save_transcript(session, tmp_path)
     assert list(tmp_path.glob("*.json")) == []
     assert session_store.load_transcript("../../etc/passwd", tmp_path) is None
-    assert session_store.drop_transcript("../../etc/passwd", tmp_path) is None
+    assert session_store.drop_transcript("../../etc/passwd", tmp_path, owner_id="c") is None
 
 
 def test_ownerless_legacy_transcript_is_never_restored_or_listed(tmp_path, monkeypatch):
@@ -324,5 +324,5 @@ def test_ownerless_legacy_transcript_is_never_restored_or_listed(tmp_path, monke
     path.write_text(json.dumps({"session_id": session_id, "client_id": "client-A",
                                 "owner_id": "", "messages": []}), encoding="utf-8")
     assert api._restore_session_from_transcript(session_id, "client-A", "client-A") is None
-    assert not any(row["session_id"] == session_id for row in api._session_directory("client-A", "client-A"))
+    assert not any(row["session_id"] == session_id for row in api._session_directory("client-A"))
     assert path.exists()

@@ -20,10 +20,10 @@ from features.assistant.failure_analysis import (
 from features.assistant.session_log import (
     _append_message,
     _append_step,
-    update_step,
     active_monitor_step,
     clear_monitor_recovery,
     confirm_monitor_recovery,
+    update_step,
 )
 from features.assistant.session_log import jsonable as _jsonable
 from features.assistant.session_registry import (
@@ -31,7 +31,6 @@ from features.assistant.session_registry import (
     _agent_monitor_tasks,
     _agent_sessions,
     _now_iso,
-    owner_id_from_request_shim,
 )
 from features.assistant.session_registry import (
     finish_run_state as _finish_run_state,
@@ -76,6 +75,8 @@ async def _start_test_with_plan(session: dict[str, Any], request_shim: AgentRequ
     if session.get("active_run") is not active_run:
         return superseded_plan_result(payload)
     if payload.get("success"):
+        if active_run is None:
+            active_run = session["active_run"] = {}
         correlation = payload.get("data") or {}
         active_run["test_step_id"] = _append_step(
             session,
@@ -85,7 +86,6 @@ async def _start_test_with_plan(session: dict[str, Any], request_shim: AgentRequ
             {"request": req.model_dump(), "correlation": correlation},
         )
         if correlation.get("cluster_job_id"):
-            active_run = session.setdefault("active_run", {})
             resolved_worker_id = correlation.get("worker_id") or req.worker_id
             active_run.update({
                 "cluster_job_id": correlation["cluster_job_id"],
@@ -176,11 +176,10 @@ async def _monitor_agent_run(
     if not plan and not session.get("recovered"):
         return
     policy = (plan or {}).get("policy", {})
-    client_id = session.get("owner_id") or session.get("client_id")
-    # 报告按请求主体的 resource_owner_id 分区（ADR 0010），与会话里用于
-    # 运行时状态的 client_id 分开解析；agent 主体由此映射回注册账号。
-    # 请求对象缺身份（恢复重建的监控、极简 shim）时回退锚点里的 owner_id。
-    report_owner_id = owner_id_from_request_shim(request_shim) or str(session.get("owner_id") or "")
+    # Continued monitoring uses the owner stored when the run was started.
+    report_owner_id = str(session.get("owner_id") or "")
+    if not report_owner_id:
+        return
     retries_left = int(policy.get("retry_count") or 0)
     attempt = 0
     latest_report_timestamp = None
@@ -310,10 +309,10 @@ async def _monitor_agent_run(
                     _finish_run_state(session, "done")
                 return
 
-            user_state = get_or_create_user_state(client_id)
+            user_state = get_or_create_user_state(report_owner_id)
             while user_state.get("running", False):
                 await asyncio.sleep(3)
-                user_state = get_or_create_user_state(client_id)
+                user_state = get_or_create_user_state(report_owner_id)
 
             await asyncio.sleep(1)
             report = _latest_report_for_client(

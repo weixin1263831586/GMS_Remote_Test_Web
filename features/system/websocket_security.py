@@ -7,14 +7,11 @@ import logging
 from fastapi import WebSocket
 
 from features.auth import (
-    AUTH_COOKIE_NAME,
     CurrentUser,
-    auth_service,
     is_elevated,
     validate_websocket_request,
 )
-from features.users import format_client_display_id, get_client_ip
-from foundation.config import config_manager
+from features.users import format_client_display_id, get_client_ip, get_client_username_from_request
 
 
 logger = logging.getLogger(__name__)
@@ -29,33 +26,17 @@ def get_websocket_client_ip(websocket: WebSocket) -> str:
 def get_websocket_client_identity(
     websocket: WebSocket,
     path_client_id: str,
-    current_user: CurrentUser | None = None,
+    current_user: CurrentUser | None,
 ) -> tuple[str, str, str]:
     """Return the isolated runtime key, display id, and username."""
 
-    user = current_user or auth_service.get_user_for_token(
-        websocket.cookies.get(AUTH_COOKIE_NAME),
-    )
     client_ip = get_websocket_client_ip(websocket)
-    if user:
-        display_id = format_client_display_id(user.username, client_ip)
-        # WS 房间键是"运行时主体"（actor）语义：.id 的显式别名，与
-        # principal_actor_id() 同值（ADR 0010）。
-        if path_client_id.startswith("terminal_"):
-            return f"{user.actor_id}:{path_client_id}", display_id, user.username
-        return user.actor_id, display_id, user.username
-
-    username = "unknown"
-    try:
-        config = config_manager.load_config()
-        username = (
-            str((config.get("client_hosts") or {}).get(client_ip) or "").strip()
-            or "unknown"
-        )
-    except Exception:
-        username = "unknown"
-
+    username = get_client_username_from_request(websocket)
     display_id = format_client_display_id(username, client_ip)
+    if current_user:
+        if path_client_id.startswith("terminal_"):
+            return f"{current_user.actor_id}:{path_client_id}", display_id, username
+        return current_user.actor_id, display_id, username
     if path_client_id.startswith("terminal_"):
         return path_client_id, display_id or path_client_id, username
     resolved_id = display_id or path_client_id or "unknown"

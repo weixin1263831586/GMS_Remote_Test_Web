@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from features.auth import CurrentUser, require_identity_context
+from features.auth import CurrentUser, require_human_principal, require_identity_context
 
 
 def request_for(user, method="session"):
@@ -34,3 +34,16 @@ def test_missing_machine_owner_cannot_become_anonymous():
     with pytest.raises(HTTPException) as raised:
         require_identity_context(request, development_resolver=lambda _: "host")
     assert raised.value.status_code == 401
+
+
+@pytest.mark.parametrize(("actor", "role", "method"), [
+    ("agent:x", "agent_service", "agent_token"),
+    ("automation:x", "user", "machine_authority"),
+])
+def test_internal_adapter_cannot_treat_machine_principal_as_browser_user(actor, role, method):
+    request = request_for(CurrentUser(actor, actor, role, resource_owner_id="account-1"), None)
+    identity = require_identity_context(request)
+    assert identity.auth_method == method and identity.user_id is None
+    with pytest.raises(HTTPException) as denied:
+        require_human_principal(request)
+    assert denied.value.status_code == 403

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from features.auth import require_elevated_admin
+from features.auth import browser_session_page, require_elevated_admin
 from features.gerrit.config import (
     add_gerrit_department_profile,
     add_gerrit_personal_profile,
@@ -709,12 +709,11 @@ def _set_cache(cache_key: str, data: dict[str, Any]) -> None:
 
 
 @page_router.get("/gerrit-dashboard", response_class=HTMLResponse)
-async def gerrit_dashboard_page():
+async def gerrit_dashboard_page(request: Request):
     page_path = Path(__file__).with_name("ui") / "page.html"
     # 与 page.js 的 no-store 配套：HTML 缓存会让旧 DOM 搭配新脚本，
     # 已搬进 header 的控件被旧 render.js 重新画回内容区。
-    return HTMLResponse(page_path.read_text(encoding="utf-8"),
-                        headers={"Cache-Control": "no-store"})
+    return browser_session_page(request, page_path.read_text(encoding="utf-8"))
 
 
 # 显式白名单的页面资产（ADR 0015 同款模式）：只允许列名的 JS 文件，

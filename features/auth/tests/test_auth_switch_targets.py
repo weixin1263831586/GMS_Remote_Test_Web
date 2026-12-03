@@ -19,7 +19,7 @@ class AuthSwitchTargetTests(AuthApiMixin, unittest.TestCase):
         self.assertEqual(status["default_admin_username"], "admin")
 
     def test_successful_login_rotates_only_previous_browser_session(self):
-        from features.auth import auth_service, AUTH_COOKIE_NAME
+        from features.auth import AUTH_COOKIE_NAME, auth_service
 
         self.client.post("/api/auth/setup", json={"username": "admin", "password": "strongpass1"})
         old_token = self.client.cookies.get(AUTH_COOKIE_NAME)
@@ -45,6 +45,11 @@ class AuthSwitchTargetTests(AuthApiMixin, unittest.TestCase):
         self.assertEqual(stale.status_code, 409)
         self.assertEqual(stale.json()["error_code"], "account_changed")
         self.assertEqual(stale.headers["X-GMS-Identity-Changed"], "1")
+        stale_logout = self.client.post(
+            "/api/auth/logout", headers={"X-GMS-Expected-Actor": f"user:{admin.actor_id}"},
+        )
+        self.assertEqual(stale_logout.status_code, 409)
+        self.assertEqual(self.client.get("/api/auth/status").json()["user"]["id"], ordinary.id)
         self.assertEqual(spaces_for(ordinary).status_code, 200)
 
         ordinary_token = self.client.cookies.get(AUTH_COOKIE_NAME)

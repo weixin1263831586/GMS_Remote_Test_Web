@@ -116,18 +116,31 @@ def load_anchors(path: Path | str | None = None) -> dict[str, dict[str, Any]]:
 
 def save_anchor(session: dict[str, Any], path: Path | str | None = None) -> None:
     """Merge one session's anchor into the store atomically."""
-    anchor = session_anchor(session)
-    if not anchor.get("session_id"):
+    if session.get("discarded"):
         return
-    _write_store({str(anchor["session_id"]): anchor}, path, replace_all=False)
+    anchor = session_anchor(session)
+    session_id = str(anchor.get("session_id") or "")
+    owner = anchor.get("owner_id")
+    if not session_id or not owner:
+        raise ValueError("Missing session or anchor owner")
+    target = Path(path) if path else default_sessions_path()
+    with _LOCK, _store_file_lock(target):
+        anchors = _read_store_unlocked(target)
+        if session_id in anchors:
+            existing = anchors[session_id]
+            if not isinstance(existing, dict) or existing.get("owner_id") != owner:
+                raise ValueError("Session anchor owner mismatch")
+        anchors[session_id] = anchor
+        _write_store_unlocked(target, anchors)
 
 
-def drop_anchor(session_id: str, path: Path | str | None = None) -> None:
+def drop_anchor(session_id: str, path: Path | str | None = None, *, owner_id: str) -> None:
     """Remove an anchor after the session is cancelled/expired cleanly."""
     target = Path(path) if path else default_sessions_path()
     with _LOCK, _store_file_lock(target):
         anchors = _read_store_unlocked(target)
-        if session_id not in anchors:
+        existing = anchors.get(session_id)
+        if not owner_id or not isinstance(existing, dict) or existing.get("owner_id") != owner_id:
             return
         anchors.pop(session_id, None)
         _write_store_unlocked(target, anchors)
@@ -152,19 +165,6 @@ def _store_file_lock(target: Path):
             yield
         finally:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-
-
-def _write_store(
-    update: dict[str, dict[str, Any]],
-    path: Path | str | None,
-    *,
-    replace_all: bool,
-) -> None:
-    target = Path(path) if path else default_sessions_path()
-    with _LOCK, _store_file_lock(target):
-        anchors = {} if replace_all else _read_store_unlocked(target)
-        anchors.update(update)
-        _write_store_unlocked(target, anchors)
 
 
 def _read_store_unlocked(target: Path | str) -> dict[str, dict[str, Any]]:
@@ -198,6 +198,8 @@ def _write_store_unlocked(target: Path, anchors: dict[str, dict[str, Any]]) -> N
 
 def save_transcript(session: dict[str, Any], directory: Path | str | None = None) -> None:
     """Persist one session's redacted chat history (messages + steps)."""
+    if session.get("discarded"):
+        return
     session_id = str(session.get("session_id") or "")
     # 未注册到客户端的临时会话（纯计算/测试裸字典）没有属主，不落盘。
     if not session.get("client_id") or not session.get("owner_id") or not _SESSION_ID_RE.match(session_id):
@@ -271,7 +273,7 @@ def load_transcript(session_id: str, directory: Path | str | None = None) -> dic
     return record if isinstance(record, dict) and record.get("session_id") else None
 
 
-def save_answer_feedback(session_id, message_id, *, owner, client_id, feedback):
+def save_answer_feedback(session_id, message_id, *, owner, feedback):
     """Update only a visible answer's review label under the transcript lock."""
     if not _SESSION_ID_RE.fullmatch(session_id or ""):
         return None
@@ -369,11 +371,15 @@ def read_session_image(session: dict, image_id: str, owner: str) -> tuple[bytes,
     return None
 
 
-def drop_transcript(session_id: str, directory: Path | str | None = None) -> None:
-    if not _SESSION_ID_RE.match(session_id or ""):
+def drop_transcript(session_id: str, directory: Path | str | None = None, *, owner_id: str) -> None:
+    """Remove the retained record only for its verified owner."""
+    if not owner_id or not _SESSION_ID_RE.fullmatch(session_id or ""):
         return
     root = Path(directory) if directory else default_transcripts_dir()
-    with contextlib.suppress(OSError), _LOCK, _store_file_lock(root / "transcripts.json"):
-        (root / f"{session_id}.json").unlink()
-    with contextlib.suppress(OSError):
-        shutil.rmtree(_image_directory(session_id, root))
+    with _LOCK, _store_file_lock(root / "transcripts.json"):
+        record = load_transcript(session_id, root)
+        if not record or record.get("owner_id") != owner_id:
+            return
+        with contextlib.suppress(FileNotFoundError):
+            shutil.rmtree(_image_directory(session_id, root))
+        (root / f"{session_id}.json").unlink(missing_ok=True)

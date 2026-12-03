@@ -133,7 +133,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         tab.tabIndex = active ? 0 : -1;
     });
     if (persist) {
-        try { sessionStorage.setItem(AUTOMATION_WORKFLOW_STORAGE_KEY, target); } catch (_) {}
+        try { window.gmsPrivateSessionStorage.setItem(AUTOMATION_WORKFLOW_STORAGE_KEY, target); } catch (_) {}
         const url = new URL(location.href);
         url.searchParams.set('tab', target);
         history.replaceState({}, '', url.toString());
@@ -235,7 +235,7 @@ function setStatusFilter(status, {persist = true, load = true} = {}) {
     resetRunHistoryPage('runs');
     qs('history-status-runs').value = target;
     if (persist) {
-        try { window.sessionStorage.setItem(AUTOMATION_STATUS_STORAGE_KEY, target); } catch (_error) {}
+        try { window.gmsPrivateSessionStorage.setItem(AUTOMATION_STATUS_STORAGE_KEY, target); } catch (_error) {}
         const url = new URL(window.location.href);
         if (target) url.searchParams.set('status', target);
         else url.searchParams.delete('status');
@@ -400,9 +400,9 @@ document.addEventListener('DOMContentLoaded', () => {
 function focusRunFromDeepLink() {
     let stashed = null;
     try {
-        const raw = window.sessionStorage.getItem('gms_automation_focus_run');
+        const raw = window.gmsPrivateSessionStorage.getItem('gms_automation_focus_run');
         if (raw) {
-            window.sessionStorage.removeItem('gms_automation_focus_run');
+            window.gmsPrivateSessionStorage.removeItem('gms_automation_focus_run');
             stashed = JSON.parse(raw);
         }
     } catch (_error) { return; }

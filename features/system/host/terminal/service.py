@@ -418,10 +418,8 @@ async def handle_adb_shell_connect(
 async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: dict):
     try:
         principal = getattr(websocket.state, "current_user", None)
-        owner_id = str(getattr(principal, "id", "") or client_id)
-        owner_username = str(
-            getattr(principal, "username", "") or owner_id
-        )
+        owner_id = principal.resource_owner_id if principal else client_id
+        owner_username = principal.username if principal else owner_id
         config = config_manager.load_config()
         mode = str(data.get('mode') or 'ssh').strip().lower()
         serial_no = str(data.get('serial_no') or '').strip()

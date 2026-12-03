@@ -306,8 +306,8 @@ async function sendProjectReminder(userId, btn) {
 
 function saveRedmineProfileState() {
   try {
-    window.sessionStorage.setItem('redmineDepartmentProfileId', departmentProfileId || '');
-    window.sessionStorage.setItem('redmineProjectProfileId', projectProfileId || '');
+    window.gmsPrivateSessionStorage.setItem('redmineDepartmentProfileId', departmentProfileId || '');
+    window.gmsPrivateSessionStorage.setItem('redmineProjectProfileId', projectProfileId || '');
   } catch(_) {}
   var url = new URL(window.location.href);
   if (departmentProfileId) url.searchParams.set('dept_profile', departmentProfileId);
@@ -322,8 +322,8 @@ function restoreRedmineProfileState() {
   departmentProfileId = q.get('dept_profile') || '';
   projectProfileId = q.get('project_profile') || '';
   try {
-    if (!departmentProfileId) departmentProfileId = window.sessionStorage.getItem('redmineDepartmentProfileId') || '';
-    if (!projectProfileId) projectProfileId = window.sessionStorage.getItem('redmineProjectProfileId') || '';
+    if (!departmentProfileId) departmentProfileId = window.gmsPrivateSessionStorage.getItem('redmineDepartmentProfileId') || '';
+    if (!projectProfileId) projectProfileId = window.gmsPrivateSessionStorage.getItem('redmineProjectProfileId') || '';
   } catch(_) {}
 }
 

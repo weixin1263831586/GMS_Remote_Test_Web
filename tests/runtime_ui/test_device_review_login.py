@@ -2,7 +2,7 @@
 
 import json
 
-from tests.runtime_ui.harness import RuntimeUiHarness
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class ReviewLoginBrowserTests(RuntimeUiHarness):
@@ -90,7 +90,7 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
                             modal.wait_for(state="hidden")
                         except Exception:
                             self.fail(f"login state={state}, error={page.locator('#review-login-error').inner_text()}, status={page.locator('#status').inner_text()}")
-                        page.wait_for_function("!document.getElementById('approve').disabled")
+                        expect(page.locator("#approve")).to_be_enabled()
                         self.assertEqual(page.url, self.base_url + path + "/review")
                         self.assertIn("2026-12-02 10:12:41", page.locator("#details").inner_text())
                         if kind == "debug-sessions":
@@ -119,7 +119,7 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
                 "baseline_sha256": "c" * 64, "operations": ["stop"], "duration_minutes": 60,
             }
 
-            def handle(route, kind=kind, item=item):
+            def handle(route, _request, *, kind=kind, item=item):
                 if route.request.url.endswith("/review"):
                     route.continue_()
                     return
@@ -141,7 +141,7 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
                     with self.subTest(kind=kind, zone=zone):
                         cdp.send("Emulation.setTimezoneOverride", {"timezoneId": zone})
                         page.goto(self.base_url + path + "/review")
-                        page.wait_for_function("!document.getElementById('approve').disabled")
+                        expect(page.locator("#approve")).to_be_enabled()
                         self.assertIn(expiry, page.locator("#details").inner_text())
                         if kind == "debug-sessions":
                             self.assertIn(history, page.locator("#operations").inner_text())
@@ -173,7 +173,7 @@ class ReviewLoginBrowserTests(RuntimeUiHarness):
                     page.locator("#review-login-username").fill("ui-admin")
                     page.locator("#review-login-password").fill("UiSmokeAdmin-2026!")
                     page.locator("#review-login-submit").click()
-                    page.wait_for_function("document.getElementById('status').textContent.includes('ui-admin 已登录成功')")
+                    expect(page.locator("#status")).to_contain_text("ui-admin 已登录成功")
                     modal.wait_for(state="hidden")
                     self.assertEqual(page.locator("#review-login-password").input_value(), "")
                     self.assertTrue(page.locator("#approve").is_disabled())

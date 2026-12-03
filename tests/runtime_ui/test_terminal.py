@@ -326,7 +326,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             ))
             self.assertEqual(
                 frame.evaluate(
-                    "JSON.parse(sessionStorage.getItem('gms_serial_console_workspace_v1')).portKeys"
+                    "JSON.parse(gmsPrivateSessionStorage.getItem('gms_serial_console_workspace_v1')).portKeys"
                 ),
                 [port["port_key"]],
             )
@@ -349,7 +349,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             self.assertEqual(len(deleted_bindings), 1)
             self.assertEqual(
                 frame.evaluate(
-                    "JSON.parse(sessionStorage.getItem('gms_serial_console_workspace_v1')).portKeys"
+                    "JSON.parse(gmsPrivateSessionStorage.getItem('gms_serial_console_workspace_v1')).portKeys"
                 ),
                 [],
             )

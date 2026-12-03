@@ -60,7 +60,7 @@ function saveSidebarOrder() {
     applySidebarOrder(nav, order);
 
     // 同时更新 localStorage 和后端
-    localStorage.setItem('gms_sidebar_order', JSON.stringify(order));
+    window.gmsWritePrivateStorage('gms_sidebar_order', JSON.stringify(order));
     saveSidebarOrderToBackend(order);
 }
 

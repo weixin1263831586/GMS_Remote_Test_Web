@@ -15,6 +15,7 @@ from features.auth import (
     CurrentUser,
     auth_service,
     authentication_required,
+    browser_session_page,
     ensure_agent_worker_allowed,
     get_authenticated_user,
     is_elevated,
@@ -75,12 +76,12 @@ def service() -> ClusterService:
 
 
 @page_router.get("/cluster", response_class=HTMLResponse)
-def cluster_page():
+def cluster_page(request: Request):
     ui_dir = Path(__file__).with_name("ui")
     html = (ui_dir / "page.html").read_text(encoding="utf-8")
     html = html.replace("{{CLUSTER_CSS}}", (ui_dir / "page.css").read_text(encoding="utf-8"))
     html = html.replace("{{DEFAULT_MAX_JOBS}}", str(ClusterConfig.load().default_max_jobs))
-    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+    return browser_session_page(request, html)
 
 
 @page_router.get("/cluster/{ui_asset}", include_in_schema=False)

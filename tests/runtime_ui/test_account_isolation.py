@@ -7,6 +7,63 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class AccountIsolationTests(RuntimeUiHarness):
+    def test_standalone_workspace_fetch_and_shell_upload_keep_original_actor(self):
+        authenticated = self.new_page()
+        context = self.browser.new_context(bypass_csp=True)
+        context.add_cookies(authenticated.context.cookies())
+        authenticated.close()
+        shell = context.new_page()
+        workspace = context.new_page()
+        try:
+            endpoint = f"{self.base_url}/api/auth"
+            created = shell.request.post(f"{endpoint}/users", data={
+                "username": "transport-user", "password": "Transport-fixture-2026!", "role": "user",
+            })
+            self.assertTrue(created.ok, created.text())
+            admin_id = shell.request.get(f"{endpoint}/status").json()["user"]["id"]
+
+            shell.goto(self.base_url, wait_until="domcontentloaded")
+            shell.wait_for_function("state.authReady")
+            workspace.goto(f"{self.base_url}/cluster", wait_until="domcontentloaded")
+            for page in (shell, workspace):
+                self.assertEqual(page.evaluate("gmsExpectedDocumentActor()"), "user:" + admin_id)
+            workspace.evaluate("gmsPrivateSessionStorage.setItem('workspace-selection', 'admin setting')")
+
+            # Keep the old documents in place until the transport under test
+            # sends its request. A background poll can otherwise reload first.
+            for page, suffix in ((shell, "logout"), (workspace, "status")):
+                def keep_probe(route, request, *, expected=f"{endpoint}/{suffix}"):
+                    if request.url == expected:
+                        route.continue_()
+                    else:
+                        route.abort("aborted")
+                page.route("**/api/**", keep_probe)
+
+            # A request-context login changes the shared cookie without invoking
+            # the browser's storage event. Keep the old documents for the check.
+            switched = shell.request.post(f"{endpoint}/login", data={
+                "username": "transport-user", "password": "Transport-fixture-2026!",
+            })
+            self.assertTrue(switched.ok, switched.text())
+            new_actor = "user:" + switched.json()["user"]["id"]
+
+            with workspace.expect_response(lambda response: response.url == f"{endpoint}/status") as fetched:
+                workspace.evaluate("""() => { fetch('/api/auth/status').catch(() => {}); }""")
+            self.assertEqual(fetched.value.status, 409)
+            workspace.wait_for_function("actor => window.gmsExpectedDocumentActor?.() === actor", arg=new_actor)
+            self.assertIsNone(workspace.evaluate("gmsPrivateSessionStorage.getItem('workspace-selection')"))
+
+            with shell.expect_response(lambda response: response.url == f"{endpoint}/logout") as uploaded:
+                shell.evaluate("""() => {
+                    const xhr = new XMLHttpRequest();
+                    gmsOpenApiXhr(xhr, 'POST', '/api/auth/logout');
+                    xhr.send();
+                }""")
+            self.assertEqual(uploaded.value.status, 409)
+            self.assertEqual(shell.request.get(f"{endpoint}/status").json()["user"]["username"], "transport-user")
+        finally:
+            context.close()
+
     def test_three_accounts_same_browser_private_shortcuts_and_revoked_socket(self):
         page = self.new_page()
         try:

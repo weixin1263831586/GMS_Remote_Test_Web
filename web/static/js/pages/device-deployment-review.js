@@ -11,8 +11,7 @@
     let timer;
     let failures = 0;
     let stopped = false;
-    let hidden = false;
-    let reviewAccount = '';
+    const reviewAccount = window.DeviceReviewLogin.consumeSuccessfulLogin();
 
     async function request(method, path) {
         const response = await fetch(path, {method, credentials: 'same-origin',
@@ -95,13 +94,6 @@
             if (errorMessage) status.textContent = errorMessage;
         }
     });
-    window.addEventListener('device-review-authenticated', event => {
-        if (hidden) return;
-        reviewAccount = event.detail?.username || '当前账号';
-        stopped = false;
-        failures = 0;
-        refresh();
-    });
-    window.addEventListener('pagehide', () => { hidden = true; stopped = true; clearTimeout(timer); }, {once: true});
+    window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); }, {once: true});
     refresh();
 })();

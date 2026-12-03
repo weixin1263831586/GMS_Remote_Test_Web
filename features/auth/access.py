@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
 
 from foundation.security import bearer_token
 
+from .authority import is_machine_principal
 from .request_security import authentication_required
 from .service import AGENT_ROLE, AUTH_COOKIE_NAME, CurrentUser, auth_service
 
@@ -68,9 +69,8 @@ def get_authenticated_user(request: HTTPConnection) -> CurrentUser | None:
 def require_authenticated_user(request: Request) -> CurrentUser:
     user = get_authenticated_user(request)
     if not user:
-        # Rejected credentials (invalid agent token) must 401/403 even in
-        # dev mode — never downgrade to an anonymous principal.
-        if getattr(request.state, "credentials_rejected", False):
+        method = getattr(request.state, "auth_method", None)
+        if method in {"invalid_agent_token", "invalid_capability_token"}:
             raise HTTPException(
                 status_code=401, detail="Invalid agent credentials"
             )
@@ -91,6 +91,23 @@ def require_authenticated_user_when_auth_required(
     raise HTTPException(status_code=401, detail="Authentication required")
 
 
+def _identity_auth_method(request: HTTPConnection, user: CurrentUser) -> str:
+    """Classify cached principals even when a route adapter supplies no auth metadata."""
+    if user.role == AGENT_ROLE:
+        return "agent_token"
+    if is_machine_principal(user):
+        return "machine_authority"
+    return getattr(request.state, "auth_method", None) or "session"
+
+
+def _require_human(request: Request, user: CurrentUser) -> CurrentUser:
+    if _identity_auth_method(request, user) != "session":
+        raise HTTPException(status_code=403, detail={
+            "message": "Agent tokens cannot call this endpoint", "agent_forbidden": True,
+        })
+    return user
+
+
 def require_human_principal(request: Request) -> CurrentUser:
     """Refuse agent/machine principals on always-authenticated endpoints.
 
@@ -99,18 +116,7 @@ def require_human_principal(request: Request) -> CurrentUser:
     top, so neither agent tokens nor machine capabilities pass.
     """
 
-    user = require_authenticated_user(request)
-    if getattr(request.state, "auth_method", None) in {
-        "agent_token", "machine_authority"
-    }:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "message": "Agent tokens cannot call this endpoint",
-                "agent_forbidden": True,
-            },
-        )
-    return user
+    return _require_human(request, require_authenticated_user(request))
 
 
 def require_human_principal_when_auth_required(
@@ -128,17 +134,7 @@ def require_human_principal_when_auth_required(
     """
 
     user = require_authenticated_user_when_auth_required(request)
-    if user is not None and getattr(
-        request.state, "auth_method", None
-    ) in {"agent_token", "machine_authority"}:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "message": "Agent tokens cannot call this endpoint",
-                "agent_forbidden": True,
-            },
-        )
-    return user
+    return _require_human(request, user) if user is not None else None
 
 
 @dataclass(frozen=True)
@@ -163,10 +159,8 @@ def get_identity_context(request: HTTPConnection) -> IdentityContext | None:
     user = get_authenticated_user(request)
     if user is None:
         return None
-    method = getattr(request.state, "auth_method", None) or (
-        "agent_token" if user.role == AGENT_ROLE else "session"
-    )
-    machine = method in {"agent_token", "machine_authority"} or user.role == AGENT_ROLE
+    method = _identity_auth_method(request, user)
+    machine = method in {"agent_token", "machine_authority"}
     if machine and (not user.resource_owner_id or user.resource_owner_id == user.actor_id):
         raise HTTPException(status_code=401, detail="Machine principal has no account owner")
     return IdentityContext(
@@ -360,7 +354,7 @@ def is_elevated(request: HTTPConnection, *, revalidate_session: bool = False) ->
         user = get_authenticated_user(request)
         if getattr(request.state, "auth_method", None) != "session":
             return False
-    if user is None:
+    if user is None or _identity_auth_method(request, user) != "session":
         return False
     if user.role == "admin":
         return True

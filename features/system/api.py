@@ -15,7 +15,7 @@ from fastapi.responses import (
     Response,
 )
 
-from features.auth import is_elevated
+from features.auth import browser_actor_key, get_authenticated_user, is_elevated
 from features.system import gms_assistant_proxy, jq_binary
 from features.system.agent_package import registry as agent_package_registry
 from features.system.agent_package.signing import (
@@ -121,12 +121,12 @@ async def root(request: Request):
     response = _templates.TemplateResponse(
         request=request, name="shell.html",
         context={"config": config, "initial_title": initial_title,
+                 "document_actor": browser_actor_key(get_authenticated_user(request)),
                  "local_worker_id": _get_local_worker_id(),
                  "ubuntu_user": config["ubuntu_user"],
                  "ubuntu_host": config["ubuntu_host"]},
     )
-    # 短暂复用导航外壳；must-revalidate 保证过期后确认新版本。
-    response.headers["Cache-Control"] = "private, max-age=10, must-revalidate"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 

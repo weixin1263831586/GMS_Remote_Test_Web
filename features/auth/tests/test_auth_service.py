@@ -12,6 +12,20 @@ class AuthServiceConcurrencyTests(unittest.TestCase):
     def test_default_absolute_session_lifetime_is_bounded(self):
         self.assertEqual(DEFAULT_SESSION_ABSOLUTE_HOURS, 24)
 
+    def test_demoted_admin_cannot_write_a_grant_using_stale_identity(self):
+        with TemporaryDirectory() as tmp:
+            service = AuthService(Path(tmp) / 'auth.sqlite3')
+            service.create_initial_admin('admin', 'strongpass1')
+            authorizer = service.create_user('other-admin', 'strongpass2', role='admin')
+            ordinary = service.create_user('ordinary', 'strongpass3', role='user')
+            token = service.create_session(ordinary.id)
+
+            self.assertTrue(service.elevate_session(token, authorizer))
+            service.update_user(authorizer.id, role='user')
+            self.assertFalse(service.elevate_session(token, authorizer))
+            service.update_user(authorizer.id, role='admin')
+            self.assertIsNone(service.get_elevation_grant(token))
+
     def test_preexisting_long_lived_session_obeys_current_absolute_limit(self):
         with TemporaryDirectory() as tmp:
             service = AuthService(Path(tmp) / 'auth.sqlite3')

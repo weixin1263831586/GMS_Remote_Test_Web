@@ -55,7 +55,7 @@ class CredentialsEndpointSecurityTests(unittest.TestCase):
             owner = request.headers.get("x-test-owner", "owner-a")
             if auth_mode == "agent":
                 request.state.current_user = CurrentUser(
-                    id="agt_x", username="agent", role="agent_service",
+                    id="agent:agt_x", username="agent", role="agent_service", resource_owner_id=owner,
                     extra_permissions=frozenset({"redmine.read"}),
                 )
                 request.state.auth_method = "agent_token"

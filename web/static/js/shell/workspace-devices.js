@@ -601,12 +601,13 @@ function pruneSelectionToExecutableDevices() {
 }
 
 function fetchDevicesForWorker(workerId, forceRefresh, source) {
-    const requestKey = `${workerId}\n${forceRefresh ? 'force' : 'cached'}`;
+    const localWorker = isLocalWorkspaceWorker(workerId);
+    const requestKey = JSON.stringify([workerId, forceRefresh, localWorker ? source || '' : '']);
     const existing = deviceRefreshFlights.get(requestKey);
     if (existing) return existing;
 
     const request = (async () => {
-        if (isLocalWorkspaceWorker(workerId)) {
+        if (localWorker) {
             const params = new URLSearchParams();
             if (forceRefresh) params.set('force_refresh', '1');
             if (source) params.set('source', source);

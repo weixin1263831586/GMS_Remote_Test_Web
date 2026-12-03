@@ -90,7 +90,8 @@ class DailyBriefApiAuthzTests(unittest.TestCase):
                 if part
             )
             request.state.current_user = CurrentUser(
-                id=owner, username=owner, role=role, extra_permissions=scopes,
+                id=f"agent:{owner}" if role == "agent_service" else owner,
+                username=owner, role=role, extra_permissions=scopes, resource_owner_id=owner,
             )
             request.state.auth_method = request.headers.get(
                 "x-test-auth-method", "session"

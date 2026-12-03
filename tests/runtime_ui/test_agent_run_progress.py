@@ -267,7 +267,7 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
                 'wallExport': '统计生成时间 `2026-12-02 10:12:41`，客户最后回复时间 2026-10-23 03:31:58',
                 'wallStep': '统计生成时间 `2026-12-02 10:12:41`，客户最后回复时间 2026-10-23 03:31:58',
                 'wallProtected': 'https://example.test/2026-12-02T10:12:41 / report-2026-12-02T10:12:41 / `date 2026-12-02T10:12:41`',
-                'visible': expected, 'code': '2026-11-30T09:09:41Z', 'user': True, 'raw': True,
+                'visible': expected, 'code': '2026-11-30T09:09:41Z\n', 'user': True, 'raw': True,
                 'exported': expected, 'step': expected, 'offset': '2026-11-30 17:09:41',
                 'unchanged': '09:17:56Z / 2026-11-30 17:09:41 / https://example.test/2026-11-30T09:09:41Z',
             }

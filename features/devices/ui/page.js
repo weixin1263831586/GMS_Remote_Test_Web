@@ -106,7 +106,7 @@
 
     function readWorkspace() {
         try {
-            const value = JSON.parse(sessionStorage.getItem(WORKSPACE_STORAGE_KEY) || '{}');
+            const value = JSON.parse(window.gmsPrivateSessionStorage.getItem(WORKSPACE_STORAGE_KEY) || '{}');
             const keys = Array.isArray(value.portKeys)
                 ? value.portKeys.filter(key => typeof key === 'string' && key).slice(0, 12)
                 : [];
@@ -122,7 +122,7 @@
 
     function persistWorkspace() {
         try {
-            sessionStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({
+            window.gmsPrivateSessionStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({
                 portKeys: state.sessions.map(session => session.portKey),
                 activeView: state.activeView,
                 activeKey: state.activeKey,

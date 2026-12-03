@@ -83,7 +83,7 @@ window.downloadTestSuite = async function downloadTestSuite() {
 
         if (result.success && result.task_id) {
             pollingStarted = true;
-            sessionStorage.setItem('active_suite_download', JSON.stringify({
+            window.gmsPrivateSessionStorage.setItem('active_suite_download', JSON.stringify({
                 task_id: result.task_id,
                 archive_path: result.archive_path || ''
             }));
@@ -199,14 +199,14 @@ async function pollDownloadProgress(taskId) {
         );
         if (progressStatus) progressStatus.textContent = `❌ ${error.message}`;
     } finally {
-        sessionStorage.removeItem('active_suite_download');
+        window.gmsPrivateSessionStorage.removeItem('active_suite_download');
         if (downloadBtn) { downloadBtn.disabled = false; downloadBtn.textContent = '下载套件'; }
         if (extractBtn) extractBtn.disabled = false;
     }
 }
 
 async function resumeSuiteDownloadIfNeeded() {
-    const saved = sessionStorage.getItem('active_suite_download');
+    const saved = window.gmsPrivateSessionStorage.getItem('active_suite_download');
     if (!saved) return;
     try {
         const { task_id } = JSON.parse(saved);
@@ -214,18 +214,18 @@ async function resumeSuiteDownloadIfNeeded() {
         const resp = await fetch(`/api/test/suites/download-status/${encodeURIComponent(task_id)}`);
         const result = await resp.json();
         if (!result.success || !result.task) {
-            sessionStorage.removeItem('active_suite_download');
+            window.gmsPrivateSessionStorage.removeItem('active_suite_download');
             return;
         }
         const task = result.task;
         if (task.status === 'completed' || task.status === 'error') {
-            sessionStorage.removeItem('active_suite_download');
+            window.gmsPrivateSessionStorage.removeItem('active_suite_download');
             return;
         }
         // Active download found — resume polling
         await pollDownloadProgress(task_id);
     } catch (e) {
-        sessionStorage.removeItem('active_suite_download');
+        window.gmsPrivateSessionStorage.removeItem('active_suite_download');
     }
 }
 

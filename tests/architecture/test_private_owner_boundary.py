@@ -18,10 +18,10 @@ def test_website_storage_only_uses_account_owner():
 def test_assistant_explicit_owner_is_not_overridden_by_actor():
     from features.assistant.session_registry import session_owned_by
 
-    assert session_owned_by({"owner_id": "alice", "client_id": "agent:x"}, "agent:y", "alice")
-    assert not session_owned_by({"owner_id": "alice", "client_id": "agent:x"}, "agent:x", "bob")
-    assert not session_owned_by({"client_id": "alice"}, "alice", "alice")
-    assert not session_owned_by({"owner_id": "alice", "client_id": "agent:x"}, "agent:x")
+    assert session_owned_by({"owner_id": "alice", "client_id": "agent:x"}, "alice")
+    assert not session_owned_by({"owner_id": "alice", "client_id": "agent:x"}, "bob")
+    assert not session_owned_by({"client_id": "alice"}, "alice")
+    assert not session_owned_by({"owner_id": "alice", "client_id": "agent:x"}, "")
 
 
 def test_sensitive_browser_state_uses_account_storage():

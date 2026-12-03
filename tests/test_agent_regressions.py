@@ -192,7 +192,8 @@ class AgentRegressionTests(unittest.TestCase):
         cluster = SimpleNamespace(repository=repository)
         session = {
             "session_id": "agent-cluster-monitor",
-            "client_id": "alice",
+            "client_id": "runtime-actor",
+            "owner_id": "alice",
             "status": "monitoring",
             "pending_plan": {"policy": {}},
             "active_run": {

@@ -324,7 +324,7 @@ def _bare_request():
     })
 
 
-def _seed_confirm_session(api, plan: dict, request=None) -> str:
+def _seed_confirm_session(api, plan: dict, request=None) -> dict:
     from features.assistant import session_registry
 
     request = request if request is not None else _bare_request()
@@ -332,6 +332,7 @@ def _seed_confirm_session(api, plan: dict, request=None) -> str:
     session = {
         "session_id": "s-confirm",
         "client_id": client_id,
+        "owner_id": api.owner_id_from_request(request),
         "status": "planning",
         "messages": [],
         "steps": [],

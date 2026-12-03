@@ -35,9 +35,11 @@
                 throw new Error(result.error || result.detail || '登录失败，请重新输入密码');
             }
             ModalManager.close(modalId);
-            window.dispatchEvent(new CustomEvent('device-review-authenticated', {
-                detail: {username: result.user?.username || username.value.trim()},
-            }));
+            history.replaceState({...history.state, reviewLogin: {
+                actor: 'user:' + result.user.id,
+                username: result.user.username,
+            }}, '');
+            window.gmsPublishIdentityChange();
         } catch (failure) {
             error.textContent = failure.message;
             if (ModalManager.isOpen(modalId)) password.focus();
@@ -47,5 +49,12 @@
             submit.disabled = false;
         }
     });
-    window.DeviceReviewLogin = {open};
+    function consumeSuccessfulLogin() {
+        const {reviewLogin, ...rest} = history.state || {};
+        if (!reviewLogin) return '';
+        history.replaceState(rest, '');
+        return reviewLogin.actor === window.gmsExpectedDocumentActor() ? reviewLogin.username : '';
+    }
+
+    window.DeviceReviewLogin = {open, consumeSuccessfulLogin};
 })();

@@ -27,6 +27,7 @@ from features.auth import (
     AUTH_COOKIE_NAME,
     auth_service,
     authentication_required,
+    browser_actor_key,
     csrf_rejection_reason,
 )
 from features.system.metrics import observe_request
@@ -353,8 +354,11 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 getattr(request.state, 'credentials_rejected', False)
             )
             expected_actor = request.headers.get("X-GMS-Expected-Actor")
-            actual_actor = f"user:{current_user.actor_id}" if current_user else "anonymous"
-            if session_required and expected_actor is not None and unquote(expected_actor) != actual_actor:
+            check_actor = session_required or path in {
+                "/api/auth/status", "/api/auth/setup", "/api/auth/login", "/api/auth/logout",
+                "/api/users/current",
+            }
+            if check_actor and expected_actor is not None and unquote(expected_actor) != browser_actor_key(current_user):
                 response = JSONResponse(
                     content={"success": False, "error": "登录身份已变化，请刷新页面",
                              "error_code": "account_changed"},

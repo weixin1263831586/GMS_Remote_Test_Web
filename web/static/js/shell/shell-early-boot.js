@@ -42,21 +42,20 @@
                 const hashQuery = new URLSearchParams(hash.split('?')[1] || '');
                 const deepRun = String(hashQuery.get('run') || '').trim();
                 if (hashPage === 'automation' && deepRun) {
-                    window.sessionStorage.setItem('gms_automation_focus_run',
+                    window.gmsPrivateSessionStorage.setItem('gms_automation_focus_run',
                         JSON.stringify({id: deepRun, ts: Date.now()}));
                 }
             } catch (_error) { /* 暂存失败时退化为普通页面打开 */ }
             const savedPage = localStorage.getItem('gms_current_page') || readCurrentPageCookie() || 'test';
             let savedVisiblePages = null;
             try {
-                savedVisiblePages = JSON.parse(localStorage.getItem('gms_sidebar_visible_pages') || 'null');
+                savedVisiblePages = JSON.parse(window.gmsReadPrivateStorage('gms_sidebar_visible_pages') || 'null');
                 if (!Array.isArray(savedVisiblePages) || savedVisiblePages.length === 0) {
                     savedVisiblePages = null;
                 } else {
                     for (const requiredPage of ['notes', 'cluster']) {
                         if (!savedVisiblePages.includes(requiredPage)) savedVisiblePages.push(requiredPage);
                     }
-                    localStorage.setItem('gms_sidebar_visible_pages', JSON.stringify(savedVisiblePages));
                 }
             } catch (e) {
                 console.error('[Sidebar] Failed to parse visible pages:', e);
@@ -84,13 +83,12 @@
             let savedOrder = null;
             try {
                 // 直接使用 gms_sidebar_order（与 saveSidebarOrder 保持一致）
-                savedOrder = localStorage.getItem('gms_sidebar_order');
+                savedOrder = window.gmsReadPrivateStorage('gms_sidebar_order');
                 if (savedOrder) {
                     savedOrder = JSON.parse(savedOrder);
                     if (Array.isArray(savedOrder) && savedOrder.includes('devices') && savedOrder.includes('devices-console')) {
                         savedOrder = savedOrder.filter(page => page !== 'devices-console');
                         savedOrder.splice(savedOrder.indexOf('devices') + 1, 0, 'devices-console');
-                        localStorage.setItem('gms_sidebar_order', JSON.stringify(savedOrder));
                     }
                 }
             } catch (e) {

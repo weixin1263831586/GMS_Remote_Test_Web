@@ -186,7 +186,7 @@ window.ArchitectureSceneData = Object.freeze({
   boundary:['User ID 是人类登录账号；机器身份只有 Actor 与明确绑定的 Owner，不冒充浏览器用户。','Host ID 仅按需用于客户端主机路由，不是私有资源归属或管理员凭据。','账号切换重建页面会话并取消旧请求；后台任务继续按原任务归属和授权处理。','公共知识库使用独立属主，登录用户可读，仅管理员可写；各业务模块按实际服务端门禁校验。'],
   cards:[
    ['身份字段','access',[['User ID','登录账号；机器请求可为空'],['Actor ID','实际操作主体'],['Owner ID','资源所属账号'],['Host ID','按需解析客户端主机'],['Auth Method','Session / Token / 能力凭据']]],
-   ['代码入口','worker',[['认证解析','get_identity_context / require_identity_context'],['资源归属','request_identity_context / owner_id_from_request'],['工作区','workspace_context.py · Owner 存储'],['账号切换','api.js · 身份边界与旧请求取消']]],
+   ['代码入口','worker',[['认证解析','get_identity_context / require_identity_context'],['资源归属','request_identity_context / owner_id_from_request'],['工作区','workspace_context.py · Owner 存储'],['账号切换','browser-session.js · 文档 Actor 校验']]],
    ['资源与安全边界','risk',[['私人数据','当前 Owner 范围'],['公共知识','独立公共属主；管理员维护'],['Worker','任务授权、租约与回执'],['验收','全模块归属及跨账号隔离仍以实际回归为准']]]
   ]
  },

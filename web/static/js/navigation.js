@@ -339,19 +339,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 // ==================== Firmware Upload Recovery ====================
 function checkPendingFirmwareUpload() {
-    const uploadInProgress = sessionStorage.getItem('firmwareUploadInProgress');
+    const uploadInProgress = window.gmsPrivateSessionStorage.getItem('firmwareUploadInProgress');
     if (uploadInProgress === 'true') {
-        const fileName = sessionStorage.getItem('firmwareUploadFileName');
-        const fileSize = sessionStorage.getItem('firmwareUploadFileSize');
-        const uploadId = sessionStorage.getItem('firmwareUploadId') || `${fileName || ''}:${fileSize || ''}`;
+        const fileName = window.gmsPrivateSessionStorage.getItem('firmwareUploadFileName');
+        const fileSize = window.gmsPrivateSessionStorage.getItem('firmwareUploadFileSize');
+        const uploadId = window.gmsPrivateSessionStorage.getItem('firmwareUploadId') || `${fileName || ''}:${fileSize || ''}`;
         const warningKey = `firmwareUploadWarningShown:${uploadId}`;
-        const warningShown = sessionStorage.getItem(warningKey) === 'true';
-        const startTime = parseInt(sessionStorage.getItem('firmwareUploadStartTime') || '0');
+        const warningShown = window.gmsPrivateSessionStorage.getItem(warningKey) === 'true';
+        const startTime = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadStartTime') || '0');
         const elapsed = Date.now() - startTime;
 
-        const progress = parseFloat(sessionStorage.getItem('firmwareUploadProgress') || '0');
-        const uploadedSize = parseInt(sessionStorage.getItem('firmwareUploadedSize') || '0');
-        const totalSize = parseInt(sessionStorage.getItem('firmwareTotalSize') || '0');
+        const progress = parseFloat(window.gmsPrivateSessionStorage.getItem('firmwareUploadProgress') || '0');
+        const uploadedSize = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadedSize') || '0');
+        const totalSize = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareTotalSize') || '0');
 
         // 如果超过超时时间，认为上传已失败/过期
         if (elapsed > FIRMWARE_UPLOAD_TIMEOUT) {
@@ -371,7 +371,7 @@ function checkPendingFirmwareUpload() {
                 filename: fileName,
                 progress
             });
-            sessionStorage.setItem(warningKey, 'true');
+            window.gmsPrivateSessionStorage.setItem(warningKey, 'true');
         }
 
         // 显示进度条为警告状态（黄色）
@@ -385,7 +385,7 @@ function checkPendingFirmwareUpload() {
                 progressInfo.textContent = `⚠️ ${fileName} 上传中断于 ${progress.toFixed(1)}%`;
 
                 setTimeout(() => {
-                    if (sessionStorage.getItem('firmwareUploadInterrupted') !== 'true') return;
+                    if (window.gmsPrivateSessionStorage.getItem('firmwareUploadInterrupted') !== 'true') return;
                     progressFill.style.width = '0%';
                     progressFill.style.background = '';
                     progressInfo.textContent = '';
@@ -393,7 +393,7 @@ function checkPendingFirmwareUpload() {
             }
         }
 
-        sessionStorage.setItem('firmwareUploadInterrupted', 'true');
+        window.gmsPrivateSessionStorage.setItem('firmwareUploadInterrupted', 'true');
     }
 }
 

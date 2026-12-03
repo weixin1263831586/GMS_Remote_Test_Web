@@ -128,9 +128,10 @@ class EvidenceApiTests(unittest.TestCase):
             role = "user" if scopes == "user" else "agent_service"
             extra = frozenset() if role == "user" else frozenset(scopes.split(","))
             request.state.current_user = CurrentUser(
-                id=owner, username=owner, role=role, extra_permissions=extra
+                id=f"agent:{owner}" if role == "agent_service" else owner,
+                username=owner, role=role, extra_permissions=extra, resource_owner_id=owner,
             )
-            request.state.auth_method = "session"
+            request.state.auth_method = "session" if role == "user" else "agent_token"
             return await call_next(request)
 
         app.include_router(evidence_api.router)

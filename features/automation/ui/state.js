@@ -7,7 +7,7 @@ const AUTOMATION_STATUS_FILTERS = new Set(['', 'queued', 'running', 'testing', '
 function restoreAutomationViewValue(queryKey, storageKey, allowed, fallback) {
     let value = new URLSearchParams(window.location.search).get(queryKey) || '';
     if (!allowed.has(value)) {
-        try { value = window.sessionStorage.getItem(storageKey) || ''; } catch (_error) { value = ''; }
+        try { value = window.gmsPrivateSessionStorage.getItem(storageKey) || ''; } catch (_error) { value = ''; }
     }
     return allowed.has(value) ? value : fallback;
 }
@@ -55,7 +55,7 @@ let atsHistoryRequest = 0;
 const atsHistoryViews = {};
 for (const view of ['runs']) {
     let stored = {};
-    try { stored = JSON.parse(window.sessionStorage.getItem(`gms_automation_history_${view}`) || '{}') || {}; } catch (_) {}
+    try { stored = JSON.parse(window.gmsPrivateSessionStorage.getItem(`gms_automation_history_${view}`) || '{}') || {}; } catch (_) {}
     atsHistoryViews[view] = {
         query: String(stored.query || '').slice(0, 256),
         profile_id: String(stored.profile_id || '').slice(0, 256),

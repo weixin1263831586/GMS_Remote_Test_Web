@@ -9,6 +9,8 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from features.auth import browser_session_page
+
 from ..debug import service as debug_service
 from ..support import LOGIN_ASSETS, LOGIN_PANEL
 from . import service
@@ -77,7 +79,7 @@ def approve_deployment(request: Request, request_id: str, background: Background
 def review_deployment(request: Request, request_id: str):
     # External assets comply with the application's CSP; names/results are
     # rendered as text by the browser, never interpolated into HTML.
-    return HTMLResponse('''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
+    return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>APK 部署审批</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
 <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">

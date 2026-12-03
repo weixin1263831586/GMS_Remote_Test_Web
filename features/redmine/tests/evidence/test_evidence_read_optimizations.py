@@ -123,7 +123,7 @@ class _EvidenceOptimizeTests(unittest.TestCase):
         @app.middleware("http")
         async def authenticate(request, call_next):
             request.state.current_user = CurrentUser(
-                id="owner-a", username="owner-a", role="agent_service",
+                id="agent:fixture", username="owner-a", role="agent_service", resource_owner_id="owner-a",
                 extra_permissions=frozenset({"redmine.read", "artifacts.read_own"}),
             )
             request.state.auth_method = "agent_token"

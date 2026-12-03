@@ -2,6 +2,7 @@
 
 import json
 import re
+from urllib.parse import parse_qs, urlsplit
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
@@ -205,7 +206,7 @@ class RuntimeDevicesTests(RuntimeUiHarness):
                 for item in device_refreshes
             ))
             self.assertTrue(any(
-                "source=auto" in item["path"]
+                parse_qs(urlsplit(item["path"]).query).get("source", ["auto"]) == ["auto"]
                 for item in device_refreshes
             ))
             # 请求序列按阶段分组校验：并发/防抖让个别查询（source-os 探测、
@@ -413,6 +414,10 @@ class RuntimeDevicesTests(RuntimeUiHarness):
     def test_fastboot_device_is_visible_but_not_adb_selectable(self):
         page = self.new_page()
         try:
+            page.route("**/api/devices/list**", lambda route: route.fulfill(json=[
+                {"device_id": "ADB-1", "status": "online", "protocol": "adb", "locked": False},
+                {"device_id": "FB-1", "status": "fastboot", "protocol": "fastboot", "locked": False},
+            ]))
             self.goto_shell(page)
             page.evaluate(
                 """

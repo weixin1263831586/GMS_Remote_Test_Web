@@ -7,11 +7,11 @@ references require semantic review; existing valid legacy account IDs remain val
 from __future__ import annotations
 
 import argparse
+import json
+import sqlite3
 from collections import Counter
 from contextlib import closing
-import json
 from pathlib import Path
-import sqlite3
 
 
 def connect_readonly(path: Path):

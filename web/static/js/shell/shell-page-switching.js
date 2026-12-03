@@ -94,7 +94,7 @@
                 return normalizeSidebarVisiblePages(window.__savedSidebarVisiblePages);
             }
             try {
-                return normalizeSidebarVisiblePages(JSON.parse(localStorage.getItem(SIDEBAR_VISIBLE_STORAGE_KEY) || 'null'));
+                return normalizeSidebarVisiblePages(JSON.parse(window.gmsReadPrivateStorage(SIDEBAR_VISIBLE_STORAGE_KEY) || 'null'));
             } catch (e) {
                 console.error('[Sidebar] Failed to parse visible pages:', e);
                 return normalizeSidebarVisiblePages(null);
@@ -274,7 +274,7 @@
             }
 
             const visiblePages = applySidebarVisibility(checkedPages);
-            localStorage.setItem(SIDEBAR_VISIBLE_STORAGE_KEY, JSON.stringify(visiblePages));
+            window.gmsWritePrivateStorage(SIDEBAR_VISIBLE_STORAGE_KEY, JSON.stringify(visiblePages));
             window.__savedSidebarVisiblePages = visiblePages;
             saveSidebarVisibilityToBackend(visiblePages);
             closeSidebarVisibilityModal();
@@ -316,11 +316,11 @@
                 const nav = getSidebarNav();
                 if (nav && Array.isArray(data.data.order) && data.data.order.length > 0) {
                     applySidebarOrder(nav, data.data.order);
-                    localStorage.setItem('gms_sidebar_order', JSON.stringify(getSidebarPages(nav)));
+                    window.gmsWritePrivateStorage('gms_sidebar_order', JSON.stringify(getSidebarPages(nav)));
                 }
                 if (Array.isArray(data.data.visible_pages) && data.data.visible_pages.length > 0) {
                     const visiblePages = applySidebarVisibility(data.data.visible_pages);
-                    localStorage.setItem(SIDEBAR_VISIBLE_STORAGE_KEY, JSON.stringify(visiblePages));
+                    window.gmsWritePrivateStorage(SIDEBAR_VISIBLE_STORAGE_KEY, JSON.stringify(visiblePages));
                     window.__savedSidebarVisiblePages = visiblePages;
                     const nextPage = resolveVisiblePage(currentPage);
                     if (currentPage && nextPage !== currentPage) {

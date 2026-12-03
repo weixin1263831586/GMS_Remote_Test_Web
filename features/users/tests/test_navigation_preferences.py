@@ -96,6 +96,15 @@ class NavigationPreferencesTests(unittest.TestCase):
         self.assertEqual(response.json()["effective_ubuntu_user"], "tester")
         self.assertEqual(response.json()["effective_suites_path"], "/home/tester/GMS-Suite")
 
+    def test_host_configuration_does_not_use_the_opaque_account_id(self):
+        with (
+            patch.object(config_api, "get_client_display_id_from_request", return_value="192.0.2.9"),
+            patch.object(config_api.config_manager, "get_runtime_config", return_value={}),
+        ):
+            response = self.client.get("/api/config/client", headers={"X-Test-User": "different-account"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["local_server"], "192.0.2.9")
+
     def test_device_console_is_migrated_next_to_device_management(self):
         response = self.client.post(
             "/api/sidebar-order",

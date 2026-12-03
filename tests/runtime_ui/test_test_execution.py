@@ -103,7 +103,7 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
                 "aria-selected", "true"
             )
             self.assertEqual(
-                page.evaluate("sessionStorage.getItem('gms_test_log_tab')"),
+                page.evaluate("gmsPrivateSessionStorage.getItem('gms_test_log_tab')"),
                 "module",
             )
         finally:

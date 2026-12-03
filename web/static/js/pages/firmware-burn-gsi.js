@@ -179,7 +179,7 @@ async function uploadGsiVendorBootToTestHost(file) {
             reject(new Error(result.error || `Vendor Boot上传失败: HTTP ${xhr.status}`));
         });
         xhr.addEventListener('error', () => reject(new Error('Vendor Boot上传网络错误')));
-        xhr.open('POST', '/api/terminal/push');
+        window.gmsOpenApiXhr(xhr, 'POST', '/api/terminal/push');
         xhr.send(formData);
     });
 }

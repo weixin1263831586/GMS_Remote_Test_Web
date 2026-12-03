@@ -143,11 +143,11 @@ async function confirmUserAction(title, message) {
 }
 function saveGerritProfileState() {
   try {
-    window.sessionStorage.setItem('gerritCurrentTab', currentTab || 'personal');
-    window.sessionStorage.setItem('gerritPersonalProfileId', currentPersonalProfileId || '');
-    window.sessionStorage.setItem('gerritDepartmentProfileId', currentDepartmentProfileId || '');
-    window.sessionStorage.setItem('gerritQueryProfileId', document.getElementById('profile') ? document.getElementById('profile').value : '');
-    window.sessionStorage.setItem('gerritQueryValue', document.getElementById('query') ? document.getElementById('query').value : '');
+    window.gmsPrivateSessionStorage.setItem('gerritCurrentTab', currentTab || 'personal');
+    window.gmsPrivateSessionStorage.setItem('gerritPersonalProfileId', currentPersonalProfileId || '');
+    window.gmsPrivateSessionStorage.setItem('gerritDepartmentProfileId', currentDepartmentProfileId || '');
+    window.gmsPrivateSessionStorage.setItem('gerritQueryProfileId', document.getElementById('profile') ? document.getElementById('profile').value : '');
+    window.gmsPrivateSessionStorage.setItem('gerritQueryValue', document.getElementById('query') ? document.getElementById('query').value : '');
   } catch(_) {}
   var url = new URL(window.location.href);
   if (currentTab && currentTab !== 'personal') url.searchParams.set('tab', currentTab);
@@ -165,13 +165,13 @@ function restoreGerritProfileState() {
   currentPersonalProfileId = q.get('personal_profile') || currentPersonalProfileId || '';
   currentDepartmentProfileId = q.get('dept_profile') || currentDepartmentProfileId || '';
   try {
-    if (!t) currentTab = window.sessionStorage.getItem('gerritCurrentTab') || currentTab;
-    if (!currentPersonalProfileId) currentPersonalProfileId = window.sessionStorage.getItem('gerritPersonalProfileId') || '';
-    if (!currentDepartmentProfileId) currentDepartmentProfileId = window.sessionStorage.getItem('gerritDepartmentProfileId') || '';
+    if (!t) currentTab = window.gmsPrivateSessionStorage.getItem('gerritCurrentTab') || currentTab;
+    if (!currentPersonalProfileId) currentPersonalProfileId = window.gmsPrivateSessionStorage.getItem('gerritPersonalProfileId') || '';
+    if (!currentDepartmentProfileId) currentDepartmentProfileId = window.gmsPrivateSessionStorage.getItem('gerritDepartmentProfileId') || '';
     // 默认显示“全部部门”（排在下拉最前），除非用户记忆或 URL 指定了其它部门。
     if (!currentDepartmentProfileId) currentDepartmentProfileId = 'all';
-    var savedQueryProfile = window.sessionStorage.getItem('gerritQueryProfileId') || '';
-    var savedQuery = window.sessionStorage.getItem('gerritQueryValue') || '';
+    var savedQueryProfile = window.gmsPrivateSessionStorage.getItem('gerritQueryProfileId') || '';
+    var savedQuery = window.gmsPrivateSessionStorage.getItem('gerritQueryValue') || '';
     var profileEl = document.getElementById('profile');
     if (profileEl && savedQueryProfile) profileEl.value = savedQueryProfile;
     var queryEl = document.getElementById('query');

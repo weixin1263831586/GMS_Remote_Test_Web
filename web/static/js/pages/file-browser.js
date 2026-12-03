@@ -87,7 +87,7 @@ async function handleUploadFile() {
             progressInfo.textContent = '';
         });
 
-        xhr.open('POST', '/api/terminal/push');
+        window.gmsOpenApiXhr(xhr, 'POST', '/api/terminal/push');
         xhr.send(formData);
     } catch (error) {
         addLogEntry('文件上传失败: ' + error.message, 'error');
@@ -127,11 +127,11 @@ async function getFirmwareUploadFingerprint(file) {
 
 async function getReusableFirmwareUploadId(file) {
     const fingerprint = await getFirmwareUploadFingerprint(file);
-    const savedName = sessionStorage.getItem('firmwareUploadFileName');
-    const savedSize = parseInt(sessionStorage.getItem('firmwareUploadFileSize') || '0');
-    const savedLastModified = parseInt(sessionStorage.getItem('firmwareUploadLastModified') || '-1');
-    const savedFingerprint = sessionStorage.getItem('firmwareUploadFingerprint') || '';
-    const savedId = sessionStorage.getItem('firmwareUploadId');
+    const savedName = window.gmsPrivateSessionStorage.getItem('firmwareUploadFileName');
+    const savedSize = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadFileSize') || '0');
+    const savedLastModified = parseInt(window.gmsPrivateSessionStorage.getItem('firmwareUploadLastModified') || '-1');
+    const savedFingerprint = window.gmsPrivateSessionStorage.getItem('firmwareUploadFingerprint') || '';
+    const savedId = window.gmsPrivateSessionStorage.getItem('firmwareUploadId');
     if (
         savedId
         && savedName === file.name
@@ -145,21 +145,21 @@ async function getReusableFirmwareUploadId(file) {
 }
 
 function saveFirmwareUploadState(fileName, fileSize, startTime, progress = 0, uploadedSize = 0, totalSize = 0, uploadId = '', lastModified = 0, fingerprint = '') {
-    sessionStorage.setItem('firmwareUploadInProgress', 'true');
-    sessionStorage.setItem('firmwareUploadFileName', fileName);
-    sessionStorage.setItem('firmwareUploadFileSize', fileSize);
-    sessionStorage.setItem('firmwareUploadLastModified', String(lastModified || 0));
-    sessionStorage.setItem('firmwareUploadFingerprint', fingerprint || '');
-    sessionStorage.setItem('firmwareUploadStartTime', startTime.toString());
+    window.gmsPrivateSessionStorage.setItem('firmwareUploadInProgress', 'true');
+    window.gmsPrivateSessionStorage.setItem('firmwareUploadFileName', fileName);
+    window.gmsPrivateSessionStorage.setItem('firmwareUploadFileSize', fileSize);
+    window.gmsPrivateSessionStorage.setItem('firmwareUploadLastModified', String(lastModified || 0));
+    window.gmsPrivateSessionStorage.setItem('firmwareUploadFingerprint', fingerprint || '');
+    window.gmsPrivateSessionStorage.setItem('firmwareUploadStartTime', startTime.toString());
     if (uploadId) {
-        sessionStorage.setItem('firmwareUploadId', uploadId);
-        sessionStorage.removeItem(`firmwareUploadWarningShown:${uploadId}`);
+        window.gmsPrivateSessionStorage.setItem('firmwareUploadId', uploadId);
+        window.gmsPrivateSessionStorage.removeItem(`firmwareUploadWarningShown:${uploadId}`);
     }
-    sessionStorage.removeItem('firmwareUploadInterrupted');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadInterrupted');
     if (progress > 0) {
-        sessionStorage.setItem('firmwareUploadProgress', progress.toString());
-        sessionStorage.setItem('firmwareUploadedSize', uploadedSize.toString());
-        sessionStorage.setItem('firmwareTotalSize', totalSize.toString());
+        window.gmsPrivateSessionStorage.setItem('firmwareUploadProgress', progress.toString());
+        window.gmsPrivateSessionStorage.setItem('firmwareUploadedSize', uploadedSize.toString());
+        window.gmsPrivateSessionStorage.setItem('firmwareTotalSize', totalSize.toString());
     }
 }
 
@@ -167,21 +167,21 @@ function saveFirmwareUploadState(fileName, fileSize, startTime, progress = 0, up
  * 清理固件上传状态
  */
 function clearFirmwareUploadState() {
-    sessionStorage.removeItem('firmwareUploadInProgress');
-    sessionStorage.removeItem('firmwareUploadFileName');
-    sessionStorage.removeItem('firmwareUploadFileSize');
-    sessionStorage.removeItem('firmwareUploadLastModified');
-    sessionStorage.removeItem('firmwareUploadFingerprint');
-    sessionStorage.removeItem('firmwareUploadStartTime');
-    sessionStorage.removeItem('firmwareUploadProgress');
-    sessionStorage.removeItem('firmwareUploadedSize');
-    sessionStorage.removeItem('firmwareTotalSize');
-    const uploadId = sessionStorage.getItem('firmwareUploadId');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadInProgress');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadFileName');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadFileSize');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadLastModified');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadFingerprint');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadStartTime');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadProgress');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadedSize');
+    window.gmsPrivateSessionStorage.removeItem('firmwareTotalSize');
+    const uploadId = window.gmsPrivateSessionStorage.getItem('firmwareUploadId');
     if (uploadId) {
-        sessionStorage.removeItem(`firmwareUploadWarningShown:${uploadId}`);
+        window.gmsPrivateSessionStorage.removeItem(`firmwareUploadWarningShown:${uploadId}`);
     }
-    sessionStorage.removeItem('firmwareUploadId');
-    sessionStorage.removeItem('firmwareUploadInterrupted');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadId');
+    window.gmsPrivateSessionStorage.removeItem('firmwareUploadInterrupted');
 }
 
 window.saveFirmwareUploadState = saveFirmwareUploadState;

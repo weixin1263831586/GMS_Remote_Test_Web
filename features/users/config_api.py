@@ -39,20 +39,17 @@ config_manager = runtime.config_manager
 _SSH_DEVICE_HOST_RE = re.compile(r"^[^@\s<>\"'`]+@[^@\s<>\"'`]+$")
 
 
-def get_effective_local_server(client_id: str, requested_local_server: str = "",
-                               request: Request | None = None) -> str:
-    if requested_local_server:
-        return requested_local_server
-    if request is not None:
-        display_id = get_client_display_id_from_request(request)
-        if "@" in display_id:
-            return display_id
+def get_effective_local_server(request: Request) -> str:
+    """Resolve a client or deployment host for callback configuration."""
+    display_id = get_client_display_id_from_request(request)
+    if "@" in display_id:
+        return display_id
     runtime_local_server = str(
         config_manager.get_runtime_config().get("local_server") or ""
     ).strip()
     if "@" in runtime_local_server:
         return runtime_local_server
-    return client_id
+    return display_id if display_id != "unknown" else ""
 
 
 router = APIRouter()
@@ -249,7 +246,7 @@ def _config_view(request: Request) -> dict:
 
     config = config_manager.load_config()
     # local_server 是客户端回传地址；没有显式动态配置时，按当前请求用户/IP 展示。
-    config['local_server'] = get_effective_local_server(client_id, request=request)
+    config['local_server'] = get_effective_local_server(request)
 
     safe_config = hide_sensitive_info(config.copy())
     effective_ubuntu_user = config_manager.get_ubuntu_user(config)
@@ -266,16 +263,7 @@ def _config_view(request: Request) -> dict:
     wifi = config.get("wifi") if isinstance(config.get("wifi"), dict) else {}
     if isinstance(safe_config.get("wifi"), dict):
         safe_config["wifi"].pop("encrypted_password", None)
-        # Wi-Fi password is only shown to elevated admin sessions. Client
-        # sessions (role="user") that have been verified by an admin count
-        # as elevated; ordinary users still see an empty string.
-        from features.auth import is_elevated
-
-        if is_elevated(request):
-            defaults = config_manager.get_wifi_defaults(config)
-            safe_config["wifi"]["password"] = defaults.get("password", "")
-        else:
-            safe_config["wifi"]["password"] = ""
+        safe_config["wifi"]["password"] = ""
         safe_config["wifi"]["has_password"] = bool(
             os.getenv("GMS_WIFI_PASSWORD")
             or wifi.get("encrypted_password")

@@ -52,7 +52,8 @@
         const target = event.target;
         if (target && (['input', 'textarea', 'select'].includes(String(target.tagName).toLowerCase()) || target.isContentEditable)) return;
         const order = tabs.map((tab) => tab.dataset.arch);
-        const current = tabs.find((tab) => tab.classList.contains('active'));
+        const focused = target instanceof Element ? target.closest('.arch-tab') : null;
+        const current = tabs.includes(focused) ? focused : tabs.find(tab => tab.classList.contains('active'));
         const index = order.indexOf(current ? current.dataset.arch : 'platform');
         const delta = event.key === 'ArrowRight' ? 1 : -1;
         const next = order[(index + delta + order.length) % order.length];

@@ -6,9 +6,10 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
-from features.auth import AGENT_ROLE, is_machine_principal, principal_owner_id, require_human_principal
+from features.auth import principal_owner_id, require_human_principal
 from features.devices import profile_store, usbip_source_host_for_device
 from foundation.aoa_hid_mode import profile_hid_options
 from foundation.aoa_profile import commands_digest, parse_profile_commands
@@ -57,14 +58,12 @@ def freeze_firmware_recovery(
 ) -> FrozenFirmwareRecovery | None:
     if not profile_id:
         return None
-    # ADR 0012 human-only，双层守卫：
-    # ① require_human_principal 先完成认证（无效/被拒 Bearer 在此 401），
-    #    并拒绝带 auth_method 标记的 agent/machine 主体；
-    # ② 对直接构造的 principal（如内部调用/测试注入，无 auth_method
-    #    标记），按角色与主体身份再拒一次。固件审批不包含 UI 操作。
-    user = require_human_principal(request)
-    if is_machine_principal(user) or user.role == AGENT_ROLE:
-        raise ApiError.forbidden("烧写后 AOA 恢复需要人工管理员会话；固件审批不包含 UI 操作")
+    try:
+        require_human_principal(request)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        raise ApiError.forbidden("烧写后 AOA 恢复需要人工管理员会话，固件审批不包含 UI 操作") from exc
     if len(devices) != 1:
         raise ApiError.invalid_semantics("启用烧写后 AOA 恢复时，一次请选择一台设备")
     try:

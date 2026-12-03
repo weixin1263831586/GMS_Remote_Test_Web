@@ -122,17 +122,17 @@ def test_restored_session_rebuilds_monitoring_state_for_owner(tmp_path):
     }, path=store)
 
     with patch.object(session_registry.session_store, "default_sessions_path", return_value=store):
-        rebuilt = api._restore_session("s-res", "c1")
+        rebuilt = api._restore_session("s-res", "c1", "user-42")
         assert rebuilt is not None
         assert rebuilt["active_run"]["cluster_job_id"] == "job-7"
         assert rebuilt["active_run"]["monitor_token"] == "generation-7"
         assert rebuilt["status"] == "monitoring"
         assert rebuilt.get("recovered") is True
-        # 其他 client 无法恢复他人会话
-        assert api._restore_session("s-res", "someone-else") is None
+        # Matching the recorded actor does not authorize another owner.
+        assert api._restore_session("s-res", "c1", "someone-else") is None
         # 无 cluster_job_id 的锚点不构成可恢复会话
-        session_store.save_anchor({"session_id": "s-empty", "client_id": "c1"}, path=store)
-        assert api._restore_session("s-empty", "c1") is None
+        session_store.save_anchor({"session_id": "s-empty", "client_id": "c1", "owner_id": "user-42"}, path=store)
+        assert api._restore_session("s-empty", "c1", "user-42") is None
 
 
 def test_recovered_session_without_plan_still_tracked_to_terminal(tmp_path):
@@ -207,6 +207,8 @@ def test_get_agent_session_restores_and_resumes_monitoring(tmp_path):
         patch.object(session_registry.session_store, "default_sessions_path", return_value=store),
         patch.object(api, "_monitor_agent_run", new=AsyncMock()),
     ):
+        request.state.current_user = CurrentUser("user-42", "operator", "user")
+        request.state.auth_method = "session"
         try:
             response = asyncio.run(api.get_agent_session("s-api", request))
             body = json.loads(response.body.decode("utf-8"))
@@ -214,15 +216,12 @@ def test_get_agent_session_restores_and_resumes_monitoring(tmp_path):
             task = api._agent_monitor_tasks.get("s-api")
             assert task is not None
             task.cancel()
-            # 不同 agent token 是不同 actor id（ADR 0010）：client_id 与
-            # owner 均不匹配，拿不到他人会话
+            # Another browser account cannot restore the retained session.
             intruder = _agent_request("intruder")
             intruder.state.current_user = CurrentUser(
-                id="agent:other-token",
-                username="agent",
-                role="agent_service",
-                resource_owner_id="someone-else",
+                id="someone-else", username="intruder", role="user",
             )
+            intruder.state.auth_method = "session"
             response = asyncio.run(api.get_agent_session("s-api", intruder))
             body = json.loads(response.body.decode("utf-8"))
             assert body["data"]["expired"] is True

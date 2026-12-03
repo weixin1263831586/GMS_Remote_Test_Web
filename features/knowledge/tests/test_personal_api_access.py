@@ -205,7 +205,7 @@ def test_import_title_ignores_fences_and_falls_back_to_filename(personal_client,
         assert response.status_code == 200, response.text
         assert response.json()["data"]["title"] == expected
 
- 
+
 def test_manual_image_and_attachment_versions_are_immutable(personal_client):
     client, store, doc = personal_client
     path = f"/api/knowledge/docs/{doc['doc_id']}"

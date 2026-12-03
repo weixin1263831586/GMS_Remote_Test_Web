@@ -26,7 +26,7 @@ from .constants import (  # noqa: F401  (re-exported for back-compat)
 )
 from .rate_limit import AuthRateLimitMixin
 from .schema import initialize_auth_schema
-from .timestamps import from_utc_iso, seen_recently, to_utc_iso, utc_now
+from .timestamps import seen_recently, to_utc_iso, utc_now
 
 
 AUTH_COOKIE_NAME = "gms_session"
@@ -497,39 +497,27 @@ class AuthService(
             return False
         token_hash = self.hash_token(token)
         now = utc_now()
+        deadline = now + timedelta(minutes=max(1, minutes or ELEVATION_MINUTES))
         with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT expires_at FROM platform_sessions
-                WHERE token_hash = ?
-                  AND revoked_at IS NULL
-                  AND expires_at > ?
-                  AND idle_expires_at > ?
-                """,
-                (
-                    token_hash,
-                    to_utc_iso(now),
-                    to_utc_iso(now),
-                ),
-            ).fetchone()
-            if not row:
-                return False
-            # 固定短 TTL，且不超过会话本身的绝对有效期。
-            elevated_until = min(
-                now + timedelta(minutes=max(1, minutes or ELEVATION_MINUTES)),
-                from_utc_iso(str(row["expires_at"])),
-            )
+            # Recheck both accounts in the same write as the grant. A stale
+            # authenticated admin object cannot recreate a revoked grant.
             cur = conn.execute(
                 """
                 UPDATE platform_sessions
-                SET elevated_until = ?, elevated_by_user_id = ?
+                SET elevated_until = MIN(expires_at, ?), elevated_by_user_id = ?
                 WHERE token_hash = ?
                   AND revoked_at IS NULL
+                  AND expires_at > ? AND idle_expires_at > ?
+                  AND EXISTS (SELECT 1 FROM platform_users WHERE id = platform_sessions.user_id AND disabled = 0)
+                  AND EXISTS (SELECT 1 FROM platform_users WHERE id = ? AND role = 'admin' AND disabled = 0)
                 """,
                 (
-                    to_utc_iso(elevated_until),
+                    to_utc_iso(deadline),
                     admin_user.id,
                     token_hash,
+                    to_utc_iso(now),
+                    to_utc_iso(now),
+                    admin_user.id,
                 ),
             )
             conn.commit()

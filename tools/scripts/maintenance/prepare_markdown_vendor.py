@@ -10,8 +10,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _common import find_repo_root
+
 
 ROOT = find_repo_root()
 DEST = ROOT / "web/static/vendor/markdown"

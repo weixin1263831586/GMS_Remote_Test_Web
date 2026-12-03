@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import re
 import contextlib
 import os
+import re
 import sqlite3
 import uuid
 from pathlib import Path
@@ -41,7 +41,6 @@ from .storage import (
     LEGACY_DEFAULT_SPACES,
     POLICY_IMPORT_SOURCE,
     PUBLIC_KNOWLEDGE_OWNER,
-    PUBLIC_KNOWLEDGE_SPACE,
     ImportedDocumentReadOnlyError,
     file_sha256,
 )
@@ -513,7 +512,7 @@ async def search_docs(
             limit=max(1, min(int(limit), 10)), exclude_document=policy_import_filter(owner),
         ) for owner, resolved in scopes))
         ranked = []
-        for (owner, _), (contexts, status) in zip(scopes, batches):
+        for (owner, _), (contexts, _) in zip(scopes, batches):
             ranked.extend((index, with_access(row, request, owner)) for index, row in enumerate(contexts))
         ranked.sort(key=lambda pair: (not pair[1].get("exact_match"), pair[0]))
         contexts = [row for _, row in ranked[:max(1, min(int(limit), 10))]]

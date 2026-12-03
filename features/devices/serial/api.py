@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from features.auth import (
     CurrentUser,
+    browser_session_page,
     require_agent_scope,
     require_authenticated_user_when_auth_required,
     require_human_principal_when_auth_required,
@@ -99,13 +100,13 @@ def _service_error(exc: Exception):
 
 
 @page_router.get("/devices-console", response_class=HTMLResponse)
-def devices_console_page(_user=Depends(require_authenticated_user_when_auth_required)):
+def devices_console_page(request: Request, _user=Depends(require_authenticated_user_when_auth_required)):
     ui_dir = Path(__file__).resolve().parents[1] / "ui"
     html = (ui_dir / "page.html").read_text(encoding="utf-8")
     html = html.replace(
         "{{CONSOLE_CSS}}", (ui_dir / "page.css").read_text(encoding="utf-8")
     )
-    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+    return browser_session_page(request, html)
 
 
 @page_router.get("/devices-console/page.js")

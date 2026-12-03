@@ -215,10 +215,10 @@ function isLogScrolledNearBottom(logOutput) {
 }
 
 // 切换系统操作和模块测试日志。
-function switchLogTab(tabName) {
+function switchLogTab(tabName, {persist = true} = {}) {
     const target = tabName === 'module' ? 'module' : 'system';
     state.currentLogTab = target;
-    window.gmsWritePrivateStorage('gms_test_log_tab', target, true);
+    if (persist) window.gmsWritePrivateStorage('gms_test_log_tab', target, true);
 
     document.querySelectorAll('#page-test [data-log-tab][role="tab"]').forEach(btn => {
         const selected = btn.dataset.logTab === target;
@@ -249,8 +249,7 @@ document.addEventListener('click', (event) => {
     switchLogTab('system');
 });
 
-// state.js 已从当前浏览器标签页恢复选择；DOM 解析完成后在首次绘制前应用。
-switchLogTab(state.currentLogTab || 'system');
+switchLogTab(window.gmsReadPrivateStorage('gms_test_log_tab', true), {persist: false});
 
 // 更新进度条 - 使用固件上传的进度条
 function updateProgressBar(percentage, message = '', title = '进度') {

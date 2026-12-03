@@ -45,6 +45,7 @@ from features.assistant.session_registry import (
     _session_directory,
     cleanup_due,
     delete_session,
+    session_owned_by,
 )
 from features.assistant.session_registry import (
     _restore_session_from_transcript as _restore_session_from_transcript,
@@ -63,7 +64,6 @@ from features.assistant.session_registry import (
 )
 from features.assistant.session_registry import (
     get_or_create_session as _get_or_create_session,
-    session_owned_by,
 )
 from features.assistant.session_registry import (
     restore_session as _restore_session,
@@ -563,9 +563,7 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
 async def list_agent_sessions(request: Request):
     """List this client's Agent sessions (live + recoverable anchors)."""
     require_human_principal_when_auth_required(request)
-    client_id = get_client_id_from_request(request)
-    owner_id = owner_id_from_request(request)
-    return success_response({"sessions": _session_directory(client_id, owner_id)})
+    return success_response({"sessions": _session_directory(owner_id_from_request(request))})
 
 
 @router.delete("/api/agent/sessions/{session_id}")
@@ -602,7 +600,7 @@ async def get_agent_session(session_id: str, request: Request):
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     session = _agent_sessions.get(session_id)
-    if not session_owned_by(session, client_id, owner_id):
+    if not session_owned_by(session, owner_id):
         # Controller 重启后内存会话丢失；优先从落盘对话记录恢复消息正文，
         # 活跃运行再叠加持久锚点续接监控协程直到任务终态。
         session = _restore_session(session_id, client_id, owner_id)
@@ -626,7 +624,7 @@ async def get_agent_session(session_id: str, request: Request):
         if not session:
             # 无活跃运行的重启恢复：从落盘记录重建只读对话历史。
             session = _restore_session_from_transcript(session_id, client_id, owner_id)
-    if not session_owned_by(session, client_id, owner_id):
+    if not session_owned_by(session, owner_id):
         return success_response(_expired_session_payload(session_id), "Agent session expired")
     clear_legacy_monitor_steps(session)
     active = session.get("active_run") or {}
@@ -648,16 +646,15 @@ async def record_answer_feedback(session_id: str, message_id: str, request: Requ
     from features.assistant import session_store
 
     owner = owner_id_from_request(request)
-    client_id = get_client_id_from_request(request)
     try:
-        feedback = session_store.save_answer_feedback(session_id, message_id, owner=owner, client_id=client_id,
+        feedback = session_store.save_answer_feedback(session_id, message_id, owner=owner,
                                                       feedback={"reason": req.reason, "recorded_at": utc_iso_seconds_offset()})
     except OSError as exc:
         raise ApiError.dependency_unavailable("反馈暂未保存，请重试") from exc
     if not feedback:
         raise ApiError.not_found("会话或回答不存在")
     live = _agent_sessions.get(session_id) or {}
-    if live.get("owner_id") == owner and (owner or live.get("client_id") == client_id):
+    if session_owned_by(live, owner):
         message = next((item for item in live.get("messages", []) if item.get("id") == message_id), None)
         if message:
             message.setdefault("data", {})["answer_feedback"] = feedback
@@ -671,9 +668,9 @@ async def cancel_agent_session(session_id: str, request: Request):
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     session = _agent_sessions.get(session_id)
-    if not session_owned_by(session, client_id, owner_id):
+    if not session_owned_by(session, owner_id):
         session = _restore_session(session_id, client_id, owner_id)
-    if not session_owned_by(session, client_id, owner_id):
+    if not session_owned_by(session, owner_id):
         return success_response(_expired_session_payload(session_id), "Agent session expired")
     task = _agent_monitor_tasks.pop(session_id, None)
     if task and not task.done():

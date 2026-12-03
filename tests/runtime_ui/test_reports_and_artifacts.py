@@ -352,6 +352,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                         requests.push(this);
                     }
                     open() { this.readyState = 1; }
+                    setRequestHeader() {}
                     send() { this.readyState = 2; }
                     addEventListener(type, fn) { this.listeners[type] = fn; }
                     abort() { this.aborted = true; this.listeners.abort?.(); }

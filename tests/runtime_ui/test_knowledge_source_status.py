@@ -17,18 +17,19 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
-            payload = b"# Duplicate browser guide\\n\\nContent"
+            payload = b"# Duplicate browser guide\n\nContent"
             endpoint = self.base_url + "/api/knowledge/upload"
             first = page.request.post(endpoint, multipart={"file": {
                 "name": "duplicate.md", "mimeType": "text/markdown", "buffer": payload}})
             self.assertTrue(first.ok, first.text())
-            doc_id = first.json()["data"]["doc_id"]
+            imported = first.json()["data"]
+            doc_id = imported["doc_id"]
             second = page.request.post(endpoint, multipart={"file": {
                 "name": "duplicate-copy.md", "mimeType": "text/markdown", "buffer": payload}})
             self.assertTrue(second.ok, second.text())
             self.assertEqual(second.json()["data"]["doc_id"], doc_id)
             self.assertEqual(second.json()["data"]["import_status"], "duplicate")
-            page.evaluate("() => kbRefreshAll()")
+            page.evaluate("space => kbSelectSpace(space)", imported["space_id"])
             expect(page.locator('#kb-tree [data-click="kbOpenDoc"]').filter(has_text="Duplicate browser guide")).to_have_count(1)
         finally:
             page.close()
@@ -39,12 +40,15 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
             base = self.base_url + "/api/knowledge/"
-            folder = page.request.post(base + "folders", data={"title": "Sort test folder"}).json()["data"]
+            space = page.request.post(base + "spaces", data={"name": "Sort test space"}).json()["data"]["space_id"]
+            folder = page.request.post(base + "folders", data={"space_id": space, "title": "Sort test folder"}).json()["data"]
             parent = folder["node_id"]
             for title in ("File 2", "File 10", "File 1"):
-                response = page.request.post(base + "docs", data={"parent_id": parent, "title": title, "content_md": title})
+                response = page.request.post(base + "docs", data={
+                    "space_id": space, "parent_id": parent, "title": title, "content_md": title,
+                })
                 self.assertTrue(response.ok, response.text())
-            page.evaluate("() => kbRefreshAll()")
+            page.evaluate("space => kbSelectSpace(space)", space)
             tree = page.locator("#kb-tree")
             toggle = tree.get_by_role("button", name="折叠目录：Sort test folder")
             children = page.locator("#kb-children-" + parent)
@@ -62,8 +66,8 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 10", "File 2", "File 1"])
             sort.select_option("manual")
             self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 1", "File 10", "File 2"])
-            first = children.locator(".kb-nav-button").filter(has_text="File 1")
-            last = children.locator(".kb-nav-button").filter(has_text="File 2")
+            first = children.get_by_role("button", name="File 1", exact=True)
+            last = children.get_by_role("button", name="File 2", exact=True)
             last.drag_to(first, target_position={"x": 20, "y": 2})
             expect(children.locator(".kb-nav-label")).to_have_text(["File 2", "File 1", "File 10"])
             page.evaluate("() => kbRefreshAll()")
@@ -75,7 +79,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             page.evaluate("window.showConfirmDialog = async () => true")
             remove.click()
             expect(children).to_have_count(0)
-            remaining = page.request.get(base + "tree?space_id=gms").json()["data"]["nodes"]
+            remaining = page.request.get(base + f"tree?space_id={space}").json()["data"]["nodes"]
             self.assertFalse(any(n["node_id"] == parent or n["parent_id"] == parent for n in remaining))
         finally:
             page.close()
@@ -96,7 +100,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             parent = create("folders", space_id=space, title="Rockchip")["node_id"]
             child = create("folders", space_id=space, parent_id=parent, title="Nested")["node_id"]
             empty = create("folders", space_id=space, parent_id=parent, title="Empty")["node_id"]
-            first = create("docs", space_id=space, parent_id=parent, title="Direct", content_md="Direct")
+            create("docs", space_id=space, parent_id=parent, title="Direct", content_md="Direct")
             nested = create("docs", space_id=space, parent_id=child, title="Nested document", content_md="Nested")
             create("docs", space_id=space, title="Outside", content_md="Outside")
             page.evaluate("async (space) => { await kbLoadSpaces(); await kbSelectSpace(space); }", space)
@@ -364,7 +368,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             }""")
             rows = page.locator("#kb-tree [data-click=kbOpenDoc]")
             expect(rows).to_have_count(3)
-            one, two, three = (rows.nth(index) for index in range(3))
+            one, two, three = (rows.and_(page.locator(f'[data-a0="{doc_id}"]')) for doc_id in ("one", "two", "three"))
             one.click()
             expect(one).to_have_class(re.compile("is-loading"))
             expect(one).to_have_attribute("aria-busy", "true")
@@ -548,8 +552,8 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             expect(first.locator(".markdown-code-gutter")).to_have_text(re.compile(r"1\s+2\s+3"))
             self.assertEqual(first.locator("pre code").text_content(), "make systemimage\n\nmake vendorbootimage\n")
             expect(preview.locator("mark")).to_have_text("highlight")
-            expect(preview.locator("p").filter(has_text="one")).to_contain_text("two")
-            expect(preview.locator("p").filter(has_text="one").locator("br")).to_have_count(1)
+            paragraph = preview.locator("p").filter(has_text=re.compile(r"^one\s*two$"))
+            expect(paragraph.locator("br")).to_have_count(1)
             expect(preview.locator("img")).to_have_count(0)
             fold = first.get_by_role("button", name="折叠代码")
             self.assertEqual(fold.evaluate("el => getComputedStyle(el, '::before').borderTopWidth"), "8px")

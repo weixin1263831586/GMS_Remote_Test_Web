@@ -6,11 +6,17 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
 from features.knowledge.service import KnowledgeService
-from features.knowledge.storage import KnowledgeStore, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, _user_default_space_id
+from features.knowledge.storage import (
+    PUBLIC_KNOWLEDGE_OWNER,
+    PUBLIC_KNOWLEDGE_SPACE,
+    KnowledgeStore,
+    _user_default_space_id,
+)
 
 
 class KnowledgeStoreTests(unittest.TestCase):
@@ -22,6 +28,36 @@ class KnowledgeStoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_independent_connections_can_apply_the_same_legacy_schema_upgrade(self):
+        root = Path(self.tmp.name)
+        db = root / "legacy.sqlite3"
+        with sqlite3.connect(db) as conn:
+            conn.executescript("""
+                CREATE TABLE knowledge_docs (
+                    doc_id TEXT PRIMARY KEY, node_id TEXT, user_id TEXT, space_id TEXT,
+                    raw_content TEXT, content_md TEXT, summary TEXT, updated_at TEXT
+                );
+                CREATE TABLE knowledge_attachments (attachment_id TEXT PRIMARY KEY);
+                CREATE TABLE knowledge_doc_versions (user_id TEXT, doc_id TEXT, version_no INTEGER);
+            """)
+
+        barrier = threading.Barrier(4)
+
+        def open_store(_):
+            barrier.wait(timeout=5)
+            KnowledgeStore(db, root / "legacy-attachments")
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(open_store, range(4)))
+
+        with sqlite3.connect(db) as conn:
+            for table, column in (
+                ("knowledge_docs", "original_sha256"),
+                ("knowledge_attachments", "inline_image"),
+                ("knowledge_doc_versions", "attachments_json"),
+            ):
+                self.assertIn(column, {row[1] for row in conn.execute(f"PRAGMA table_info({table})")})
 
     def test_user_created_space_and_tree_doc_flow(self):
         self.assertEqual(self.store.list_spaces("u1"), [])

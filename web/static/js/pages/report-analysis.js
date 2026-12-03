@@ -517,7 +517,7 @@ function postFormDataWithProgress(url, formData, onProgress, activityToken = nul
         });
         xhr.addEventListener('abort', () => settle(reject, abortError()));
 
-        xhr.open('POST', url);
+        window.gmsOpenApiXhr(xhr, 'POST', url);
         xhr.send(formData);
     });
 }

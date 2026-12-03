@@ -242,8 +242,6 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             result = page.evaluate("""async () => {
-                const original = window.GmsDocumentAbort;
-                window.GmsDocumentAbort = new AbortController();
                 const caller = new AbortController();
                 const check = async (input, init) => {
                     try {
@@ -253,20 +251,16 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                         return error.name;
                     }
                 };
-                try {
-                    caller.abort();
-                    const callerResult = await check('/api/auth/status', {signal: caller.signal});
-                    const requestResult = await check(new Request('/api/auth/status',
-                        {signal: caller.signal}));
-                    window.GmsDocumentAbort.abort();
-                    const raw = await check('/api/auth/status');
-                    const explicit = await check('/api/auth/status',
-                        {signal: new AbortController().signal});
-                    const request = await check(new Request('/api/auth/status'));
-                    return [callerResult, requestResult, raw, explicit, request];
-                } finally {
-                    window.GmsDocumentAbort = original;
-                }
+                caller.abort();
+                const callerResult = await check('/api/auth/status', {signal: caller.signal});
+                const requestResult = await check(new Request('/api/auth/status',
+                    {signal: caller.signal}));
+                window.GmsDocumentAbort.abort();
+                const raw = await check('/api/auth/status');
+                const explicit = await check('/api/auth/status',
+                    {signal: new AbortController().signal});
+                const request = await check(new Request('/api/auth/status'));
+                return [callerResult, requestResult, raw, explicit, request];
             }""")
             self.assertEqual(result, ["AbortError"] * 5)
         finally:

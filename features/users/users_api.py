@@ -9,8 +9,8 @@ from pydantic import BaseModel, Field
 
 from features.auth import (
     CurrentUser,
-    authentication_required,
     auth_service,
+    authentication_required,
     get_authenticated_user,
     require_authenticated_user_when_auth_required,
     require_elevated_admin,
@@ -25,7 +25,6 @@ from foundation.timestamps import parse_utc, utc_now
 from . import runtime
 from .clients import (
     format_client_display_id,
-    get_client_display_id_from_request,
     get_client_id_from_request,
     get_client_ip,
     get_client_source,
@@ -65,7 +64,7 @@ async def get_client_info(request: Request):
     user = get_authenticated_user(request)
     client_ip = get_client_ip(request)
     username = get_client_username_from_request(request)
-    display_client_id = get_client_display_id_from_request(request)
+    display_client_id = format_client_display_id(username, client_ip)
     # Pre-login discovery returns host metadata, not an authenticated actor.
     # Never allocate account runtime state for a pre-login/expired session.
     client_id = user.actor_id if user else display_client_id
@@ -80,7 +79,7 @@ async def get_client_info(request: Request):
 
     logger.info(f"[ClientInfo] GET - IP: {client_ip} | Username: {username} | ClientID: {client_id}")
 
-    return JSONResponse(content={
+    return JSONResponse(headers={"Cache-Control": "private, no-store"}, content={
         "ip": client_ip,
         "client_id": client_id,
         "display_client_id": display_client_id,

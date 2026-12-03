@@ -94,7 +94,7 @@ async function startTest() {
             test_case: testCase,
             retry_dir: retryResult,
             test_suite: suitePath,
-            local_server: state.config?.local_server || state.clientDisplayId || state.clientId || ''
+            local_server: state.config?.local_server || ''
         });
 
         // ---- 核心操作成功：立即 commit RUNNING，后续任何失败都不回滚 ----

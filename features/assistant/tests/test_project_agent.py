@@ -550,13 +550,13 @@ async def test_guard_pauses_for_human_elevation_then_retries_the_exact_query(mod
 
     from features.assistant.executor import ActionExecutor
     from features.assistant.tests.test_agent_session_safety import _bare_request
+    from features.auth import CurrentUser
     from features.firmware import shares_api
 
     turn, _ = model
     # Exercise the real executor dependency graph, rather than model-supplied permission flags.
     execute = ActionExecutor()
     monkeypatch.setattr(agent, "executor", execute)
-    monkeypatch.setattr("features.assistant.executor.require_authenticated_user", lambda req: SimpleNamespace(role="user"))
     monkeypatch.setattr("features.auth.access.authentication_required", lambda: True)
 
     def gate(req):
@@ -571,6 +571,9 @@ async def test_guard_pauses_for_human_elevation_then_retries_the_exact_query(mod
     }])]
     current = session()
     req = _bare_request()
+    req.state.current_user = CurrentUser("test-owner", "operator", "user", "Operator")
+    req.state.auth_method = "session"
+    current["owner_id"] = current["client_id"] = req.state.current_user.id
     await agent.handle_project_turn(current, req, request("烧写固件"))
     assert current["status"] == "awaiting_authorization"
     assert current["agent_backend"]["state"] == "awaiting_authorization"

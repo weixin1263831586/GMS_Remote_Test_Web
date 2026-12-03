@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, Up
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from features.auth import require_permission
+from features.auth import browser_session_page, require_permission
 from foundation.error_model import ApiError
 
 from ..support import LOGIN_ASSETS, LOGIN_PANEL
@@ -94,7 +94,7 @@ async def debug_action(request: Request, session_id: str, body: DebugAction,
 
 @router.get("/api/devices/debug-sessions/{session_id}/review", response_class=HTMLResponse)
 def review_session(request: Request, session_id: str):
-    return HTMLResponse('''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
+    return browser_session_page(request, '''<!doctype html><html lang="zh-CN" data-ui-type-root="review"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>调试会话授权</title><link rel="stylesheet" href="/static/css/device-deployment-review.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
 <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">

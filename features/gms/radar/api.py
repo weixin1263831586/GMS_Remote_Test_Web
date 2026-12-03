@@ -7,8 +7,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, Response
 
-from features.auth import access as auth_access
-from features.auth import is_elevated, require_authenticated_user_when_auth_required, require_role_when_auth_required
+from features.auth import (
+    browser_session_page,
+    is_elevated,
+    require_authenticated_user_when_auth_required,
+    require_role_when_auth_required,
+)
 
 from .models import CATEGORIES, RadarConfig
 from .service import get_service
@@ -25,8 +29,7 @@ def radar_page(request: Request, _user=READ):
     templates = request.app.state.shell_templates
     dialog = templates.get_template('dialogs/update-radar-settings.html').render(request=request)
     html = html.replace('{{RADAR_SETTINGS_DIALOG}}', dialog)
-    return HTMLResponse(html,
-                        headers={'Cache-Control': 'no-cache'})
+    return browser_session_page(request, html)
 
 
 @router.get('/gms-update-radar/page.js')
@@ -43,8 +46,7 @@ def status(request: Request, response: Response, _user=READ):
     # Read-only capability flag. Match the actual admin dependency, including
     # anonymous dev mode and a temporarily elevated human session. Never expose
     # private notification settings or use GET /settings as a role probe.
-    can_manage = (not auth_access.authentication_required()
-                  or (_user is not None and (_user.role == 'admin' or is_elevated(request))))
+    can_manage = _user is None or is_elevated(request)
     return {'success': True, 'data': {
         **{k: config[k] for k in ('enabled', 'scan_time', 'timezone', 'next_run_at', 'tasks')},
         'can_manage': can_manage,

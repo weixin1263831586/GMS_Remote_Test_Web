@@ -1,115 +1,5 @@
 // Shared API helpers.
 
-// Pin each document to the identity it was initialized with. Cookies are
-// shared across tabs; an old document must never act with a new account.
-let gmsDocumentActor = null;
-let gmsIdentityReloading = false;
-const gmsNativeFetch = window.fetch.bind(window);
-const GMS_ACCOUNT_EVENT = 'gms_account_session_changed';
-function gmsReloadIdentity() {
-    if (gmsIdentityReloading) return;
-    gmsIdentityReloading = true;
-    window.GmsDocumentAbort?.abort();
-    window.location.reload();
-}
-function gmsPublishIdentityChange() {
-    try { localStorage.setItem(GMS_ACCOUNT_EVENT, String(Date.now()) + ':' + Math.random().toString(36).slice(2)); } catch (_) {}
-    gmsReloadIdentity();
-}
-window.addEventListener('storage', event => {
-    if (event.key === GMS_ACCOUNT_EVENT) gmsReloadIdentity();
-});
-window.addEventListener('pageshow', event => {
-    if (event.persisted) gmsReloadIdentity();
-});
-window.fetch = async function(input, init = {}) {
-    const url = new URL(input instanceof Request ? input.url : input, location.href);
-    let actor = gmsDocumentActor;
-    if (actor === null && window.parent !== window) {
-        try { actor = window.parent.gmsExpectedDocumentActor?.() ?? null; } catch (_) {}
-    }
-    const localApi = url.origin === location.origin && url.pathname.startsWith('/api/');
-    const documentSignal = localApi ? window.GmsDocumentAbort?.signal : null;
-    if (localApi) {
-        if (gmsIdentityReloading || documentSignal?.aborted) {
-            throw new DOMException('登录页面已失效', 'AbortError');
-        }
-        const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
-        if (actor !== null) headers.set('X-GMS-Expected-Actor', encodeURIComponent(actor));
-        // Raw fetch callers and Request objects share the document lifetime
-        // without losing their own cancellation signal.
-        const callerSignal = init.signal ?? (input instanceof Request ? input.signal : null);
-        const signal = documentSignal && callerSignal && callerSignal !== documentSignal
-            ? AbortSignal.any([documentSignal, callerSignal])
-            : documentSignal || callerSignal;
-        init = {...init, headers, signal};
-    }
-    const response = await gmsNativeFetch(input, init);
-    if (localApi && (gmsIdentityReloading || documentSignal?.aborted)) {
-        throw new DOMException('登录页面已失效', 'AbortError');
-    }
-    if (localApi && response.headers.get('X-GMS-Identity-Changed') === '1') {
-        gmsReloadIdentity();
-        throw new DOMException('登录身份已变化', 'AbortError');
-    }
-    return response;
-};
-window.gmsExpectedDocumentActor = () => gmsDocumentActor;
-
-// A WebSocket opened by a stale document must not silently adopt the
-// replacement cookie. Pin the handshake to the same identity as fetch.
-// The public actor ID is not a credential: the server still verifies Cookie.
-const GmsNativeWebSocket = window.WebSocket;
-window.WebSocket = class extends GmsNativeWebSocket {
-    constructor(url, protocols) {
-        const endpoint = new URL(url, location.href);
-        if (endpoint.protocol === 'http:') endpoint.protocol = 'ws:';
-        if (endpoint.protocol === 'https:') endpoint.protocol = 'wss:';
-        const localApi = endpoint.host === location.host && endpoint.pathname.startsWith('/api/');
-        let actor = gmsDocumentActor;
-        if (actor === null && window.parent !== window) {
-            try { actor = window.parent.gmsExpectedDocumentActor?.() ?? null; } catch (_) {}
-        }
-        if (localApi) {
-            if (gmsIdentityReloading || window.GmsDocumentAbort?.signal.aborted) {
-                throw new DOMException('登录页面已失效', 'AbortError');
-            }
-            if (actor !== null) endpoint.searchParams.set('_gms_actor', actor);
-        }
-        super(localApi ? endpoint.href : url, protocols);
-    }
-};
-
-// Account-private browser preferences never fall back to a host or an
-// unscoped legacy key. The document actor is pinned until reload.
-window.gmsPrivateStorageKey = function(key) {
-    if (gmsIdentityReloading || !state.authReady || !gmsDocumentActor) return null;
-    return key + ':' + encodeURIComponent(gmsDocumentActor);
-};
-// Storage namespace is fixed by the authenticated document, never by a
-// transient elevated role or a mutable host display name.
-window.gmsReadPrivateStorage = function(key, session = false) {
-    const scoped = window.gmsPrivateStorageKey(key);
-    try { return scoped ? (session ? sessionStorage : localStorage).getItem(scoped) : null; }
-    catch (_) { return null; }
-};
-window.gmsWritePrivateStorage = function(key, value, session = false) {
-    const scoped = window.gmsPrivateStorageKey(key);
-    try { if (scoped) (session ? sessionStorage : localStorage).setItem(scoped, value); } catch (_) {}
-};
-window.gmsRemovePrivateStorage = function(key, session = false) {
-    const scoped = window.gmsPrivateStorageKey(key);
-    try { if (scoped) (session ? sessionStorage : localStorage).removeItem(scoped); } catch (_) {}
-};
-
-window.GmsDocumentAbort = new AbortController();
-window.addEventListener('pagehide', () => window.GmsDocumentAbort.abort());
-window.addEventListener('pageshow', event => {
-    if (event.persisted && window.GmsDocumentAbort.signal.aborted) {
-        window.GmsDocumentAbort = new AbortController();
-    }
-});
-
 function isApiRequestCancelled(error, signal) {
     return signal?.aborted === true || error?.name === 'AbortError';
 }
@@ -800,7 +690,6 @@ function restoreAccountPreferences() {
         const groups = JSON.parse(window.gmsReadPrivateStorage('gms_collapsed_groups') || '[]');
         state.collapsedGroups = new Set(Array.isArray(groups) ? groups : []);
     } catch (_) { state.collapsedGroups = new Set(); }
-    state.currentLogTab = window.gmsReadPrivateStorage('gms_test_log_tab', true) === 'module' ? 'module' : 'system';
     state.browserNotificationsEnabled = window.gmsReadPrivateStorage('gms_browser_notifications') === 'true'
         && typeof Notification !== 'undefined' && Notification.permission === 'granted';
 }
@@ -809,7 +698,6 @@ async function ensureAuthenticatedBeforeAppStart() {
     // Admin role authority and temporary user grants share the effective status.
     // Restoring a browser tab must not revoke another tab's session grant.
     const status = await fetchAuthStatus();
-    gmsDocumentActor = status.authenticated && status.user?.id ? 'user:' + status.user.id : 'anonymous';
     state.authRequired = status.auth_required !== false;
     state.defaultAdminUsername = String(status.default_admin_username || '').trim();
     state.authSetupRequired = Boolean(status.setup_required);

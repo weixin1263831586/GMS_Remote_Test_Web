@@ -136,7 +136,7 @@ async function applyRunHistoryFilters(view) {
     state.reports_only = qs('history-reports-only-runs').checked;
     state.limit = Number(qs(`history-limit-${view}`).value);
     resetRunHistoryPage(view);
-    try { window.sessionStorage.setItem(`gms_automation_history_${view}`, JSON.stringify(state)); } catch (_) {}
+    try { window.gmsPrivateSessionStorage.setItem(`gms_automation_history_${view}`, JSON.stringify(state)); } catch (_) {}
     try { await loadRuns(); } catch (error) { toast(error.message); }
 }
 

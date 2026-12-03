@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import tempfile
 from unittest.mock import patch
 
 import pytest
@@ -116,7 +117,7 @@ def test_source_flash_downloads_when_only_the_test_host_has_the_image():
         assert path == temporary
         assert path != "/suite/update.img"
         assert downloaded == {"remote": "/suite/update.img", "local": path}
-        assert path.startswith("/tmp/")
+        assert os.path.dirname(path) == tempfile.gettempdir()
     finally:
         if path:
             os.remove(path)

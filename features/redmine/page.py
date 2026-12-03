@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
+from features.auth import browser_session_page
 from foundation.error_model import ApiError
 
 
@@ -46,7 +47,7 @@ async def redmine_agent_page(request: Request):
         "{{REDMINE_CSS}}",
         (_UI_DIR / "page.css").read_text(encoding="utf-8").rstrip(),
     )
-    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+    return browser_session_page(request, html)
 
 
 def _asset_response(asset_name: str) -> Response:

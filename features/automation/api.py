@@ -13,6 +13,7 @@ from features.auth import (
     AGENT_ROLE,
     CurrentUser,
     MachineAuthorityError,
+    browser_session_page,
     get_authenticated_user,
     is_elevated,
     is_machine_principal,
@@ -132,14 +133,14 @@ def configure_automation_service(service: AutomationService) -> None:
 
 
 @page_router.get('/automation', response_class=HTMLResponse)
-async def automation_page():
+async def automation_page(request: Request):
     ui_dir = Path(__file__).with_name('ui')
     html = (ui_dir / 'page.html').read_text(encoding='utf-8')
     html = html.replace(
         '{{AUTOMATION_CSS}}',
         (ui_dir / 'page.css').read_text(encoding='utf-8'),
     )
-    return HTMLResponse(html, headers={'Cache-Control': 'no-store, no-cache, must-revalidate'})
+    return browser_session_page(request, html)
 
 
 @page_router.get('/automation/{ui_asset}', include_in_schema=False)

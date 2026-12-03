@@ -8,6 +8,8 @@ from pathlib import Path
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
+from features.auth import browser_session_page
+
 from .mainline_records import escape_like
 from .repository import DB_PATH, connect
 from .update_records import query_bulletin_patches
@@ -335,9 +337,9 @@ async def mainline_critical_patch_gerrit(
 
 
 @router.get('/gms-update-center', response_class=HTMLResponse)
-async def gms_update_center_page():
+async def gms_update_center_page(request: Request):
     page_path = Path(__file__).with_name('ui') / 'page.html'
-    return HTMLResponse(page_path.read_text(encoding='utf-8'), headers={'Cache-Control': 'no-cache'})
+    return browser_session_page(request, page_path.read_text(encoding='utf-8'))
 
 
 @router.get('/gms-update-center/page.js')

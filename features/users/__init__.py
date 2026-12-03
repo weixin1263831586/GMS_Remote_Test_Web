@@ -10,9 +10,9 @@ from .clients import (
     is_manual_username_fallback_error,
     normalize_client_display_id,
     owner_id_from_request,
-    request_identity_context,
     parse_client_id,
     probe_windows_usbipd,
+    request_identity_context,
     resolve_client_display_id,
     resolve_tailscale_device_host,
 )
@@ -33,8 +33,8 @@ from .workspace_context import load_workspace_context, save_workspace_context
 
 
 __all__ = [
-    "audit_request_identity",
     "ClientInfoRequest",
+    "audit_request_identity",
     "auto_assign_new_devices",
     "build_device_group_map",
     "client_manager",
@@ -55,9 +55,9 @@ __all__ = [
     "normalize_client_display_id",
     "normalize_device_groups",
     "owner_id_from_request",
-    "request_identity_context",
     "parse_client_id",
     "probe_windows_usbipd",
+    "request_identity_context",
     "resolve_client_display_id",
     "resolve_tailscale_device_host",
     "save_device_groups",

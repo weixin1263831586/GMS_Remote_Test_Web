@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from features.system import websocket_security
 
@@ -15,18 +16,17 @@ class WebSocketIdentityTests(unittest.TestCase):
             id="opaque-user-id",
             # 对齐 CurrentUser：actor_id 是 .id 的显式别名（ADR 0010）。
             actor_id="opaque-user-id",
-            username="hcq",
+            username="platform-user",
         )
 
-        client_id, display_id, username = websocket_security.get_websocket_client_identity(
-            websocket,
-            "hcq",
-            user,
-        )
+        with patch.object(websocket_security, "get_client_username_from_request", return_value="host-user"):
+            client_id, display_id, username = websocket_security.get_websocket_client_identity(
+                websocket, "platform-user", user,
+            )
 
         self.assertEqual(client_id, "opaque-user-id")
-        self.assertEqual(display_id, "hcq@172.16.14.66")
-        self.assertEqual(username, "hcq")
+        self.assertEqual(display_id, "host-user@172.16.14.66")
+        self.assertEqual(username, "host-user")
 
     def test_terminal_runtime_key_is_namespaced_by_authenticated_user(self):
         websocket = SimpleNamespace(
@@ -41,11 +41,10 @@ class WebSocketIdentityTests(unittest.TestCase):
             username="hcq",
         )
 
-        client_id, _display_id, _username = websocket_security.get_websocket_client_identity(
-            websocket,
-            "terminal_shared",
-            user,
-        )
+        with patch.object(websocket_security, "get_client_username_from_request", return_value="unknown"):
+            client_id, _display_id, _username = websocket_security.get_websocket_client_identity(
+                websocket, "terminal_shared", user,
+            )
 
         self.assertEqual(client_id, "opaque-user-id:terminal_shared")
 

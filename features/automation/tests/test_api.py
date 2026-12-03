@@ -530,8 +530,9 @@ class AutomationApiTests(unittest.TestCase):
         self.assertIn("'automation': 'GMS ATS", template)
 
     def test_automation_page_exposes_workflow_controls(self):
-        response = asyncio.run(automation_api.automation_page())
+        response = asyncio.run(automation_api.automation_page(self.request_for('alice')))
         html = response.body.decode('utf-8')
+        self.assertIn('name="gms-document-actor" content="user:id-alice"', html)
         self.assertIn('role="tablist" aria-label="GMS ATS workflow"', html)
         self.assertIn('data-workflow="create"', html)
         self.assertIn('id="automation-preflight-run"', html)

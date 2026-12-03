@@ -42,6 +42,7 @@ class KnowledgeVersionMixin:
                     ON knowledge_doc_versions(user_id, doc_id, version_no DESC);
                 """
             )
+            conn.execute("BEGIN IMMEDIATE")
             columns = {row[1] for row in conn.execute('PRAGMA table_info(knowledge_doc_versions)')}
             for name in ('source_file', 'original_attachment_id', 'original_sha256', 'attachment_revision'):
                 if name not in columns:
