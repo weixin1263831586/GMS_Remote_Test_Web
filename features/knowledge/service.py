@@ -157,6 +157,7 @@ class KnowledgeService:
             source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
             source_file=filename,
             original_path=file_path,
+            parsed_structure=parsed.get("structure"),
         )
         return doc
 
@@ -167,7 +168,8 @@ class KnowledgeService:
             return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本"}
         return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
                                          text=text, summary=_summary(text),
-                                         source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload")
+                                         source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
+                                          parsed_structure=parsed.get("structure"))
 
     def document_understanding(self, user_id, *, approved_only=False, sync=False, batch_size=4):
         """Process only the authenticated owner's ordinary or explicitly approved corpus."""

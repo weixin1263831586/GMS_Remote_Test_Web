@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from lxml import etree, html
 
-from foundation.document_parser import PdfParseError, parse_pdf_markdown
+from foundation.document_parser import PdfParseError, parse_pdf
 
 from .markdown_bundle import read_bundle_document
 
@@ -136,7 +136,7 @@ def _docx_text(path):
     return "\n\n".join(blocks)
 
 
-def parse_file(path: str, filename: str = "", *, policy_import: bool = False) -> dict[str, str]:
+def parse_file(path: str, filename: str = "", *, policy_import: bool = False) -> dict:
     file_path = Path(path)
     suffix = (file_path.suffix or Path(filename).suffix).lower()
     source = suffix.lstrip(".") or "file"
@@ -146,7 +146,8 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
         elif suffix in TEXT_SUFFIXES:
             text = file_path.read_text(encoding="utf-8", errors="replace")
         elif suffix == ".pdf":
-            text = parse_pdf_markdown(file_path)
+            result = parse_pdf(file_path)
+            return {"text": result.markdown, "source": source, "structure": result.structure}
         elif suffix == ".docx":
             text = _docx_text(file_path)
         elif suffix == ".zip" and not policy_import:

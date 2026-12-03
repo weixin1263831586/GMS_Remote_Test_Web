@@ -5,9 +5,11 @@ replacement characters or a partial conversion as a successful import.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import unicodedata
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -16,6 +18,8 @@ logger = logging.getLogger(__name__)
 MAX_PDF_PAGES = 500
 MAX_PDF_BYTES = 100 * 1024 * 1024
 MAX_PDF_CHARS = 5_000_000
+MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v2"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
@@ -97,7 +101,17 @@ def _has_text(markdown: str) -> bool:
     return bool(re.sub(r"<!--.*?-->", "", markdown, flags=re.DOTALL).strip())
 
 
+@dataclass(frozen=True)
+class ParsedPdf:
+    markdown: str
+    structure: dict
+
+
 def parse_pdf_markdown(path: str | Path) -> str:
+    return parse_pdf(path, include_structure=False).markdown
+
+
+def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
     """Convert locally, retry suspect pages, retain physical page numbering.
 
     An image-only/blank page may remain without text after OCR. Such pages are
@@ -111,29 +125,46 @@ def parse_pdf_markdown(path: str | Path) -> str:
             if set(document.pages) != set(range(1, count + 1)):
                 raise PdfParseError("PDF 解析页码不完整")
             parts = []
+            page_map = []
+            # Native Docling JSON retains layout, provenance, table cells and
+            # coordinate origin. An OCR override supersedes its native page.
+            native = document.export_to_dict() if include_structure else {}
+            overrides = {}
             total = 0
             for number in range(1, count + 1):
                 markdown = _markdown(document, number)
+                selected = "native"
                 broken = has_broken_text(markdown)
                 if broken or not _has_text(markdown):
                     recovered = _convert(path, full_page=True, page_range=(number, number))
                     if set(recovered.pages) != {number}:
                         raise PdfParseError(f"PDF 第 {number} 页 OCR 页码不匹配")
                     markdown = _markdown(recovered, number)
+                    selected = "ocr"
+                    if include_structure:
+                        overrides[str(number)] = recovered.export_to_dict()
                     if broken and not _has_text(markdown):
                         raise PdfParseError(f"PDF 第 {number} 页 OCR 后文本缺失")
                 if has_broken_text(markdown):
                     raise PdfParseError(f"PDF 第 {number} 页 OCR 后仍存在乱码")
                 if not _has_text(markdown):
+                    page_map.append({"page": number, "selected": selected, "status": "no_text"})
                     continue
                 part = f"## PDF 第 {number} 页\n\n{markdown}"
+                start = total
+                page_map.append({"page": number, "selected": selected, "status": "text",
+                                 "start": start, "end": start + len(part)})
                 total += len(part) + 2
                 if total > MAX_PDF_CHARS:
                     raise PdfParseError("PDF 解析文本超过大小限制")
                 parts.append(part)
             if not parts:
                 raise PdfParseError("PDF OCR 后仍无可检索文本")
-            return "\n\n".join(parts)
+            structure = {"parser_revision": PDF_PARSER_REVISION, "page_count": count,
+                         "pages": page_map, "native": native, "ocr_overrides": overrides}
+            if include_structure and len(json.dumps(structure, ensure_ascii=False).encode("utf-8")) > MAX_STRUCTURE_BYTES:
+                raise PdfParseError("PDF 结构化解析产物超过大小限制")
+            return ParsedPdf("\n\n".join(parts), structure if include_structure else {})
     except PdfParseError:
         raise
     except ImportError as exc:

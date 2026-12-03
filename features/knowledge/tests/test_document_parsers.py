@@ -47,7 +47,7 @@ def test_pdf_preserves_original_page_numbers_and_ignores_empty_pages(tmp_path, m
 
     def convert(path, *, full_page=False, page_range=None):
         selected = {page_range[0]: ""} if full_page else pages
-        return SimpleNamespace(pages=selected,
+        return SimpleNamespace(pages=selected, export_to_dict=lambda: {},
                                export_to_markdown=lambda page_no, **kwargs: selected[page_no])
 
     monkeypatch.setattr(document_parser, "_page_count", lambda _: 3)
@@ -67,7 +67,7 @@ def test_pdf_recovers_corrupted_configuration_and_keeps_good_pages(tmp_path, mon
         calls.append((full_page, page_range))
         pages = {2: "PRODUCT_SHIPPING_API_LEVEL := 33"} if full_page else {
             1: "Android GMS", 2: "PRODUCT_SHIPPING_API_LEVEL := �"}
-        return SimpleNamespace(pages=pages,
+        return SimpleNamespace(pages=pages, export_to_dict=lambda: {},
                                export_to_markdown=lambda page_no, **kwargs: pages[page_no])
 
     monkeypatch.setattr(document_parser, "_page_count", lambda _: 2)
@@ -76,6 +76,11 @@ def test_pdf_recovers_corrupted_configuration_and_keeps_good_pages(tmp_path, mon
     assert "PRODUCT_SHIPPING_API_LEVEL := 33" in result["text"]
     assert "�" not in result["text"]
     assert calls == [(False, None), (True, (2, 2))]
+    structure = result["structure"]
+    assert structure["pages"][1]["selected"] == "ocr"
+    assert "2" in structure["ocr_overrides"]
+    page = structure["pages"][1]
+    assert result["text"][page["start"]:page["end"]].endswith(":= 33")
 
 
 def test_pdf_rejects_unrecovered_garbage_and_missing_pages(tmp_path, monkeypatch):
@@ -85,7 +90,7 @@ def test_pdf_rejects_unrecovered_garbage_and_missing_pages(tmp_path, monkeypatch
 
     monkeypatch.setattr(document_parser, "_page_count", lambda _: 1)
     monkeypatch.setattr(document_parser, "_convert", lambda *args, **kwargs:
-                        SimpleNamespace(pages={1: None},
+                        SimpleNamespace(pages={1: None}, export_to_dict=lambda: {},
                                         export_to_markdown=lambda **kw: "rk�"))
     result = parse_file(str(tmp_path / "source.pdf"))
     assert not result["text"]
@@ -133,7 +138,7 @@ def test_pdf_does_not_discard_corrupt_page_if_ocr_returns_nothing(tmp_path, monk
     monkeypatch.setattr(document_parser, "_page_count", lambda _: 1)
     monkeypatch.setattr(document_parser, "_convert",
                         lambda path, full_page=False, **kwargs:
-                        SimpleNamespace(pages={1: None},
+                        SimpleNamespace(pages={1: None}, export_to_dict=lambda: {},
                                         export_to_markdown=lambda **kw: "" if full_page else "rk�"))
     result = parse_file(str(tmp_path / "source.pdf"))
     assert not result["text"]

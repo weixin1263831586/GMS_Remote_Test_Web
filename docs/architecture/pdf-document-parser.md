@@ -9,3 +9,7 @@
 - 既有 PDF Markdown 和索引不会被自动替换：使用知识空间“更新版本”提交同一原始 PDF 后，沿既有版本与索引机制重新构建。不要直接删除乱码字符或让 LLM 猜测技术数值。
 - 安装：在系统实际使用的 Python 环境执行 `python -m pip install -r requirements.txt`。模型首次加载及全仓库依赖兼容性应在 Runner 上验证。
 - 专项测试：`python -m pytest features/knowledge/tests/test_document_parsers.py -q`。这些单元测试使用替身验证质量门禁，不代表实际 OCR 字符准确率；需另行用 Rockchip 原文逐页核对。
+
+## 结构化证据
+
+新导入与重新解析在同一数据库事务内保存 Docling JSON、逐页 Markdown 字符范围及 OCR 覆盖页，按所有者、文档、原始文件哈希与 Markdown 哈希隔离。旧正文与旧版本不能误用新坐标。原生 JSON 中被 OCR 覆盖的页仅用于诊断，不得作为检索证据；以 pages 中 selected 指定的结果为准。当前 UI 与 RAG 尚未消费区域坐标，图片仍为占位符。
