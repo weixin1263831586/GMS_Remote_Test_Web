@@ -29,7 +29,7 @@ def open_ssh_connection(*args, **kwargs) -> paramiko.SSHClient:
         raise
 
 
-async def open_ssh_connection_async(*args, **kwargs) -> paramiko.SSHClient:
+async def acquire_ssh_async(acquire, *args, **kwargs):
     """Dispose a connection that finishes after the async caller is cancelled."""
     lock = threading.Lock()
     cancelled = False
@@ -37,11 +37,12 @@ async def open_ssh_connection_async(*args, **kwargs) -> paramiko.SSHClient:
 
     def connect():
         nonlocal opened
-        client = open_ssh_connection(*args, **kwargs)
+        client = acquire(*args, **kwargs)
         with lock:
             if cancelled:
-                with suppress(Exception):
-                    client.close()
+                if client is not None:
+                    with suppress(Exception):
+                        client.close()
                 return None
             opened = client
         return client
@@ -60,6 +61,10 @@ async def open_ssh_connection_async(*args, **kwargs) -> paramiko.SSHClient:
                 completed.exception()
         task.add_done_callback(consume)
         raise
+
+
+async def open_ssh_connection_async(*args, **kwargs) -> paramiko.SSHClient:
+    return await acquire_ssh_async(open_ssh_connection, *args, **kwargs)
 
 
 def open_ssh_terminal(client, *, term="xterm-256color", resize=True):

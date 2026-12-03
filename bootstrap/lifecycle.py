@@ -80,6 +80,9 @@ async def _periodic_cleanup() -> None:
         try:
             await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
             global_state.cleanup_old_user_states()
+            from features.system.host.ssh import ssh_manager
+
+            await asyncio.to_thread(ssh_manager.pool.prune)
             # 无 job 命令（device_action/flash）的实时日志事件只在
             # delete_job 清理，终态后仍会无限累积；按保留期定期裁剪。
             try:
@@ -371,6 +374,9 @@ def create_lifespan(services: AppServices):
                     pass
                 stop_usbip_reconnect_tasks()
                 stop_usb_monitor()
+                from features.system.host.ssh import ssh_manager
+
+                await asyncio.to_thread(ssh_manager.pool.close)
                 await novnc_session.close()
                 app.state.novnc_client_session = None
 

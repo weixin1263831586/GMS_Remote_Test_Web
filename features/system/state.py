@@ -6,7 +6,6 @@
 """
 
 import logging
-import queue
 import threading
 import time
 from datetime import timedelta
@@ -15,7 +14,6 @@ from starlette.websockets import WebSocketState
 
 from foundation.common_utils import CommonUtils
 from foundation.config import (
-    DEVICE_SSH_POOLS_MAX,
     FIRMWARE_UPLOAD_PROGRESS_MAX_ITEMS_PER_CLIENT,
     UPLOAD_PROGRESS_MAX_AGE_SECONDS,
     USBIP_STATE_MAX_AGE_SECONDS,
@@ -23,7 +21,6 @@ from foundation.config import (
     USER_STATE_STALE_RUNNING_HOURS,
 )
 from foundation.networking import split_host_port
-from foundation.ssh_connection import open_ssh_connection
 from foundation.timestamps import parse_utc, utc_now
 
 
@@ -51,9 +48,6 @@ class GlobalState:
         self.usbip_devices_source_lock = threading.Lock()
         self.test_logs_lock = threading.Lock()
         self.last_saved_log_file = {}  # {client_id: log_file_path}
-        self.device_ssh_pools = {}
-        self.device_ssh_pools_lock = threading.Lock()
-        self.device_ssh_pools_max = DEVICE_SSH_POOLS_MAX
         # APK 分析任务表：{task_id: {status, progress, apk_path, output_dir,
         # filename, timestamp, error}}
         self.apk_analysis_tasks = {}
@@ -158,90 +152,25 @@ class GlobalState:
             logger.error(f"Error cleaning up user states: {e}")
 
     def device_ssh_pool_get(self, pool_key: str, config: dict, pool_size: int = 3):
-        """
-        从设备SSH连接池获取或创建连接
+        """Resolve the device host and use the same SSH lease service."""
+        from features.system.host.ssh import ssh_manager
 
-        使用FIFO策略清理最老的连接池,防止内存泄漏
-        """
-        with self.device_ssh_pools_lock:
-            # 限制连接池数量,防止内存泄漏
-            if pool_key not in self.device_ssh_pools:
-                if len(self.device_ssh_pools) >= self.device_ssh_pools_max:
-                    oldest_key = next(iter(self.device_ssh_pools))
-                    old_pool = self.device_ssh_pools.pop(oldest_key)
-                    while not old_pool.empty():
-                        ssh = old_pool.get_nowait()
-                        self._close_ssh_safely(ssh)
-                    logger.info(f"[Device SSH Pool] Cleaned oldest pool: {oldest_key}")
-
-                self.device_ssh_pools[pool_key] = queue.Queue(maxsize=pool_size)
-
-            pool = self.device_ssh_pools[pool_key]
-
-        max_attempts = pool.maxsize
-        for attempt in range(max_attempts):
-            try:
-                ssh = pool.get_nowait()
-                try:
-                    transport = ssh.get_transport() if ssh else None
-                    if transport and transport.is_active():
-                        logger.debug(f"[Device SSH Pool] Reused connection for {pool_key}")
-                        return ssh
-                    else:
-                        logger.debug(f"[Device SSH Pool] Connection {attempt+1}/{max_attempts} is inactive")
-                        self._close_ssh_safely(ssh)
-                except Exception as e:
-                    logger.debug(f"[Device SSH Pool] Connection {attempt+1}/{max_attempts} check failed: {e}")
-                    self._close_ssh_safely(ssh)
-            except queue.Empty:
-                break
-
-        logger.debug(f"[Device SSH Pool] Creating new connection for {pool_key}")
-        return self._create_device_ssh_connection(pool_key, config)
-
-    def device_ssh_pool_return(self, pool_key: str, ssh):
-        """
-        归还连接到设备SSH连接池
-
-        Args:
-            pool_key: 连接池键值
-            ssh: SSHClient 对象
-        """
-        with self.device_ssh_pools_lock:
-            if pool_key in self.device_ssh_pools:
-                try:
-                    self.device_ssh_pools[pool_key].put_nowait(ssh)
-                except queue.Full:
-                    self._close_ssh_safely(ssh)
-            else:
-                self._close_ssh_safely(ssh)
-
-    def _create_device_ssh_connection(self, pool_key: str, config: dict):
-        """创建设备主机 SSH 连接，失败时返回 None。"""
-        device_host = config.get('device_host', pool_key)
-        if not device_host:
-            logger.error("[Device SSH Pool] No device host in config")
+        device_host = config.get("device_host") or pool_key
+        password = config.get("device_pswd", "")
+        if not device_host or "@" not in device_host or not password:
             return None
-
-        if '@' not in device_host:
-            logger.error(f"[Device SSH Pool] Device host format should be user@host: {device_host}")
-            return None
-
         username, hostname = CommonUtils.parse_host_address(device_host)
         hostname, port = split_host_port(hostname)
-        password = config.get('device_pswd', '')
+        return ssh_manager.get_connection({
+            "host": hostname, "port": port, "username": username,
+            "password": password, "authorization_scope": "machine:windows-source",
+            "health_probe": None,
+        })
 
-        if not password:
-            logger.error(f"[Device SSH Pool] No SSH password configured for {pool_key}")
-            return None
+    def device_ssh_pool_return(self, pool_key: str, ssh):
+        from features.system.host.ssh import ssh_manager
 
-        try:
-            ssh = open_ssh_connection(hostname=hostname, port=port, username=username, password=password, timeout=10)
-            logger.info(f"[Device SSH Pool] Connected to {pool_key}")
-            return ssh
-        except Exception as e:
-            logger.error(f"[Device SSH Pool] Failed to connect to {pool_key}: {e}")
-            return None
+        ssh_manager.return_connection(ssh)
 
 
 global_state = GlobalState()

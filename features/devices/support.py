@@ -10,6 +10,7 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from foundation.error_model import ApiError
+from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 
 from . import runtime
@@ -528,7 +529,7 @@ class AsyncSSHConnection:
         self._ssh_manager = runtime.ssh_manager
 
     async def __aenter__(self):
-        self.ssh = await asyncio.to_thread(
+        self.ssh = await acquire_ssh_async(
             self._ssh_manager.get_connection, self.config
         )
         if not self.ssh:
@@ -539,12 +540,15 @@ class AsyncSSHConnection:
             )
         return self.ssh
 
-    async def __aexit__(self, *_exc):
+    async def __aexit__(self, exc_type, *_exc):
         if self.ssh:
             try:
-                await asyncio.to_thread(
-                    self._ssh_manager.return_connection, self.ssh
-                )
+                if exc_type is not None:
+                    await asyncio.to_thread(self.ssh.close)
+                else:
+                    await asyncio.to_thread(
+                        self._ssh_manager.return_connection, self.ssh
+                    )
             except Exception as e:
                 logger.error(f"Failed to return SSH connection: {e}")
 
