@@ -79,11 +79,29 @@
 
     const NativeWebSocket = window.WebSocket;
     const documentSockets = new Set();
+    const reconnectTimers = new Set();
+    window.gmsSocketSessionActive = () => !lifetime.signal.aborted;
+    window.gmsSocketCanReconnect = code => !lifetime.signal.aborted && ![1000, 4401, 4403, 4404].includes(code);
+    window.gmsScheduleSocketReconnect = (callback, delay) => {
+        if (lifetime.signal.aborted) return null;
+        const id = setTimeout(() => {
+            reconnectTimers.delete(id);
+            if (!lifetime.signal.aborted) callback();
+        }, delay);
+        reconnectTimers.add(id);
+        return id;
+    };
+    window.gmsCancelSocketReconnect = id => {
+        clearTimeout(id);
+        reconnectTimers.delete(id);
+    };
     lifetime.signal.addEventListener('abort', () => {
         for (const socket of documentSockets) {
             if (socket.readyState < NativeWebSocket.CLOSING) socket.close(1000, 'Document session ended');
         }
         documentSockets.clear();
+        for (const timer of reconnectTimers) clearTimeout(timer);
+        reconnectTimers.clear();
     }, {once: true});
     window.WebSocket = class extends NativeWebSocket {
         constructor(url, protocols) {

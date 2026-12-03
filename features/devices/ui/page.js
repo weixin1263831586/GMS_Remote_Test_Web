@@ -564,7 +564,8 @@
     }
 
     function connectSocket(session) {
-        clearTimeout(session.reconnectTimer);
+        if (!window.gmsSocketSessionActive()) return;
+        window.gmsCancelSocketReconnect(session.reconnectTimer);
         session.socketGeneration += 1;
         const generation = session.socketGeneration;
         if (session.socket) session.socket.close();
@@ -601,8 +602,8 @@
             session.socket = null;
             setWritable(session, false);
             setSocketStatus(session, event.code === 4404 ? '请先绑定' : '已断开', 'offline');
-            if (![4401, 4403, 4404].includes(event.code)) {
-                session.reconnectTimer = setTimeout(() => connectSocket(session), 2000);
+            if (window.gmsSocketCanReconnect(event.code)) {
+                session.reconnectTimer = window.gmsScheduleSocketReconnect(() => connectSocket(session), 2000);
             }
         };
     }
@@ -829,7 +830,7 @@
         session.historyGeneration += 1;
         if (session.socket) session.socket.close();
         session.socket = null;
-        clearTimeout(session.reconnectTimer);
+        window.gmsCancelSocketReconnect(session.reconnectTimer);
         session.resizeObserver?.disconnect();
         session.terminal?.dispose();
         session.pane.remove();
@@ -922,7 +923,7 @@
             state.sessions.forEach(session => {
                 session.closed = true;
                 if (session.socket) session.socket.close();
-                clearTimeout(session.reconnectTimer);
+                window.gmsCancelSocketReconnect(session.reconnectTimer);
                 session.resizeObserver?.disconnect();
                 session.terminal?.dispose();
             });

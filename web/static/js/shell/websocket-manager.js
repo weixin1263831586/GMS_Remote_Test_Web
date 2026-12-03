@@ -47,10 +47,10 @@ function scheduleConnectedDeviceCatchup(expectedSerials, delays) {
 }
 
 function scheduleWebSocketReconnect() {
-    if (state.websocketReconnectTimer) return;
+    if (!window.gmsSocketSessionActive() || state.websocketReconnectTimer) return;
     const delay = Math.min(5000 * 2 ** Math.min(wsReconnectAttempts, 4), 60000);
     wsReconnectAttempts += 1;
-    state.websocketReconnectTimer = setTimeout(() => {
+    state.websocketReconnectTimer = window.gmsScheduleSocketReconnect(() => {
         state.websocketReconnectTimer = null;
         debugLog('[WebSocket] Attempting to reconnect...');
         initWebSocket();
@@ -58,6 +58,7 @@ function scheduleWebSocketReconnect() {
 }
 
 function initWebSocket() {
+    if (!window.gmsSocketSessionActive()) return;
     if (state.websocket && (
         state.websocket.readyState === WebSocket.OPEN
         || state.websocket.readyState === WebSocket.CONNECTING
@@ -65,7 +66,7 @@ function initWebSocket() {
         return;
     }
     if (state.websocketReconnectTimer) {
-        clearTimeout(state.websocketReconnectTimer);
+        window.gmsCancelSocketReconnect(state.websocketReconnectTimer);
         state.websocketReconnectTimer = null;
     }
 
@@ -113,7 +114,7 @@ function initWebSocket() {
             }).catch(() => {});
         };
 
-        websocket.onclose = () => {
+        websocket.onclose = event => {
             if (state.websocket !== websocket) {
                 return;
             }
@@ -123,7 +124,7 @@ function initWebSocket() {
             addLogEntry('WebSocket连接已断开', 'warning');
             wakeTestStatusPolling();
             // 指数退避重连：5s → 10s → 20s → 40s → 60s（上限），成功后归零。
-            scheduleWebSocketReconnect();
+            if (window.gmsSocketCanReconnect(event.code)) scheduleWebSocketReconnect();
         };
 
         websocket.onerror = (error) => {
