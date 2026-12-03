@@ -45,3 +45,6 @@ __pycache__/
 
 # Local isolated PDF decoder environment.
 /.venv-pdf/
+
+# Local isolated PDF decoder environment.
+/.venv-pdf/
