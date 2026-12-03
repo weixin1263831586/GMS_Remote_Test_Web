@@ -173,3 +173,31 @@ def test_pdf_assets_are_content_addressed():
     artifact = {"assets": {name: base64.b64encode(raw).decode(), "../bad.png": "bad"}}
     assert pdf_assets(artifact) == [{"path": name, "image": True, "pdf": True}]
     assert read_pdf_asset(artifact, name) == raw
+
+
+def test_pdf_runtime_unavailable_is_not_an_invalid_document(tmp_path, monkeypatch):
+    from foundation import document_parser
+
+    monkeypatch.setenv("GMS_PDF_PYTHON", str(tmp_path / "missing-python"))
+    result = parse_file(str(tmp_path / "source.pdf"))
+    assert not result["text"]
+    assert result["error_status"] == 503
+    assert "解析解释器不可用" in result["error"]
+
+
+def test_pdf_explicit_decoder_selected_on_any_controller_version(tmp_path, monkeypatch):
+    from foundation import document_parser
+
+    executable = tmp_path / "python"
+    executable.touch(mode=0o700)
+    monkeypatch.setenv("GMS_PDF_PYTHON", str(executable))
+    calls = []
+
+    def decode(root, python, path, include_structure):
+        calls.append((python, path, include_structure))
+        return document_parser.ParsedPdf("decoded", {})
+
+    monkeypatch.setattr(document_parser, "_parse_isolated", decode)
+    path = tmp_path / "source.pdf"
+    assert document_parser.parse_pdf_markdown(path) == "decoded"
+    assert calls == [(executable, path, False)]
