@@ -151,7 +151,7 @@ def close_terminal_session_resources(session_info: dict[str, Any]) -> None:
     channel = session_info.get("channel")
     ssh = session_info.get("ssh")
     try:
-        if channel and mode in {"local", "local_adb", "adb"}:
+        if channel:
             channel.close()
     except Exception:
         pass

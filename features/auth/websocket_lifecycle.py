@@ -65,7 +65,9 @@ class BrowserWebSocketSessionMiddleware:
                     return False
                 # Routes that authorize an ongoing privileged connection declare
                 # that requirement once; no feature owns its own expiry timer.
-                if getattr(connection.state, "requires_live_elevation", False) and current.role != "admin":
+                privileged = (getattr(connection.state, "requires_live_elevation", False)
+                              or bool(getattr(connection.state, "terminal_connection_id", "")))
+                if privileged and current.role != "admin":
                     grant = await asyncio.to_thread(auth_service.get_elevation_grant, token)
                     if not grant:
                         return False

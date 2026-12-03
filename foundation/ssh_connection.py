@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 
 import paramiko
 
@@ -29,7 +29,13 @@ def open_ssh_connection(*args, **kwargs) -> paramiko.SSHClient:
         raise
 
 
-async def acquire_ssh_async(acquire, *args, **kwargs):
+def close_ssh_resources(resource):
+    if resource is not None:
+        with suppress(Exception):
+            resource.close()
+
+
+async def acquire_ssh_async(acquire, *args, dispose=close_ssh_resources, **kwargs):
     """Dispose a connection that finishes after the async caller is cancelled."""
     lock = threading.Lock()
     cancelled = False
@@ -40,9 +46,7 @@ async def acquire_ssh_async(acquire, *args, **kwargs):
         client = acquire(*args, **kwargs)
         with lock:
             if cancelled:
-                if client is not None:
-                    with suppress(Exception):
-                        client.close()
+                dispose(client)
                 return None
             opened = client
         return client
@@ -54,8 +58,7 @@ async def acquire_ssh_async(acquire, *args, **kwargs):
         with lock:
             cancelled = True
             if opened is not None:
-                with suppress(Exception):
-                    opened.close()
+                dispose(opened)
         def consume(completed):
             if not completed.cancelled():
                 completed.exception()
@@ -83,3 +86,36 @@ def open_ssh_terminal(client, *, term="xterm-256color", resize=True):
         with suppress(Exception):
             client.close()
         raise
+
+
+def close_ssh_terminal_result(result):
+    """Dispose a late PTY acquisition (client, channel[, error])."""
+    if result:
+        close_ssh_resources(result[1])
+        close_ssh_resources(result[0])
+
+
+async def acquire_ssh_terminal_async(acquire):
+    return await acquire_ssh_async(acquire, dispose=close_ssh_terminal_result)
+
+
+def open_sftp_channel(ssh, *, timeout=None):
+    """Open a channel; ownership passes to the caller for streaming transfers."""
+    sftp = ssh.open_sftp()
+    try:
+        if timeout is not None:
+            sftp.get_channel().settimeout(timeout)
+        return sftp
+    except BaseException:
+        close_ssh_resources(sftp)
+        raise
+
+
+@contextmanager
+def sftp_session(ssh, *, timeout=None):
+    """Scope SFTP channel ownership to a synchronous operation."""
+    sftp = open_sftp_channel(ssh, timeout=timeout)
+    try:
+        yield sftp
+    finally:
+        close_ssh_resources(sftp)

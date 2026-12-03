@@ -15,8 +15,8 @@ from foundation.command_result import CommandResult
 from foundation.config import get_ubuntu_user
 from foundation.networking import split_host_port
 from foundation.ssh import SSHD_INSTALL_GUIDE
-from foundation.ssh_executor import ssh_executor
 from foundation.ssh_connection import acquire_ssh_async, open_ssh_connection
+from foundation.ssh_executor import ssh_executor
 from foundation.ssh_pool import SSHConnectionPool, close_ssh, connection_pool_key
 
 
@@ -92,7 +92,7 @@ class SSHManager:
         try:
             host, port, username = _connection_identity(config)
             password = config.get('password') or config.get('ubuntu_pswd', '')
-            timeout = int(config.get('connect_timeout') or 10)
+            timeout = int(config.get('connect_timeout') or config.get('timeout') or 10)
 
             if config.get('use_key_auth', False):
                 key = self._load_ssh_key(config.get('private_key_path', '~/.ssh/id_rsa'))
@@ -277,7 +277,10 @@ class SSHManager:
 
         try:
             yield ssh
-        finally:
+        except BaseException:
+            close_ssh(ssh)
+            raise
+        else:
             self.return_connection(ssh)
 
     @contextmanager
@@ -286,7 +289,10 @@ class SSHManager:
         ssh = self.get_connection(config)
         try:
             yield ssh
-        finally:
+        except BaseException:
+            close_ssh(ssh)
+            raise
+        else:
             if ssh is not None:
                 self.return_connection(ssh)
 

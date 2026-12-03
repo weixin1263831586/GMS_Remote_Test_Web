@@ -79,6 +79,7 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
                 firmware_upload_progress={},
                 firmware_upload_progress_lock=threading.RLock(),
                 websocket_connections={},
+                websocket_connections_lock=threading.Lock(),
             ),
             generate_help_or_continue=lambda help, *_args: None,
             get_client_id_from_request=lambda _request: "codex@127.0.0.1",

@@ -86,6 +86,7 @@ class FirmwareApiTests(unittest.TestCase):
                 firmware_upload_progress={},
                 firmware_upload_progress_lock=threading.RLock(),
                 websocket_connections={},
+                websocket_connections_lock=threading.Lock(),
             ),
             generate_help_or_continue=lambda help, *_args: (
                 JSONResponse({"help": True}) if help else None

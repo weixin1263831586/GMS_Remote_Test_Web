@@ -34,3 +34,41 @@ def test_failed_pty_initialization_closes_channel_and_connection():
         open_ssh_terminal(client)
     channel.close.assert_called_once()
     client.close.assert_called_once()
+
+
+def test_sftp_initialization_failure_closes_channel():
+    from foundation.ssh_connection import open_sftp_channel
+    ssh = MagicMock()
+    sftp = ssh.open_sftp.return_value
+    sftp.get_channel.return_value.settimeout.side_effect = OSError("broken")
+    with pytest.raises(OSError):
+        open_sftp_channel(ssh, timeout=30)
+    sftp.close.assert_called_once()
+
+
+def test_terminal_acquisition_cancel_closes_late_resources():
+    import asyncio
+    import threading
+    from foundation.ssh_connection import acquire_ssh_terminal_async
+
+    client, channel = MagicMock(), MagicMock()
+    entered, proceed, disposed = threading.Event(), threading.Event(), threading.Event()
+    client.close.side_effect = disposed.set
+
+    def acquire():
+        entered.set()
+        proceed.wait(2)
+        return client, channel
+
+    async def run():
+        task = asyncio.create_task(acquire_ssh_terminal_async(acquire))
+        assert await asyncio.to_thread(entered.wait, 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        proceed.set()
+        assert await asyncio.to_thread(disposed.wait, 1)
+
+    asyncio.run(run())
+    channel.close.assert_called_once()
+    client.close.assert_called_once()
