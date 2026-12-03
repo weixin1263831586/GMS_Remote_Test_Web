@@ -5,7 +5,6 @@ import ipaddress
 import logging
 import os
 import socket
-import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode
@@ -25,6 +24,7 @@ from features.auth import (
 from features.system.host.novnc_access import novnc_access_service
 from features.system.host.vnc import NOVNC_WEB_PORT, vnc_manager
 from features.system.models import VNCStartRequest
+from foundation.cache import TTLCache
 from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response, success_response
@@ -45,8 +45,7 @@ def _vnc_action_response(result: dict) -> JSONResponse:
     return JSONResponse(content=result)
 
 # 短暂缓存 VNC 状态；启动和停止操作会立即使缓存失效。
-_VNC_STATUS_TTL = 10.0
-_vnc_status_cache: dict[str, float] = {"ts": 0.0, "value": None}
+_vnc_status_cache = TTLCache(10.0, max_entries=1)
 _NOVNC_ZH_CN_LOCALE = Path(__file__).with_name("novnc_zh_cn.json")
 _NOVNC_ASSET_VERSION = "20261116-desktop-keyboard-v2"
 _NOVNC_HTTP_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
@@ -235,8 +234,7 @@ def novnc_asset_override(path: str, body: bytes) -> bytes:
 
 
 def _invalidate_vnc_status_cache() -> None:
-    _vnc_status_cache["ts"] = 0.0
-    _vnc_status_cache["value"] = None
+    _vnc_status_cache.clear()
 
 
 def _authorized_vnc_target(worker_id: str = "") -> tuple[str, str, str]:
@@ -451,13 +449,12 @@ async def get_desktop_vnc_status(
     _admin: CurrentUser = Depends(require_elevated_admin),
 ):
     """获取VNC状态"""
-    now = time.monotonic()
-    if _vnc_status_cache["value"] is not None and now - _vnc_status_cache["ts"] < _VNC_STATUS_TTL:
-        return success_response(_vnc_status_cache["value"])
+    cached = _vnc_status_cache.get("status")
+    if cached is not None:
+        return success_response(cached)
     try:
         result = await asyncio.to_thread(vnc_manager.get_vnc_status)
-        _vnc_status_cache["ts"] = now
-        _vnc_status_cache["value"] = result
+        _vnc_status_cache.set("status", result)
         return success_response(result)
     except Exception:
         message = record_internal_error(

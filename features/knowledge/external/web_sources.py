@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-import time
 import uuid
 from contextlib import closing, contextmanager
 from datetime import timedelta
@@ -13,6 +12,7 @@ from urllib.parse import urlsplit
 
 from features.kkagent import model_catalog_fingerprint
 from features.retrieval import fuse_rankings
+from foundation.cache import TTLCache
 from foundation.config import config_manager, settings
 from foundation.database import open_sqlite
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
@@ -58,7 +58,7 @@ _STRENGTH_RULES = (
     (re.compile(r"\bSTRONGLY RECOMMENDED\b|\bSHOULD\b|\bRECOMMENDED\b"), 2),
 )
 _INDEXED_COVERAGE_TTL = 60.0
-_INDEXED_COVERAGE_CACHE: dict[str, tuple[float, dict[str, int]]] = {}
+_INDEXED_COVERAGE_CACHE = TTLCache(_INDEXED_COVERAGE_TTL, max_entries=32)
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
@@ -582,10 +582,9 @@ class WebKnowledgeProvider:
         if not self._path().is_file():
             return {}
         key = str(self._path())
-        now = time.monotonic()
         cached = _INDEXED_COVERAGE_CACHE.get(key)
-        if cached and now - cached[0] < _INDEXED_COVERAGE_TTL:
-            return cached[1]
+        if cached is not None:
+            return cached
         try:
             with self._db() as db:
                 row = db.execute(
@@ -596,7 +595,7 @@ class WebKnowledgeProvider:
         except (sqlite3.Error, OSError):
             return {}
         coverage = {"clauses": int(row["clauses"] or 0), "sections": int(row["sections"] or 0)}
-        _INDEXED_COVERAGE_CACHE[key] = (now, coverage)
+        _INDEXED_COVERAGE_CACHE.set(key, coverage)
         return coverage
 
     def semantic_status(self, source_id=None):

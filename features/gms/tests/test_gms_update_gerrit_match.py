@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+import time
 
 import pytest
 
@@ -539,6 +540,7 @@ def test_match_cache_is_bounded_and_connection_changes_invalidate(monkeypatch):
 
 
 def test_match_cache_removes_expired_entries(monkeypatch):
+    from foundation import cache as cache_module
     from features.gms import gerrit_match
 
     detail = f'https://android.googlesource.com/platform/frameworks/av/+/{SHA}'
@@ -548,7 +550,12 @@ def test_match_cache_removes_expired_entries(monkeypatch):
 
     asyncio.run(match_critical_patches(_patch(detail), CFG, query))
     expired_key = next(iter(gerrit_match._cache))
-    monkeypatch.setattr(gerrit_match, '_CACHE_TTL_SECONDS', 0)
+    # TTLCache treats ttl=0 as "disabled, retain nothing" (see
+    # tests/unit/test_cache.py), so expire the old entry with a positive TTL
+    # and an advanced monotonic clock instead of switching the cache off.
+    monkeypatch.setattr(gerrit_match, '_CACHE_TTL_SECONDS', 1)
+    clock = [time.monotonic() + 2]
+    monkeypatch.setattr(cache_module.time, 'monotonic', lambda: clock[0])
     asyncio.run(match_critical_patches(_patch(detail, 'A-123456'), CFG, query))
     assert expired_key not in gerrit_match._cache
     assert len(gerrit_match._cache) == 1

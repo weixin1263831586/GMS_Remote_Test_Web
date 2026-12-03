@@ -8,7 +8,6 @@ import hmac
 import os
 import shutil
 import subprocess
-import threading
 import time
 from copy import deepcopy
 from pathlib import Path
@@ -20,6 +19,7 @@ from fastapi.responses import JSONResponse, Response
 from features.auth import CurrentUser, require_role
 from features.system.metrics import metrics_token, render_metrics
 from foundation.automation_port import get_worker_status
+from foundation.cache import TTLCache
 from foundation.config import settings
 from foundation.database import connect_sqlite
 from foundation.product import APPLICATION_VERSION, SERVICE_NAME
@@ -27,8 +27,7 @@ from foundation.security import bearer_token
 from foundation.timestamps import utc_iso
 
 
-_CACHE_LOCK = threading.Lock()
-_CACHE: dict[str, Any] = {"key": None, "expires_at": 0.0, "result": None}
+_CACHE = TTLCache(10.0, max_entries=1)
 _REQUIRED_CHECKS = frozenset({
     "storage",
     "database",
@@ -176,19 +175,15 @@ def _check_runtime_queues(app: Any) -> dict[str, Any]:
 
 def readiness(app: Any, *, force: bool = False) -> dict[str, Any]:
     """Return cached dependency checks without exposing their details publicly."""
-    cache_seconds = max(1, int(os.getenv("GMS_HEALTH_CACHE_SECONDS", "10")))
-    now = time.monotonic()
+    # TTLCache exposes ttl_seconds as a plain attribute; the env override is
+    # read on every call so tests and operators can retune it without restart.
+    _CACHE.ttl_seconds = float(max(1, int(os.getenv("GMS_HEALTH_CACHE_SECONDS", "10"))))
     data_root = _runtime_data_root(app)
     cache_key = (id(app), str(data_root))
-    with _CACHE_LOCK:
-        if (
-            not force
-            and _CACHE["key"] == cache_key
-            and _CACHE["result"] is not None
-            and now < _CACHE["expires_at"]
-        ):
-            return deepcopy(_CACHE["result"])
+    if force:
+        _CACHE.invalidate(cache_key)
 
+    def probe() -> dict[str, Any]:
         checks: dict[str, dict[str, Any]] = {}
         for name, check in (
             ("storage", lambda: _check_storage(data_root)),
@@ -213,7 +208,7 @@ def readiness(app: Any, *, force: bool = False) -> dict[str, Any]:
             for name, item in checks.items()
             if name not in _REQUIRED_CHECKS and not bool(item.get("ok"))
         )
-        result = {
+        return {
             # Storage and persistence determine whether the control plane can
             # safely accept work. Missing peripheral capabilities are exposed
             # as degradation instead of taking the entire HTTP service out of
@@ -225,15 +220,14 @@ def readiness(app: Any, *, force: bool = False) -> dict[str, Any]:
             "checked_at": time.time(),
             "data_root": str(data_root),
         }
-        _CACHE["key"] = cache_key
-        _CACHE["result"] = deepcopy(result)
-        _CACHE["expires_at"] = now + cache_seconds
-        return deepcopy(result)
+
+    # get_or_load serialises cold probes for one key, so concurrent readiness
+    # calls never run the subprocess-backed checks twice.
+    return deepcopy(_CACHE.get_or_load(cache_key, probe))
 
 
 def reset_health_cache() -> None:
-    with _CACHE_LOCK:
-        _CACHE.update({"key": None, "expires_at": 0.0, "result": None})
+    _CACHE.clear()
 
 
 router = APIRouter()

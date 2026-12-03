@@ -5,7 +5,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -161,3 +161,19 @@ class TTLCache(Generic[KeyT, ValueT]):
             self._key_versions.clear()
             self._load_seq.clear()
             self._pending.clear()
+
+    # Mapping-style read access so callers can inspect eviction/expiry without
+    # reaching into the private OrderedDict. Iteration skips entries that have
+    # already expired, mirroring get().
+    def __contains__(self, key: KeyT) -> bool:
+        return self.get(key) is not None
+
+    def __len__(self) -> int:
+        with self._lock:
+            now = time.monotonic()
+            return sum(1 for created_at, _ in self._items.values() if now - created_at < self.ttl_seconds)
+
+    def __iter__(self) -> Iterator[KeyT]:
+        with self._lock:
+            now = time.monotonic()
+            return iter([key for key, (created_at, _) in self._items.items() if now - created_at < self.ttl_seconds])
