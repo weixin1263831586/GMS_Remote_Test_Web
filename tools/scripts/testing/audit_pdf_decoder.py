@@ -23,6 +23,13 @@ def write_native_pdf(path):
     writer.write(path)
 
 
+def write_scanned_pdf(path):
+    image = Image.new("RGB", (1240, 1754), "white")
+    font = ImageFont.truetype("DejaVuSans.ttf", 46)
+    ImageDraw.Draw(image).text((100, 180), "Android API Level 33", fill="black", font=font)
+    image.save(path, "PDF", resolution=150)
+
+
 def main():
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -35,10 +42,7 @@ def main():
         print("PDF_NATIVE=passed", flush=True)
 
         scanned = root / "scanned.pdf"
-        image = Image.new("RGB", (1240, 1754), "white")
-        font = ImageFont.truetype("DejaVuSans.ttf", 46)
-        ImageDraw.Draw(image).text((100, 180), "Android API Level 33", fill="black", font=font)
-        image.save(scanned, "PDF", resolution=150)
+        write_scanned_pdf(scanned)
         result = parse_pdf(scanned)
         assert "Android API Level 33" in result.markdown
         assert result.structure["page_count"] == 1
