@@ -143,7 +143,8 @@ class KnowledgeService:
         parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
         if not text:
-            return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本"}
+            return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
+                    **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
         doc = self.store.create_doc(
             user_id,
             space_id=space_id,
@@ -165,7 +166,8 @@ class KnowledgeService:
         parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
         if not text:
-            return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本"}
+            return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
+                    **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
         return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
                                          text=text, summary=_summary(text),
                                          source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
