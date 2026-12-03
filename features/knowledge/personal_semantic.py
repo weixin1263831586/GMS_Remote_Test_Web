@@ -17,6 +17,7 @@ from features.retrieval import (
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
 
+from .pdf_evidence import load_pdf_evidence, pdf_locations
 from .policy_imports import policy_import_filter
 from .storage import search_terms
 
@@ -228,6 +229,7 @@ def retrieve_personal_contexts(store, owner, query, *, space_id="", limit=8, exc
             status["reranker_detail"] = type(exc).__name__
     result = []
     per_doc = {}
+    pdf_cache = {}
     fresh_exclude = policy_import_filter(owner)
     for key in ordered:
         hit = pool[key]
@@ -242,7 +244,10 @@ def retrieve_personal_contexts(store, owner, query, *, space_id="", limit=8, exc
             continue
         if _redacted_body(doc)[hit["start_char"]:hit["end_char"]] != hit["snippet"]:
             continue
-        result.append(hit)
+        if doc_id not in pdf_cache:
+            pdf_cache[doc_id] = load_pdf_evidence(store, owner, doc, _redacted_body(doc))
+        locations = pdf_locations(pdf_cache[doc_id], _redacted_body(doc), hit["start_char"], hit["end_char"])
+        result.append({**hit, "pdf_locations": locations} if locations else hit)
         per_doc[doc_id] = per_doc.get(doc_id, 0) + 1
         if len(result) >= limit:
             break
@@ -272,6 +277,8 @@ def read_personal_reference(store, owner, query, *, space_id="", exclude_documen
     if not 0 <= start < end <= len(body) or end - start > 2000:
         return {"items": [], "count": 0, "status": "invalid_reference"}
 
+    artifact = load_pdf_evidence(store, owner, doc, body)
+
     def row(first, last, heading, *, include_text):
         token = _chunk_token(doc_id, revision, first, last)
         result = {
@@ -280,6 +287,9 @@ def read_personal_reference(store, owner, query, *, space_id="", exclude_documen
             "start_char": first, "end_char": last, "offset_basis": "redacted_document",
             "read_query": "read:" + token,
         }
+        locations = pdf_locations(artifact, body, first, last)
+        if locations:
+            result["pdf_locations"] = locations
         if include_text:
             result["snippet"] = body[first:last]
         return result

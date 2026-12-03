@@ -143,3 +143,33 @@ def test_pdf_does_not_discard_corrupt_page_if_ocr_returns_nothing(tmp_path, monk
     result = parse_file(str(tmp_path / "source.pdf"))
     assert not result["text"]
     assert "文本缺失" in result["error"]
+
+
+def test_pdf_evidence_uses_only_selected_page_and_exact_text():
+    from features.knowledge.pdf_evidence import pdf_locations
+
+    text = "## PDF 第 1 页\n\nAPI Level 33"
+    bbox = {"l": 1, "t": 2, "r": 3, "b": 4, "coord_origin": "TOPLEFT"}
+    artifact = {"pages": [{"page": 1, "selected": "ocr", "status": "text",
+                          "start": 0, "end": len(text)}],
+                "native": {"texts": [{"text": "API Level 99"}]},
+                "ocr_overrides": {"1": {"texts": [{"text": "API Level 33",
+                    "prov": [{"page_no": 1, "charspan": [0, 12], "bbox": bbox}]}]}}}
+    locations = pdf_locations(artifact, text, 14, len(text))
+    assert locations[0]["page"] == 1
+    assert locations[0]["regions"][0]["bbox"] == bbox
+    artifact["ocr_overrides"]["1"]["texts"][0]["text"] = "API Level 99"
+    assert pdf_locations(artifact, text, 14, len(text))[0]["regions"] == []
+
+
+def test_pdf_assets_are_content_addressed():
+    import base64
+    import hashlib
+
+    from features.knowledge.pdf_evidence import pdf_assets, read_pdf_asset
+
+    raw = b"test picture"
+    name = "pdf-images/" + hashlib.sha256(raw).hexdigest() + ".png"
+    artifact = {"assets": {name: base64.b64encode(raw).decode(), "../bad.png": "bad"}}
+    assert pdf_assets(artifact) == [{"path": name, "image": True, "pdf": True}]
+    assert read_pdf_asset(artifact, name) == raw

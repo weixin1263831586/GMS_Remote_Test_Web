@@ -26,6 +26,7 @@ from foundation.uploads import save_upload_to_path
 
 from .evidence_bundle import retrieve_personal_bundle
 from .markdown_bundle import bundle_assets, read_bundle_asset
+from .pdf_evidence import pdf_assets, read_pdf_asset
 from .personal_semantic import PersonalSemantic, _revision, read_personal_reference, retrieve_personal_contexts
 from .policy_imports import (
     IMPORT_SUFFIXES,
@@ -272,7 +273,12 @@ def _attachment_path(user_id: str, doc_id: str, attachment: dict) -> Path | None
 
 
 def _bundle_document(user_id: str, doc_id: str, document: dict) -> dict:
-    if Path(document.get("source_file") or "").suffix.lower() != ".zip":
+    suffix = Path(document.get("source_file") or "").suffix.lower()
+    if suffix == ".pdf":
+        artifact = _service.store.get_pdf_artifact(user_id, doc_id, version_id=document.get("version_id"),
+                                                   expected_markdown=document.get("content_md"))
+        return {**document, "bundle_assets": pdf_assets(artifact)}
+    if suffix != ".zip":
         return document
     attachment_id = document.get("original_attachment_id")
     if not attachment_id or not document.get("original_sha256"):
@@ -610,7 +616,7 @@ def _preview_media_type(filename: str, magic: bytes, *, allow_pdf: bool = True) 
 @personal_router.get("/docs/{doc_id}/attachments/{attachment_id}/download")
 @handle_api_errors
 async def download_attachment(request: Request, doc_id: str, attachment_id: str, preview: bool = Query(False),
-                              resource: str = Query("")):
+                              resource: str = Query(""), pdf_version: str = Query("")):
     user_id = resource_owner(_service.store, request, doc_id)
     attachment = _service.store.get_attachment(user_id, doc_id, attachment_id)
     if not attachment:
@@ -631,10 +637,20 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
                "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"}
     if resource:
-        if not expected or Path(filename).suffix.lower() != ".zip":
+        suffix = Path(filename).suffix.lower()
+        if not expected or suffix not in {".zip", ".pdf"}:
             return error_response("文档资源不存在", 404)
         try:
-            payload = await asyncio.to_thread(read_bundle_asset, path, resource)
+            if suffix == ".pdf":
+                shown = _service.store.get_version(user_id, doc_id, pdf_version) if pdf_version else doc
+                if not shown or shown.get("original_attachment_id") != attachment_id:
+                    return error_response("文档资源不存在", 404)
+                artifact = await asyncio.to_thread(
+                    _service.store.get_pdf_artifact, user_id, doc_id, version_id=pdf_version or None,
+                    expected_markdown=shown.get("content_md"))
+                payload = read_pdf_asset(artifact, resource)
+            else:
+                payload = await asyncio.to_thread(read_bundle_asset, path, resource)
         except (OSError, ValueError, KeyError, BadZipFile):
             return error_response("文档资源不存在", 404)
         inline_type = _preview_media_type(resource, payload[:12], allow_pdf=False) if preview else ""

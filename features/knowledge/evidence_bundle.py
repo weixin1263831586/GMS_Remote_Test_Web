@@ -12,6 +12,7 @@ from features.retrieval import (
     sts_plan_commands,
 )
 
+from .pdf_evidence import load_pdf_evidence, pdf_locations
 from .personal_semantic import (
     _chunk_token,
     _redacted_body,
@@ -321,6 +322,12 @@ def retrieve_personal_bundle(store, owner, question, *, mode, space_id="", exclu
         command_hits = list(sts_sources.values())[:4]
         command_refs = {hit["reference"] for hit in command_hits}
         selected = [*command_hits, *(hit for hit in selected if hit["reference"] not in command_refs)][:12]
+    artifact = load_pdf_evidence(store, owner, doc, body)
+    for row in selected:
+        if row["doc_id"] == doc["doc_id"] and row["source_revision"] == revision:
+            locations = pdf_locations(artifact, body, row["start_char"], row["end_char"])
+            if locations:
+                row["pdf_locations"] = locations
     return {"items": selected, "count": len(selected), "topic_matched": True,
             "direct_reference": direct_reference,
             "retrieval": status, "coverage_complete": False,

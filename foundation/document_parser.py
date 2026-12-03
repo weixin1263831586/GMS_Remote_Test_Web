@@ -5,6 +5,8 @@ replacement characters or a partial conversion as a successful import.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -18,12 +20,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 
+
 logger = logging.getLogger(__name__)
 MAX_PDF_PAGES = 500
 MAX_PDF_BYTES = 100 * 1024 * 1024
 MAX_PDF_CHARS = 5_000_000
 MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v2"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v3"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
@@ -54,6 +57,7 @@ def _converter(full_page: bool):
     options = PdfPipelineOptions(
         do_ocr=True,
         do_table_structure=True,
+        generate_picture_images=True,
         enable_remote_services=False,
         document_timeout=600,
         accelerator_options=AcceleratorOptions(num_threads=4, device=AcceleratorDevice.CPU),
@@ -101,6 +105,39 @@ def _markdown(document, number: int) -> str:
     return document.export_to_markdown(
         page_no=number, escape_underscores=False,
     ).strip()
+
+
+_EMBEDDED_PICTURE = re.compile(
+    r"!\[([^\]\n]*)\]\(data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)\)"
+)
+
+
+def _picture_markdown(document, number, assets):
+    """Retain Docling's caption/order but replace inline data with immutable assets."""
+    from docling_core.types.doc import ImageRefMode
+
+    markdown = document.export_to_markdown(page_no=number, escape_underscores=False,
+                                           image_mode=ImageRefMode.EMBEDDED).strip()
+
+    def replace(match):
+        alt, kind, encoded = match.groups()
+        if len(encoded) > 16 * 1024 * 1024:
+            raise PdfParseError("PDF 单张图片超出大小限制")
+        raw = base64.b64decode(encoded, validate=True)
+        digest = hashlib.sha256(raw).hexdigest()
+        name = f"pdf-images/{digest}.{kind}"
+        assets[name] = encoded
+        return f"![{alt}]({name})"
+
+    return _EMBEDDED_PICTURE.sub(replace, markdown)
+
+
+def _document_dict(document):
+    data = document.export_to_dict()
+    # Embedded pixels are held once in the versioned resource manifest.
+    for picture in data.get("pictures", []):
+        picture.pop("image", None)
+    return data
 
 
 def _has_text(markdown: str) -> bool:
@@ -167,12 +204,14 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             page_map = []
             # Native Docling JSON retains layout, provenance, table cells and
             # coordinate origin. An OCR override supersedes its native page.
-            native = document.export_to_dict() if include_structure else {}
+            native = _document_dict(document) if include_structure else {}
             overrides = {}
+            assets = {}
             total = 0
             for number in range(1, count + 1):
                 markdown = _markdown(document, number)
                 selected = "native"
+                selected_document = document
                 broken = has_broken_text(markdown)
                 if broken or not _has_text(markdown):
                     recovered = _convert(path, full_page=True, page_range=(number, number))
@@ -180,27 +219,33 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                         raise PdfParseError(f"PDF 第 {number} 页 OCR 页码不匹配")
                     markdown = _markdown(recovered, number)
                     selected = "ocr"
+                    selected_document = recovered
                     if include_structure:
-                        overrides[str(number)] = recovered.export_to_dict()
+                        overrides[str(number)] = _document_dict(recovered)
                     if broken and not _has_text(markdown):
                         raise PdfParseError(f"PDF 第 {number} 页 OCR 后文本缺失")
                 if has_broken_text(markdown):
                     raise PdfParseError(f"PDF 第 {number} 页 OCR 后仍存在乱码")
-                if not _has_text(markdown):
+                has_text = _has_text(markdown)
+                if include_structure and getattr(selected_document, "pictures", None):
+                    markdown = _picture_markdown(selected_document, number, assets)
+                    if has_broken_text(markdown):
+                        raise PdfParseError(f"PDF 第 {number} 页图文导出后存在乱码")
+                if not has_text and not re.search(r"!\[[^\]]*\]\(pdf-images/", markdown):
                     page_map.append({"page": number, "selected": selected, "status": "no_text"})
                     continue
                 part = f"## PDF 第 {number} 页\n\n{markdown}"
                 start = total
-                page_map.append({"page": number, "selected": selected, "status": "text",
+                page_map.append({"page": number, "selected": selected, "status": "text" if has_text else "image_only",
                                  "start": start, "end": start + len(part)})
                 total += len(part) + 2
                 if total > MAX_PDF_CHARS:
                     raise PdfParseError("PDF 解析文本超过大小限制")
                 parts.append(part)
-            if not parts:
+            if not any(page["status"] == "text" for page in page_map):
                 raise PdfParseError("PDF OCR 后仍无可检索文本")
             structure = {"parser_revision": PDF_PARSER_REVISION, "page_count": count,
-                         "pages": page_map, "native": native, "ocr_overrides": overrides}
+                         "pages": page_map, "native": native, "ocr_overrides": overrides, "assets": assets}
             if include_structure and len(json.dumps(structure, ensure_ascii=False).encode("utf-8")) > MAX_STRUCTURE_BYTES:
                 raise PdfParseError("PDF 结构化解析产物超过大小限制")
             return ParsedPdf("\n\n".join(parts), structure if include_structure else {})

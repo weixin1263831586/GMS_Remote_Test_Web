@@ -42,3 +42,6 @@ __pycache__/
 !/tools/jadx/bin/
 !/tools/jadx/lib/
 !/tools/jadx/jadx.provenance.json
+
+# Local isolated PDF decoder environment.
+/.venv-pdf/

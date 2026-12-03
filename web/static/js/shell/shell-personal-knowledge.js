@@ -1061,7 +1061,7 @@
             const signature = key ? JSON.stringify([
                 doc.current_revision, doc.title, doc.original_attachment_id,
                 (doc.attachments || []).map(a => [a.attachment_id, a.original_name]),
-                (doc.bundle_assets || []).map(a => [a.path, a.image])
+                (doc.bundle_assets || []).map(a => [a.path, a.image, a.pdf])
             ]) : '';
             const cache = kbState.renderedDocuments;
             const cached = key ? cache.get(key) : null;
@@ -1110,7 +1110,8 @@
                 const asset = bundleAssets.get(name);
                 if (asset && shown.original_attachment_id && doc?.doc_id) {
                     const href = kbOriginalUrl(doc.doc_id, shown.original_attachment_id)
-                        + '?resource=' + encodeURIComponent(name);
+                        + '?resource=' + encodeURIComponent(name)
+                        + (asset.pdf && shown.version_id ? '&pdf_version=' + encodeURIComponent(shown.version_id) : '');
                     return {href, image: asset.image ? href + '&preview=true' : ''};
                 }
                 const attachment = names.get(name);

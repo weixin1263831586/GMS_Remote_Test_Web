@@ -637,10 +637,11 @@ class KnowledgeStore(KnowledgeVersionMixin):
                      (user_id, doc_id, original_sha256, digest, structure["parser_revision"],
                       json.dumps(structure, ensure_ascii=False)))
 
-    def get_pdf_artifact(self, user_id, doc_id, *, version_id=None):
+    def get_pdf_artifact(self, user_id, doc_id, *, version_id=None, expected_markdown=None):
         """Read owner-scoped, exact-version provenance; never infer stale coordinates."""
         doc = self.get_version(user_id, doc_id, version_id) if version_id else self.get_doc(user_id, doc_id)
-        if not doc or not doc["original_sha256"]:
+        if (not doc or not doc["original_sha256"]
+                or (expected_markdown is not None and doc["content_md"] != expected_markdown)):
             return None
         digest = hashlib.sha256(doc["content_md"].encode("utf-8")).hexdigest()
         with self._connect() as conn:
