@@ -1,5 +1,5 @@
 /**
- * Render the six architecture compositions from architecture-scene-data.js.
+ * Render the eight architecture compositions from architecture-scene-data.js.
  * Canonical protocol diagrams remain under docs/architecture, not as duplicate
  * expandable UI content. This renderer uses static local scene descriptions.
  */

@@ -35,7 +35,7 @@
                     </div>
                 </div>
 
-                <div class="suite-browser-layout ui-workspace-grid ui-workspace-content">
+                <div class="suite-browser-layout ui-workspace-grid ui-workspace-content ui-workspace-resizable ui-workspace-resizable--stack-900">
                     <div class="suite-browser-sidebar ui-workspace-panel">
                         <div class="suite-browser-toolbar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
                             <div class="suite-sidebar-heading">套件列表 <span id="suite-browser-count" class="suite-browser-count">0</span></div>
@@ -97,6 +97,7 @@
                             </div>
                         </div>
                     </div>
+                    {% include 'components/workspace-resizer.html' %}
                 </div>
             </div>
         </div>

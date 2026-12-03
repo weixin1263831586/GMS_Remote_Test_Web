@@ -1,0 +1,130 @@
+"""Three real platform accounts on a single origin, no API route mocks.
+
+RuntimeUiHarness starts the real Controller in an isolated data directory
+and runs Chromium on the lab Runner. No hardware operation is performed.
+"""
+from tests.runtime_ui.harness import RuntimeUiHarness, expect
+
+
+class AccountIsolationTests(RuntimeUiHarness):
+    def test_three_accounts_same_browser_private_shortcuts_and_revoked_socket(self):
+        page = self.new_page()
+        try:
+            for endpoint in ("load", "save", "sync"):
+                page.unroute(f"**/api/websites/{endpoint}")
+            users = ("isolation-alice", "isolation-bob")
+            for username in users:
+                response = page.request.post(f"{self.base_url}/api/auth/users", data={
+                    "username": username, "password": "Isolation-test-2026!", "role": "user",
+                })
+                self.assertTrue(response.ok, response.text())
+
+            account_ids = {}
+
+            def login(username):
+                password = "UiSmokeAdmin-2026!" if username == "ui-admin" else "Isolation-test-2026!"
+                response = page.request.post(f"{self.base_url}/api/auth/login", data={
+                    "username": username, "password": password,
+                })
+                self.assertTrue(response.ok, response.text())
+                account_id = response.json()["user"]["id"]
+                self.assertRegex(account_id, r"^usr_[0-9a-f]{32}$")
+                if username in account_ids:
+                    self.assertEqual(account_ids[username], account_id)
+                account_ids[username] = account_id
+
+            private_docs = {}
+            private_spaces = {}
+            shared_doc = None
+
+            for username in ("ui-admin", *users):
+                login(username)
+                space = page.request.post(f"{self.base_url}/api/knowledge/spaces", data={"name": username + " private"})
+                self.assertTrue(space.ok, space.text())
+                private_spaces[username] = space.json()["data"]["space_id"]
+                doc = page.request.post(f"{self.base_url}/api/knowledge/docs", data={
+                    "space_id": private_spaces[username], "title": username + " secret",
+                    "content_md": "screen rotation " + username,
+                })
+                self.assertTrue(doc.ok, doc.text())
+                private_docs[username] = doc.json()["data"]["doc_id"]
+                if username == "ui-admin":
+                    public = page.request.post(f"{self.base_url}/api/knowledge/docs", data={
+                        "space_id": "public_knowledge", "title": "Shared screen rotation",
+                        "content_md": "settings get system user_rotation",
+                    })
+                    self.assertTrue(public.ok, public.text())
+                    shared_doc = public.json()["data"]["doc_id"]
+                loaded = page.request.get(f"{self.base_url}/api/websites/load")
+                self.assertTrue(loaded.ok, loaded.text())
+                self.assertEqual(loaded.json()["tools"], {})
+                tools = {"Private": [{"title": username, "url": "https://example.test"}]}
+                saved = page.request.post(f"{self.base_url}/api/websites/save", data={"tools": tools})
+                self.assertTrue(saved.ok, saved.text())
+
+            self.assertEqual(len(set(account_ids.values())), 3)
+            # A simple static document has no background Shell reload, so the
+            # socket can prove server-side revocation independently of JS.
+            page.goto(f"{self.base_url}/static/favicon.svg")
+            page.evaluate("""accountId => {
+                window.socketClosed = null;
+                window.socketOpened = false;
+                const socket = new WebSocket(location.origin.replace(/^http/, 'ws') +
+                    '/api/system/websocket/' + encodeURIComponent(accountId));
+                socket.onopen = () => { window.socketOpened = true; };
+                socket.onclose = event => { window.socketClosed = event.code; };
+            }""", account_ids["isolation-bob"])
+            page.wait_for_function("window.socketOpened")
+            login("isolation-alice")
+            page.wait_for_function("window.socketClosed === 4401", timeout=10000)
+            stale = page.request.get(f"{self.base_url}/api/websites/load", headers={
+                "X-GMS-Expected-Actor": "user:" + account_ids["isolation-bob"],
+            })
+            self.assertEqual(stale.status, 409)
+
+            # An actual admin verification keeps the ordinary login and its cookie.
+            before = next(cookie["value"] for cookie in page.context.cookies() if cookie["name"] == "gms_session")
+            grant = page.request.post(f"{self.base_url}/api/auth/elevate", data={
+                "username": "ui-admin", "password": "UiSmokeAdmin-2026!",
+            })
+            self.assertTrue(grant.ok, grant.text())
+            self.assertEqual(grant.json()["user"]["id"], account_ids["isolation-alice"])
+            self.assertEqual(grant.json()["user"]["role"], "user")
+            self.assertEqual(before, next(cookie["value"] for cookie in page.context.cookies()
+                                          if cookie["name"] == "gms_session"))
+            self.assertEqual(page.request.get(f"{self.base_url}/api/websites/load").json()["tools"]["Private"][0]["title"],
+                             "isolation-alice")
+            # Elevation is not a role change or access to another account's corpus.
+            self.assertEqual(page.request.get(f"{self.base_url}/api/knowledge/docs/{private_docs['ui-admin']}").status, 404)
+            self.assertEqual(page.request.put(f"{self.base_url}/api/knowledge/docs/{shared_doc}",
+                                             data={"title": "not authorized"}).status, 403)
+            for username in ("isolation-alice", "isolation-bob", "ui-admin"):
+                login(username)
+                spaces = page.request.get(f"{self.base_url}/api/knowledge/spaces")
+                self.assertTrue(spaces.ok, spaces.text())
+                self.assertEqual({row["space_id"] for row in spaces.json()["data"]["spaces"]},
+                                 {"public_knowledge", private_spaces[username]})
+                for owner, doc_id in private_docs.items():
+                    result = page.request.get(f"{self.base_url}/api/knowledge/docs/{doc_id}")
+                    self.assertEqual(result.status, 200 if owner == username else 404)
+                shared = page.request.get(f"{self.base_url}/api/knowledge/docs/{shared_doc}")
+                self.assertTrue(shared.ok, shared.text())
+                self.assertEqual(shared.json()["data"]["can_manage"], username == "ui-admin")
+                if username != "ui-admin":
+                    self.assertEqual(page.request.put(f"{self.base_url}/api/knowledge/docs/{shared_doc}",
+                                                     data={"title": "not authorized"}).status, 403)
+                loaded = page.request.get(f"{self.base_url}/api/websites/load")
+                self.assertTrue(loaded.ok, loaded.text())
+                self.assertEqual(loaded.json()["tools"]["Private"][0]["title"], username)
+                page.goto(self.base_url, wait_until="domcontentloaded")
+                page.wait_for_function("state.authReady && state.currentUser")
+                page.evaluate("switchPage('websites', null)")
+                expect(page.locator("#tools-grid")).to_contain_text(username)
+                for other in ("isolation-alice", "isolation-bob", "ui-admin"):
+                    if other != username:
+                        expect(page.locator("#tools-grid")).not_to_contain_text(other)
+                self.assertEqual(page.evaluate(
+                    "window.gmsPrivateStorageKey('gms_tools_categories')"
+                ), "gms_tools_categories:user%3A" + account_ids[username])
+        finally:
+            page.close()

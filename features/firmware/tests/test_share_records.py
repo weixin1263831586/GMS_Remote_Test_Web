@@ -59,9 +59,14 @@ def test_share_list_requires_elevated_admin_when_auth_required(
     assert response.status_code == 200
     assert response.json()["data"]["records"] == []
 
-    # 认证部署：普通用户无提权 → 403。
+    # 认证部署：无登录凭据 → 401；已登录普通用户无提权 → 403。
     monkeypatch.setattr(
         "features.auth.access.authentication_required", lambda: True
+    )
+    assert client.get("/api/firmware-shares").status_code == 401
+    monkeypatch.setattr(
+        "features.auth.access.get_authenticated_user",
+        lambda _request: CurrentUser(id="u1", username="ordinary", role="user"),
     )
     monkeypatch.setattr(
         "features.auth.access.require_elevated_admin",

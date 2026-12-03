@@ -30,18 +30,14 @@
 .agent-message-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; }
 .agent-role {  color: var(--text-primary); }
 .agent-message-body { padding-top: 2px; line-height: 1.7; }
-.agent-answer { display: flow-root; max-inline-size: 110ch; white-space: normal; }
-.agent-answer > * { margin-block: 0 var(--ui-spacing-sm); }
-.agent-answer > :last-child { margin-block-end: 0; }
-.agent-answer :is(ol, ul) { padding-inline-start: 1.75em; }
-.agent-answer li + li { margin-block-start: 0.25em; }
-.agent-answer code { background: var(--darker-bg); border-radius: var(--ui-radius-control); }
-.agent-answer :not(pre) > code { padding: 0.12em 0.3em; box-decoration-break: clone; }
-.agent-answer pre { overflow-x: auto; white-space: pre; padding: var(--ui-spacing-sm); background: var(--darker-bg); border: 1px solid var(--border-light); border-radius: var(--ui-radius-card); }
-.agent-answer-table { max-width: 100%; overflow-x: auto; }
+.agent-answer { max-inline-size: 110ch; }
 .agent-answer-table .list-table { width: 100%; }
-.agent-knowledge-sources { margin-top: var(--ui-spacing-sm); color: var(--text-secondary); }
+.agent-knowledge-sources { margin-top: var(--ui-spacing-sm); color: var(--text-secondary); white-space: normal; }
 .agent-knowledge-sources summary { cursor: pointer; }
+/* Structured controls must not inherit the transcript's pre-wrap whitespace. */
+.agent-feedback-controls { margin-top: var(--ui-spacing-xs); flex-wrap: wrap; }
+.agent-feedback-controls .combo-box { flex: 0 1 200px; min-width: 0; max-width: 100%; }
+.agent-feedback-controls .btn-xs { flex: 0 0 auto; }
 .agent-source-row { display: flex; align-items: center; gap: var(--ui-spacing-sm); margin-top: var(--ui-spacing-sm); }
 .agent-source-row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-policy-evidence .list-table :is(th, td) { text-align: center; }

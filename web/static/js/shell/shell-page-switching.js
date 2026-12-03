@@ -480,24 +480,60 @@
         }
         window.focusSidebarNavigationTarget = focusSidebarNavigationTarget;
 
+        // All lazy frame entry points share the authenticated document boundary.
+        function canLoadLazyFrame() {
+            return state.authReady === true && !window.GmsDocumentAbort?.signal.aborted;
+        }
+
+        function suspendLazyFrameForAuth(frame) {
+            clearTimeout(frame.__surfaceReadyFallbackTimer);
+            clearTimeout(frame.__surfaceProgressTimer);
+            frame.__surfaceReadyFallbackTimer = null;
+            frame.__surfaceProgressTimer = null;
+            const shell = frame.closest('.embedded-frame-shell');
+            if (shell) {
+                shell.dataset.frameState = 'auth-required';
+                shell.dataset.frameProgress = 'hidden';
+                delete shell.dataset.frameHasContent;
+            }
+            frame.dataset.documentLoaded = 'false';
+            frame.dataset.surfaceReadyReceived = 'false';
+        }
+
         function bindLazyFrameState(frame) {
             if (!frame || frame.dataset.frameStateBound === 'true') return;
             frame.dataset.frameStateBound = 'true';
             frame.addEventListener('load', () => {
                 const shell = frame.closest('.embedded-frame-shell');
-                if (!shell) return;
+                if (!shell || !frame.hasAttribute('src')) return;
+                if (!canLoadLazyFrame()) {
+                    suspendLazyFrameForAuth(frame);
+                    return;
+                }
                 // A 401 iframe document is a signal, not another login UI.
                 if (frame.contentDocument?.documentElement?.hasAttribute('data-gms-auth-required')) {
-                    clearTimeout(frame.__surfaceReadyFallbackTimer);
-                    clearTimeout(frame.__surfaceProgressTimer);
-                    shell.dataset.frameState = 'error';
-                    shell.dataset.frameProgress = 'hidden';
-                    setLazyFrameStatus(frame, '请登录后重新打开页面');
+                    suspendLazyFrameForAuth(frame);
+                    const source = frame.getAttribute('src');
+                    const isCurrent = () => !window.GmsDocumentAbort?.signal.aborted
+                        && frame.getAttribute('src') === source
+                        && shell.dataset.frameState === 'auth-required';
                     void fetchAuthStatus().then(status => {
+                        if (!isCurrent()) return;
+                        if (status.authenticated) {
+                            shell.dataset.frameState = 'error';
+                            shell.dataset.frameProgress = 'visible';
+                            setLazyFrameStatus(frame, '页面认证失败，请重新打开页面');
+                            return;
+                        }
+                        state.authReady = false;
                         state.authSetupRequired = Boolean(status.setup_required);
                         state.authBootstrapTokenRequired = status.bootstrap_token_required;
-                        if (!status.authenticated) showAuthGate(state.authSetupRequired);
-                    }).catch(() => showAuthGate(state.authSetupRequired));
+                        showAuthGate(state.authSetupRequired);
+                    }).catch(() => {
+                        if (!isCurrent()) return;
+                        state.authReady = false;
+                        showAuthGate(state.authSetupRequired);
+                    });
                     return;
                 }
                 frame.dataset.documentLoaded = 'true';
@@ -520,7 +556,11 @@
             });
             frame.addEventListener('error', () => {
                 const shell = frame.closest('.embedded-frame-shell');
-                if (!shell) return;
+                if (!shell || !frame.hasAttribute('src')) return;
+                if (!canLoadLazyFrame()) {
+                    suspendLazyFrameForAuth(frame);
+                    return;
+                }
                 if (frame.__surfaceReadyFallbackTimer) clearTimeout(frame.__surfaceReadyFallbackTimer);
                 if (frame.__surfaceProgressTimer) clearTimeout(frame.__surfaceProgressTimer);
                 shell.dataset.frameState = 'error';
@@ -530,7 +570,11 @@
         }
 
         function setLazyFrameSource(frame, source) {
-            if (!frame || !source) return;
+            if (!frame || !source) return false;
+            if (!canLoadLazyFrame()) {
+                suspendLazyFrameForAuth(frame);
+                return false;
+            }
             bindLazyFrameState(frame);
             const shell = frame.closest('.embedded-frame-shell');
             if (shell) {
@@ -550,6 +594,7 @@
             frame.dataset.documentLoaded = 'false';
             frame.dataset.surfaceReadyReceived = 'false';
             frame.setAttribute('src', source);
+            return true;
         }
         window.setLazyFrameSource = setLazyFrameSource;
 
@@ -572,13 +617,16 @@
 
             const dataSrc = frame.getAttribute('data-src');
             if (!dataSrc) return;
+            if (!canLoadLazyFrame()) {
+                suspendLazyFrameForAuth(frame);
+                return;
+            }
 
             const hasSrc = frame.hasAttribute('src');
 
             // 首次加载：iframe 没有 src，从 data-src 加载
-            if (!hasSrc) {
-                setLazyFrameSource(frame, dataSrc);
-                frame.dataset.lazyLoadedAt = String(Date.now());
+            if (!hasSrc || frame.closest('.embedded-frame-shell')?.dataset.frameState === 'auth-required') {
+                if (setLazyFrameSource(frame, dataSrc)) frame.dataset.lazyLoadedAt = String(Date.now());
                 return;
             }
 
@@ -654,6 +702,8 @@
                 });
             }
             signal.throwIfAborted();
+            if (!canLoadLazyFrame()) return;
+            ensureLazyFrameLoaded(pageName);
             if ((pageName === 'desktop' || pageName === 'terminal')
                     && typeof initializeClusterMode === 'function') {
                 // Resolve infrastructure + persisted workspace scope before
@@ -697,8 +747,8 @@
                     await terminalAssetsReady;
                     terminalHostsReady.catch(() => {});
                 }
-                const pendingCommand = sessionStorage.getItem('pending_terminal_command');
-                const commandSource = sessionStorage.getItem('command_source');
+                const pendingCommand = window.gmsReadPrivateStorage('pending_terminal_command', true);
+                const commandSource = window.gmsReadPrivateStorage('command_source', true);
 
                 // 设备 ADB shell 走 workspace pane 的 pendingAdbTarget 路径，
                 // 这里只剩 SSH 终端与路由命令两种入口。
@@ -724,8 +774,8 @@
 
                     if (commandSource === 'route_check') {
                         updateSilentMode(false, 'route', pendingCommand);
-                        sessionStorage.removeItem('pending_terminal_command');
-                        sessionStorage.removeItem('command_source');
+                        window.gmsRemovePrivateStorage('pending_terminal_command', true);
+                        window.gmsRemovePrivateStorage('command_source', true);
                         debugLog('Route command mode enabled, command:', pendingCommand);
                     }
 
@@ -792,7 +842,7 @@
             if (pageName === 'apk-analysis') {
                 if (typeof window.initApkAnalysisPage === 'function') await window.initApkAnalysisPage();
             }
-            if (pageName === 'terminal' && terminalInitialized && terminal && sessionStorage.getItem('pending_terminal_command')) {
+            if (pageName === 'terminal' && terminalInitialized && terminal && window.gmsReadPrivateStorage('pending_terminal_command', true)) {
                 setTimeout(() => {
                     terminal.focus();
                 }, 100);
@@ -865,7 +915,7 @@
 
             // 动态更新页面标题
             document.title = PAGE_TITLES[pageName] || 'GMS远程测试';
-            if (typeof recordSecurityPageView === 'function') {
+            if (state.authReady && typeof recordSecurityPageView === 'function') {
                 recordSecurityPageView(pageName);
             }
 

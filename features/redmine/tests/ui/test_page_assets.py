@@ -58,10 +58,14 @@ def test_legacy_asset_route_is_retired(client):
     assert client.get("/redmine-agent/assets/markdown-table.js").status_code == 404
 
 
-def test_merged_markdown_table_helper_serves_from_core_js(client):
+def test_redmine_uses_shared_markdown_renderer(client):
     core = client.get("/redmine-agent/assets/core.js")
     assert core.status_code == 200
-    assert "function _splitMarkdownTableRow" in core.text
+    assert "GmsMarkdown.fragment" in core.text
+    assert "function _splitMarkdownTableRow" not in core.text
+    html = client.get("/redmine-agent").text
+    assert html.index("/static/vendor/markdown/markdown-it.min.js") < html.index("/static/js/markdown-renderer.js")
+    assert html.index("/static/js/markdown-renderer.js") < html.index("/redmine-agent/assets/core.js")
 
 
 def test_shared_diagnosis_helpers_serve_from_core_js(client):

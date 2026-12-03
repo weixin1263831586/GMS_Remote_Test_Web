@@ -63,7 +63,31 @@ def collect_answer_evidence(items, *, max_chars=24000, limit=18):
     return evidence
 
 
-_COMMAND_LINE = re.compile(r"^\s*(?:\$\s+)?(?:adb|fastboot|getprop|setprop)\b")
+_COMMAND_LINE = re.compile(r"^\s*(?:\$\s+)?(?:adb|fastboot|getprop|setprop|settings|wm|am|pm|cmd|input|dumpsys|svc|logcat)\b")
+_STS_TOPIC = re.compile(r"(?:查询\s*)?sts\s*(?:测试\s*)?命令(?:是什么)?[？?。]?", re.IGNORECASE)
+_STS_PLAN = re.compile(r"(?<![a-z0-9_/.-])run[ \t]+sts(?:[-_][a-z0-9]+)*(?![a-z0-9_-])", re.IGNORECASE)
+_LINK = re.compile(r"""\b(?:https?|ftp)://[^\s<>"'`\[\]，。；、！？：“”]+""", re.IGNORECASE)
+
+
+def _links(text):
+    links = set()
+    for match in _LINK.finditer(text):
+        url = match[0].rstrip(".,;!?")
+        # Unwrap Markdown or prose delimiters while preserving balanced URL parentheses.
+        while url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1]
+        links.add(url)
+    return links
+
+
+def is_sts_command_lookup(question):
+    """Match a general STS plan lookup without a platform or version qualifier."""
+    return bool(_STS_TOPIC.fullmatch(question))
+
+
+def sts_plan_commands(text):
+    """Return literal Tradefed STS plan prefixes, preserving source spelling."""
+    return list(dict.fromkeys(_STS_PLAN.findall(text)))
 
 
 def commands_supported(statement, quotes):
@@ -73,10 +97,12 @@ def commands_supported(statement, quotes):
     blocks.extend(re.findall(r"\x60([^\x60\r\n]+)\x60", remainder))
     blocks.append(re.sub(r"\x60[^\x60\r\n]+\x60", "", remainder))
     originals = "\n".join(quotes)
+    if not set(sts_plan_commands(statement)) <= set(sts_plan_commands(originals)):
+        return False
     for block in blocks:
         for line in block.splitlines():
-            if _COMMAND_LINE.match(line):
-                command = line.strip().removeprefix("$ ").strip()
+            command = line.strip().removeprefix("$ ").strip()
+            if _COMMAND_LINE.match(line) or _STS_PLAN.match(command):
                 boundary = r"(?=$|[\x60\r\n。；，;,!?)]|\.(?![\w.-]))"
                 if not re.search(r"(?<![\w./-])" + re.escape(command) + boundary, originals):
                     return False
@@ -122,7 +148,9 @@ def validate_grounded_answer(result, evidence):
                 break
             checked.append((item, quote))
         quotes = [quote for _, quote in checked]
+        cited_links = _links("\n".join((*quotes, *(item.source_url for item, _ in checked))))
         if (len(checked) == len(citations) and commands_supported(statement, quotes)
+                and _links(statement) <= cited_links
                 and claim_values_supported(statement, quotes,
                                            conditions=[item.condition for item, _ in checked if item.condition],
                                            versions=[item.android_version for item, _ in checked if item.android_version],

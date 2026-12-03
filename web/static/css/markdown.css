@@ -1,0 +1,34 @@
+/* Shared Markdown layout; feature workspaces own heading scale and reading width. */
+.gms-markdown { display: flow-root; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.gms-markdown > * { margin-block: 0 var(--ui-spacing-sm); }
+.gms-markdown > :last-child { margin-block-end: 0; }
+.gms-markdown :is(ul, ol) { padding-inline-start: 1.75em; }
+.gms-markdown li + li { margin-block-start: .25em; }
+:is(.gms-markdown blockquote, .md-blockquote) { margin-inline: 0; padding: var(--ui-spacing-sm); border-inline-start: 3px solid var(--primary-color); background: var(--darker-bg); }
+:is(.gms-markdown hr, .md-hr) { border: 0; border-top: 1px solid var(--border-color); margin-block: 12px; }
+.gms-markdown :not(pre) > code { padding: .12em .3em; background: var(--darker-bg); border-radius: var(--ui-radius-control); box-decoration-break: clone; }
+.markdown-code { min-width: 0; max-width: 100%; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); background: var(--darker-bg); overflow: hidden; margin-block: var(--ui-spacing-sm); }
+.markdown-code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-spacing-sm); padding: 2px var(--ui-spacing-sm); border-bottom: 1px solid var(--border-color); color: var(--text-secondary); }
+.markdown-code-toolbar > [data-markdown-copy] { flex: 0 0 auto; min-inline-size: 6em; }
+.markdown-code-toolbar > .markdown-code-fold { flex: 0 0 auto; min-inline-size: 24px; padding-inline: 4px; display: inline-flex; align-items: center; justify-content: center; }
+.markdown-code-fold::before { content: ''; display: block; width: 0; height: 0; border-inline: 6px solid transparent; border-top: 8px solid currentColor; transform: rotate(0deg); }
+.markdown-code-fold[aria-expanded="false"]::before { transform: rotate(-90deg); }
+.markdown-code-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.markdown-code-language { flex: 0 0 auto; }
+.markdown-code-language[hidden], .markdown-code pre[hidden] { display: none; }
+.markdown-code.is-collapsed .markdown-code-toolbar { border-bottom: 0; }
+.markdown-code pre.markdown-code-numbered { display: flex; align-items: flex-start; gap: var(--ui-spacing-sm); }
+.markdown-code pre.markdown-code-numbered[hidden] { display: none; }
+.markdown-code pre.markdown-code-numbered > code { flex: 0 0 auto; min-width: 0; }
+.markdown-code-gutter { flex: 0 0 auto; white-space: pre; text-align: right; user-select: none; color: var(--text-secondary); padding-inline-end: var(--ui-spacing-sm); border-inline-end: 1px solid var(--border-color); }
+.gms-markdown mark { background: #d4b54e; color: #211b0a; border-radius: 2px; padding-inline: .12em; }
+.markdown-code pre { margin: 0; padding: var(--ui-spacing-sm); max-width: 100%; overflow-x: auto; white-space: pre; color: var(--text-primary); }
+.markdown-code pre code { display: block; white-space: pre; overflow-wrap: normal; word-break: normal; }
+.markdown-table-wrap { max-width: 100%; overflow-x: auto; }
+.markdown-image-placeholder { color: var(--text-secondary); }
+.markdown-code :is(.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-deletion) { color: #ff9d9d; }
+.markdown-code :is(.hljs-string,.hljs-addition,.hljs-regexp) { color: #a8d8a0; }
+.markdown-code :is(.hljs-number,.hljs-attr,.hljs-variable,.hljs-meta) { color: #91c7ff; }
+.markdown-code :is(.hljs-title,.hljs-function,.hljs-built_in,.hljs-type) { color: #d3b5ff; }
+.markdown-code :is(.hljs-comment,.hljs-quote) { color: var(--text-secondary); }
+.weekly-markdown { line-height: var(--ui-type-line-body); }

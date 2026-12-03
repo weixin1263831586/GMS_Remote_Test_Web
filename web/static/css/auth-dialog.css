@@ -220,7 +220,9 @@
     }
 }
 
-/* Authentication owns the foreground; pending workspace animation is not a second dialog. */
-body.auth-gate-open .embedded-frame-loading {
+/* Authentication owns the foreground. Remove the entire loading surface from
+   paint, including descendants that explicitly set visibility: visible. */
+body.auth-gate-open .embedded-frame-shell > .embedded-frame-loading {
+    display: none;
     visibility: hidden;
 }

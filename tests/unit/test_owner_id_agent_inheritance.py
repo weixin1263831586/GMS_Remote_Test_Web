@@ -12,6 +12,8 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
+from fastapi import HTTPException
+
 from features.auth.constants import CurrentUser
 from features.users.clients import owner_id_from_request
 
@@ -26,9 +28,7 @@ def _agent_request(owner_user_id: str | None, *, with_record: bool = True):
             id="agent:agt_4f8fbaad8550c451",
             username="agent:kkagent",
             role="agent",
-            # 生产 builder（agent_tokens.py）始终把 owner 账号写进
-            # resource_owner_id；只有记录缺失时才为空（此时 CurrentUser
-            # 会回退为 actor id，等价于旧行为的 fallback）。
+            # Missing owner metadata is invalid and must fail closed.
             resource_owner_id=(owner_user_id or "") if with_record else "",
         ),
         auth_method="agent_token",
@@ -58,19 +58,11 @@ class OwnerIdAgentInheritanceTest(unittest.TestCase):
         request = _agent_request("gms")
         self.assertEqual(owner_id_from_request(request), "gms")
 
-    def test_agent_token_without_owner_falls_back_to_principal_id(self):
-        request = _agent_request("", with_record=True)
-        self.assertEqual(
-            owner_id_from_request(request),
-            "agent:agt_4f8fbaad8550c451",
-        )
-
-    def test_agent_token_missing_record_falls_back_to_principal_id(self):
-        request = _agent_request("gms", with_record=False)
-        self.assertEqual(
-            owner_id_from_request(request),
-            "agent:agt_4f8fbaad8550c451",
-        )
+    def test_agent_token_without_owner_is_rejected(self):
+        for request in (_agent_request("", with_record=True), _agent_request("gms", with_record=False)):
+            with self.assertRaises(HTTPException) as raised:
+                owner_id_from_request(request)
+            self.assertEqual(raised.exception.status_code, 401)
 
     def test_human_session_keeps_account_id(self):
         self.assertEqual(

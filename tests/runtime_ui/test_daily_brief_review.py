@@ -433,6 +433,37 @@ class DailyBriefReviewUiTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_shared_markdown_retains_redmine_business_decorations(self):
+        page = self.new_page()
+        page.route('**/api/redmine-agent/**', lambda route: route.fulfill(
+            status=200, content_type='application/json', body='{"success":true,"data":{}}',
+        ))
+        try:
+            page.goto(f'{self.base_url}/redmine-agent', wait_until='domcontentloaded')
+            result = page.evaluate("""() => {
+                const raw = [
+                    '## 证据', '', '- [事实][EV-001] 工单 #652777', '',
+                    '## 问题概况', '', '- **模块**：GMS', '- **设备**：RK3576', '',
+                    '~~~python', 'print("safe")', '~~~', '',
+                    '[bad](javascript:alert(1))', '<img src=x onerror=alert(1)>',
+                    '[a<b onclick="x">](https://ok.example.com/?q=1&z=2)'
+                ].join('\\n');
+                const node = document.createElement('div');
+                node.innerHTML = renderMarkdownDoc(raw);
+                return {engine: GmsMarkdown.available(),
+                    claim: node.querySelector('.claim-badge')?.textContent === '事实',
+                    evidence: node.querySelector('.claim-ref')?.textContent === 'EV-001',
+                    issue: !!node.querySelector('[data-redmine-issue-id="652777"]'),
+                    fields: node.querySelectorAll('.md-kv-row').length === 2,
+                    code: !!node.querySelector('.hljs-string'),
+                    label: node.querySelector('a[href^="https://ok.example.com/"]')?.textContent === 'a<b onclick="x">',
+                    query: node.querySelector('a[href^="https://ok.example.com/"]')?.getAttribute('href') === 'https://ok.example.com/?q=1&z=2',
+                    safe: !node.querySelector('img,script,[onerror],[onclick],a[href^="javascript:"]')};
+            }""")
+            self.assertTrue(all(result.values()), result)
+        finally:
+            page.close()
+
     def test_compact_gfm_table_renders_as_table_in_analysis_modal(self):
         # 「一、问题概况」表格分隔行有 |---|---|（紧凑）与 | --- | --- |（带
         # 空格）两种真实写法：紧凑式曾因分隔行检测正则的字符区间缺陷整表

@@ -8,7 +8,7 @@
 
 平台同时存在两类主体：
 
-- **人类用户**：`platform_users.id`（如 `hcq`）。
+- **人类用户**：`platform_users.id`（独立账号 ID；新建账号使用 `usr_` 加随机值）。
 - **Agent Service Token**（ADR 0006）：认证后得到合成 principal id
   `agent:<token_id>`，其 token 记录里另有 `owner_user_id` 指回登记它的账号。
 
@@ -58,3 +58,32 @@ Build 任务 owner 记为 `agent:agt_A`；轮换为 token B（`agent:agt_B`）�
   `resource_owner_id == owner_user_id`、`actor_id == agent:<token_id>`。
 - Build/Cluster toggle 测试：Agent 创建的资源 owner 为登记账号；轮换 token 后
   同账号仍可查询（ownership 不随 token 变化）。
+
+
+## 2026-12-03：统一登录与身份上下文
+
+```mermaid
+flowchart TD
+    S[登录 / 注销 / 切换账号] --> I[IdentityContext]
+    I --> U[User ID]
+    I --> A[Actor ID]
+    I --> O[Owner ID]
+    I --> H[Host ID 独立主机适配]
+    U --> P[权限与会话生命周期]
+    A --> P
+    O --> R[私有资源归属]
+    H --> W[SSH / ADB / Worker 路由]
+    P --> B[全业务模块]
+    R --> B
+    W --> B
+    E[临时提权] --> P
+    K[显式公共知识库] --> B
+```
+
+- 新建平台账号的主键与登录用户名、显示名称、IP 完全解耦；SSH 形态用户名仍用于凭据验证与主机连接，不能作为业务归属键。
+- 已有账号的持久化主键不自动改写。旧数据若需保留，应先核对全部引用并独立迁移；开发环境可在备份后自行重新初始化。不在登录路径增加用户名/IP 资源回退。
+- 人类临时提权只增加当前会话的授权，不修改角色、Actor 或 Owner；记录授权管理员及有效期。显式切换账号才轮换会话。
+- Agent/Machine 必须具有明确账号 Owner。任务、设备占用及私有数据的所有权不随 token 轮换、浏览器切换而变化。
+- 前端私有缓存统一调用账号级 Storage 接口；旧的全局缓存不自动导入。审计记录分别存储 User、Actor、Owner、Host 和授权管理员。
+- 公共知识库采用专用公共归属；普通账号只读，不能通过临时提权读取管理员私有库。
+- 最终验收须通过全量 CI、实际 Chromium 三账号切换及授权回归，真实设备、Worker 和外部服务另行验收；静态门禁不能替代实机结果。

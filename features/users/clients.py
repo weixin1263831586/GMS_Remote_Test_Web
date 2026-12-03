@@ -2,9 +2,18 @@
 
 import ipaddress
 import logging
+from dataclasses import replace
 from typing import Any
 
-from features.auth import get_authenticated_user
+from features.auth import (
+    AUTH_COOKIE_NAME,
+    IdentityContext,
+    auth_service,
+    authentication_required,
+    get_authenticated_user,
+    get_identity_context,
+    require_identity_context,
+)
 from foundation.networking import get_client_ip, parse_host_address
 from foundation.redaction import is_sensitive_field
 
@@ -14,28 +23,61 @@ from . import runtime
 logger = logging.getLogger(__name__)
 
 
+def request_identity_context(request, *, include_host: bool = False) -> IdentityContext:
+    """Resolve account identity centrally, with optional independent SSH host metadata."""
+    identity = require_identity_context(
+        request, development_resolver=get_client_display_id_from_request,
+    )
+    if include_host:
+        identity = replace(identity, host_id=get_client_display_id_from_request(request) or None)
+    return identity
+
+
 def get_client_id_from_request(request) -> str:
-    """返回稳定的运行时客户端 ID；匿名模式使用用户名和 IP。"""
-    user = get_authenticated_user(request)
-    return user.id if user else get_client_display_id_from_request(request)
+    """Runtime actor identity (not the account's private storage key)."""
+    return request_identity_context(request).actor_id
 
 
 def owner_id_from_request(request) -> str:
-    """Return the RESOURCE owner account id (ADR 0010), or the stable
-    anonymous client id in development.
+    """Private resource owner identity; service actors inherit their enrolled account."""
+    return request_identity_context(request).owner_id
 
-    Human, Agent Service Token and automation machine principals all
-    resolve through ``resource_owner_id``: agent tokens map to their
-    enrolling account (``owner_user_id``), machine capabilities map to the
-    run's ``created_by`` account — never the synthetic
-    ``agent:<token_id>`` / ``automation:<run_id>`` actor id. Owner-scoped
-    data (Redmine credentials, evidence stores, APK artifacts, ...) then
-    survives token rotation and is shared by the run that created it.
-    """
-    user = get_authenticated_user(request)
-    if user is not None:
-        return user.resource_owner_id
-    return get_client_display_id_from_request(request)
+
+def audit_request_identity(request) -> dict[str, Any]:
+    """Audit the actor, owner, source host and authorizer as independent fields."""
+    ip = get_client_ip(request)
+    identity = get_identity_context(request)
+    if identity is None:
+        # Never synthesize a logged-in account from a rejected credential/IP.
+        actor = ""
+        if not authentication_required() and not getattr(request.state, "credentials_rejected", False):
+            actor = get_client_display_id_from_request(request)
+        return {
+            "client_id": actor, "actor_id": actor, "owner_id": actor,
+            "user_id": None, "username": "unknown", "client_ip": ip,
+            "host_id": None, "authority_type": "development" if actor else "anonymous",
+            "elevated_by_user_id": None,
+        }
+    principal = identity.principal
+    grant = None
+    authority = identity.auth_method
+    if identity.auth_method == "session":
+        if principal and principal.role == "admin":
+            authority = "administrator"
+        else:
+            grant = auth_service.get_elevation_grant(request.cookies.get(AUTH_COOKIE_NAME))
+            authority = "temporary_admin" if grant else "user"
+    return {
+        "client_id": identity.actor_id,
+        "actor_id": identity.actor_id,
+        "owner_id": identity.owner_id,
+        "user_id": identity.user_id,
+        "username": principal.username if principal else "unknown",
+        "client_ip": ip,
+        "host_id": get_client_display_id_from_request(request) or None,
+        "authority_type": authority,
+        "elevated_by_user_id": grant["elevated_by_user_id"] if grant else None,
+    }
 
 
 def get_client_username_from_request(request, fallback: str | None = None) -> str:
@@ -48,18 +90,21 @@ def get_client_username_from_request(request, fallback: str | None = None) -> st
         if username and username != 'unknown':
             return username
     except Exception as exc:
-        # client_hosts 配置异常时退回登录用户名。该 fallback 直接影响
-        # SSH 路由与 USB/IP host 解析，静默会表现成"找不到 Windows Client"
-        # 之类难排查的症状，至少留 debug 痕迹。
+        # Host lookup failure must not silently turn a platform account
+        # into an SSH username.
         logger.debug(
-            "client_hosts lookup failed for %s; falling back to session username",
+            "client_hosts lookup failed for %s; trying source-bound host identity",
             client_ip,
             exc_info=exc,
         )
 
+    # A platform account (e.g. gms) is not an SSH username. Only a
+    # source-bound client account can supply a missing machine identity.
     user = get_authenticated_user(request)
-    username = str(getattr(user, 'username', '') or fallback or '').strip()
-    return username or 'unknown'
+    username = str(getattr(user, 'username', '') or '').strip()
+    if username.endswith(f'@{client_ip}'):
+        return username.rsplit('@', 1)[0]
+    return str(fallback or '').strip() or 'unknown'
 
 
 def normalize_client_display_id(value: str) -> str:
@@ -139,14 +184,9 @@ def resolve_client_display_id(
                 state.get("client_username") or ""
             )
             state_ip = str(state.get("client_ip") or "").strip()
-            matches = (
-                str(state_id) == identity
-                or (stored and state_display == stored)
-                or (
-                    account_base_username
-                    and parse_client_id(state_username)[0] == account_base_username
-                )
-            )
+            # A display name or matching SSH username must never select
+            # another account's runtime state.
+            matches = str(state_id) == identity
             if not matches:
                 continue
             if state_display:
@@ -162,7 +202,11 @@ def resolve_client_display_id(
             exc_info=exc,
         )
 
-    if account_username:
+    if account_username and '@' in account_username:
+        # A source-bound account already specifies its host exactly.
+        return account_username
+
+    if account_username and not authentication_required():
         try:
             config = runtime.config_manager.load_config()
             matching_ips = [
@@ -228,8 +272,8 @@ def resolve_tailscale_device_host(request, client_id: str) -> tuple[str | None, 
     """Return (device_host, usbip_attach_host) for Tailscale-origin requests."""
     if not is_public_origin_request(request):
         return None, None
-    user = get_authenticated_user(request)
-    username = user.username if user else parse_client_id(client_id)[0]
+    # Tailscale SSH targets are host identities, never platform login names.
+    username = get_client_username_from_request(request)
     client_ip = get_client_ip(request)
     if not client_ip or client_ip == 'unknown':
         return None, None

@@ -67,3 +67,41 @@ def document_structure(text: str) -> list[StructuralSpan]:
             result.append(StructuralSpan(offsets[i], offsets[j], heading, kind))
             i = j
     return result
+
+
+# A short prose label is a logical boundary even inside a shell fence.
+# Restrict recognition to lines with a trailing colon and no shell syntax.
+_NOTE_LABEL = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?P<label>[\w\u3400-\u9fff][\w\u3400-\u9fff \t()/（）+.-]{0,119})[：:][ \t]*$", re.UNICODE)
+_NOTE_COMMAND = re.compile(r"^[ \t]*(?:\$\s+)?(?:adb|fastboot|getprop|setprop|settings|wm|am|pm|cmd|input|dumpsys|svc|logcat|git|make)\s+\S", re.I)
+
+
+def labelled_command_spans(text: str, label: str, *, maximum: int = 1600) -> list[StructuralSpan]:
+    """Locate literal command-note blocks, without changing document text or offsets.
+
+    A following label, heading or closing/opening fence ends the note. Never
+    return an incomplete oversized block or a note without an actual command.
+    """
+    wanted = label.strip().rstrip("？?。").casefold()
+    if not wanted:
+        return []
+    lines = text.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    result = []
+    for index, line in enumerate(lines):
+        match = _NOTE_LABEL.fullmatch(line.rstrip("\r\n"))
+        if not match or match["label"].strip().casefold() != wanted:
+            continue
+        end = index + 1
+        while end < len(lines):
+            candidate = lines[end].rstrip("\r\n")
+            if _NOTE_LABEL.fullmatch(candidate) or _FENCE.match(candidate) or re.match(r"^[ \t]{0,3}#{1,6}[ \t]+", candidate):
+                break
+            end += 1
+        while end > index + 1 and not lines[end - 1].strip():
+            end -= 1
+        start, stop = offsets[index], offsets[end]
+        if stop - start <= maximum and any(_NOTE_COMMAND.match(row) for row in lines[index + 1:end]):
+            result.append(StructuralSpan(start, stop, "", "labelled_command"))
+    return result

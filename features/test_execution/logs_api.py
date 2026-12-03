@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
-from features.auth import require_authenticated_user_when_auth_required
+from features.auth import require_identity_context
 from features.devices import get_or_create_user_state, update_user_state_field
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
@@ -35,10 +35,11 @@ def _request_log_scope(request: Request) -> tuple[str, bool]:
     stable anonymous client id so log save/get/list still work without a
     session.
     """
-    current_user = require_authenticated_user_when_auth_required(request)
-    if current_user:
-        return current_user.resource_owner_id, current_user.role == "admin"
-    return runtime.get_client_id_from_request(request), False
+    identity = require_identity_context(
+        request, development_resolver=runtime.get_client_id_from_request,
+    )
+    # Private logs are not opened to other owners by temporary elevation.
+    return identity.owner_id, bool(identity.principal and identity.principal.role == "admin")
 
 
 @router.post("/api/test/clean")

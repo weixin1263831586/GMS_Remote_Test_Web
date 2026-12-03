@@ -24,20 +24,23 @@ def _json(response) -> dict:
 
 
 @contextmanager
-def _client(request, client_id: str):
+def _client(request, client_id: str, owner_id: str | None = None):
     saved = api.get_client_id_from_request
+    saved_owner = api.owner_id_from_request
     api.get_client_id_from_request = lambda _request: client_id
+    api.owner_id_from_request = lambda _request: owner_id if owner_id is not None else client_id
     try:
         yield
     finally:
         api.get_client_id_from_request = saved
+        api.owner_id_from_request = saved_owner
 
 
 def _seed(session_id: str, client_id: str, *, status="idle", title=""):
     session = {
         "session_id": session_id,
         "client_id": client_id,
-        "owner_id": "",
+        "owner_id": client_id,
         "title": title,
         "status": status,
         "messages": [],
@@ -159,7 +162,7 @@ def test_delete_transcript_only_session_after_restart(
         assert not session_store.load_anchors().get(session_id)
         assert session_id not in api._agent_sessions
         request = _bare_request()
-        with _client(request, client_id):
+        with _client(request, client_id, owner_id):
             response = asyncio.run(api.delete_agent_session(session_id, request))
         assert response.status_code == expected_status
         assert _json(response)["success"] is (expected_status == 200)
@@ -178,7 +181,7 @@ def test_anchor_roundtrip_keeps_title(tmp_path):
     session = {
         "session_id": "anchor-1",
         "client_id": "client-A",
-        "owner_id": "",
+        "owner_id": "client-A",
         "title": "烧写固件并跑 CTS",
         "status": "monitoring",
         "created_at": "2026-11-12T02:00:00+00:00",
@@ -212,7 +215,7 @@ def test_transcript_persist_and_restore_after_restart(tmp_path, monkeypatch):
     session = {
         "session_id": str(uuid.uuid4()),
         "client_id": "client-A",
-        "owner_id": "",
+        "owner_id": "client-A",
         "title": "",
         "status": "idle",
         "messages": [],
@@ -239,7 +242,7 @@ def test_transcript_persist_and_restore_after_restart(tmp_path, monkeypatch):
         "跑 CtsWifiTestCases 并 retry", "已解析为多阶段工作流（计划 v1）"]
     assert record["title"] == "跑 CtsWifiTestCases 并 retry"
 
-    restored = api._restore_session_from_transcript(session["session_id"], "client-A", "")
+    restored = api._restore_session_from_transcript(session["session_id"], "client-A", "client-A")
     assert restored is not None
     assert [m["content"] for m in restored["messages"]] == [
         "跑 CtsWifiTestCases 并 retry", "已解析为多阶段工作流（计划 v1）"]
@@ -248,7 +251,7 @@ def test_transcript_persist_and_restore_after_restart(tmp_path, monkeypatch):
     api._agent_sessions.pop(session["session_id"], None)
 
     # 他人不可恢复
-    assert api._restore_session_from_transcript(session["session_id"], "client-B", "") is None
+    assert api._restore_session_from_transcript(session["session_id"], "client-B", "client-B") is None
     api._agent_sessions.clear()
     api._agent_sessions.update(saved_sessions)
 
@@ -267,12 +270,12 @@ def test_transcript_running_status_downgrades_on_restore(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "default_transcripts_dir", lambda: transcripts)
     (transcripts / f"{session_id}.json").write_text(json.dumps({
         "version": 1, "session_id": session_id, "client_id": "client-A",
-        "owner_id": "", "title": "运行中会话", "status": "running",
+        "owner_id": "client-A", "title": "运行中会话", "status": "running",
         "workspace_context": {}, "created_at": "2026-11-12T02:00:00+00:00",
         "updated_at": "2026-11-12T02:01:00+00:00",
         "messages": [], "steps": [],
     }), encoding="utf-8")
-    restored = api._restore_session_from_transcript(session_id, "client-A", "")
+    restored = api._restore_session_from_transcript(session_id, "client-A", "client-A")
     assert restored is not None
     assert restored["status"] == "idle"
     assert restored["recovered"] is True
@@ -286,14 +289,14 @@ def test_directory_includes_transcript_only_sessions(tmp_path, monkeypatch):
     saved_sessions = dict(api._agent_sessions)
     session_id = str(uuid.uuid4())
     record = {
-        "session_id": session_id, "client_id": "client-A", "owner_id": "",
+        "session_id": session_id, "client_id": "client-A", "owner_id": "client-A",
         "title": "重启前会话", "status": "done", "workspace_context": {},
         "created_at": "2026-11-12T02:00:00+00:00",
         "updated_at": "2026-11-12T02:01:00+00:00", "messages": [], "steps": [],
     }
     monkeypatch.setattr(session_store, "load_transcripts", lambda: {session_id: record})
     try:
-        entries = api._session_directory("client-A", "")
+        entries = api._session_directory("client-A", "client-A")
         assert [e["session_id"] for e in entries] == [session_id]
         assert entries[0]["title"] == "重启前会话"
         assert entries[0]["active"] is False
@@ -310,3 +313,16 @@ def test_transcript_rejects_non_uuid_session_id(tmp_path):
     assert list(tmp_path.glob("*.json")) == []
     assert session_store.load_transcript("../../etc/passwd", tmp_path) is None
     assert session_store.drop_transcript("../../etc/passwd", tmp_path) is None
+
+
+def test_ownerless_legacy_transcript_is_never_restored_or_listed(tmp_path, monkeypatch):
+    session_id = str(uuid.uuid4())
+    transcripts = tmp_path / "transcripts"
+    transcripts.mkdir()
+    monkeypatch.setattr(session_store, "default_transcripts_dir", lambda: transcripts)
+    path = transcripts / f"{session_id}.json"
+    path.write_text(json.dumps({"session_id": session_id, "client_id": "client-A",
+                                "owner_id": "", "messages": []}), encoding="utf-8")
+    assert api._restore_session_from_transcript(session_id, "client-A", "client-A") is None
+    assert not any(row["session_id"] == session_id for row in api._session_directory("client-A", "client-A"))
+    assert path.exists()

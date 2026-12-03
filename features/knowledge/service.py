@@ -17,7 +17,7 @@ from .intelligent import (
     wiki_source,
 )
 from .parsers import parse_file
-from .storage import POLICY_IMPORT_SOURCE, KnowledgeStore
+from .storage import POLICY_IMPORT_SOURCE, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, KnowledgeStore
 
 
 # 解耦 seam（test_feature_dependency_cycles）：ask() 需要 AI 生成答案，但
@@ -46,6 +46,31 @@ def _title_from_text(text: str, fallback: str = "无标题") -> str:
         if value:
             return value[:120]
     return fallback
+
+
+def _imported_title(text: str, fallback: str) -> str:
+    """Use a real level-one heading, not a code fence or a command."""
+    fence = ""
+    previous = ""
+    for line in text.splitlines():
+        marker = re.match(r"^ {0,3}(\x60{3,}|~{3,})(.*)$", line)
+        if marker:
+            run, tail = marker.groups()
+            if not fence:
+                fence = run
+            elif run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
+                fence = ""
+            previous = ""
+            continue
+        if fence:
+            continue
+        heading = re.match(r"^ {0,3}#[ \t]+(.+?)\s*#*\s*$", line)
+        if heading:
+            return heading.group(1).strip()[:120] or fallback
+        if previous and re.fullmatch(r" {0,3}=+\s*", line):
+            return previous[:120]
+        previous = line.strip() if line and not line.startswith((" ", "\t", "#", ">")) else ""
+    return fallback[:120]
 
 
 def _summary(text: str, size: int = 220) -> str:
@@ -124,22 +149,25 @@ class KnowledgeService:
             space_id=space_id,
             parent_id=parent_id,
             title=(Path(filename).stem or filename) if parsed.get("source") == "pdf"
-                  else _title_from_text(text, Path(filename).stem or filename),
+                  else _imported_title(text, Path(filename).stem or filename),
             content_md=text,
             raw_content=text,
             summary=_summary(text),
             tags=tags if tags is not None else _auto_tags(text),
             source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
             source_file=filename,
+            original_path=file_path,
         )
-        self.store.add_attachment(
-            user_id,
-            doc["doc_id"],
-            source_path=file_path,
-            original_name=filename,
-            extracted_text=text,
-        )
-        return self.store.get_doc(user_id, doc["doc_id"]) or doc
+        return doc
+
+    def replace_doc_from_file(self, user_id, doc_id, *, file_path, filename, policy_import=False):
+        parsed = parse_file(file_path, filename, policy_import=policy_import)
+        text = (parsed.get("text") or "").strip()
+        if not text:
+            return {"error": f"无法从文件 {filename} 提取文本"}
+        return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
+                                         text=text, summary=_summary(text),
+                                         source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload")
 
     def document_understanding(self, user_id, *, approved_only=False, sync=False, batch_size=4):
         """Process only the authenticated owner's ordinary or explicitly approved corpus."""
@@ -162,7 +190,8 @@ class KnowledgeService:
         return index.sync(manifest, current, model, complete=complete, batch_size=batch_size)
 
     def ask(self, user_id: str, question: str, *, space_id: str = "", limit: int = 8,
-            include_external: bool = False, include_authorized_imports: bool = False) -> dict[str, Any]:
+            include_external: bool = False, include_authorized_imports: bool = False,
+            include_public: bool = False) -> dict[str, Any]:
         question = (question or "").strip()
         if not question:
             return {"answer": "请输入问题。", "contexts": []}
@@ -170,7 +199,9 @@ class KnowledgeService:
         # approved imports with the current model catalog may join ordinary documents.
         catalog = model_catalog_fingerprint()
         sources = [personal_source(self.store, user_id, space_id=space_id)]
-        if include_authorized_imports and catalog:
+        if include_public and user_id != PUBLIC_KNOWLEDGE_OWNER:
+            sources.append(personal_source(self.store, PUBLIC_KNOWLEDGE_OWNER, space_id=PUBLIC_KNOWLEDGE_SPACE))
+        if include_authorized_imports and catalog and user_id != PUBLIC_KNOWLEDGE_OWNER:
             sources.append(personal_source(self.store, user_id, space_id=space_id,
                                            approved_only=True, catalog_hash=catalog))
         if include_external:

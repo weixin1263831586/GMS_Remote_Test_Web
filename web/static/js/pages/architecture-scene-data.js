@@ -1,4 +1,4 @@
-/* Six static topology compositions; see canonical Mermaid diagrams for exact protocol edges.
+/* Eight static topology compositions; see canonical Mermaid diagrams for exact protocol edges.
    These views never assert live device counts, module health, success rates or uptime. */
 window.ArchitectureSceneData = Object.freeze({
  platform: {
@@ -157,6 +157,67 @@ window.ArchitectureSceneData = Object.freeze({
    ['诊断链路','access',[['入口','对话 / 晨报 / 工单'],['取证','快照、版本与覆盖'],['召回','混合召回 / 原文引用'],['复核','证据门禁 / Claim Review'],['输出','诊断读模型 / run_id']]],
    ['证据来源','worker',[['Redmine / 日志','正文、回复、附件及日志'],['Gerrit / SDK','变更、APK / 版本源码'],['官方规范','Mainline / CF / CDD'],['知识联邦','Wiki / CDD / Web，background'],['授权资料','owner PDF / HTML、模型路由绑定']]],
    ['结果输出','risk',[['结论','引用、不确定性、证据缺口'],['修复建议','方案 / 补丁候选 / 验证计划'],['设备验证','另行授权 / Worker 回执'],['报告','统一读模型 / 原会话弹框'],['沉淀','按需回写 / 经验知识']]]
+  ]
+ },
+ identity:{
+  h:665,nodes:[
+   ['login','登录 / 注销 / 切换','浏览器 Session','users','access',40,26,260,132,['登录账号','管理员 / 普通用户','会话失效','账号切换']],
+   ['identity','公共身份上下文','Identity Context · 请求级','shield','control',400,20,320,145,[['User ID','user_id：人类登录账号，机器请求无浏览器 User ID'],['Actor ID','actor_id：实际操作主体'],['Owner ID','owner_id：私有资源归属'],['Host ID','host_id：按需解析的客户端主机']]],
+   ['machine','Agent / 机器身份','受控服务凭据','terminal','worker',820,26,260,132,['Service Token','短期能力 Token','明确绑定 Owner','权限范围']],
+   ['permission','统一权限校验','认证主体与服务端门禁','shield','access',40,245,270,146,['角色 / Scope','人类操作限制','公共资源写权限','拒绝无效凭据']],
+   ['business','业务模块复用','公共身份解析与归属接口','workflow','control',400,245,320,170,['用户 / 设备 / 测试','报告 / APK / 套件','知识空间 / 私人助理','Redmine / Gerrit','ATS / 主机集群','终端 / 安全审计']],
+   ['session','会话与工作区隔离','前端身份边界','monitor','channel',820,245,260,146,['旧请求取消','页面重新加载','Owner 工作区','会话 / iframe']],
+   ['private','私有资源存储','Owner 归属','book','external',40,510,260,132,['个人知识 / 附件','私人助理会话','账号配置 / 工作区']],
+   ['public','公共资源存储','独立公共属主','book','resource',430,510,260,132,['公共知识库','登录用户可读','管理员维护']],
+   ['jobs','任务 / Worker','独立执行与状态追踪','server','worker',820,510,260,132,['任务归属','设备租约','run_id / 回执']]
+  ],
+  edges:[
+   ['M300 90 H400','data','Session',350,73],
+   ['M820 90 H720','command','凭据',770,73],
+   ['M450 165 V205 H175 V245','data','Principal',305,192],
+   ['M670 165 V205 H950 V245','data','Owner',810,192],
+   ['M310 318 H400','command','门禁',355,301],
+   ['M820 318 H720','data','隔离',770,301],
+   ['M450 415 V450 H170 V510','data','Owner',300,437],
+   ['M560 415 V510','data','公共权限',620,450],
+   ['M670 415 V450 H950 V510','command','任务授权',810,437]
+  ],
+  legend:[['access','登录 / 权限门禁'],['control','身份上下文 / 业务'],['channel','会话 / 工作区'],['external','私有资源'],['resource','公共资源'],['worker','机器主体 / 执行']],
+  boundary:['User ID 是人类登录账号；机器身份只有 Actor 与明确绑定的 Owner，不冒充浏览器用户。','Host ID 仅按需用于客户端主机路由，不是私有资源归属或管理员凭据。','账号切换重建页面会话并取消旧请求；后台任务继续按原任务归属和授权处理。','公共知识库使用独立属主，登录用户可读，仅管理员可写；各业务模块按实际服务端门禁校验。'],
+  cards:[
+   ['身份字段','access',[['User ID','登录账号；机器请求可为空'],['Actor ID','实际操作主体'],['Owner ID','资源所属账号'],['Host ID','按需解析客户端主机'],['Auth Method','Session / Token / 能力凭据']]],
+   ['代码入口','worker',[['认证解析','get_identity_context / require_identity_context'],['资源归属','request_identity_context / owner_id_from_request'],['工作区','workspace_context.py · Owner 存储'],['账号切换','api.js · 身份边界与旧请求取消']]],
+   ['资源与安全边界','risk',[['私人数据','当前 Owner 范围'],['公共知识','独立公共属主；管理员维护'],['Worker','任务授权、租约与回执'],['验收','全模块归属及跨账号隔离仍以实际回归为准']]]
+  ]
+ },
+ 'knowledge-assistant':{
+  h:665,nodes:[
+   ['private','私有知识库','知识空间 · Owner 范围','book','access',35,26,250,130,['自建文档','导入文件','附件 / 版本','仅本账号管理']],
+   ['public','公共知识库','独立公共属主','book','resource',435,26,250,130,['全员登录可读','管理员上传 / 删除','文档 / 历史版本','独立权限检查']],
+   ['external','外部知识源','来源版本 / 授权边界','book','external',835,26,250,130,['CDD / Wiki / Web','GMS 授权来源','来源 / 版本','背景知识限制']],
+   ['build','文档与知识构建','Knowledge · 存储及结构','package','control',35,245,250,145,['文件解析 / Markdown','目录 / 章节分片','内容版本 / 附件','结构化知识']],
+   ['retrieve','统一检索与召回','Retrieval · 可读范围','search','control',435,245,250,145,['BM25 / 向量','RRF / Reranker','Owner / 公共范围','覆盖与版本过滤']],
+   ['assistant','私人助理','Assistant · 知识问答','message','access',835,245,250,145,['用户查询','知识路由','工具调用','模型服务 / kkagent']],
+   ['index','索引与持久化','按来源 / Owner 维护','server','channel',35,510,250,130,['结构索引','全文检索','向量索引','增量 / 失效']],
+   ['evidence','原文证据与核对','引用 / 版本 / 原文','shield','external',435,510,250,130,['原文片段','证据定位','版本复核','结论门禁']],
+   ['answer','回答与引用输出','可核对结论 / 缺口','chart','resource',835,510,250,130,['Markdown 回答','引用 / 来源','不确定性 / 缺口','返回原始文档']]
+  ],
+  edges:[
+   ['M160 156 V245','data','私有文档',218,205],
+   ['M560 156 V200 H220 V245','data','公共文档',400,187],
+   ['M960 156 V200 H630 V245','data','授权来源',795,187],
+   ['M160 390 V510','data','增量构建',218,450],
+   ['M285 575 H360 V318 H435','data','范围内召回',360,456],
+   ['M835 318 H685','command','查询',760,301],
+   ['M560 390 V510','data','候选证据',620,450],
+   ['M685 575 H835','report','引用核验',760,558]
+  ],
+  legend:[['access','私人知识 / 问答入口'],['resource','公共知识 / 回答'],['control','构建 / 检索'],['channel','持久化索引'],['external','来源 / 原文证据']],
+  boundary:['公共知识库仅管理员可维护，普通用户可读；私人文档、附件及历史版本按 Owner 校验。','知识空间的管理入口与私人助理问答分离，检索按当前可读范围联合召回。','授权 PDF / HTML 受 Owner、内容版本及模型授权约束，不进入公共索引；Partner 扫描不自动进入模型上下文。','导入正文只读，更新版本保留原件；证据不足或原文变化时不得输出未经核对的结论。'],
+  cards:[
+   ['知识管理','access',[['公共知识库','管理员写 / 登录用户读'],['私有知识库','Owner 隔离'],['文档','自建可编辑 / 导入正文只读'],['版本','原件、历史版本与附件']]],
+   ['真实调用链','worker',[['Knowledge','service / storage / sharing'],['Retrieval','结构、全文、向量、融合排序'],['Assistant','knowledge_turn / knowledge_answer'],['证据','evidence_bundle / personal_semantic'],['模型','kkagent / 模型服务']]],
+   ['回答边界','risk',[['范围','公共 + 当前 Owner 私有知识'],['外部知识','来源、版本及授权过滤'],['引用','原文片段与版本核验'],['缺口','未取得可靠证据时明确提示']]]
   ]
  }
 });

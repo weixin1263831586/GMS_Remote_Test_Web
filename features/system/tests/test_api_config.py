@@ -114,7 +114,8 @@ const route = "/public/agents/:agentId/chat";"""
         page = ("<text>{{BUILD_SERVER_LABEL}} • 编译服务器</text>"
                 "{{PLATFORM_TOPOLOGY}}{{USBIP_TOPOLOGY}}"
                 "{{AOA_TOPOLOGY}}{{FIRMWARE_TOPOLOGY}}"
-                "{{TEST_FLOW_TOPOLOGY}}{{AGENT_ANALYSIS_TOPOLOGY}}")
+                "{{TEST_FLOW_TOPOLOGY}}{{AGENT_ANALYSIS_TOPOLOGY}}"
+                "{{IDENTITY_TOPOLOGY}}{{KNOWLEDGE_ASSISTANT_TOPOLOGY}}")
         topology_dir = Path(api.PROJECT_ROOT, "docs", "architecture")
         files = {
             "architecture.html": page,
@@ -136,6 +137,8 @@ const route = "/public/agents/:agentId/chat";"""
             "agent-analysis-topology.mmd": (
                 topology_dir / "agent-analysis-topology.mmd"
             ).read_text(encoding="utf-8"),
+            "identity-topology.mmd": (topology_dir / "identity-topology.mmd").read_text(encoding="utf-8"),
+            "knowledge-assistant-topology.mmd": (topology_dir / "knowledge-assistant-topology.mmd").read_text(encoding="utf-8"),
         }
 
         def open_by_path(file, *args, **kwargs):

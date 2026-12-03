@@ -6,16 +6,16 @@ from pathlib import Path
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
-VIEWS = ('platform', 'usbip', 'aoa', 'firmware', 'test-flow', 'agent-analysis')
+VIEWS = ('platform', 'usbip', 'aoa', 'firmware', 'test-flow', 'agent-analysis', 'identity', 'knowledge-assistant')
 
 
 class RuntimeArchitectureViewsTests(RuntimeUiHarness):
-    def test_six_visual_scenes_have_clear_nodes_and_keep_shared_tabs(self):
+    def test_eight_visual_scenes_have_clear_nodes_and_keep_shared_tabs(self):
         page = self.new_page()
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         expected = {'platform': 7, 'usbip': 7, 'aoa': 7, 'firmware': 8,
-                    'test-flow': 9, 'agent-analysis': 11}
+                    'test-flow': 9, 'agent-analysis': 11, 'identity': 9, 'knowledge-assistant': 9}
         try:
             self.goto_shell(page)
             page.evaluate("switchPage('architecture', null)")
@@ -166,13 +166,17 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
 
             frame.locator('[data-arch="agent-analysis"]').focus()
             page.keyboard.press('ArrowRight')
+            expect(frame.locator('[data-arch="identity"]')).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('ArrowRight')
+            expect(frame.locator('[data-arch="knowledge-assistant"]')).to_have_attribute('aria-selected', 'true')
+            page.keyboard.press('ArrowRight')
             expect(frame.locator('[data-arch="platform"]')).to_have_attribute('aria-selected', 'true')
             page.keyboard.press('ArrowLeft')
-            expect(frame.locator('[data-arch="agent-analysis"]')).to_have_attribute('aria-selected', 'true')
-            self.assertIn('arch=agent-analysis', child.url)
+            expect(frame.locator('[data-arch="knowledge-assistant"]')).to_have_attribute('aria-selected', 'true')
+            self.assertIn('arch=knowledge-assistant', child.url)
             child.goto(child.url, wait_until='domcontentloaded')
-            expect(frame.locator('[data-arch="agent-analysis"]')).to_have_attribute('aria-selected', 'true')
-            expect(frame.locator('[data-arch-pane="agent-analysis"] .arch-scene-node')).to_have_count(11)
+            expect(frame.locator('[data-arch="knowledge-assistant"]')).to_have_attribute('aria-selected', 'true')
+            expect(frame.locator('[data-arch-pane="knowledge-assistant"] .arch-scene-node')).to_have_count(9)
 
             page.set_viewport_size({'width': 600, 'height': 900})
             for name in VIEWS:

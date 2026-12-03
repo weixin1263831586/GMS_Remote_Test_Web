@@ -138,12 +138,12 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             # Existing localStorage data must not prevent newly added built-ins
             # from appearing, nor should refreshing duplicate them.
             page.add_init_script("""
-                localStorage.setItem('gms_utility_tools_categories', JSON.stringify({
+                localStorage.setItem('gms_utility_tools_categories:user%3Aui-admin', JSON.stringify({
                     '常用工具': [{icon: '📦', title: '已有工具', tool_id: 'existing-tool'}],
                     '测试工具': []
                 }));
-                localStorage.removeItem('gms_utility_tools_hidden_builtins');
-            """)
+                localStorage.removeItem('gms_utility_tools_hidden_builtins:user%3Aui-admin');
+            """.replace("user%3Aui-admin", "user%3A" + page.request.get(self.base_url + "/api/auth/status").json()["user"]["id"]))
             self.goto_shell(page)
             page.evaluate("switchPage('tools', null)")
             card = page.locator(
@@ -192,13 +192,13 @@ class RuntimeNavigationTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             page.evaluate("""() => {
-                localStorage.setItem('gms_utility_tools_categories', JSON.stringify({
+                window.gmsWritePrivateStorage('gms_utility_tools_categories', JSON.stringify({
                     '报告工具': [{icon: '📅', title: '周报总结',
                                   builtin_id: 'builtin-weekly-report'}],
                     '测试工具': []
                 }));
-                localStorage.removeItem('gms_utility_tools_hidden_categories');
-                localStorage.removeItem('gms_utility_tools_hidden_builtins');
+                window.gmsRemovePrivateStorage('gms_utility_tools_hidden_categories');
+                window.gmsRemovePrivateStorage('gms_utility_tools_hidden_builtins');
                 ut_loadToolsList();
                 switchPage('tools', null);
             }""")
@@ -209,7 +209,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.evaluate("ut_deleteCategory('报告工具')")
             expect(report).to_have_count(0)
             hidden = page.evaluate(
-                "() => JSON.parse(localStorage.getItem('gms_utility_tools_hidden_categories'))"
+                "() => JSON.parse(window.gmsReadPrivateStorage('gms_utility_tools_hidden_categories'))"
             )
             self.assertIn('报告工具', hidden)
 
@@ -220,7 +220,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             expect(page.locator('#ut-grid .category-section[data-category="测试工具"]')).to_be_visible()
             expect(report).to_have_count(0)
             self.assertNotIn('报告工具', page.evaluate(
-                "() => Object.keys(JSON.parse(localStorage.getItem('gms_utility_tools_categories')))"
+                "() => Object.keys(JSON.parse(window.gmsReadPrivateStorage('gms_utility_tools_categories')))"
             ))
 
             # Recreating the name explicitly restores the built-in card.
@@ -306,10 +306,10 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                 const tools = Array.from({length: 80}, (_, index) => ({
                     icon: '🔧', title: `Layout ${index}`, url: 'https://example.test/'
                 }));
-                for (const key of ['gms_tools_categories', 'gms_utility_tools_categories']) {
+                for (const key of ['gms_tools_categories:user%3Aui-admin', 'gms_utility_tools_categories:user%3Aui-admin']) {
                     localStorage.setItem(key, JSON.stringify({'Layout test': tools}));
                 }
-            """)
+            """.replace("user%3Aui-admin", "user%3A" + page.request.get(self.base_url + "/api/auth/status").json()["user"]["id"]))
             self.goto_shell(page)
             for kind in ("websites", "tools", "websites", "tools"):
                 with self.subTest(page=kind):
@@ -359,9 +359,9 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                     '烧写工具': [{icon:'🔥',title:'Flash',url:'https://example.test/'}],
                     '报告工具': [{icon:'📊',title:'Report',url:'https://example.test/'}]
                 };
-                for (const key of ['gms_tools_categories', 'gms_utility_tools_categories'])
+                for (const key of ['gms_tools_categories:user%3Aui-admin', 'gms_utility_tools_categories:user%3Aui-admin'])
                     localStorage.setItem(key, JSON.stringify(data));
-            """)
+            """.replace("user%3Aui-admin", "user%3A" + page.request.get(self.base_url + "/api/auth/status").json()["user"]["id"]))
             self.goto_shell(page)
             for kind in ('tools', 'websites'):
                 page.evaluate("kind => switchPage(kind, null)", kind)
@@ -495,16 +495,19 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.route('**/api/websites/load', lambda route: route.fulfill(json={'success': True, 'tools': {}}))
             page.add_init_script(
                 """
-                localStorage.removeItem('gms_tools_categories');
+                localStorage.removeItem('gms_tools_categories:user%3Aui-admin');
+                localStorage.setItem('gms_tools_categories:user%3Aui-admin', JSON.stringify({
+                    'My category': [{ icon: '🧪', title: 'My Tool', url: 'https://example.test' }]
+                }));
                 localStorage.setItem('gms_tools_list', JSON.stringify([
-                    { icon: '🧪', title: 'My Tool', url: 'https://example.test' }
+                    { icon: '🧪', title: 'Unscoped legacy secret', url: 'https://example.test' }
                 ]));
-                """
-            )
+                """.replace("user%3Aui-admin", "user%3A" + page.request.get(self.base_url + "/api/auth/status").json()["user"]["id"]))
             self.goto_shell(page)
             page.evaluate("(name) => window.switchPage(name, null)", "websites")
             expect(page.locator("#page-websites")).to_have_class(re.compile(r"active"))
             expect(page.locator('#tools-grid')).to_contain_text('My Tool')
+            expect(page.locator('#tools-grid')).not_to_contain_text('Unscoped legacy secret')
             self.assertEqual(
                 save_requests,
                 [],

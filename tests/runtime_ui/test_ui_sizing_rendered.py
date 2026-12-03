@@ -118,6 +118,69 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_sidebar_account_label_stays_on_one_line_for_each_role(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900),
+                                  (960, 720), (680, 800), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                samples = page.evaluate("""async () => {
+                    await document.fonts.ready;
+                    const label = document.getElementById('client-account-switch-label');
+                    const header = label.closest('.client-info-header');
+                    const bell = header.querySelector('.notification-toggle');
+                    const originalUser = state.currentUser;
+                    const originalText = label.textContent;
+                    const originalAttributes = [...label.attributes].map(a => [a.name, a.value]);
+                    const rect = node => node.getBoundingClientRect();
+                    try {
+                        return [
+                            {role: 'admin', username: 'gms', expected: '👑 管理员'},
+                            {role: 'user', username: 'hcq@172.16.14.66', expected: '👤 普通用户'},
+                            {role: 'user', username: 'very-long-account-username@192.0.2.10',
+                                expected: '👤 普通用户'},
+                        ].map(user => {
+                            state.currentUser = user;
+                            updateLoginAccountDisplay();
+                            return {
+                                expected: user.expected,
+                                username: user.username,
+                                text: label.textContent,
+                                title: label.title,
+                                nowrap: getComputedStyle(label).whiteSpace === 'nowrap',
+                                ellipsis: getComputedStyle(label).textOverflow === 'ellipsis',
+                                fits: label.scrollWidth <= label.clientWidth + 1,
+                                labelHeight: rect(label).height,
+                                height: rect(header).height,
+                                bellWidth: rect(bell).width,
+                                bellHeight: rect(bell).height,
+                                separated: rect(label).right <= rect(bell).left + .5,
+                            };
+                        });
+                    } finally {
+                        state.currentUser = originalUser;
+                        label.textContent = originalText;
+                        [...label.attributes].forEach(a => label.removeAttribute(a.name));
+                        originalAttributes.forEach(([name, value]) => label.setAttribute(name, value));
+                    }
+                }""")
+                for sample in samples:
+                    with self.subTest(width=width, label=sample["expected"]):
+                        self.assertEqual(sample["text"], sample["expected"], sample)
+                        self.assertIn(sample["username"], sample["title"])
+                        self.assertTrue(sample["nowrap"], sample)
+                        self.assertTrue(sample["ellipsis"], sample)
+                        self.assertLessEqual(sample["labelHeight"], 24.5, sample)
+                        self.assertAlmostEqual(sample["height"], 24, delta=.5)
+                        self.assertAlmostEqual(sample["bellWidth"], 24, delta=.5)
+                        self.assertAlmostEqual(sample["bellHeight"], 24, delta=.5)
+                        self.assertTrue(sample["separated"], sample)
+                        if width > 600:
+                            self.assertTrue(sample["fits"], sample)
+        finally:
+            page.close()
+
     def test_test_config_spacing_is_compact_on_desktop(self):
         """Keep the configuration rows aligned and leave more space for logs."""
         page = self.new_page()

@@ -96,8 +96,61 @@ def _new_message(role: str, content: str, kind: str = "text", data: dict[str, An
     }
 
 
+def _next_step_activity(session: dict[str, Any]) -> int:
+    """A session-local order independent of wall-clock precision or clock changes."""
+    return 1 + max((int(item.get("activity_seq") or 0)
+                    for item in session.get("steps", [])), default=0)
+
+
+def update_step(session: dict[str, Any], step: dict[str, Any] | str, status: str, detail: str,
+                data: dict[str, Any] | None = None, *, persist: bool = True) -> bool:
+    """Update one live step, never reopen or overwrite a settled terminal outcome.
+
+    Identity, creation time and start time stay fixed. A change advances the
+    activity sequence; terminal changes always persist, including progress-only
+    callers that deliberately suppress intermediate disk writes.
+    """
+    step_id = step if isinstance(step, str) else step.get("id")
+    if step_id:
+        # A new transcript record may have replaced the old dictionary during an await.
+        step = next((item for item in session.get("steps", []) if item.get("id") == step_id), None)
+    if not isinstance(step, dict):
+        return False
+    if step.get("status") in _STEP_TERMINAL_STATUSES:
+        if not step.get("finished_at"):
+            _settle_step(step)
+            _persist_transcript(session)
+        return False
+    detail = redact_sensitive_data(detail)
+    safe_data = redact_sensitive_data(jsonable(data)) if data is not None else step.get("data", {})
+    changed = (step.get("status"), step.get("detail"), step.get("data")) != (status, detail, safe_data)
+    if not changed:
+        return False
+    step.update(status=status, detail=detail, data=safe_data,
+                updated_at=utc_iso_seconds_offset(), activity_seq=_next_step_activity(session))
+    _settle_step(step)
+    session["updated_at"] = step["updated_at"]
+    if persist or status in _STEP_TERMINAL_STATUSES:
+        _persist_transcript(session)
+    return True
+
+
+def close_unowned_steps(session: dict[str, Any], *, planning_only: bool = False,
+                        detail: str = "原执行已中断，无法确认最终结果；请重新发起。") -> None:
+    """Settle orphaned running steps without inventing a backend task outcome."""
+    active = session.get("active_run") or {}
+    owned = active_monitor_step(session, active) if active else None
+    for step in session.get("steps") or []:
+        if step is owned or step.get("status") != "running":
+            continue
+        if planning_only and not (step.get("title") == "Agent 规划" or
+                                  (step.get("data") or {}).get("kind") in {"agent_planning", "agent_model_wait"}):
+            continue
+        update_step(session, step, "warning", detail)
+
+
 def _append_step(session: dict[str, Any], title: str, status: str = "done", detail: str = "",
-                 data: dict[str, Any] | None = None, *, started_at: str | None = None) -> None:
+                 data: dict[str, Any] | None = None, *, started_at: str | None = None) -> str:
     now = utc_iso_seconds_offset()
     step = {
         "id": str(uuid.uuid4()),
@@ -107,12 +160,15 @@ def _append_step(session: dict[str, Any], title: str, status: str = "done", deta
         "data": data or {},
         "created_at": now,
         "started_at": started_at or now,
+        "updated_at": now,
+        "activity_seq": _next_step_activity(session),
     }
     safe = display_record(session, step)
     session.setdefault("steps", []).append(safe)
     _settle_step(safe)
     session["updated_at"] = utc_iso_seconds_offset()
     _persist_transcript(session)
+    return safe["id"]
 
 
 RECOVERY_STEP_TITLE = "任务监控恢复"
@@ -149,6 +205,8 @@ def active_monitor_step(session: dict[str, Any], active: dict[str, Any]) -> dict
             job_id = data.get("cluster_job_id") or (data.get("correlation") or {}).get("cluster_job_id")
             if job_id == active["cluster_job_id"] and step.get("title") in {"启动测试", "启动 retry"}:
                 return step
+        elif active.get("test_step_id") and step.get("id") == active["test_step_id"]:
+            return step
     return None
 
 
@@ -204,10 +262,7 @@ def clear_monitor_recovery(
     if status == "warning":
         step = active_monitor_step(session, active)
         if step and step.get("status") == "running":
-            step.update(status="warning", detail=redact_sensitive_data(detail))
-            _settle_step(step)
-            session["updated_at"] = utc_iso_seconds_offset()
-            _persist_transcript(session)
+            update_step(session, step, "warning", detail)
 
 
 def _derive_session_title(session: dict[str, Any], content: str) -> None:

@@ -86,6 +86,8 @@ async def authorize_websocket_identity(
     ):
         await websocket.close(code=4403)
         return None
+    if path_client_id.startswith("terminal_") and current_user is not None:
+        websocket.state.requires_live_elevation = True
     return get_websocket_client_identity(
         websocket,
         path_client_id,

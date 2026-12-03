@@ -180,13 +180,34 @@
 #page-notes .kb-source-table :is(th, td):nth-child(-n+2) { text-align: left; }
 #page-notes .kb-source-table td:last-child { text-align: right; }
 #page-notes .kb-source-actions > button { flex-shrink: 0; }
-#page-notes :is(.kb-layout, [data-kb-reset])[hidden] { display: none; }
+#page-notes :is(.kb-layout, [data-kb-reset], .kb-layout .ui-workspace-footer > [hidden])[hidden] { display: none; }
 
 /* 知识空间目录和搜索结果共用单行导航。 */
 #page-notes .kb-nav-button { display: flex; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; margin-bottom: var(--ui-spacing-xs); justify-content: flex-start; text-align: left; }
 #page-notes .kb-nav-node { padding-left: min(var(--kb-indent, 6px), 48px); }
+#page-notes .kb-directory-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--ui-spacing-sm); box-sizing:border-box; flex:0 0 32px; padding:1px var(--ui-spacing-sm); }
+#page-notes .kb-tree-row { display:flex; align-items:center; gap:var(--ui-spacing-xs); margin-inline-start:var(--kb-indent); margin-block-end:var(--ui-spacing-xs); position:relative; }
+#page-notes .kb-tree-row .kb-nav-node { flex:1 1 0; min-width:0; margin:0; padding-inline-start:6px; }
+#page-notes .kb-folder-toggle, #page-notes .kb-folder-delete { flex:0 0 auto; }
+#page-notes .kb-folder-toggle .ui-icon { width:14px; height:14px; }
+#page-notes .kb-folder-toggle[aria-expanded="true"] .ui-icon { transform:rotate(90deg); }
+#page-notes .kb-tree-children[hidden] { display:none; }
+#page-notes .kb-tree-row [draggable="true"] { cursor:grab; }
+#page-notes .kb-tree-row.kb-drop-before::before, #page-notes .kb-tree-row.kb-drop-after::after { content:""; position:absolute; inset-inline:0; height:2px; background:var(--primary-color); pointer-events:none; z-index:1; }
+#page-notes .kb-tree-row.kb-drop-before::before { top:-2px; }
+#page-notes .kb-tree-row.kb-drop-after::after { bottom:-2px; }
 #page-notes .kb-nav-label { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-notes .kb-nav-count { flex: 0 0 auto; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #page-notes .kb-nav-button.is-selected { border-color: var(--primary-color); }
+#page-notes .kb-nav-button[data-click="kbOpenDoc"].is-selected {
+    background: color-mix(in srgb, var(--primary-color) 15%, var(--card-bg));
+    color: var(--text-primary);
+}
+#page-notes .kb-nav-button[data-click="kbOpenDoc"].is-loading::after {
+    content: "…";
+    flex: 0 0 auto;
+    color: var(--primary-light);
+}
 #page-notes #kb-space-list { overflow-x: hidden; }
 
 /* 知识空间编辑区。 */

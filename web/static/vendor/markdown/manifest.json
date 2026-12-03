@@ -1,0 +1,25 @@
+{
+  "@highlightjs/cdn-assets@11.12.0": {
+    "files": {
+      "highlight.LICENSE": "6c081431591d9df696c82dc598fe1423765b8a299b200ed00b281afd0f64c490",
+      "highlight.min.js": "8ab71eb09c51f501e5e25157d9cff100e46cc29bcbfc744d0b746d451fca7f53"
+    },
+    "integrity": "sha512-KvOKXODaiFmId9xaq3xc5xCL66wVLUuOngDbO9B/kewbFTqdGbn2nJxNhN3H5R1cgDTVj6R8vH0zgiNDEGjpDw=="
+  },
+  "dompurify@3.4.18": {
+    "files": {
+      "dompurify.LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "dompurify.LICENSE-MPL": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+      "purify.min.js": "8053ee2a6a09f9d50f7fcd6fb7f07072f52c7f3fa9aa12147cab4feaf65ee970"
+    },
+    "integrity": "sha512-ofe3wI/uNm68HInABYFJYqQxRw1EaKAjNdrFVKqjUY+UZurvNd2L/HuQe097s/4RivWiZyP6tT7aoT8atjfhwg=="
+  },
+  "markdown-it@15.0.3": {
+    "build": "esbuild@0.25.12",
+    "files": {
+      "markdown-it.LICENSE": "6c541cffccacff293873486ca13d0eebe5ee9436832daf8df905a6fc736120a7",
+      "markdown-it.min.js": "f282c6e7288df9dc001443d3df540f97e3c4c7542a29cea6ce3b6d6e71c91c7e",
+      "markdown-it.package-lock.json": "aa78dac5b243656368ac093e6b2a0b159dbe6744d93d225db4dfd774885fae2a"
+    }
+  }
+}

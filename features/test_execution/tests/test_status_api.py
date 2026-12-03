@@ -48,6 +48,7 @@ class TestStatusApiPolling(unittest.IsolatedAsyncioTestCase):
         request = SimpleNamespace(
             query_params={"logs": "false"},
             app=SimpleNamespace(state=SimpleNamespace()),
+            state=SimpleNamespace(), headers={}, cookies={},
         )
         user_state = {
             "running": True,
@@ -71,6 +72,7 @@ class TestStatusApiPolling(unittest.IsolatedAsyncioTestCase):
         request = SimpleNamespace(
             query_params={"logs": "false"},
             app=SimpleNamespace(state=SimpleNamespace()),
+            state=SimpleNamespace(), headers={}, cookies={},
         )
         durable_jobs = [{
             "id": "job-1", "status": "running", "worker_id": "ats-worker-controller",

@@ -1,11 +1,262 @@
 """External knowledge sources display the actual shared GMS scan state."""
 
+import base64
+import io
 import json
+import os
+import re
+from pathlib import Path
+from zipfile import ZipFile
 
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
+    def test_duplicate_import_does_not_add_another_navigation_entry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
+            payload = b"# Duplicate browser guide\\n\\nContent"
+            endpoint = self.base_url + "/api/knowledge/upload"
+            first = page.request.post(endpoint, multipart={"file": {
+                "name": "duplicate.md", "mimeType": "text/markdown", "buffer": payload}})
+            self.assertTrue(first.ok, first.text())
+            doc_id = first.json()["data"]["doc_id"]
+            second = page.request.post(endpoint, multipart={"file": {
+                "name": "duplicate-copy.md", "mimeType": "text/markdown", "buffer": payload}})
+            self.assertTrue(second.ok, second.text())
+            self.assertEqual(second.json()["data"]["doc_id"], doc_id)
+            self.assertEqual(second.json()["data"]["import_status"], "duplicate")
+            page.evaluate("() => kbRefreshAll()")
+            expect(page.locator('#kb-tree [data-click="kbOpenDoc"]').filter(has_text="Duplicate browser guide")).to_have_count(1)
+        finally:
+            page.close()
+
+    def test_tree_folder_toggle_and_automatic_sort(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
+            base = self.base_url + "/api/knowledge/"
+            folder = page.request.post(base + "folders", data={"title": "Sort test folder"}).json()["data"]
+            parent = folder["node_id"]
+            for title in ("File 2", "File 10", "File 1"):
+                response = page.request.post(base + "docs", data={"parent_id": parent, "title": title, "content_md": title})
+                self.assertTrue(response.ok, response.text())
+            page.evaluate("() => kbRefreshAll()")
+            tree = page.locator("#kb-tree")
+            toggle = tree.get_by_role("button", name="折叠目录：Sort test folder")
+            children = page.locator("#kb-children-" + parent)
+            toggle.click()
+            expect(children).to_be_hidden()
+            tree.get_by_role("button", name="展开目录：Sort test folder").click()
+            expect(children).to_be_visible()
+            sort = page.locator("#kb-tree-sort")
+            expect(sort).to_have_value("name-asc")
+            heading = page.locator(".kb-directory-heading")
+            self.assertAlmostEqual(heading.bounding_box()["height"], 32, delta=1)
+            self.assertLessEqual(sort.bounding_box()["width"], 32)
+            self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 1", "File 2", "File 10"])
+            sort.select_option("name-desc")
+            self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 10", "File 2", "File 1"])
+            sort.select_option("manual")
+            self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 1", "File 10", "File 2"])
+            first = children.locator(".kb-nav-button").filter(has_text="File 1")
+            last = children.locator(".kb-nav-button").filter(has_text="File 2")
+            last.drag_to(first, target_position={"x": 20, "y": 2})
+            expect(children.locator(".kb-nav-label")).to_have_text(["File 2", "File 1", "File 10"])
+            page.evaluate("() => kbRefreshAll()")
+            expect(children.locator(".kb-nav-label")).to_have_text(["File 2", "File 1", "File 10"])
+            remove = tree.get_by_role("button", name="删除目录：Sort test folder")
+            page.evaluate("window.showConfirmDialog = async () => false")
+            remove.click()
+            expect(children).to_be_visible()
+            page.evaluate("window.showConfirmDialog = async () => true")
+            remove.click()
+            expect(children).to_have_count(0)
+            remaining = page.request.get(base + "tree?space_id=gms").json()["data"]["nodes"]
+            self.assertFalse(any(n["node_id"] == parent or n["parent_id"] == parent for n in remaining))
+        finally:
+            page.close()
+
+    def test_folder_document_totals_include_nested_documents_and_refresh(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
+            base = self.base_url + "/api/knowledge/"
+
+            def create(endpoint, **data):
+                response = page.request.post(base + endpoint, data=data)
+                self.assertTrue(response.ok, response.text())
+                return response.json()["data"]
+
+            space = create("spaces", name="Folder count test")["space_id"]
+            parent = create("folders", space_id=space, title="Rockchip")["node_id"]
+            child = create("folders", space_id=space, parent_id=parent, title="Nested")["node_id"]
+            empty = create("folders", space_id=space, parent_id=parent, title="Empty")["node_id"]
+            first = create("docs", space_id=space, parent_id=parent, title="Direct", content_md="Direct")
+            nested = create("docs", space_id=space, parent_id=child, title="Nested document", content_md="Nested")
+            create("docs", space_id=space, title="Outside", content_md="Outside")
+            page.evaluate("async (space) => { await kbLoadSpaces(); await kbSelectSpace(space); }", space)
+            tree = page.locator("#kb-tree")
+
+            def count(node):
+                return tree.locator(f'[data-kb-node="{node}"] > .kb-nav-node > .kb-nav-count')
+
+            expect(count(parent)).to_have_text("(2)")
+            expect(count(child)).to_have_text("(1)")
+            expect(count(empty)).to_have_text("(0)")
+            expect(tree.locator('[data-click="kbOpenDoc"] .kb-nav-count')).to_have_count(0)
+            page.locator('#kb-space-list [data-click="kbSelectSpace"][data-a0="' + space + '"]').wait_for()
+            expect(page.locator('#kb-space-list [data-a0="' + space + '"] .kb-nav-count')).to_have_text("(3)")
+            toggle = tree.get_by_role("button", name="折叠目录：Rockchip")
+            toggle.click()
+            expect(count(parent)).to_have_text("(2)")
+            create("docs", space_id=space, parent_id=child, title="Added", content_md="Added")
+            page.evaluate("() => kbRefreshAll()")
+            expect(count(parent)).to_have_text("(3)")
+            page.locator("#kb-tree").get_by_role("button", name="展开目录：Rockchip").click()
+            expect(count(child)).to_have_text("(2)")
+            response = page.request.delete(base + "nodes/" + nested["node_id"])
+            self.assertTrue(response.ok, response.text())
+            page.evaluate("() => kbRefreshAll()")
+            expect(count(parent)).to_have_text("(2)")
+            expect(count(child)).to_have_text("(1)")
+            expect(count(empty)).to_have_text("(0)")
+            self.assertGreater(count(parent).bounding_box()["width"], 0)
+            label = tree.locator(f'[data-kb-node="{parent}"] > .kb-nav-node > .kb-nav-label')
+            self.assertLessEqual(label.bounding_box()["x"] + label.bounding_box()["width"],
+                                 count(parent).bounding_box()["x"] + 1)
+        finally:
+            page.close()
+
+    def test_public_readonly_navigation_and_document_actions(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            base = self.base_url + "/api/knowledge/"
+            public = "public_knowledge"
+            folder = page.request.post(base + "folders", data={"space_id": public, "title": "Shared read-only folder"})
+            self.assertTrue(folder.ok, folder.text())
+            parent = folder.json()["data"]["node_id"]
+            imported = page.request.post(base + "upload", multipart={
+                "space_id": public, "parent_id": parent,
+                "file": {"name": "readonly.md", "mimeType": "text/markdown", "buffer": b"# Shared read-only document"},
+            })
+            self.assertTrue(imported.ok, imported.text())
+            doc = imported.json()["data"]
+            private = page.request.post(base + "spaces", data={"name": "Private editable library"})
+            self.assertTrue(private.ok, private.text())
+            private_id = private.json()["data"]["space_id"]
+            # Exercise the ordinary-user API capability in the real browser.
+            # Actual unauthorized HTTP requests are covered by the API tests.
+            def readonly_spaces(route):
+                response = route.fetch()
+                payload = response.json()
+                for space in payload["data"]["spaces"]:
+                    if space["space_id"] == public:
+                        space["can_manage"] = False
+                route.fulfill(response=response, json=payload)
+
+            def readonly_doc(route):
+                response = route.fetch()
+                payload = response.json()
+                payload["data"]["can_manage"] = False
+                route.fulfill(response=response, json=payload)
+
+            page.route("**/api/knowledge/spaces", readonly_spaces)
+            page.route("**/api/knowledge/docs/" + doc["doc_id"], readonly_doc)
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
+            page.evaluate("async () => { await kbSelectSpace('public_knowledge'); }")
+            notice = page.locator("[data-kb-space-readonly]")
+            expect(notice).to_be_visible()
+            expect(notice).to_have_text("公共知识库 · 仅管理员可修改")
+            for action in ("kbNewFolder", "kbNewDoc", "kbOpenUpload"):
+                expect(page.locator('#page-notes [data-click="' + action + '"]')).to_be_hidden()
+            expect(page.locator("#kb-tree .kb-folder-delete")).to_have_count(0)
+            page.locator("#kb-tree-sort").select_option("manual")
+            expect(page.locator('#kb-tree [draggable="true"]')).to_have_count(0)
+            page.evaluate("id => kbOpenDoc(id)", doc["doc_id"])
+            expect(page.locator("#kb-doc-preview")).to_contain_text("Shared read-only document")
+            for action in ("kbEditMetadata", "kbOpenVersionUpload", "kbStartEdit", "kbDeleteCurrent", "kbSaveDoc"):
+                expect(page.locator('#kb-editor [data-click="' + action + '"]')).to_be_hidden()
+            for action in ("kbCopyMarkdown", "kbDownloadMarkdown"):
+                expect(page.locator('#kb-editor [data-click="' + action + '"]')).to_be_visible()
+            expect(page.locator("[data-kb-original]")).to_be_visible()
+            page.evaluate("() => kbOpenUpload()")
+            expect(page.locator("#kb-upload-modal")).to_be_hidden()
+            page.evaluate("id => kbSelectSpace(id)", private_id)
+            expect(notice).to_be_hidden()
+            for action in ("kbNewFolder", "kbNewDoc", "kbOpenUpload"):
+                expect(page.locator('#page-notes [data-click="' + action + '"]')).to_be_visible()
+        finally:
+            page.close()
+
+    def test_navigation_width_is_temporarily_resizable(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1792, "height": 960})
+            self.goto_shell(page)
+            workspaces = (
+                ("notes", "#page-notes .kb-layout", 2),
+                ("agent", "#page-agent .agent-layout", 3),
+                ("test-suites", "#page-test-suites .suite-browser-layout", 2),
+            )
+
+            def open_workspace(name, selector):
+                page.evaluate("(name) => switchPage(name, null)", name)
+                if name == "notes":
+                    page.locator('#page-notes [data-kb-view="personal"]').click()
+                layout = page.locator(selector)
+                expect(layout).to_be_visible()
+                return layout
+
+            for name, selector, panel_count in workspaces:
+                with self.subTest(workspace=name):
+                    layout = open_workspace(name, selector)
+                    panels = layout.locator(":scope > .ui-workspace-panel")
+                    self.assertEqual(panels.count(), panel_count)
+                    navigation = panels.first
+                    separator = layout.get_by_role("separator")
+                    expect(separator).to_be_visible()
+                    initial = navigation.bounding_box()["width"]
+                    self.assertAlmostEqual(initial, 250, delta=2)
+                    bounds = separator.bounding_box()
+                    x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + 80
+                    page.mouse.move(x, y)
+                    page.mouse.down()
+                    page.mouse.move(x + 180, y, steps=8)
+                    page.mouse.up()
+                    self.assertAlmostEqual(navigation.bounding_box()["width"], initial + 180, delta=2)
+                    self.assertFalse(layout.evaluate("el => el.classList.contains('is-resizing')"))
+                    self.assertGreater(panels.last.bounding_box()["width"], 0)
+                    separator.focus()
+                    page.keyboard.press("ArrowLeft")
+                    self.assertAlmostEqual(navigation.bounding_box()["width"], initial + 164, delta=2)
+                    expect(separator).to_have_attribute("aria-valuenow", "414")
+                    page.keyboard.press("End")
+                    self.assertLessEqual(navigation.bounding_box()["width"], 620)
+                    page.keyboard.press("Home")
+                    self.assertAlmostEqual(navigation.bounding_box()["width"], initial, delta=2)
+                    page.keyboard.press("ArrowRight")
+                    # Leave a temporary width in this workspace; other layouts must still start at 250.
+                    self.assertAlmostEqual(navigation.bounding_box()["width"], initial + 16, delta=2)
+
+            for name, selector, _ in workspaces:
+                layout = open_workspace(name, selector)
+                navigation = layout.locator(":scope > .ui-workspace-panel").first
+                self.assertAlmostEqual(navigation.bounding_box()["width"], 266, delta=2)
+                layout.get_by_role("separator").dblclick()
+                self.assertAlmostEqual(navigation.bounding_box()["width"], 250, delta=2)
+                page.set_viewport_size({"width": 580, "height": 900})
+                expect(layout.get_by_role("separator")).to_be_hidden()
+                page.set_viewport_size({"width": 1792, "height": 960})
+                expect(layout.get_by_role("separator")).to_be_visible()
+        finally:
+            page.close()
+
     def test_document_details_are_collapsed_and_history_preserves_tags(self):
         page = self.new_page()
         try:
@@ -30,7 +281,10 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             }""")
             page.locator('#page-notes [data-kb-view="personal"]').click()
             toolbar = page.locator("#kb-editor .kb-editor-toolbar")
-            self.assertEqual(toolbar.locator("button").all_text_contents(), ["保存", "删除"])
+            expect(toolbar.locator('[data-click="kbStartEdit"]')).to_be_visible()
+            expect(toolbar.locator('[data-click="kbSaveDoc"]')).to_be_hidden()
+            toolbar.locator('[data-click="kbStartEdit"]').click()
+            expect(toolbar.locator('[data-click="kbSaveDoc"]')).to_be_visible()
             self.assertEqual(page.locator('[data-click="kbAsk"], [data-click="kbToggleFavorite"]').count(), 0)
             info = page.locator("#kb-side-info")
             expect(info).to_be_hidden()
@@ -61,6 +315,474 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                 return payload;
             }""")
             self.assertEqual(await_save["tags"], "GMS, Android")
+        finally:
+            page.close()
+
+    def test_document_navigation_selects_immediately_without_reloading_sidebar(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""async () => {
+                switchPage('notes', null);
+                await initNotesPage();
+                const original = kbFetch;
+                const space = 'test-navigation-space';
+                const nodes = ['one', 'two', 'three'].map(id => ({
+                    node_id: 'node-' + id, doc_id: id, type: 'doc', title: id, parent_id: ''
+                }));
+                window.kbNavigationCalls = [];
+                window.kbNavigationPending = {};
+                kbFetch = (url, options) => {
+                    if (url === '/api/knowledge/spaces') {
+                        window.kbNavigationCalls.push('spaces');
+                        return Promise.resolve({spaces: [{
+                            space_id: space, name: '导航测试', doc_count: 3
+                        }]});
+                    }
+                    if (url.startsWith('/api/knowledge/tree?')) {
+                        window.kbNavigationCalls.push('tree');
+                        return Promise.resolve({nodes});
+                    }
+                    if (/^\\/api\\/knowledge\\/docs\\/(one|two|three)$/.test(url)) {
+                        const id = url.split('/').at(-1);
+                        window.kbNavigationCalls.push(id);
+                        return new Promise((resolve, reject) => {
+                            window.kbNavigationPending[id] = {
+                                resolve: () => resolve({doc_id: id, node_id: 'node-' + id,
+                                    space_id: space, title: id, content_md: '# ' + id,
+                                    read_only: true, tags: [], current_revision: 'rev-' + id}),
+                                reject, signal: options?.signal
+                            };
+                        });
+                    }
+                    return original(url, options);
+                };
+                kbState.currentSpace = space;
+                await kbLoadSpaces();
+                await kbLoadTree();
+                window.kbNavigationCalls = [];
+            }""")
+            rows = page.locator("#kb-tree [data-click=kbOpenDoc]")
+            expect(rows).to_have_count(3)
+            one, two, three = (rows.nth(index) for index in range(3))
+            one.click()
+            expect(one).to_have_class(re.compile("is-loading"))
+            expect(one).to_have_attribute("aria-busy", "true")
+            self.assertNotEqual(one.evaluate("node => getComputedStyle(node).backgroundColor"),
+                                two.evaluate("node => getComputedStyle(node).backgroundColor"))
+            one.click()
+            two.click()
+            expect(two).to_have_class(re.compile("is-selected"))
+            expect(one).not_to_have_class(re.compile("is-selected"))
+            self.assertTrue(page.evaluate("window.kbNavigationPending.one.signal.aborted"))
+            page.evaluate("window.kbNavigationPending.two.resolve()")
+            expect(page.locator("[data-kb-title-text]")).to_have_text("two")
+            expect(two).to_have_attribute("aria-current", "true")
+            page.evaluate("window.kbNavigationPending.one.resolve()")
+            expect(page.locator("[data-kb-title-text]")).to_have_text("two")
+            three.click()
+            expect(three).to_have_attribute("aria-busy", "true")
+            page.evaluate("window.kbNavigationPending.three.reject(new Error('测试加载失败'))")
+            expect(two).to_have_attribute("aria-current", "true")
+            expect(three).not_to_have_class(re.compile("is-selected"))
+            self.assertEqual(page.evaluate("window.kbNavigationCalls"), ["one", "two", "three"])
+            expect(page.locator("#kb-tree .is-selected[data-click=kbOpenDoc]")).to_have_count(1)
+            # A fresh authorized response is still required, but an unchanged
+            # document may reuse its previously parsed and sanitized DOM.
+            page.evaluate("window.kbCachedReader = document.querySelector('#kb-doc-preview .kb-document')")
+            one.click()
+            page.evaluate("window.kbNavigationPending.one.resolve()")
+            expect(one).to_have_attribute("aria-current", "true")
+            two.click()
+            page.evaluate("window.kbNavigationPending.two.resolve()")
+            expect(two).to_have_attribute("aria-current", "true")
+            self.assertTrue(page.evaluate(
+                "window.kbCachedReader === document.querySelector('#kb-doc-preview .kb-document')"
+            ))
+            self.assertEqual(page.evaluate("window.kbNavigationCalls"), ["one", "two", "three", "one", "two"])
+            page.evaluate("""() => {
+                const doc = {...kbState.currentDoc, current_revision: 'updated',
+                    content_md: '# Updated'};
+                kbApplyDocumentMode(doc);
+            }""")
+            expect(page.locator("#kb-doc-preview h1")).to_have_text("Updated")
+            self.assertFalse(page.evaluate(
+                "window.kbCachedReader === document.querySelector('#kb-doc-preview .kb-document')"
+            ))
+        finally:
+            page.close()
+
+    def test_manual_document_read_edit_preview_and_save(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            response = page.request.post(self.base_url + "/api/knowledge/docs", data={
+                "space_id": "gms", "title": "Manual guide", "content_md": "# Original\n\nRead me."
+            })
+            self.assertTrue(response.ok, response.text())
+            doc_id = response.json()["data"]["doc_id"]
+            page.evaluate("async id => { switchPage('notes', null); await initNotesPage(); await kbOpenDoc(id); }", doc_id)
+            preview = page.locator("#kb-doc-preview")
+            editor = page.locator("#kb-doc-content")
+            edit = page.locator('[data-click="kbStartEdit"]')
+            save = page.locator('[data-click="kbSaveDoc"]')
+            expect(preview.locator("h1")).to_have_text("Original")
+            expect(editor).to_be_hidden()
+            expect(save).to_be_hidden()
+            edit.click()
+            expect(editor).to_be_visible()
+            draft = "# Changed\n\n==new content==\n\n" + "\x60" * 3 + 'shell title="Build"\nmake systemimage\n' + "\x60" * 3
+            editor.fill(draft)
+            page.locator('[data-click="kbToggleDraftPreview"]').click()
+            expect(preview.locator("mark")).to_have_text("new content")
+            expect(preview.locator(".markdown-code-title")).to_have_text("Build")
+            expect(editor).to_have_value(draft)
+            page.locator('[data-click="kbToggleDraftPreview"]').click()
+            expect(editor).to_be_visible()
+            save.click()
+            expect(preview.locator("h1")).to_have_text("Changed")
+            expect(edit).to_be_visible()
+            expect(editor).to_be_hidden()
+            persisted = page.request.get(self.base_url + "/api/knowledge/docs/" + doc_id).json()["data"]
+            self.assertEqual(persisted["content_md"], draft)
+        finally:
+            page.close()
+
+    def test_manual_document_clipboard_images_survive_version_restore(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            response = page.request.post(self.base_url + "/api/knowledge/docs", data={
+                "space_id": "gms", "title": "Clipboard guide", "content_md": "# Clipboard"
+            })
+            self.assertTrue(response.ok, response.text())
+            doc_id = response.json()["data"]["doc_id"]
+            endpoint = self.base_url + "/api/knowledge/docs/" + doc_id
+            page.evaluate("async id => { switchPage('notes', null); await initNotesPage(); await kbOpenDoc(id); }", doc_id)
+            page.locator('[data-click="kbStartEdit"]').click()
+            editor = page.locator("#kb-doc-content")
+            preview = page.locator("#kb-doc-preview")
+            editor.fill("# Clipboard\n\n")
+            editor.evaluate("""el => {
+                const data = new DataTransfer();
+                const encoded = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jv1sAAAAASUVORK5CYII=';
+                data.items.add(new File([Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0))],
+                    'clipboard.png', {type: 'image/png'}));
+                el.setSelectionRange(el.value.length, el.value.length);
+                el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+            }""")
+            self.assertRegex(editor.input_value(), r"!\[图片\]\(paste-[a-f0-9]{32}\.png\)")
+            page.locator('[data-click="kbToggleDraftPreview"]').click()
+            expect(preview.locator("img.markdown-document-image")).to_be_visible()
+            page.wait_for_function("() => document.querySelector('#kb-doc-preview img')?.naturalWidth === 1")
+            self.assertTrue(preview.locator("img").get_attribute("src").startswith("blob:"))
+            self.assertEqual(page.request.get(endpoint).json()["data"]["attachments"], [])
+            page.locator('[data-click="kbToggleDraftPreview"]').click()
+            page.locator('[data-click="kbSaveDoc"]').click()
+            page.wait_for_function("() => document.querySelector('#kb-doc-preview img')?.naturalWidth === 1")
+            saved = page.request.get(endpoint).json()["data"]
+            self.assertEqual(len(saved["attachments"]), 1)
+            image_url = preview.locator("img").get_attribute("src")
+            self.assertIn(saved["attachments"][0]["attachment_id"], image_url)
+            version = page.request.get(endpoint + "/versions").json()["data"]["versions"][0]["version_id"]
+            page.locator('[data-click="kbStartEdit"]').click()
+            editor.fill("# Removed")
+            page.locator('[data-click="kbSaveDoc"]').click()
+            expect(preview.locator("h1")).to_have_text("Removed")
+            expect(preview.locator("img")).to_have_count(0)
+            page.evaluate("id => kbViewVersion(id)", version)
+            expect(preview.locator("img")).to_have_attribute("src", image_url)
+            page.wait_for_function("() => document.querySelector('#kb-doc-preview img')?.naturalWidth === 1")
+            restored = page.request.post(endpoint + "/versions/" + version + "/restore")
+            self.assertTrue(restored.ok, restored.text())
+            page.evaluate("() => kbReturnCurrent()")
+            expect(preview.locator("img")).to_have_attribute("src", image_url)
+        finally:
+            page.close()
+
+    def test_weekly_report_uses_shared_markdown_at_business_entry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const text = ['## Weekly', '', '> Evidence', '', '2. Item', '', '| A | B |',
+                    '|---|---|', '| one | two |', '', '~~~python', 'print("hello")', '~~~',
+                    '', '<img src=x onerror=alert(1)>', '', '[safe](https://example.com)'].join('\\n');
+                renderWeeklyReportAi({aiSummary: text, aiProvider: 'test'});
+                const root = document.querySelector('#weekly-report-ai .weekly-markdown');
+                return root && {heading: root.querySelector('h2')?.textContent,
+                    quote: root.querySelector('blockquote')?.textContent.trim(),
+                    ordered: root.querySelector('ol')?.getAttribute('start'),
+                    cells: root.querySelectorAll('tbody td').length,
+                    highlight: !!root.querySelector('.hljs-string'),
+                    copy: !!root.querySelector('[data-markdown-copy]'),
+                    safe: !root.querySelector('img,[onerror]'),
+                    href: root.querySelector('a')?.href};
+            }""")
+            self.assertEqual(result, {"heading": "Weekly", "quote": "Evidence", "ordered": "2",
+                                      "cells": 2, "highlight": True, "copy": True, "safe": True,
+                                      "href": "https://example.com/"})
+        finally:
+            page.close()
+
+    def test_shared_markdown_code_metadata_and_folding(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                switchPage('notes', null);
+                const fence = String.fromCharCode(96).repeat(3);
+                const content = ['# Guide', '', '==highlight==', '', 'one<br />two', '',
+                    fence + 'shell title="编译命令"', 'make systemimage', '', 'make vendorbootimage', fence,
+                    '', fence + 'git', 'git status', fence, '',
+                    '<img src=x onerror=alert(1)>'].join('\\n');
+                kbApplyDocumentMode({doc_id: 'code', title: 'Guide', read_only: true, content_md: content, tags: []});
+                window.codeFixture = content;
+            }""")
+            preview = page.locator("#kb-doc-preview")
+            blocks = preview.locator(".markdown-code")
+            expect(blocks).to_have_count(2)
+            first = blocks.first
+            expect(first.locator(".markdown-code-title")).to_have_text("编译命令")
+            expect(first.locator(".markdown-code-language")).to_have_text("shell")
+            expect(first.locator(".markdown-code-gutter")).to_have_text(re.compile(r"1\s+2\s+3"))
+            self.assertEqual(first.locator("pre code").text_content(), "make systemimage\n\nmake vendorbootimage\n")
+            expect(preview.locator("mark")).to_have_text("highlight")
+            expect(preview.locator("p").filter(has_text="one")).to_contain_text("two")
+            expect(preview.locator("p").filter(has_text="one").locator("br")).to_have_count(1)
+            expect(preview.locator("img")).to_have_count(0)
+            fold = first.get_by_role("button", name="折叠代码")
+            self.assertEqual(fold.evaluate("el => getComputedStyle(el, '::before').borderTopWidth"), "8px")
+            self.assertEqual(fold.evaluate("el => getComputedStyle(el, '::before').borderLeftWidth"), "6px")
+            fold.click()
+            expect(first.locator("pre")).to_be_hidden()
+            expect(first.get_by_role("button", name="展开代码")).to_have_attribute("aria-expanded", "false")
+            first.get_by_role("button", name="展开代码").click()
+            expect(first.locator("pre")).to_be_visible()
+            expect(blocks.nth(1).locator(".markdown-code-title")).to_have_text("git")
+            for profile in ("agent", "redmine", "weekly"):
+                result = page.evaluate("""profile => {
+                    const div = document.createElement('div');
+                    div.innerHTML = GmsMarkdown.render(window.codeFixture, profile);
+                    return [div.querySelector('.markdown-code-title').textContent,
+                        div.querySelector('mark').textContent, div.querySelectorAll('img').length];
+                }""", profile)
+                self.assertEqual(result, ["编译命令", "highlight", 0])
+        finally:
+            page.close()
+
+    def test_readonly_document_outline_and_markdown_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                switchPage('notes', null);
+                const source = [
+                    '# 3. 硬件与版本要求', '## 3.1 Android Go 认证',
+                    '正文含 `BUILD_WITH_GO_OPT`。', '```shell', 'echo hello', '```',
+                    ...Array.from({length: 40}, (_, index) => '段落 ' + index + '\\n'),
+                    '## 3.2 PX30 / RK3568 认证说明', '### 配置',
+                    '```makefile', 'PRODUCT_UBOOT_CONFIG := px30', '```',
+                    ...Array.from({length: 40}, (_, index) => '后续段落 ' + index + '\\n'),
+                ].join('\\n');
+                kbApplyDocumentMode({doc_id: 'outline', title: '配置指南', read_only: true,
+                    content_md: source, tags: []});
+            }""")
+            outline = page.locator("#kb-doc-outline")
+            preview = page.locator("#kb-doc-preview")
+            expect(outline).to_be_visible()
+            expect(outline.locator("option")).to_have_count(5)
+            expect(preview.locator("[data-kb-section-number]")).to_have_count(0)
+            expect(preview.locator("h2").first).to_have_text("3.1 Android Go 认证")
+            expect(preview.locator(".markdown-code")).to_have_count(2)
+            expect(page.locator("#kb-doc-content")).to_be_hidden()
+            for width in (1792, 1024):
+                page.set_viewport_size({"width": width, "height": 856})
+                outline.select_option("")
+                outline.select_option("2")
+                metrics = preview.evaluate("""node => {
+                    const heading = node.querySelectorAll('h2')[1];
+                    return {
+                        offset: heading.getBoundingClientRect().top - node.getBoundingClientRect().top,
+                        inset: parseFloat(getComputedStyle(node).paddingTop),
+                        overflow: node.scrollWidth > node.clientWidth + 1,
+                        scroll: node.scrollTop,
+                    };
+                }""")
+                self.assertGreater(metrics["scroll"], 0, metrics)
+                self.assertAlmostEqual(metrics["offset"], metrics["inset"], delta=2, msg=str(metrics))
+                self.assertFalse(metrics["overflow"], metrics)
+            page.evaluate("""() => kbApplyDocumentMode({
+                doc_id: 'numbered', title: '文档标题', read_only: true, tags: [],
+                content_md: '# 文档标题\\n\\n## 硬件\\n\\n### 配置\\n\\n## 软件\\n\\n## 附录 A'
+            })""")
+            self.assertEqual(preview.locator("[data-kb-section-number]").evaluate_all(
+                "nodes => nodes.map(node => [node.dataset.kbSectionNumber, node.textContent])"
+            ), [["1", "硬件"], ["1.1", "配置"], ["2", "软件"]])
+            expect(outline.locator("option").nth(3)).to_contain_text("1.1")
+            page.evaluate("""() => kbApplyDocumentMode({
+                doc_id: 'next', title: '新文档', content_md: '可编辑', tags: []
+            })""")
+            expect(outline).to_be_hidden()
+            expect(outline.locator("option")).to_have_count(1)
+            expect(page.locator("#kb-doc-content")).to_be_hidden()
+            expect(page.locator("#kb-doc-preview")).to_be_visible()
+            page.locator('[data-click="kbStartEdit"]').click()
+            expect(page.locator("#kb-doc-content")).to_be_visible()
+        finally:
+            page.close()
+
+    def test_document_resources_duplicate_anchors_and_scroll_follow(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                switchPage('notes', null);
+                kbApplyDocumentMode({doc_id: 'reader', title: '长文档', read_only: true, tags: [],
+                    attachments: [{attachment_id: 'local-png', original_name: '图.png'},
+                        {attachment_id: 'local-txt', original_name: '配置.txt'}],
+                    content_md: ['# 长文档', '[跳转](#配置-1)', '## 硬件', '### 配置',
+                        ...Array.from({length: 60}, (_, i) => '段落 ' + i + '\\n'),
+                        '## 软件', '### 配置', '![本地图](./图.png)', '[附件](配置.txt)',
+                        '![外部图](https://example.com/image.png)', '[越界](../secret.txt)',
+                        ...Array.from({length: 60}, (_, i) => '后续 ' + i + '\\n')].join('\\n')});
+            }""")
+            preview = page.locator("#kb-doc-preview")
+            outline = page.locator("#kb-doc-outline")
+            expect(preview.locator("img")).to_have_count(1)
+            expect(preview.locator("img")).to_have_attribute(
+                "src", "/api/knowledge/docs/reader/attachments/local-png/download?preview=true")
+            expect(preview.get_by_text("附件", exact=True)).to_have_attribute(
+                "href", "/api/knowledge/docs/reader/attachments/local-txt/download")
+            expect(preview.locator('a[href="https://example.com/image.png"]')).to_have_count(1)
+            expect(preview.locator('a[href*="secret.txt"]')).to_have_count(0)
+            preview.get_by_text("跳转", exact=True).click()
+            expect(outline).to_have_value("4")
+            self.assertTrue(page.evaluate("""() => kbFindPreviewHeading(
+                document.getElementById('kb-doc-preview'), '长文档 / 软件 / 配置') ===
+                document.querySelectorAll('#kb-doc-preview h3')[1]"""))
+            self.assertTrue(page.evaluate("""() => kbFindPreviewHeading(
+                document.getElementById('kb-doc-preview'), '配置') === null"""))
+            preview.evaluate("node => { node.scrollTop = 0; }")
+            expect(outline).to_have_value("0")
+            page.evaluate("""() => kbApplyDocumentMode({doc_id: 'other', title: '新文档',
+                read_only: true, content_md: '# 其他', tags: []})""")
+            expect(outline.locator("option")).to_have_count(2)
+            expect(preview.locator("img")).to_have_count(0)
+        finally:
+            page.close()
+
+    def test_uploaded_markdown_bundle_renders_real_version_resources(self):
+        def archive_bytes(label):
+            stream = io.BytesIO()
+            with ZipFile(stream, "w") as archive:
+                archive.writestr("guide.md", "# Bundle\n\n![示意图](assets/diagram.png)\n\n[附件](assets/note.txt)")
+                archive.writestr("assets/diagram.png", base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jv1sAAAAASUVORK5CYII="))
+                archive.writestr("assets/note.txt", label)
+            return stream.getvalue()
+
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            response = page.request.post(self.base_url + "/api/knowledge/upload", multipart={
+                "space_id": "gms",
+                "file": {"name": "bundle.zip", "mimeType": "application/zip", "buffer": archive_bytes("old")},
+            })
+            self.assertTrue(response.ok, response.text())
+            doc = response.json()["data"]
+            page.evaluate("switchPage('notes', null)")
+            expect(page.locator("#page-notes .kb-layout")).to_be_visible()
+            page.evaluate("id => kbOpenDoc(id)", doc["doc_id"])
+            preview = page.locator("#kb-doc-preview")
+            image = preview.locator("img.markdown-document-image")
+            expect(image).to_be_visible()
+            page.wait_for_function("() => document.querySelector('#kb-doc-preview img')?.naturalWidth === 1")
+            original = doc["original_attachment_id"]
+            old_href = preview.get_by_text("附件", exact=True).get_attribute("href")
+            self.assertIn(original, old_href)
+            self.assertEqual(page.request.get(self.base_url + old_href).text(), "old")
+            endpoint = self.base_url + "/api/knowledge/docs/" + doc["doc_id"]
+            update = page.request.post(endpoint + "/versions/upload", multipart={
+                "file": {"name": "bundle.zip", "mimeType": "application/zip", "buffer": archive_bytes("new")},
+            })
+            self.assertTrue(update.ok, update.text())
+            page.evaluate("id => kbOpenDoc(id)", doc["doc_id"])
+            new_href = preview.get_by_text("附件", exact=True).get_attribute("href")
+            self.assertNotEqual(new_href, old_href)
+            self.assertEqual(page.request.get(self.base_url + new_href).text(), "new")
+            versions = page.request.get(endpoint + "/versions").json()["data"]["versions"]
+            page.evaluate("id => kbViewVersion(id)", versions[-1]["version_id"])
+            expect(preview.get_by_text("附件", exact=True)).to_have_attribute("href", old_href)
+            self.assertEqual(page.request.get(self.base_url + old_href).text(), "old")
+            expect(page.locator("#kb-doc-content")).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_rockchip_original_long_document_reader(self):
+        source = os.environ.get("GMS_ROCKCHIP_READER_FIXTURE")
+        if not source:
+            self.skipTest("Pinned Rockchip source is supplied by the isolated lab Runner")
+        document = Path(source).read_text(encoding="utf-8")
+        self.assertGreater(len(document), 100000)
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({"width": 1792, "height": 856})
+            page.evaluate("""() => switchPage('notes', null)""")
+            expect(page.locator("#page-notes .kb-layout")).to_be_visible()
+            uploaded = page.request.post(self.base_url + "/api/knowledge/upload", multipart={
+                "space_id": "gms",
+                "file": {"name": "Android_GMS_Developer_Guide_CN.md", "mimeType": "text/markdown",
+                         "buffer": Path(source).read_bytes()},
+            })
+            self.assertTrue(uploaded.ok, uploaded.text())
+            doc = uploaded.json()["data"]
+            self.assertTrue(doc["read_only"])
+            elapsed = page.evaluate("""async id => {
+                const apply = kbApplyDocumentMode;
+                let renderMs = 0;
+                kbApplyDocumentMode = (...args) => {
+                    const before = performance.now();
+                    try { return apply(...args); }
+                    finally { renderMs += performance.now() - before; }
+                };
+                const start = performance.now();
+                try {
+                    await kbOpenDoc(id);
+                    await document.fonts.ready;
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    return {open_ms: performance.now() - start, render_ms: renderMs};
+                } finally { kbApplyDocumentMode = apply; }
+            }""", doc["doc_id"])
+            expect(page.locator("#kb-tree")).to_contain_text("Rockchip Android GMS用户配置指南")
+            expect(page.locator("[data-kb-doc-footer]")).to_have_text("导入文档 · 正文只读")
+            preview = page.locator("#kb-doc-preview")
+            outline = page.locator("#kb-doc-outline")
+            expect(preview.locator("h1").first).to_have_text("Rockchip Android GMS用户配置指南")
+            android_go = preview.locator("h3").filter(has_text="Android Go 认证")
+            px30 = preview.locator("h3").filter(has_text="PX30 / RK3568 认证说明")
+            windows = preview.locator("h2").filter(has_text="认证窗口与平台支持")
+            expect(android_go).to_have_attribute("data-kb-section-number", "3.1")
+            expect(px30).to_have_attribute("data-kb-section-number", "3.2")
+            expect(windows).to_have_attribute("data-kb-section-number", "4")
+            self.assertGreater(outline.locator("option").count(), 100)
+            self.assertGreater(preview.locator(".markdown-code").count(), 10)
+            out = Path(os.environ["GMS_UI_PREVIEW_DIR"])
+            out.mkdir(parents=True, exist_ok=True)
+            for width, height in ((1792, 856), (1440, 900)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.evaluate("""() => kbLocateHeading('认证概览 / 认证资质与申请路径 / Android Go 认证')""")
+                metrics = preview.evaluate("""node => ({
+                    overflow: node.scrollWidth > node.clientWidth + 1,
+                    scroll: node.scrollTop, headings: node.querySelectorAll('h1,h2,h3,h4,h5,h6').length
+                })""")
+                self.assertFalse(metrics["overflow"], metrics)
+                self.assertGreater(metrics["scroll"], 0, metrics)
+                page.screenshot(path=str(out / f"rockchip-reader-{width}.png"), animations="disabled")
+            (out / "rockchip-reader-metrics.json").write_text(json.dumps({
+                "source_chars": len(document), **elapsed, "headings": metrics["headings"],
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
         finally:
             page.close()
 

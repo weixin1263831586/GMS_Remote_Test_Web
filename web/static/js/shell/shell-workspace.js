@@ -29,7 +29,7 @@
 
         function loadHostWorkspaceState() {
             try {
-                const saved = JSON.parse(localStorage.getItem('gms_host_workspace') || '{}');
+                const saved = JSON.parse(window.gmsReadPrivateStorage('gms_host_workspace') || '{}');
                 if (HOST_WORKSPACE_COUNTS[saved.layout]) hostWorkspace.layout = saved.layout;
                 if (Array.isArray(saved.panes)) hostWorkspace.panes = saved.panes.slice(0, 4);
             } catch (error) {
@@ -70,7 +70,7 @@
                 hostWorkspace.clusterState = snapshotHostClusterState();
             }
             const stateToSave = hostWorkspace.clusterState || snapshotHostClusterState();
-            localStorage.setItem('gms_host_workspace', JSON.stringify({
+            window.gmsWritePrivateStorage('gms_host_workspace', JSON.stringify({
                 layout: stateToSave.layout,
                 panes: stateToSave.panes
             }));

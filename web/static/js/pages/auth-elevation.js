@@ -214,10 +214,20 @@ async function submitElevateForm() {
             if (msgEl) msgEl.textContent = result.error || result.message || '管理员凭证无效';
             return;
         }
-        if (result.user) {
-            state.currentUser = result.user;
-            state.clientId = result.client_id || result.user.id || state.clientId;
-            applyRoleBasedUiAccess();
+        if (state.currentUser) {
+            // A temporary grant must never replace the active account or role.
+            // Reject even a successful response if it violates this contract.
+            if (!result.user || result.user.id !== state.currentUser.id
+                    || result.user.role !== state.currentUser.role
+                    || (result.client_id && result.client_id !== state.currentUser.id)) {
+                gmsReloadIdentity();
+                return;
+            }
+        } else if (result.user) {
+            // Explicit anonymous development bootstrap is a new login, not
+            // an elevation of an existing user. Pin a fresh document.
+            gmsPublishIdentityChange();
+            return;
         }
         const resolve = window._elevateResolve;
         if (resolve) {

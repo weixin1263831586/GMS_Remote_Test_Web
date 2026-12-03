@@ -41,12 +41,14 @@ class DeviceActionSpec:
 
 
 # Wait for the display, then request normal (non-credential) keyguard dismissal.
+# dumpsys power reports "Display Power: state=ON" / "mScreenState=ON" up to
+# Android 11; Android 12+ only exposes mWakefulness, so accept both forms.
 WAKE_SCREEN_SHELL_COMMAND = (
     "input keyevent 224 || exit $?; "
     "screen=unknown; "
     "for i in 1 2 3 4 5; do "
     "power=$(dumpsys power); "
-    "if echo \"$power\" | grep -Eq 'Display Power: state=ON|mScreenState=ON'; "
+    "if echo \"$power\" | grep -Eq 'mWakefulness=Awake|Display Power: state=ON|mScreenState=ON'; "
     "then screen=on; break; fi; sleep 1; done; "
     "echo GMS_SCREEN=$screen; "
     "[ \"$screen\" = on ] || exit 1; "

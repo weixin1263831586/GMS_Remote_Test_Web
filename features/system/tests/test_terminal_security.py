@@ -152,12 +152,15 @@ class TerminalSecurityTests(unittest.TestCase):
             websocket.send_json({"type": "terminal_input", "input": "test"})
             self.assertEqual(websocket.receive_json()["type"], "accepted")
             self.assertEqual(self.client.post("/api/auth/elevation/reset", headers=origin).status_code, 200)
-            for action in ("terminal_input", "terminal_resize", "tradefed_list_results"):
-                websocket.send_json({"type": action})
-                response = websocket.receive_json()
-                self.assertEqual(response["type"], "terminal_error")
-                self.assertTrue(response["elevation_required"])
+            # The common lifecycle revokes the privileged connection itself.
+            with self.assertRaises(WebSocketDisconnect) as revoked:
+                websocket.send_json({"type": "terminal_input"})
+                websocket.receive_json()
+            self.assertEqual(revoked.exception.code, 4401)
             handler.assert_awaited_once()
+        status = self.client.get("/api/auth/status").json()
+        self.assertTrue(status["authenticated"])
+        self.assertFalse(status["elevated"])
 
     def test_admin_login_uses_worker_directory_without_step_up(self):
         self.assertEqual(self._setup_admin().status_code, 200)

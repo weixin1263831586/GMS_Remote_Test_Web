@@ -392,6 +392,19 @@ class UiSizingContractTests(unittest.TestCase):
             css = (CSS / name).read_text(encoding="utf-8")
             self.assertNotRegex(css, re.escape(selector) + r"\s*\{[^}]*grid-template-columns")
 
+    def test_navigation_resizer_uses_shared_template(self):
+        for name in ("notes.html", "agent.html", "test-suites.html"):
+            markup = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
+            self.assertIn("ui-workspace-resizable", markup)
+            self.assertIn("components/workspace-resizer.html", markup)
+            self.assertNotIn("kb-navigation-resizer", markup)
+        component = (ROOT / "web/shell/components/workspace-resizer.html").read_text(encoding="utf-8")
+        self.assertIn('role="separator"', component)
+        source = (ROOT / "web/static/js/workspace-resizer.js").read_text(encoding="utf-8")
+        self.assertIn("setPointerCapture", source)
+        self.assertNotIn("localStorage", source)
+        self.assertNotIn("sessionStorage", source)
+
     def test_console_uses_shared_auxiliary_column(self):
         markup = (ROOT / "features/devices/ui/page.js").read_text(encoding="utf-8")
         self.assertIn('class="console-layout ui-workspace-grid ui-workspace-grid--aside ui-workspace-grid--aside-persistent"', markup)

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Callable
+
 from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
 
 from foundation.security import bearer_token
 
 from .request_security import authentication_required
-from .service import AUTH_COOKIE_NAME, CurrentUser, auth_service
+from .service import AGENT_ROLE, AUTH_COOKIE_NAME, CurrentUser, auth_service
 
 
 def _has_bearer_scheme(authorization: str | None) -> bool:
@@ -57,6 +60,8 @@ def get_authenticated_user(request: HTTPConnection) -> CurrentUser | None:
     user = auth_service.get_user_for_token(token)
     if user:
         request.state.current_user = user
+    elif token:
+        request.state.credentials_rejected = True
     return user
 
 
@@ -81,7 +86,7 @@ def require_authenticated_user_when_auth_required(
     user = get_authenticated_user(request)
     if user:
         return user
-    if not authentication_required():
+    if not authentication_required() and not getattr(request.state, "credentials_rejected", False):
         return None
     raise HTTPException(status_code=401, detail="Authentication required")
 
@@ -136,6 +141,62 @@ def require_human_principal_when_auth_required(
     return user
 
 
+@dataclass(frozen=True)
+class IdentityContext:
+    """Immutable request identity; authority and host routing are separate.
+
+    A human session has a login user; a service/machine principal acts on
+    behalf of an explicit account and has no browser login user.
+    host_id is only populated by the host adapter when needed.
+    """
+
+    user_id: str | None
+    actor_id: str
+    owner_id: str
+    auth_method: str
+    principal: CurrentUser | None
+    host_id: str | None = None
+
+
+def get_identity_context(request: HTTPConnection) -> IdentityContext | None:
+    """Resolve one authenticated identity from the common principal pipeline."""
+    user = get_authenticated_user(request)
+    if user is None:
+        return None
+    method = getattr(request.state, "auth_method", None) or (
+        "agent_token" if user.role == AGENT_ROLE else "session"
+    )
+    machine = method in {"agent_token", "machine_authority"} or user.role == AGENT_ROLE
+    if machine and (not user.resource_owner_id or user.resource_owner_id == user.actor_id):
+        raise HTTPException(status_code=401, detail="Machine principal has no account owner")
+    return IdentityContext(
+        user_id=None if machine else user.actor_id,
+        actor_id=user.actor_id,
+        owner_id=user.resource_owner_id,
+        auth_method=method,
+        principal=user,
+    )
+
+
+def require_identity_context(
+    request: HTTPConnection,
+    *,
+    development_resolver: Callable[[HTTPConnection], str] | None = None,
+) -> IdentityContext:
+    """Require an authenticated identity; only explicit dev mode may resolve an anonymous client."""
+    identity = get_identity_context(request)
+    if identity is not None:
+        return identity
+    if authentication_required() or getattr(request.state, "credentials_rejected", False):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if development_resolver is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    actor = development_resolver(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Anonymous client identity unavailable")
+    return IdentityContext(None, actor, actor, "development", None)
+
+
 def principal_owner_id(request: Request) -> str:
     """Return the account id that should OWN newly-created resources.
 
@@ -147,7 +208,7 @@ def principal_owner_id(request: Request) -> str:
     principal record ``user.id`` / ``user.actor_id`` alongside.
     """
 
-    return require_authenticated_user(request).resource_owner_id
+    return require_identity_context(request).owner_id
 
 
 def principal_owner_id_when_auth_required(request: Request) -> str | None:
@@ -159,10 +220,10 @@ def principal_owner_id_when_auth_required(request: Request) -> str | None:
     through the account id (ADR 0010) — never the synthetic actor id.
     """
 
-    user = get_authenticated_user(request)
-    if user is not None:
-        return user.resource_owner_id
-    if not authentication_required():
+    identity = get_identity_context(request)
+    if identity is not None:
+        return identity.owner_id
+    if not authentication_required() and not getattr(request.state, "credentials_rejected", False):
         return None
     raise HTTPException(status_code=401, detail="Authentication required")
 
@@ -170,7 +231,7 @@ def principal_owner_id_when_auth_required(request: Request) -> str | None:
 def principal_actor_id(request: Request) -> str:
     """Return the ACTING principal id for audit attribution."""
 
-    return require_authenticated_user(request).actor_id
+    return require_identity_context(request).actor_id
 
 
 def principal_display_name(request: Request) -> str:
@@ -215,7 +276,7 @@ def require_resource_owner_when_auth_required(
         if user.role != "admin" and str(owner_id or "") != user.resource_owner_id:
             raise HTTPException(status_code=404, detail=not_found_detail)
         return user
-    if not authentication_required():
+    if not authentication_required() and not getattr(request.state, "credentials_rejected", False):
         return None
     raise HTTPException(status_code=401, detail="Authentication required")
 
@@ -252,7 +313,7 @@ def require_role_when_auth_required(*roles: str):
     role_dependency = require_role(*roles)
 
     def dependency(request: Request) -> CurrentUser | None:
-        if not authentication_required():
+        if require_authenticated_user_when_auth_required(request) is None:
             return None
         return role_dependency(request)
 
@@ -279,7 +340,7 @@ def require_permission_when_auth_required(permission: str):
     permission_dependency = require_permission(permission)
 
     def dependency(request: Request) -> CurrentUser | None:
-        if not authentication_required():
+        if require_authenticated_user_when_auth_required(request) is None:
             return None
         return permission_dependency(request)
 
@@ -306,9 +367,11 @@ def is_elevated(request: HTTPConnection, *, revalidate_session: bool = False) ->
     cached = getattr(request.state, "is_elevated", None)
     if not revalidate_session and cached is not None:
         return bool(cached)
-    elevated = bool(auth_service.get_elevated_until(request.cookies.get(AUTH_COOKIE_NAME)))
+    grant = auth_service.get_elevation_grant(request.cookies.get(AUTH_COOKIE_NAME))
+    elevated = bool(grant)
     if not revalidate_session:
         request.state.is_elevated = elevated
+        request.state.elevation_grant = grant
     return elevated
 
 
@@ -329,7 +392,7 @@ def require_elevated_admin(request: Request) -> CurrentUser:
 def require_elevated_admin_when_auth_required(request: Request) -> CurrentUser | None:
     """Require admin verification in production while preserving dev mode."""
 
-    if not authentication_required():
+    if require_authenticated_user_when_auth_required(request) is None:
         return None
     return require_elevated_admin(request)
 

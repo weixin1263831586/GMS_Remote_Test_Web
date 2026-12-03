@@ -18,6 +18,45 @@ class AuthSwitchTargetTests(AuthApiMixin, unittest.TestCase):
 
         self.assertEqual(status["default_admin_username"], "admin")
 
+    def test_successful_login_rotates_only_previous_browser_session(self):
+        from features.auth import auth_service, AUTH_COOKIE_NAME
+
+        self.client.post("/api/auth/setup", json={"username": "admin", "password": "strongpass1"})
+        old_token = self.client.cookies.get(AUTH_COOKIE_NAME)
+        admin = auth_service.get_user_for_token(old_token)
+        self.assertIsNotNone(admin)
+        ordinary = auth_service.create_user("ordinary", "ordinary-pass", role="user")
+        other_token = auth_service.create_session(ordinary.id)
+        denied = self.client.post("/api/auth/login", json={"username": "ordinary", "password": "incorrect"})
+        self.assertEqual(denied.status_code, 401)
+        self.assertIsNotNone(auth_service.get_user_for_token(old_token))
+        switched = self.client.post("/api/auth/login", json={"username": "ordinary", "password": "ordinary-pass"})
+        self.assertEqual(switched.status_code, 200)
+        self.assertIsNone(auth_service.get_user_for_token(old_token))
+        self.assertIsNotNone(auth_service.get_user_for_token(other_token))
+        self.assertEqual(self.client.get("/api/auth/status").json()["user"]["id"], ordinary.id)
+        def spaces_for(user):
+            return self.client.get(
+                "/api/knowledge/spaces",
+                headers={"X-GMS-Expected-Actor": f"user:{user.actor_id}"},
+            )
+
+        stale = spaces_for(admin)
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["error_code"], "account_changed")
+        self.assertEqual(stale.headers["X-GMS-Identity-Changed"], "1")
+        self.assertEqual(spaces_for(ordinary).status_code, 200)
+
+        ordinary_token = self.client.cookies.get(AUTH_COOKIE_NAME)
+        restored = self.client.post(
+            "/api/auth/login", json={"username": "admin", "password": "strongpass1"}
+        )
+        self.assertEqual(restored.status_code, 200)
+        self.assertIsNone(auth_service.get_user_for_token(ordinary_token))
+        self.assertIsNotNone(auth_service.get_user_for_token(other_token))
+        self.assertEqual(spaces_for(ordinary).status_code, 409)
+        self.assertEqual(spaces_for(admin).status_code, 200)
+
     def test_admin_switch_target_rejects_an_ordinary_account(self):
         self.client.post(
             "/api/auth/setup",

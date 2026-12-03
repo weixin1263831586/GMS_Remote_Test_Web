@@ -24,6 +24,7 @@ from features.assistant.session_log import (
     _append_step,
     clear_monitor_recovery,
     confirm_monitor_recovery,
+    update_step,
 )
 from features.assistant.session_registry import (
     AgentRequestShim,
@@ -150,30 +151,27 @@ def update_workflow_run_step(
         step = session["steps"][-1]
     status = str(run.get("status") or "")
     label = RUN_STAGE_LABELS_ZH.get(status) or status or "未知"
+    if step.get("status") in {"done", "warning", "error"}:
+        return False
     if status == "completed":
-        step["status"] = "done"
+        step_status = "done"
     elif status == "cancelled":
-        step["status"] = "warning"
+        step_status = "warning"
     elif status:
         from features.automation import AUTOMATION_TERMINAL_STATUSES
 
-        step["status"] = (
-            "error" if status in AUTOMATION_TERMINAL_STATUSES else "running"
-        )
+        step_status = "error" if status in AUTOMATION_TERMINAL_STATUSES else "running"
     else:
-        step["status"] = "running"
-    step["detail"] = f"Run {run_id} · 当前阶段：{label}（{status or 'unknown'}）"
+        step_status = "running"
+    detail = f"Run {run_id} · 当前阶段：{label}（{status or 'unknown'}）"
     progress = workflow_run_progress(run)
     if progress["error"]:
-        step["detail"] += f"；原因：{progress['error']}"
+        detail += f"；原因：{progress['error']}"
     previous = (step.get("data") or {}).get("progress") or {}
     changed = any(previous.get(key) != progress[key] for key in ("status", "current_stage", "error"))
-    step.setdefault("data", {})["status"] = status
-    step.setdefault("data", {})["progress"] = progress
-    from features.assistant.session_log import _settle_step
-
-    _settle_step(step)  # 终态补记 finished_at / duration_seconds
-    session["updated_at"] = _now_iso()
+    update_step(session, step, step_status, detail,
+                {**(step.get("data") or {}), "status": status, "progress": progress},
+                persist=changed)
     return changed
 
 

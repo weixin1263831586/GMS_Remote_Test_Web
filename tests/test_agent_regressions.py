@@ -83,6 +83,7 @@ class AgentRegressionTests(unittest.TestCase):
 
     def test_generic_agent_router_passes_json_body_to_wiki_question(self):
         service = SimpleNamespace(
+            store=SimpleNamespace(),
             ask=MagicMock(
                 return_value={
                     "answer": "使用 gts-tradefed",

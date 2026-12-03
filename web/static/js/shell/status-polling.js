@@ -105,7 +105,7 @@ function startStatusPolling() {
                     state.clusterJobId = '';
                     state.testStopping = false;
                     resetClusterEventCursor();
-                    sessionStorage.removeItem('active_cluster_job');
+                    window.gmsRemovePrivateStorage('active_cluster_job', true);
                     window.GmsWorkspace?.update({
                         cluster_job_id: '',
                         attempt_id: '',
@@ -151,7 +151,7 @@ function startStatusPolling() {
                     state.clusterJobId = recoveredJob.id;
                     resetClusterEventCursor();
                     state.testStopping = recoveredJob.status === 'stopping';
-                    sessionStorage.setItem('active_cluster_job', recoveredJob.id);
+                    window.gmsWritePrivateStorage('active_cluster_job', recoveredJob.id, true);
                     window.GmsWorkspace?.update({
                         cluster_job_id: recoveredJob.id,
                         attempt_id: recoveredJob.attempt_id || ''
@@ -284,7 +284,7 @@ function startStatusPolling() {
 async function checkInitialTestStatus() {
     try {
         const workspace = await (window.GmsWorkspace?.ready || Promise.resolve({}));
-        const savedClusterJob = sessionStorage.getItem('active_cluster_job') || workspace.cluster_job_id || '';
+        const savedClusterJob = window.gmsReadPrivateStorage('active_cluster_job', true) || workspace.cluster_job_id || '';
         if (savedClusterJob) {
             if (state.clusterJobId !== savedClusterJob) {
                 state.clusterJobId = savedClusterJob;
@@ -296,7 +296,7 @@ async function checkInitialTestStatus() {
             } catch (fetchError) {
                 // 网络错误或 job 不存在：清理残留状态，不阻塞页面初始化。
                 debugLog('[Init] Failed to fetch cluster job, clearing stale state:', fetchError);
-                sessionStorage.removeItem('active_cluster_job');
+                window.gmsRemovePrivateStorage('active_cluster_job', true);
                 state.clusterJobId = '';
                 state.testing = false;
                 state.testStarting = false;
@@ -311,7 +311,7 @@ async function checkInitialTestStatus() {
             const jobStatus = response?.job?.status;
             if (!jobStatus) {
                 // Job 不存在或响应异常：清理残留状态。
-                sessionStorage.removeItem('active_cluster_job');
+                window.gmsRemovePrivateStorage('active_cluster_job', true);
                 state.clusterJobId = '';
                 state.testing = false;
                 state.testStarting = false;
@@ -337,12 +337,12 @@ async function checkInitialTestStatus() {
                 if (!jobBelongsToCurrentWorker) {
                     state.clusterJobId = '';
                     resetClusterEventCursor();
-                    sessionStorage.removeItem('active_cluster_job');
+                    window.gmsRemovePrivateStorage('active_cluster_job', true);
                 }
                 wakeTestStatusPolling();
                 return;
             }
-            sessionStorage.removeItem('active_cluster_job');
+            window.gmsRemovePrivateStorage('active_cluster_job', true);
             state.clusterJobId = '';
             window.GmsWorkspace?.update(
                 {cluster_job_id: '', attempt_id: ''},
@@ -359,7 +359,7 @@ async function checkInitialTestStatus() {
                 resetClusterEventCursor();
                 state.testStopping = recoveredJob.status === 'stopping';
                 state.testing = true;
-                sessionStorage.setItem('active_cluster_job', recoveredJob.id);
+                window.gmsWritePrivateStorage('active_cluster_job', recoveredJob.id, true);
                 window.GmsWorkspace?.update({
                     cluster_job_id: recoveredJob.id,
                     attempt_id: recoveredJob.attempt_id || ''

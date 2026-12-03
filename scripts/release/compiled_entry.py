@@ -46,6 +46,8 @@ REQUIRED_PAGE_ASSETS = (
     "docs/architecture/firmware-topology.mmd",
     "docs/architecture/test-flow-topology.mmd",
     "docs/architecture/agent-analysis-topology.mmd",
+    "docs/architecture/identity-topology.mmd",
+    "docs/architecture/knowledge-assistant-topology.mmd",
 )
 REQUIRED_SOFTWARE_ASSETS = (
     "scripts/deployment/worker/configure_worker_software.sh",

@@ -1,4 +1,7 @@
 from .access import (
+    IdentityContext,
+    get_identity_context,
+    require_identity_context,
     ensure_agent_device_allowed,
     ensure_agent_worker_allowed,
     get_authenticated_user,
@@ -57,6 +60,9 @@ __all__ = [
     "ROLE_PERMISSIONS",
     "AuthService",
     "CurrentUser",
+    "IdentityContext",
+    "get_identity_context",
+    "require_identity_context",
     "MachineAuthorityError",
     "auth_service",
     "authentication_required",

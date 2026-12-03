@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from features.assistant.executor import _json_body
-from features.assistant.session_log import _append_message, _append_step
+from features.assistant.session_log import _append_message, _append_step, update_step
 from features.assistant.session_registry import AgentRequestShim
 from features.reports import ReportDiagnosisRequest, test_report_db
 from features.test_execution import SuiteApkAnalyzeRequest
@@ -80,25 +80,25 @@ async def _analyze_saved_report(
     """Analyze a saved report and append an Agent step."""
     from features.reports import ReportScanIncompleteError, test_report_manager
 
-    _append_step(session, "报告分析", "running", f"正在分析报告 {report_timestamp}")
+    step_id = _append_step(session, "报告分析", "running", f"正在分析报告 {report_timestamp}")
     try:
         # 报告按账号分区（ADR 0010）：owner 一律取请求主体的
         # resource_owner_id（executor._query_reports 同款），agent 主体映射
-        # 回注册账号；会话里残留的 client_id 只作无请求时的兜底。
+        # 回注册账号。后台恢复只能使用持久化 Owner，不能使用 Actor 兜底。
         owner_id = str(
             owner_id_from_request(request)
             if request is not None
-            else (session.get("owner_id") or session.get("client_id") or "")
+            else (session.get("owner_id") or "")
         )
         if not owner_id:
-            _append_step(session, "报告分析", "warning", "缺少当前用户身份")
+            update_step(session, step_id, "warning", "缺少当前用户身份")
             return None
         report = test_report_db.get_report_by_timestamp(
             report_timestamp,
             owner_id=owner_id,
         )
         if not report:
-            _append_step(session, "报告分析", "warning", "报告不存在或不属于当前用户")
+            update_step(session, step_id, "warning", "报告不存在或不属于当前用户")
             return None
         analysis = await asyncio.to_thread(
             test_report_manager.analyze_report_by_id,
@@ -106,19 +106,22 @@ async def _analyze_saved_report(
             owner_id=owner_id,
         )
         if not analysis:
-            _append_step(session, "报告分析", "warning", "报告存在，但未能解析 test_result.xml")
+            update_step(session, step_id, "warning", "报告存在，但未能解析 test_result.xml")
             return None
 
         summary = analysis.get("summary") or {}
         detail = f"总计 {summary.get('total', 0)}，通过 {summary.get('pass', 0)}，失败 {summary.get('fail', summary.get('failed', 0))}"
-        _append_step(session, "报告分析", "done", detail, {"report_analysis": analysis})
+        update_step(session, step_id, "done", detail, {"report_analysis": analysis})
         return analysis
     except ReportScanIncompleteError as exc:
-        _append_step(session, "报告分析", "warning", str(exc))
+        update_step(session, step_id, "warning", str(exc))
         return None
+    except asyncio.CancelledError:
+        update_step(session, step_id, "warning", "报告分析已取消")
+        raise
     except Exception:
         message = record_internal_error(logger, "报告分析", "[Agent] report analysis failed")
-        _append_step(session, "报告分析失败", "error", message)
+        update_step(session, step_id, "error", message)
         return None
 
 
@@ -139,20 +142,20 @@ async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, An
         suite_version=details.get("suite_version") or report.get("suite_version") or "",
     )
 
-    _append_step(session, "失败诊断", "running", req.test_name)
+    step_id = _append_step(session, "失败诊断", "running", req.test_name)
     try:
         response = await diagnose_report_failure(req)
         payload = _json_body(response)
         if not payload.get("success"):
-            _append_step(session, "失败诊断失败", "warning", payload.get("error") or "诊断失败", payload)
+            update_step(session, step_id, "warning", payload.get("error") or "诊断失败", payload)
             return None
         diagnosis = payload.get("data") or {}
         root_cause = (diagnosis.get("ai_result") or {}).get("root_cause") or diagnosis.get("summary") or "诊断完成"
         suite_target = diagnosis.get("suite_target") or {}
         artifact = suite_target.get("artifact") or {}
-        _append_step(
+        update_step(
             session,
-            "失败诊断",
+            step_id,
             "done",
             root_cause,
             {
@@ -162,9 +165,12 @@ async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, An
             },
         )
         return diagnosis
+    except asyncio.CancelledError:
+        update_step(session, step_id, "warning", "失败诊断已取消")
+        raise
     except Exception:
         message = record_internal_error(logger, "失败诊断", "[Agent] failure diagnosis failed")
-        _append_step(session, "失败诊断异常", "error", message)
+        update_step(session, step_id, "error", message)
         return None
 
 
@@ -260,28 +266,28 @@ async def _run_apk_source_analysis(
         _append_step(session, "APK/源码分析", "warning", "未定位到可反编译的套件 APK/JAR", {"suite_target": suite_target})
         return None
 
-    _append_step(session, "APK/源码分析", "running", f"导入构件 {artifact_path}")
+    step_id = _append_step(session, "APK/源码分析", "running", f"导入构件 {artifact_path}")
     try:
         req = SuiteApkAnalyzeRequest(suite_path=suite_path, path=artifact_path)
         create_payload = _json_body(await create_suite_apk_analysis_task(req, request))
         if not create_payload.get("success"):
-            _append_step(session, "APK/源码分析失败", "warning", create_payload.get("error") or "构件导入失败", create_payload)
+            update_step(session, step_id, "warning", create_payload.get("error") or "构件导入失败", create_payload)
             return None
 
         task = create_payload.get("data") or {}
         task_id = task.get("task_id")
         if not task_id:
-            _append_step(session, "APK/源码分析失败", "warning", "反编译任务 ID 为空", create_payload)
+            update_step(session, step_id, "warning", "反编译任务 ID 为空", create_payload)
             return None
 
         start_payload = _json_body(await analyze_apk(task_id, request))
         if not start_payload.get("success"):
-            _append_step(session, "APK/源码分析失败", "warning", start_payload.get("error") or "反编译启动失败", start_payload)
+            update_step(session, step_id, "warning", start_payload.get("error") or "反编译启动失败", start_payload)
             return None
 
         status = await _wait_for_apk_analysis(task_id, request)
         if not status or status.get("status") != "completed":
-            _append_step(session, "APK/源码分析", "warning", f"反编译未完成: {(status or {}).get('status', 'timeout')}", {"task_id": task_id, "status": status})
+            update_step(session, step_id, "warning", f"反编译未完成: {(status or {}).get('status', 'timeout')}", {"task_id": task_id, "status": status})
             return {"task_id": task_id, "status": status}
 
         snippet = await _read_apk_source_snippet(task_id, diagnosis, failure, request)
@@ -289,11 +295,14 @@ async def _run_apk_source_analysis(
         if snippet and snippet.get("path"):
             detail += f"，命中源码 {snippet['path']}:{snippet.get('line', '')}"
         result = {"task_id": task_id, "task": task, "status": status, "snippet": snippet, "artifact": artifact}
-        _append_step(session, "APK/源码分析", "done", detail, result)
+        update_step(session, step_id, "done", detail, result)
         return result
+    except asyncio.CancelledError:
+        update_step(session, step_id, "warning", "APK/源码分析已取消")
+        raise
     except Exception:
         message = record_internal_error(logger, "APK/源码分析", "[Agent] APK source analysis failed")
-        _append_step(session, "APK/源码分析异常", "error", message)
+        update_step(session, step_id, "error", message)
         return None
 
 

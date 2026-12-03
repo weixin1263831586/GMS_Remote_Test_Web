@@ -52,7 +52,11 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["client_id"], setup_payload["user"]["id"])
         self.assertNotEqual(payload["client_id"], "attacker")
-        self.assertEqual(payload["username"], "admin")
+        # Host metadata is separate from the authenticated platform account.
+        self.assertNotEqual(payload["username"], "attacker")
+        self.assertEqual(payload["user"]["username"], "admin")
+        self.assertEqual(payload["user"]["id"], setup_payload["user"]["id"])
+        self.assertEqual(payload["user"]["role"], "admin")
 
     def test_login_after_setup(self):
         self.client.post(
@@ -89,6 +93,9 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         self.assertEqual(login.status_code, 200)
         self.assertEqual(login.json()["user"]["username"], "hcq@172.16.14.66")
         self.assertEqual(login.json()["user"]["role"], "user")
+        account = login.json()["user"]
+        self.assertRegex(account["id"], r"^usr_[0-9a-f]{32}$")
+        self.assertEqual(account["resource_owner_id"], account["id"])
 
     def test_client_ssh_login_target_must_match_request_source_ip(self):
         """登录的 SSH 目标只能是请求来源 IP，不能探测任意内网地址。"""
@@ -346,10 +353,10 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         return admin_cookie, user_cookie
 
     def _set_session(self, cookie_value):
+        # Avoid a second hostless cookie alongside TestClient's domain cookie.
+        self.client.cookies.clear()
         if cookie_value:
             self.client.cookies.set("gms_session", cookie_value)
-        else:
-            self.client.cookies.clear()
 
     def test_admin_has_authority_immediately_after_setup_and_login(self):
         setup = self.client.post(
@@ -436,7 +443,28 @@ class AuthApiTests(AuthApiMixin, unittest.TestCase):
         self.assertTrue(elev.json()["admin_verified"])
         self.assertEqual(elev.json()["user"]["username"], "alice")
         self.assertEqual(elev.json()["user"]["role"], "user")
+        self.assertEqual(elev.json()["user"]["resource_owner_id"], elev.json()["user"]["id"])
+        self.assertEqual(self.client.cookies.get("gms_session"), user_cookie)
         self.assertEqual(self.client.get("/api/auth/status").json()["user"]["role"], "user")
+        grant = auth_service.get_elevation_grant(user_cookie)
+        self.assertIsNotNone(grant)
+        self.assertEqual(grant["elevated_by_user_id"], auth_service.get_enabled_user("admin").id)
+
+    def test_disabling_authorizing_admin_revokes_existing_grants(self):
+        _admin_cookie, user_cookie = self._setup_admin_and_user()
+        auth_service.create_user("backup-admin", "backup-pass-2026", role="admin")
+        self._set_session(user_cookie)
+        elevated = self.client.post(
+            "/api/auth/elevate", json={"username": "admin", "password": "strongpass1"},
+        )
+        self.assertEqual(elevated.status_code, 200)
+        admin_id = auth_service.get_enabled_user("admin").id
+        auth_service.update_user(admin_id, disabled=True)
+        self.assertFalse(self.client.get("/api/auth/status").json()["elevated"])
+        auth_service.update_user(admin_id, disabled=False)
+        status = self.client.get("/api/auth/status").json()
+        self.assertFalse(status["elevated"])
+        self.assertEqual(status["user"]["username"], "alice")
 
     def test_anonymous_development_step_up_creates_admin_session(self):
         self.client.post(

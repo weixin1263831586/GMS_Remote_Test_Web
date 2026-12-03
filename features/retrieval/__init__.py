@@ -3,7 +3,14 @@
 Domain providers own access checks, source revisions and document content.
 """
 from .evidence import evidence_followup_required, evidence_plan_context, summarize_evidence
-from .grounded_answer import AnswerEvidence, collect_answer_evidence, parse_grounded_answer, validate_grounded_answer
+from .grounded_answer import (
+    AnswerEvidence,
+    collect_answer_evidence,
+    is_sts_command_lookup,
+    parse_grounded_answer,
+    sts_plan_commands,
+    validate_grounded_answer,
+)
 from .intelligence import IntelligentRAG, IntelligentSource, understand_passages
 from .passages import PASSAGE_LAYOUT, PASSAGE_SIZE, passage_match, split_document
 from .semantic import (
@@ -28,7 +35,7 @@ from .service import (
     evaluate_root_cause_comparison,
     fuse_rankings,
 )
-from .structure import STRUCTURE_LAYOUT, StructuralSpan, document_structure
+from .structure import STRUCTURE_LAYOUT, StructuralSpan, document_structure, labelled_command_spans
 from .understanding import PassageInsightIndex, passage_token
 
 
@@ -58,6 +65,8 @@ __all__ = [
     "evidence_followup_required",
     "evidence_plan_context",
     "fuse_rankings",
+    "is_sts_command_lookup",
+    "labelled_command_spans",
     "local_embedding",
     "local_reranker",
     "owner_index_job",
@@ -67,6 +76,7 @@ __all__ = [
     "run_scheduled_index_batches",
     "semantic_coverage",
     "split_document",
+    "sts_plan_commands",
     "summarize_evidence",
     "understand_passages",
     "validate_grounded_answer",

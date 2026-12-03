@@ -153,12 +153,11 @@ def device_fencing_owner_id(request) -> str:
     to the stable anonymous client id. Audit records that also need the
     acting principal should additionally store ``actor_id``.
     """
-    from features.auth import get_authenticated_user
+    from features.auth import require_identity_context
 
-    user = get_authenticated_user(request)
-    if user is not None:
-        return user.resource_owner_id
-    return runtime.get_client_id_from_request(request)
+    return require_identity_context(
+        request, development_resolver=runtime.get_client_id_from_request,
+    ).owner_id
 
 
 def device_claim_conflict_response(

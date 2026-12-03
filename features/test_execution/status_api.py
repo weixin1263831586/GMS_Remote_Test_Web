@@ -7,7 +7,7 @@ import re
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from features.auth import get_authenticated_user
+from features.auth import require_identity_context
 from features.devices import get_or_create_user_state, get_usb_monitor
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.responses import error_response
@@ -66,14 +66,9 @@ def _durable_jobs_owner_id(request: Request) -> str:
     job the agent started. Dev/anonymous deployments fall back to the stable
     anonymous client id.
     """
-    principal = None
-    try:
-        principal = get_authenticated_user(request)
-    except AttributeError:
-        principal = None  # stub request without state (unit tests)
-    if principal is not None:
-        return principal.resource_owner_id
-    return runtime.get_client_id_from_request(request)
+    return require_identity_context(
+        request, development_resolver=runtime.get_client_id_from_request,
+    ).owner_id
 
 
 def _infer_log_source(message: str, source: object = None) -> str:

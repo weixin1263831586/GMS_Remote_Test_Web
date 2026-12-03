@@ -37,11 +37,6 @@ def _request_owner_id(request: Request) -> str:
     synthetic ``agent:<token_id>``; token rotation then keeps the job
     visible and cancellable for the same account.
     """
-    user = get_authenticated_user(request)
-    if user:
-        return user.resource_owner_id
-    if authentication_required():
-        return require_authenticated_user(request).resource_owner_id
     return owner_id_from_request(request)
 
 

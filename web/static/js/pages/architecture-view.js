@@ -1,5 +1,5 @@
 /**
- * architecture-view —— 系统架构页多视图切换（平台总览 / USB/IP / AOA / 固件烧写 / 测试闭环 / Agent 诊断）。
+ * architecture-view —— 系统架构页多视图切换（平台总览 / USB/IP / AOA / 固件烧写 / 测试闭环 / Agent 诊断 / 统一身份 / 知识协同）。
  *
  * 全站页面 CSP 为 script-src 'self'（bootstrap/application.py 的
  * _STRICT_CSP），架构页脚本必须外置为静态文件加载，不允许 inline <script>。
@@ -23,6 +23,13 @@
             const active = pane.dataset.archPane === name;
             pane.hidden = !active;
         });
+        const activeTab = tabs.find(tab => tab.dataset.arch === name);
+        const strip = activeTab?.parentElement;
+        if (strip && activeTab) {
+            const outer = strip.getBoundingClientRect(), inner = activeTab.getBoundingClientRect();
+            if (inner.left < outer.left) strip.scrollLeft -= outer.left - inner.left;
+            else if (inner.right > outer.right) strip.scrollLeft += inner.right - outer.right;
+        }
         if (persist === false) return;
         try { window.sessionStorage.setItem(STORAGE_KEY, name); } catch (_error) {}
         try {

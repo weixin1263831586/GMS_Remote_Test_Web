@@ -857,6 +857,24 @@
         "title": "Body_upload_doc_file_api_knowledge_upload_post",
         "type": "object"
       },
+      "Body_upload_doc_version_api_knowledge_docs__doc_id__versions_upload_post": {
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          }
+        },
+        "title": "Body_upload_doc_version_api_knowledge_docs__doc_id__versions_upload_post",
+        "type": "object"
+      },
       "Body_upload_file_api_terminal_push_head": {
         "properties": {
           "check_chunks": {
@@ -18408,6 +18426,16 @@
               "title": "Doc Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Revision",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18532,6 +18560,26 @@
               "title": "Attachment Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Resource",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18603,6 +18651,96 @@
           }
         },
         "summary": "List Doc Versions"
+      }
+    },
+    "/api/knowledge/docs/{doc_id}/versions/upload": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_doc_version_api_knowledge_docs__doc_id__versions_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Doc Version"
+      }
+    },
+    "/api/knowledge/docs/{doc_id}/versions/{version_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Doc Version"
       }
     },
     "/api/knowledge/docs/{doc_id}/versions/{version_id}/restore": {
@@ -27963,7 +28101,7 @@
     },
     "/templates/architecture.html": {
       "get": {
-        "description": "获取系统架构页，使用规范 Mermaid 源渲染六个架构与流程视图。",
+        "description": "获取系统架构页，提供八个本地架构视图及规范拓扑占位符渲染。",
         "responses": {
           "200": {
             "content": {

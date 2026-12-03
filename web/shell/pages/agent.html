@@ -5,7 +5,7 @@
                 <button class="btn-xs" data-click="exportAgentSessionTranscript">导出记录</button>
             {% include 'components/page-header-end.html' %}
 
-            <div class="ui-workspace-grid agent-layout agent-layout-with-sessions">
+            <div class="ui-workspace-grid agent-layout agent-layout-with-sessions ui-workspace-resizable ui-workspace-resizable--stack-900">
                 <div class="ui-workspace-panel agent-sessions-pane">
                     <div class="agent-sessions-heading ui-workspace-toolbar ui-workspace-divider">
                         <strong>会话列表</strong>
@@ -49,6 +49,7 @@
                         <div class="suite-empty">等待任务</div>
                     </div>
                 </div>
+                {% include 'components/workspace-resizer.html' %}
             </div>
 
             <!-- Agent 接入管理已迁移至用户管理页面（右上角入口） -->

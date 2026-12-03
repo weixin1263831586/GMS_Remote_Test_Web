@@ -2,8 +2,15 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
-from features.retrieval import StructuralSpan, passage_match
+from features.retrieval import (
+    StructuralSpan,
+    is_sts_command_lookup,
+    labelled_command_spans,
+    passage_match,
+    sts_plan_commands,
+)
 
 from .personal_semantic import (
     _chunk_token,
@@ -14,6 +21,48 @@ from .personal_semantic import (
 from .policy_imports import policy_import_filter
 from .storage import search_terms
 from .structure_index import current_structure
+
+
+_DOWNLOAD_QUESTION = re.compile(r"(.+?)下载\s*(?:地址|链接|入口)[？?。]?$")
+_DOWNLOAD_LINE = re.compile(
+    r"^[ \t]*(?:[-*+][ \t]+)?(?P<label>[^\n：:]{1,120}?)下载\s*(?:地址|链接|入口)[：:]"
+    r"[ \t]*(?:<(?P<angle>https?://[^<>\s]+)>|(?P<bare>https?://[^<>\s]+))[ \t]*(?=\r?$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_TOPIC_TERMS = re.compile(r"[a-z0-9][a-z0-9_.+-]*|[\u3400-\u9fff]")
+
+
+def _labelled_download(question, anchor, hits):
+    """Resolve a unique explicit download label among the retrieved passages."""
+    query = _DOWNLOAD_QUESTION.fullmatch(question)
+    if not query:
+        return None
+    terms = _TOPIC_TERMS.findall(query[1].casefold())
+    if not terms:
+        return None
+    urls = set()
+    span = None
+    for hit in [anchor, *hits]:
+        for match in _DOWNLOAD_LINE.finditer(hit["snippet"]):
+            label = iter(_TOPIC_TERMS.findall(match["label"].casefold()))
+            if not all(term in label for term in terms):
+                continue
+            url = match["angle"] or match["bare"]
+            try:
+                parsed = urlsplit(url)
+                if not parsed.hostname or parsed.username is not None or "***REDACTED***" in url:
+                    continue
+            except ValueError:
+                continue
+            if len(match[0]) > 2000:
+                continue
+            urls.add(url)
+            if span is None and (hit["doc_id"], hit["source_revision"]) == (
+                anchor["doc_id"], anchor["source_revision"],
+            ):
+                offset = hit["start_char"]
+                span = StructuralSpan(offset + match.start(), offset + match.end(), hit["heading_path"], "link")
+    return span if len(urls) == 1 else None
 
 
 def retrieve_personal_bundle(store, owner, question, *, mode, space_id="", exclude_document):
@@ -47,6 +96,11 @@ def retrieve_personal_bundle(store, owner, question, *, mode, space_id="", exclu
         )
         hits.extend(extra)
     hits = list({hit["reference"]: hit for hit in hits}.values())
+    sts_sources = {}
+    if mode == "lookup" and is_sts_command_lookup(question):
+        for hit in hits:
+            if sts_plan_commands(hit["snippet"]):
+                sts_sources.setdefault(hit["doc_id"], hit)
     terms = search_terms(query)
     # Reuse the existing offline understanding index for aliases and related
     # passages. No second model is invoked at query time.
@@ -125,6 +179,8 @@ def retrieve_personal_bundle(store, owner, question, *, mode, space_id="", exclu
         anchor = max(groups.values(), key=document_rank)[0]
     if not anchor and hints and len(words) < 2:
         anchor = hints[0]
+    if not anchor and sts_sources:
+        anchor = next(iter(sts_sources.values()))
     if not anchor:
         return {"items": [], "count": 0, "topic_matched": False, "retrieval": status}
     doc = store.get_doc(owner, anchor["doc_id"])
@@ -142,6 +198,12 @@ def retrieve_personal_bundle(store, owner, question, *, mode, space_id="", exclu
     def add(passage):
         key = (passage.start, passage.end)
         if key in seen or len(selected) >= (18 if mode == "overview" else 12):
+            return
+        if mode == "lookup" and any(
+            row.get("block_kind") == "labelled_command"
+            and passage.start < row["end_char"] and passage.end > row["start_char"]
+            for row in selected
+        ):
             return
         seen.add(key)
         selected.append({
@@ -171,6 +233,32 @@ def retrieve_personal_bundle(store, owner, question, *, mode, space_id="", exclu
                            anchor.get("heading_path") or "")
             add(StructuralSpan(match.start(), match.end(), heading, "command"))
             direct_reference = _chunk_token(doc["doc_id"], revision, match.start(), match.end())
+        elif link := _labelled_download(question, anchor, hits):
+            add(link)
+            direct_reference = _chunk_token(doc["doc_id"], revision, link.start, link.end)
+        # Headerless command notebooks often contain multiple unrelated topics
+        # inside a single fence. Prefer the exact labelled note over the broad
+        # overlapping retrieval windows; it retains original offsets and lines.
+        if not direct_reference and question.rstrip("？?。").endswith("命令"):
+            focused = labelled_command_spans(body, question)
+            if len(focused) == 1:
+                span = focused[0]
+                heading = next((p.heading for p in passages if p.start <= span.start < p.end), "")
+                span = StructuralSpan(span.start, span.end, heading, span.kind)
+                add(span)
+                ref = _chunk_token(doc["doc_id"], revision, span.start, span.end)
+                focus_row = next((row for row in selected if row["reference"] == ref), None)
+                if focus_row:
+                    selected.remove(focus_row)
+                    selected.insert(0, {**focus_row, "block_kind": "labelled_command"})
+                    # Do not send larger copies of the exact same note first.
+                    selected[:] = [row for row in selected if row["reference"] == ref or
+                                   row["end_char"] <= span.start or row["start_char"] >= span.end]
+                    # Literal source is useful even when model generation fails.
+                    # Direct answers are reserved for an unambiguous current note.
+                    conflicting = any(hit["doc_id"] != doc["doc_id"] and hit.get("exact_match") for hit in hits)
+                    if not conflicting and "***REDACTED***" not in focus_row["snippet"]:
+                        direct_reference = ref
         # Keep complete commands and tables with their headings if they fit
         # the reference reader's budget. Never return a truncated atomic block.
         atomic = [span for span in structure if span.kind in {"command", "table", "code"}
@@ -228,6 +316,11 @@ def retrieve_personal_bundle(store, owner, question, *, mode, space_id="", exclu
                 continue
             selected.append(hit)
             seen_refs.add(hit["reference"])
+    elif sts_sources:
+        # Keep source diversity ahead of overlapping windows from the primary document.
+        command_hits = list(sts_sources.values())[:4]
+        command_refs = {hit["reference"] for hit in command_hits}
+        selected = [*command_hits, *(hit for hit in selected if hit["reference"] not in command_refs)][:12]
     return {"items": selected, "count": len(selected), "topic_matched": True,
             "direct_reference": direct_reference,
             "retrieval": status, "coverage_complete": False,

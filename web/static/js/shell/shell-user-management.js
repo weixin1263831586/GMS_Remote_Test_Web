@@ -163,7 +163,7 @@
                 if (!query) return true;
                 const local = user.local_devices?.devices || [];
                 return [
-                    user.client_id, user.ip, user.source_label,
+                    user.username, user.user_id, user.client_id, user.ip, user.source_label,
                     ...(Array.isArray(user.devices) ? user.devices : []),
                     ...(Array.isArray(local) ? local : []),
                 ].filter(Boolean).join(' ').toLowerCase().includes(query);
@@ -255,7 +255,7 @@
                 return `
                     <tr>
                         <td title="${escapeHtml(user.client_id || '')}" style="text-align: center;  ">
-                            ${escapeHtml(user.client_id || '')}
+                            ${escapeHtml(user.role ? (user.username || user.user_id || '') : (user.client_id || ''))}
                         </td>
                         <td title="${escapeHtml(user.ip || '')}" style="text-align: center;  ">
                             ${escapeHtml(user.ip || '')}

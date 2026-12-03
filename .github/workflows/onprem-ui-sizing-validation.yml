@@ -65,8 +65,29 @@ jobs:
             tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_delegated_refresh_keeps_geometry_until_request_finishes \
             tests/runtime_ui/test_ui_controls_matrix.py::UiControlsMatrixTests::test_api_catalog_refresh_real_click \
             tests/runtime_ui/test_upload_interactions.py \
+            tests/runtime_ui/test_account_isolation.py \
             tests/runtime_ui/test_workspaces.py::RuntimeWorkspacesTests::test_knowledge_upload_opens_native_chooser_and_accepts_drop \
             --junitxml="$GMS_UI_PREVIEW_DIR/click-junit.xml"
+      - name: Render pinned Rockchip guide with isolated Chromium
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GMS_UI_PREVIEW_DIR: ${{ runner.temp }}/gms-sizing-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          GMS_SKIP_RUNTIME_ENV: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p "$GMS_UI_PREVIEW_DIR"
+          source_sha=5b2dc3d2374c2a41b1a973249bbe6769583e1c55
+          git fetch --no-tags --depth=1 origin "$source_sha"
+          test "$(git rev-parse FETCH_HEAD)" = "$source_sha"
+          export GMS_ROCKCHIP_READER_FIXTURE
+          GMS_ROCKCHIP_READER_FIXTURE="$(mktemp "$RUNNER_TEMP/rockchip-guide-XXXXXX.md")"
+          trap 'rm -f "$GMS_ROCKCHIP_READER_FIXTURE"' EXIT
+          git show "$source_sha:docs/Android_GMS_Developer_Guide_CN.md" > "$GMS_ROCKCHIP_READER_FIXTURE"
+          "$RUNNER_TEMP/gms-ui-sizing-venv/bin/python" -m pytest -q \
+            tests/runtime_ui/test_knowledge_source_status.py::RuntimeKnowledgeSourceStatusTests::test_rockchip_original_long_document_reader \
+            --junitxml="$GMS_UI_PREVIEW_DIR/rockchip-reader-junit.xml"
       - name: Verify UI geometry, report evidence and race regressions
         if: ${{ !cancelled() }}
         shell: bash
@@ -93,13 +114,21 @@ jobs:
             tests/runtime_ui/test_cluster.py::RuntimeClusterTests::test_cluster_worker_row_distinguishes_hidden_external_test \
             tests/runtime_ui/test_knowledge_source_status.py \
             tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_compact_knowledge_and_suite_toolbars_share_geometry \
+            tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_answer_feedback_uses_compact_shared_controls \
+            tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_imported_document_is_rendered_and_manual_document_remains_editable \
+            tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_shared_markdown_engine_security_and_highlighting \
+            tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_long_agent_answer_formats_markdown_and_preserves_reading_position \
+            tests/runtime_ui/test_agent_sessions.py::AgentSessionDirectoryTests::test_knowledge_answer_tables_and_sources_are_safe \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_short_agent_and_sdk_tables_have_no_reserved_blank_rows \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_composer_uses_shared_spacing \
             tests/runtime_ui/test_agent.py::RuntimeAgentTests::test_agent_execution_timeline_uses_shared_spacing \
             tests/runtime_ui/test_agent_redmine.py \
             tests/runtime_ui/test_auth_dialog.py::AuthDialogTests::test_setup_gate_is_exclusive_and_repeated_requests_preserve_fields \
+            tests/runtime_ui/test_auth_dialog.py::AuthDialogTests::test_saved_iframe_waits_for_authenticated_document \
             tests/runtime_ui/test_auth_dialog.py::AuthDialogTests::test_embedded_auth_required_document_uses_only_outer_gate \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_redmine_main_step_owns_latest_state_after_read_only_queries \
+            tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_all_step_types_follow_activity_and_terminal_order \
+            tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_cancelled_step_rejects_late_poll_snapshot \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_agent_prose_timestamps_render_and_export_in_browser_timezone \
             tests/runtime_ui/test_agent_run_progress.py::RuntimeAgentRunProgressTests::test_timestamped_summary_and_raw_evidence_in_multiple_timezones \
             tests/runtime_ui/test_ui_foundations.py::RuntimeUiFoundationsTests::test_aoa_profile_and_file_browser_times_use_local_timezone \

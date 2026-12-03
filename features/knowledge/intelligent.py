@@ -24,6 +24,7 @@ from foundation.redaction import redact_sensitive_text
 from .external.web_sources import WebKnowledgeProvider
 from .personal_semantic import _redacted_body, _revision, retrieve_personal_contexts
 from .policy_imports import IMPORT_TAG, _approved_content, content_hash, is_policy_import, policy_import_filter
+from .storage import PUBLIC_KNOWLEDGE_OWNER
 
 
 PAGE_SIZE = 2800
@@ -48,7 +49,10 @@ def personal_insight_index(store, owner, *, approved_only=False):
 
 
 def personal_source(store, owner, *, space_id="", approved_only=False, catalog_hash=""):
-    source_id = "authorized_imports" if approved_only else "personal_documents"
+    shared = owner == PUBLIC_KNOWLEDGE_OWNER
+    if shared and approved_only:
+        raise ValueError("Public knowledge cannot contain restricted imports")
+    source_id = "public_documents" if shared else "authorized_imports" if approved_only else "personal_documents"
     provider = WebKnowledgeProvider()
 
     def authorized(doc):
@@ -82,7 +86,7 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
             source_id, f'{doc["doc_id"]}:{start}', rev, body[start:start + PAGE_SIZE],
             "candidate", {"doc_id": doc["doc_id"], "title": redact_sensitive_text(title)[:200],
                           "start": start, "total_chars": len(body), "offset_basis": "redacted_document",
-                          "scope": "owner_approved_import" if approved_only else "owner_document"},
+                          "scope": "public_document" if shared else "owner_approved_import" if approved_only else "owner_document"},
         )
 
     def current(hit):
@@ -188,7 +192,7 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
                     rows[passage_token(hit)] = hit
         return rows, complete
 
-    return IntelligentSource(source_id, "当前账号已授权导入规范" if approved_only else "当前账号普通知识文档",
+    return IntelligentSource(source_id, "公共知识库" if shared else "当前账号已授权导入规范" if approved_only else "当前账号普通知识文档",
                              search, current, read, inventory, manifest, resolve,
                              lambda hit: personal_insight_index(store, owner, approved_only=approved_only).entities(hit)
                              if current(hit) else [])

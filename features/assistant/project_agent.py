@@ -24,7 +24,13 @@ from features.assistant.policy_turn import append_policy_reply, is_policy_compar
 from features.assistant.report_query import apply_report_goal_params
 from features.assistant.response import external_knowledge_warnings
 from features.assistant.route_invocation import _UNSUPPORTED_DIRECT_TOOLS
-from features.assistant.session_log import _append_message, _append_step, _format_params
+from features.assistant.session_log import (
+    _append_message,
+    _append_step,
+    _format_params,
+    _persist_transcript,
+    close_unowned_steps,
+)
 from features.assistant.session_registry import _now_iso
 from features.assistant.tools import registry
 from features.assistant.workflow_draft import build_workflow_draft, extract_workflow_entities, summarize_draft
@@ -216,6 +222,7 @@ async def start_project_turn(session: dict, request, req) -> bool:
         return True
     from features.assistant.session_registry import AgentRequestShim
 
+    close_unowned_steps(session, planning_only=True)
     shim = AgentRequestShim(request)
     prior_status = session.get("status")
     session["status"] = "thinking"
@@ -244,7 +251,8 @@ async def start_project_turn(session: dict, request, req) -> bool:
                 _project_tasks.pop(sid, None)
             if session.get("status") == "thinking":
                 session["status"] = ("planning" if session.get("pending_plan") else
-                                     prior_status if prior_status in {"running", "monitoring"} else "idle")
+                                     prior_status if prior_status in {"running", "monitoring"} and session.get("active_run") else "idle")
+            _persist_transcript(session)
 
     _project_tasks[sid] = asyncio.create_task(run())
     return True
@@ -567,6 +575,8 @@ async def handle_project_turn(session: dict, request, req) -> bool:
                                         data={"page": page, "auto_open": True})
                     return True
                 raise ValueError("unknown decision type")
+        failure = True
+        recovery.finish_progress(session, state, "warning", "本轮工具查询已达上限")
         _append_message(session, "assistant", "本轮工具查询已达上限，请缩小范围或补充目标。")
         return True
     except (ValueError, TypeError, asyncio.TimeoutError) as exc:
@@ -575,6 +585,16 @@ async def handle_project_turn(session: dict, request, req) -> bool:
         recovery.fail(session, state, "本轮规划等待超时" if timed_out else "模型返回的规划格式无效",
                       "timeout" if timed_out else "invalid_response")
         return True
+    except asyncio.CancelledError:
+        failure = True
+        if state.progress_id:
+            recovery.finish_progress(session, state, "warning", "已取消本轮规划")
+        raise
+    except Exception:
+        failure = True
+        if state.progress_id:
+            recovery.finish_progress(session, state, "error", "本轮规划异常中断")
+        raise
     finally:
         if not failure:
             recovery.finish_progress(session, state,

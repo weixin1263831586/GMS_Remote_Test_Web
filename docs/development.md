@@ -184,7 +184,7 @@ Critical Fix 或 GMS 更新中心审计。依赖 Controller API 的 GMS 审计�
 只替换指定图片，全量生成时仍校验画廊引用与实际捕获完全一致。模型状态
 通过真实页面的加载函数读取演示接口，保存前验证可用状态，避免异步覆盖。
 
-六个架构视图的规范角色与连线以 `docs/architecture/*-topology.mmd` 为准。
+八个架构视图的规范角色与连线以 `docs/architecture/*-topology.mmd` 为准。
 独立 SVG 由 `features/system/topology_view.py` 渲染，节点统一 14 px，
 连线标签统一 12 px；这些尺寸仅适用于独立 SVG，不是 Web 交互视图的 CSS 字号。Web 默认交互视图由
 `web/static/js/pages/architecture-scene-data.js` 提供场景数据，

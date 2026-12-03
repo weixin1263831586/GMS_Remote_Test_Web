@@ -44,10 +44,35 @@ async function submitAgentQuestion(messageId) {
     await sendAgentAction('agent_choices', JSON.stringify({question_id: messageId, values}), '提交资源选择');
 }
 
-let agentSessionId = localStorage.getItem('gms_agent_session_id') || '';
+let agentSessionId = '';
 let agentPollTimer = null;
+let agentRequestEpoch = 0;
+let agentMutationPending = null;
+let agentPollFlight = null;
+
+function invalidateAgentRequests() {
+    agentPollFlight?.controller.abort();
+    agentRequestEpoch += 1;
+    agentMutationPending = null;
+    agentPollFlight = null;
+}
+
+function beginAgentMutation() {
+    invalidateAgentRequests();
+    const token = {epoch: agentRequestEpoch, sessionId: agentSessionId};
+    agentMutationPending = token;
+    return token;
+}
+
+function isCurrentAgentRequest(token) {
+    return token.epoch === agentRequestEpoch && token.sessionId === agentSessionId;
+}
+
+function finishAgentMutation(token) {
+    if (agentMutationPending === token) agentMutationPending = null;
+}
 let agentInitialized = false;
-let agentInputHistory = JSON.parse(localStorage.getItem('gms_agent_input_history') || '[]');
+let agentInputHistory = [];
 let agentHistoryIndex = -1;  // -1 = not browsing history
 let agentModelStatusLoaded = false;
 let agentModelStatusFlight = null;
@@ -417,117 +442,8 @@ function openAgentImagePreview(button) {
     image.src = thumbnail.getAttribute('src');
 }
 
-function renderAgentInline(text) {
-    const parts = text.split(/(`[^`]+`|\*\*|<https?:\/\/[^\s<>]+>|\[[^\]\n]+\]\(https?:\/\/[^\s<>]+\))/gi);
-    let remainingMarkers = parts.filter((part, index) => index % 2 && part === '**').length;
-    let strong = false;
-    return parts.map((part, index) => {
-        if (index % 2 === 0) return escapeHtml(part);
-        if (part !== '**') {
-            if (part.startsWith('`')) return '<code>' + escapeHtml(part.slice(1, -1)) + '</code>';
-            const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s<>]+)\)$/i);
-            const url = link ? link[2] : part.slice(1, -1);
-            try {
-                const parsed = new URL(url);
-                if (['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
-                    return '<a href="' + escapeHtml(parsed.href) + '" target="_blank" rel="noopener noreferrer">'
-                        + escapeHtml(link ? link[1] : url) + '</a>';
-                }
-            } catch (_) { /* Keep invalid links as plain text. */ }
-            return escapeHtml(part);
-        }
-        if (remainingMarkers-- === 1 && !strong) return '**';
-        strong = !strong;
-        return strong ? '<strong>' : '</strong>';
-    }).join('');
-}
-
 function renderAgentAnswer(content) {
-    const blocks = [];
-    let paragraph = [];
-    let list = '';
-    let code = null;
-    let fence = '';
-    const closeList = () => {
-        if (list) blocks.push(`</${list}>`);
-        list = '';
-    };
-    const flushParagraph = () => {
-        if (paragraph.length) blocks.push(`<p>${paragraph.join('<br>')}</p>`);
-        paragraph = [];
-    };
-    const flushCode = () => {
-        blocks.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
-        code = null;
-    };
-    const lines = content.split(/\r\n?|\n/);
-    const tableCells = line => {
-        const text = line.trim().replace(/\|(?:\s*\[\d+\])+\s*$/, '|').replace(/^\|/, '').replace(/\|$/, '');
-        return text.split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
-    };
-    const isDivider = line => line.includes('|') && tableCells(line)
-        .every(cell => /^:?-{3,}:?$/.test(cell));
-    for (let index = 0; index < lines.length; index++) {
-        const line = lines[index];
-        const trimmed = line.trim();
-        if (code) {
-            if (trimmed.startsWith(fence) && /^`+$/.test(trimmed)) flushCode();
-            else code.push(line);
-            continue;
-        }
-        if (trimmed.includes('|') && index + 1 < lines.length && isDivider(lines[index + 1])) {
-            const headers = tableCells(line);
-            if (headers.length > 1 && headers.length === tableCells(lines[index + 1]).length) {
-                flushParagraph();
-                closeList();
-                index++;
-                const rows = [];
-                while (index + 1 < lines.length && lines[index + 1].includes('|')
-                        && tableCells(lines[index + 1]).length === headers.length) {
-                    const row = lines[++index];
-                    const cells = tableCells(row);
-                    const suffix = row.match(/\|((?:\s*\[\d+\])+\s*)$/);
-                    if (suffix) cells[cells.length - 1] += suffix[1];
-                    rows.push(cells);
-                }
-                const cell = (tag, value) => '<' + tag + '>' + renderAgentInline(value) + '</' + tag + '>';
-                blocks.push('<div class="agent-answer-table"><table class="list-table"><thead><tr>'
-                    + headers.map(value => cell('th', value)).join('') + '</tr></thead><tbody>'
-                    + rows.map(row => '<tr>' + row.map(value => cell('td', value)).join('') + '</tr>').join('')
-                    + '</tbody></table></div>');
-                continue;
-            }
-        }
-        const opening = trimmed.match(/^(`{3,})[^`]*$/);
-        const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
-        const item = trimmed.match(/^(?:[-+*]|(\d{1,9})[.)])\s+(.+)$/);
-        if (item) {
-            flushParagraph();
-            const tag = item[1] ? 'ol' : 'ul';
-            if (list !== tag) {
-                closeList();
-                list = tag;
-                blocks.push(tag === 'ol' ? `<ol start="${Number(item[1])}">` : '<ul>');
-            }
-            blocks.push(`<li>${renderAgentInline(item[2])}</li>`);
-            continue;
-        }
-        closeList();
-        if (opening || heading || !trimmed) flushParagraph();
-        if (opening) {
-            fence = opening[1];
-            code = [];
-        } else if (heading) {
-            const level = Math.min(heading[1].length + 2, 6);
-            blocks.push(`<h${level}>${renderAgentInline(heading[2])}</h${level}>`);
-        } else if (trimmed) {
-            paragraph.push(renderAgentInline(line));
-        }
-    }
-    closeList();
-    if (code) flushCode();
-    flushParagraph();
-    return `<div class="agent-answer">${blocks.join('')}</div>`;
+    return GmsMarkdown.render(content, 'agent');
 }
 
 const AGENT_FEEDBACK_REASONS = Object.freeze({
@@ -545,11 +461,11 @@ function renderAgentAnswerFeedback(message) {
     const saved = AGENT_FEEDBACK_REASONS[data.answer_feedback?.reason];
     return `<details class="agent-knowledge-sources">
         <summary>${saved ? `已标记 · ${escapeHtml(saved)}` : '标记回答有误'}</summary>
-        <form class="agent-actions" data-agent-feedback-id="${escapeHtml(message.id)}">
-            <select aria-label="问题类型" required><option value="">请选择问题类型</option>
+        <form class="ui-toolbar agent-feedback-controls" data-agent-feedback-id="${escapeHtml(message.id)}">
+            <select class="combo-box ui-control ui-control--dense" aria-label="问题类型" required><option value="">请选择问题类型</option>
             ${Object.entries(AGENT_FEEDBACK_REASONS).map(([value, label]) =>
                 `<option value="${value}" ${data.answer_feedback?.reason === value ? 'selected' : ''}>${label}</option>`).join('')}
-            </select><button type="submit" class="btn-xs">保存标记</button>
+            </select><button type="submit" class="btn-xs ui-control ui-control--dense">保存标记</button>
         </form>
     </details>`;
 }
@@ -704,7 +620,8 @@ function renderAgentMessages(session) {
                         String(source.title || '') + ' / ', ''))
                     + (source.background_only ? ' · 机制背景 · ' + escapeHtml(source.license || '') : '') + '</span>'
                     + (source.doc_id ? '<button type="button" class="btn-xs" data-click="openAgentPageAction" data-a0="notes" data-a1="'
-                        + escapeJsAttr(JSON.stringify({doc_id: source.doc_id})) + '">打开当前文档</button>' : '')
+                        + escapeJsAttr(JSON.stringify({doc_id: source.doc_id, revision: source.revision || '',
+                            heading: source.heading})) + '">打开引用文档</button>' : '')
                     + (typeof source.source_url === 'string' && source.source_url.startsWith('https://source.android.com/docs/')
                         ? '<a target="_blank" rel="noopener noreferrer" href="' + escapeHtml(source.source_url) + '">打开原文</a>' : '')
                     + '</div>').join('') + '</details>' : '';
@@ -844,38 +761,31 @@ function formatAgentDuration(seconds) {
 
 // The running analysis owns the latest execution state, not later read-only queries.
 function agentExecutionSteps(session) {
-    const steps = (session?.steps || []).filter(step => step.data?.kind !== 'agent_recovery_monitor'
-        && step.title !== '任务监控恢复' && step.title !== '会话已恢复');
-    const active = session?.active_run || {};
-    const isAnalysis = step => Boolean(step.data?.redmine_run_id);
-    let index = -1;
-    if (active.redmine_run_id) {
-        index = steps.findIndex(step => step.id === active.redmine_step_id && isAnalysis(step));
-        if (index < 0) {
-            index = steps.findIndex(step => isAnalysis(step)
-                && step.data.redmine_run_id === active.redmine_run_id && step.status === 'running');
-        }
-        if (index >= 0 && steps[index].status === 'running') {
-            steps.push(...steps.splice(index, 1));
-        }
-    } else {
-        // On completion keep the result after queries made before it finished,
-        // without changing persisted history or moving it past a later task.
-        index = steps.findLastIndex(isAnalysis);
-        const step = steps[index];
-        const finished = parseTimestampMillis(step?.finished_at);
-        if (index >= 0 && step.status !== 'running' && Number.isFinite(finished)) {
-            let end = index;
-            while (end + 1 < steps.length) {
-                const next = steps[end + 1];
-                const created = parseTimestampMillis(next.created_at);
-                if (isAnalysis(next) || !Number.isFinite(created) || created > finished) break;
-                end += 1;
-            }
-            if (end > index) steps.splice(end, 0, ...steps.splice(index, 1));
-        }
-    }
-    return steps;
+    // One presentation rule for every producer. Never mutate the transcript.
+    // Terminal events belong at completion, active work follows history.
+    // Sequence resolves same-second events; timestamps cover older records.
+    let lastTime = 0;
+    const entries = (session?.steps || []).filter(step => step.data?.kind !== 'agent_recovery_monitor'
+        && step.title !== '任务监控恢复' && step.title !== '会话已恢复')
+        .map((step, index) => {
+            const created = parseTimestampMillis(step.created_at);
+            if (Number.isFinite(created)) lastTime = created;
+            const eventTime = parseTimestampMillis(step.status === 'running'
+                ? step.updated_at || step.created_at : step.finished_at || step.created_at);
+            return {step, index, time: Number.isFinite(eventTime) ? eventTime : lastTime,
+                seq: Number(step.activity_seq) || 0};
+        });
+    // Sequenced events were created or updated after legacy history. Keep
+    // sequence order even when older cards have no sequence or clocks shift.
+    entries.sort((a, b) => {
+        const activeOrder = Number(a.step.status === 'running') - Number(b.step.status === 'running');
+        if (activeOrder) return activeOrder;
+        const generationOrder = Number(a.seq > 0) - Number(b.seq > 0);
+        if (generationOrder) return generationOrder;
+        if (a.seq && b.seq) return a.seq - b.seq || a.index - b.index;
+        return a.time - b.time || a.index - b.index;
+    });
+    return entries.map(item => item.step);
 }
 
 function renderAgentSteps(session) {
@@ -978,7 +888,7 @@ function renderAgentSession(session) {
     agentCurrentSession = session;
     agentRetryId = session.agent_retry?.id || '';
     if (agentSessionId) {
-        localStorage.setItem('gms_agent_session_id', agentSessionId);
+        window.gmsWritePrivateStorage('gms_agent_session_id', agentSessionId);
     }
     renderAgentMessages(session);
     renderAgentSteps(session);
@@ -995,7 +905,7 @@ function renderAgentSession(session) {
     }
     applyAgentSessionWorkspace(session);
 
-    if (['running', 'monitoring', 'thinking', 'analyzing'].includes(session.status)) {
+    if (session.agent_thinking || session.agent_image_busy || ['running', 'monitoring', 'thinking', 'analyzing'].includes(session.status)) {
         startAgentPolling();
     } else if (agentPollTimer) {
         stopAgentPolling();
@@ -1067,8 +977,9 @@ async function switchAgentSession(sessionId) {
     if (!target || target === agentSessionId) return;
     clearAgentImageDrafts();
     stopAgentPolling();
+    invalidateAgentRequests();
     agentSessionId = target;
-    localStorage.setItem('gms_agent_session_id', agentSessionId);
+    window.gmsWritePrivateStorage('gms_agent_session_id', agentSessionId);
     clearAgentQuestions();
     agentDirectoryStateKey = '';
     renderAgentSessionDirectory();
@@ -1134,11 +1045,16 @@ function exportAgentSessionTranscript() {
 }
 
 async function fetchAgentSession() {
-    if (!agentSessionId) return;
-    const requestedSession = agentSessionId;
+    if (!agentSessionId || agentMutationPending || agentPollFlight) return;
+    const token = {epoch: agentRequestEpoch, sessionId: agentSessionId, controller: new AbortController()};
+    agentPollFlight = token;
+    const requestedSession = token.sessionId;
+    const timeout = setTimeout(() => token.controller.abort(), 15000);
     try {
-        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(requestedSession)}`);
-        if (agentSessionId !== requestedSession) return;
+        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(requestedSession)}`, {
+            signal: token.controller.signal
+        });
+        if (!isCurrentAgentRequest(token)) return;
         if (!response.ok) {
             // 会话真的不存在才丢掉本地 id。502/503/504 是轮询抖动，
             // 清掉会话会把仍在服务端运行的分析变成空白对话。
@@ -1146,7 +1062,7 @@ async function fetchAgentSession() {
             return;
         }
         const result = await response.json();
-        if (agentSessionId !== requestedSession) return;
+        if (!isCurrentAgentRequest(token)) return;
         if (result.data?.expired) {
             newAgentSession();
             return;
@@ -1158,7 +1074,10 @@ async function fetchAgentSession() {
             if (planningFinished) readLatestAgentPolicy(session);
         }
     } catch (error) {
-        debugLog('[Agent] session fetch failed:', error);
+        if (error.name !== 'AbortError') debugLog('[Agent] session fetch failed:', error);
+    } finally {
+        clearTimeout(timeout);
+        if (agentPollFlight === token) agentPollFlight = null;
     }
 }
 
@@ -1183,7 +1102,7 @@ function stopAgentPolling() {
 async function sendAgentMessage(execute = false, overrideMessage = '') {
     const input = $('agent-input');
     const message = (overrideMessage || input?.value || '').trim();
-    if (agentImagePasteFlight || agentImageSendFlight) return;
+    if (agentImagePasteFlight || agentImageSendFlight || agentMutationPending) return;
     const images = overrideMessage ? [] : agentImageDrafts.map(item => item.data);
     if (images.length && execute) {
         showToast('图片请使用发送按钮进行分析', 'warning');
@@ -1196,6 +1115,7 @@ async function sendAgentMessage(execute = false, overrideMessage = '') {
         return;
     }
 
+    const token = beginAgentMutation();
     if (images.length) {
         agentImageSendFlight = true;
         if (input) input.disabled = true;
@@ -1205,7 +1125,7 @@ async function sendAgentMessage(execute = false, overrideMessage = '') {
         if (message && message !== agentInputHistory[0]) {
             agentInputHistory.unshift(message);
             if (agentInputHistory.length > 50) agentInputHistory.length = 50;
-            localStorage.setItem('gms_agent_input_history', JSON.stringify(agentInputHistory));
+            window.gmsWritePrivateStorage('gms_agent_input_history', JSON.stringify(agentInputHistory));
         }
         input.value = '';
         agentHistoryIndex = -1;
@@ -1241,6 +1161,7 @@ async function sendAgentMessage(execute = false, overrideMessage = '') {
             throw new Error(errorText);
         }
         const result = await response.json();
+        if (!isCurrentAgentRequest(token)) return;
 
         const indicator = document.getElementById('agent-typing');
         if (indicator) indicator.remove();
@@ -1257,10 +1178,13 @@ async function sendAgentMessage(execute = false, overrideMessage = '') {
         renderAgentSession(result.data.session);
         if (!execute) readLatestAgentPolicy(result.data.session);
     } catch (error) {
-        const indicator = document.getElementById('agent-typing');
-        if (indicator) indicator.remove();
-        showToast(`Agent 请求失败: ${error.message}`, 'error');
+        if (isCurrentAgentRequest(token)) {
+            const indicator = document.getElementById('agent-typing');
+            if (indicator) indicator.remove();
+            showToast(`Agent 请求失败: ${error.message}`, 'error');
+        }
     } finally {
+        finishAgentMutation(token);
         if (images.length) {
             agentImageSendFlight = false;
             if (input) input.disabled = false;
@@ -1298,6 +1222,8 @@ async function sendAgentAction(action, paramsJson = '{}', label = '') {
             agentElevationFlight = null;
         }
     }
+    if (agentMutationPending) return;
+    const token = beginAgentMutation();
     const display = label || action;
     try {
         const container = $('agent-chat-messages');
@@ -1319,19 +1245,25 @@ async function sendAgentAction(action, paramsJson = '{}', label = '') {
                 workspace_context: getAgentWorkspaceContext()
             })
         });
+        if (!isCurrentAgentRequest(token)) return;
         const indicator = document.getElementById('agent-typing');
         if (indicator) indicator.remove();
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const result = await response.json();
+        if (!isCurrentAgentRequest(token)) return;
         if (!result.success) {
             showToast(result.error || 'Agent 操作失败', 'error');
             return;
         }
         renderAgentSession(result.data.session);
     } catch (error) {
-        const indicator = document.getElementById('agent-typing');
-        if (indicator) indicator.remove();
-        showToast(`Agent 操作失败: ${error.message}`, 'error');
+        if (isCurrentAgentRequest(token)) {
+            const indicator = document.getElementById('agent-typing');
+            if (indicator) indicator.remove();
+            showToast(`Agent 操作失败: ${error.message}`, 'error');
+        }
+    } finally {
+        finishAgentMutation(token);
     }
 }
 
@@ -1410,8 +1342,9 @@ function openAgentPageAction(page, paramsJson = '{}') {
     }
     if (page === 'notes' && typeof params.doc_id === 'string' && params.doc_id) {
         switchPage(page, null);
-        Promise.resolve(window.kbOpenCitedDocument?.(params.doc_id))
-            .catch(() => showToast('无法打开知识文档，可能已删除或权限发生变化。', 'error'));
+        const heading = typeof params.heading === 'string' ? params.heading : '';
+        Promise.resolve(window.kbOpenCitedDocument?.(params.doc_id, params.revision || '', heading))
+            .catch(error => showToast(error?.message || '无法打开知识文档，可能已删除或权限发生变化。', 'error'));
         return;
     }
     if (page === 'test-suites' && params.worker_id && params.suite_path) {
@@ -1451,12 +1384,13 @@ function confirmAgentPlan() {
 }
 
 function newAgentSession() {
+    invalidateAgentRequests();
     clearAgentImageDrafts();
     clearAgentQuestions();
     agentSessionId = '';
     agentCurrentSession = null;
     agentDirectoryStateKey = '';
-    localStorage.removeItem('gms_agent_session_id');
+    window.gmsRemovePrivateStorage('gms_agent_session_id');
     stopAgentPolling();
     renderAgentSession({ status: 'idle', messages: [], steps: [] });
     refreshAgentSessionDirectory();
@@ -1468,11 +1402,13 @@ async function cancelAgentSession() {
         return;
     }
 
+    const token = beginAgentMutation();
     try {
-        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(agentSessionId)}/cancel`, {
+        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(token.sessionId)}/cancel`, {
             method: 'POST'
         });
         const result = await response.json();
+        if (!isCurrentAgentRequest(token)) return;
         if (result.success && result.data?.session) {
             renderAgentSession(result.data.session);
             refreshAgentSessionDirectory();
@@ -1480,7 +1416,9 @@ async function cancelAgentSession() {
             showToast(result.error || '取消失败', 'error');
         }
     } catch (error) {
-        showToast(`取消失败: ${error.message}`, 'error');
+        if (isCurrentAgentRequest(token)) showToast(`取消失败: ${error.message}`, 'error');
+    } finally {
+        finishAgentMutation(token);
     }
 }
 
@@ -1511,10 +1449,20 @@ function openAgentApkAnalysis(taskId) {
 }
 
 function initAgentPage() {
+    if (!window.gmsPrivateStorageKey('gms_agent_session_id')) return;
     const stepsEl = $('agent-steps');
     if (stepsEl) delete stepsEl.dataset.renderedSession;
     if (!agentInitialized) {
         agentInitialized = true;
+        // Only restore after the login identity has been established.
+        agentSessionId = window.gmsReadPrivateStorage('gms_agent_session_id') || '';
+        try {
+            const history = JSON.parse(window.gmsReadPrivateStorage('gms_agent_input_history') || '[]');
+            agentInputHistory = Array.isArray(history)
+                ? history.filter(item => typeof item === 'string').slice(0, 50) : [];
+        } catch (_) {
+            agentInputHistory = [];
+        }
         const input = $('agent-input');
         if (input) {
             // Track current draft when user starts browsing history

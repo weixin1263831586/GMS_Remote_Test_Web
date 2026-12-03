@@ -38,10 +38,15 @@ flowchart TB
 
 ## 业务流程与双平面说明
 
-Web「系统架构」除平台总览外提供五个专项拓扑。设备连接、烧写及 AOA 回放分别展示各自的执行所有权；以下为测试和诊断闭环：
+Web「系统架构」除平台总览外提供七个专项拓扑。设备连接、烧写及 AOA 回放分别展示各自的执行所有权；以下为测试和诊断闭环：
 
 - [测试执行闭环](test-flow-topology.mmd)：Web / Agent 意图 → Controller 鉴权、设备 Claim 与套件预检 → ATS / Cluster Job → Worker Poll、Tradefed / ADB → 原生日志 / 登记报告 → 可选 AI 诊断。**原生套件目录与已登记报告不是同一个存储**。
 - [Agent 工单诊断](agent-analysis-topology.mmd)：Agent 工具规划 → Controller 校验入队 → 分析 Worker 取证预检（工单证据、版本匹配、Mainline / Critical Fix / 安全补丁正文及规范召回）→ 模型分析、Evidence Gate 与 Claim Review → 状态和报告落库。Agent 按 run_id 查询并回送原会话；后台任务与 Agent 跟踪生命周期分开。此分析 Worker 是 Redmine 后台服务，不是设备执行 Worker。
+
+新增两个基础机制专题：
+
+- [统一身份与资源归属](identity-topology.mmd)：`features/auth/access.py` 的 IdentityContext 区分 user_id、actor_id、owner_id、host_id；`features/users/clients.py` 提供公共解析接口。Host 仅按需解析用于主机路由，机器凭据不冒充人类登录用户。工作区按 Owner 保存，账号切换取消旧页面请求；公共知识使用独立属主，后台任务保留原始归属和授权。
+- [知识空间与私人助理](knowledge-assistant-topology.mmd)：Knowledge 负责文档、版本及权限；Retrieval 负责结构化索引、混合检索和证据召回；Assistant 经知识路由核验原文引用并输出回答。公共知识库管理员可维护、登录用户可读，私有知识按 Owner 隔离；授权规范仍受来源、版本及模型授权约束。此图描述当前机制，不代表全仓库隔离和实机验收已经完成。
 
 USB/IP 数据面中设备**物理连接在 Source 主机**，Worker 使用 `vhci_hcd` 虚拟 USB 总线访问设备；[USB/IP 拓扑](usbip-topology.mmd) 不应画成设备重新物理连接 Worker。本地 USB 烧写与 Windows Source-side Flash 是两条不同的路径，见 [固件烧写拓扑](firmware-topology.mmd) 和 ADR 0005；Linux Source 的整包固件烧写尚未实现，拒绝而不是跨 USB/IP 勉强继续。
 
@@ -49,7 +54,7 @@ USB/IP 数据面中设备**物理连接在 Source 主机**，Worker 使用 `vhci
 
 USB/IP 的 Source 端 bind 经受审计 SSH（ADR 0004）；远端 Worker 的 attach 经认证命令队列（ADR 0001），命令随 Poll 响应返回。测试与烧写图同时展示下发和 ACK / 状态回报，原生测试结果仍保留来源边界。
 
-Web「系统架构」的六个默认视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。桌面按可用宽度和高度等比缩放，宽屏可有限横向扩展；窄屏保留最小可读比例和图内滚动。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
+Web「系统架构」的八个默认视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。桌面按可用宽度和高度等比缩放，宽屏可有限横向扩展；窄屏保留最小可读比例和图内滚动。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
 
 ## 四个主要角色
 

@@ -95,9 +95,20 @@ async def verified_planner_answer(session, request, decision, evidence, rows, *,
         if not result.success:
             return False
         candidates = knowledge_rows(tool, redact_sensitive_data(result.data), params)
-        return any(candidate["reference"] == item.reference and candidate["source_revision"] == item.revision
-                   and item.document_id == candidate["doc_id"] and item.text in (candidate.get("snippet") or "")
-                   and item.condition == str(candidate.get("condition") or "")[:3500] for candidate in candidates)
+
+        def matches(candidate):
+            if (candidate["source_revision"] != item.revision
+                    or item.document_id != candidate["doc_id"]
+                    or item.text not in (candidate.get("snippet") or "")):
+                return False
+            # A read: passage continues past the matched range, so a knowledge
+            # row is identified by its document, revision and literal text.
+            if item.document_id:
+                return True
+            return (candidate["reference"] == item.reference
+                    and item.condition == str(candidate.get("condition") or "")[:3500])
+
+        return any(matches(candidate) for candidate in candidates)
 
     active = await asyncio.gather(*(is_current(item) for item in sources.values()))
     current = {key for key, valid in zip(sources, active) if valid}

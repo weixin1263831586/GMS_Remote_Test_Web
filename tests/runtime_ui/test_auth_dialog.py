@@ -414,6 +414,44 @@ class AuthDialogTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_saved_iframe_waits_for_authenticated_document(self):
+        page = self.new_page()
+        try:
+            requests = []
+            page.add_init_script("localStorage.setItem('gms_current_page', 'cluster')")
+            page.route('**/api/auth/status', lambda route: route.fulfill(json={
+                'auth_required': True, 'authenticated': False,
+                'setup_required': True, 'bootstrap_token_required': True,
+            }))
+            def cluster_request(route):
+                requests.append(route.request.url)
+                route.fulfill(status=401, content_type='text/html',
+                              body='<!doctype html><html data-gms-auth-required></html>')
+            page.route('**/cluster', cluster_request)
+            page.goto(self.base_url, wait_until='load')
+            expect(page.locator('#auth-title')).to_have_text('初始化管理员账户')
+            page.evaluate("switchPage('cluster', null)")
+            page.evaluate("setLazyFrameSource(document.getElementById('cluster-frame'), '/cluster')")
+            self.assertFalse(page.locator('#cluster-frame').get_attribute('src'))
+            self.assertEqual(requests, [])
+            expect(page.locator('#cluster-frame').locator('..')).to_have_attribute(
+                'data-frame-state', 'auth-required')
+            page.evaluate("""() => {
+                const frame = document.getElementById('cluster-frame');
+                setLazyFrameStatus(frame, '旧的业务异常提示');
+                frame.closest('.embedded-frame-shell').dataset.frameState = 'error';
+            }""")
+            expect(page.locator('#page-cluster .embedded-frame-loading-chip')).to_be_hidden()
+            self.assertEqual(page.locator('#page-cluster .embedded-frame-loading').evaluate(
+                'el => getComputedStyle(el).display'), 'none')
+            page.evaluate("closeAuthGate()")
+            page.evaluate("switchPage('cluster', null)")
+            self.assertFalse(page.locator('#cluster-frame').get_attribute('src'))
+            self.assertEqual(requests, [])
+            self.assertFalse(page.evaluate("state.authReady"))
+        finally:
+            page.close()
+
     def test_embedded_auth_required_document_uses_only_outer_gate(self):
         page = self.login_page()
         try:
@@ -428,6 +466,8 @@ class AuthDialogTests(RuntimeUiHarness):
             page.evaluate("""() => {
                 hideAuthGate();
                 state.authGateDismissed = false;
+                // Simulate a previously authenticated document whose session expired.
+                state.authReady = true;
                 setLazyFrameSource(document.getElementById('cluster-frame'), '/cluster?auth-fixture=1');
             }""")
             expect(page.locator('#auth-title')).to_have_text('初始化管理员账户')
@@ -435,7 +475,8 @@ class AuthDialogTests(RuntimeUiHarness):
             child = page.frame_locator('#cluster-frame')
             expect(child.locator('html')).to_have_attribute('data-gms-auth-required', '')
             expect(child.locator('#auth-gate')).to_have_count(0)
-            expect(page.locator('#cluster-frame').locator('..')).to_have_attribute('data-frame-state', 'error')
+            expect(page.locator('#cluster-frame').locator('..')).to_have_attribute('data-frame-state', 'auth-required')
+            self.assertFalse(page.evaluate('state.authReady'))
             self.assertTrue(page.evaluate("""() => getComputedStyle(
                 document.querySelector('#page-cluster .embedded-frame-loading')
             ).visibility === 'hidden'"""))

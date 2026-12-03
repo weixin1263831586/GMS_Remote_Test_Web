@@ -19,6 +19,8 @@ MAX_IMPORT_BYTES = 12 * 1024 * 1024
 
 def content_hash(doc):
     fields = [str(doc.get(key) or '') for key in ('raw_content', 'content_md', 'title', 'source_file')]
+    if doc.get('original_sha256'):
+        fields.append(str(doc['original_sha256']))
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -26,11 +28,11 @@ def _approved_content(doc, digest):
     if content_hash(doc) == digest:
         return True
     raw = str(doc.get('raw_content') or '')
-    return bool(raw and raw == doc.get('content_md') and hashlib.sha256(raw.encode()).hexdigest() == digest)
+    return bool(not doc.get('original_sha256') and raw and raw == doc.get('content_md') and hashlib.sha256(raw.encode()).hexdigest() == digest)
 
 
 def is_policy_import(tags):
-    parts = re.split(r'[,，;；\n]+', tags) if isinstance(tags, str) else tags or []
+    parts = re.split(r'[,，;；\n]+', tags) if isinstance(tags, str) else tags if isinstance(tags, (list, tuple, set)) else []
     return IMPORT_TAG in {str(part).strip() for part in parts}
 
 

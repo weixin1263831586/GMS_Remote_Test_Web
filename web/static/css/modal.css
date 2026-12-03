@@ -142,6 +142,9 @@
 .modal-content.modal-pin-compact {
     --modal-pin-height: 420px;
 }
+.modal-content.modal-pin-upload {
+    --modal-pin-height: 380px;
+}
 .modal-content.modal-pin-standard {
     --modal-pin-height: 600px;
 }

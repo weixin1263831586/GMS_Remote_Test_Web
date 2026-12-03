@@ -37,7 +37,7 @@ class TestDurableStartTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(execution_api.runtime.get_runtime(), 'get_client_id_from_request', return_value='alice'),
                 ):
                     result = await execution_api.start_test(
-                        SimpleNamespace(),
+                        SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
                         req=StartRequest(worker_id="ats-worker-controller", devices=["SERIAL-1"]),
                     )
             finally:
@@ -63,7 +63,7 @@ class TestDurableStartTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(execution_api.runtime.get_runtime(), 'start_cluster_test', return_value=sentinel) as start,
                 ):
                     result = await execution_api.start_test(
-                        SimpleNamespace(),
+                        SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
                         req=StartRequest(worker_id="ats-worker-controller", devices=["SERIAL-1"]),
                     )
             finally:
@@ -153,7 +153,7 @@ class TestDurableStartTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(execution_api.runtime.get_runtime(), "start_cluster_test", return_value=sentinel) as start,
                 ):
                     result = await execution_api.start_test(
-                        SimpleNamespace(),
+                        SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
                         req=StartRequest(worker_id="controller-main", devices=["SERIAL-1"]),
                     )
             finally:
@@ -170,7 +170,7 @@ class TestDurableStartTests(unittest.IsolatedAsyncioTestCase):
             patch.object(execution_api.runtime.get_runtime(), 'start_cluster_test') as start,
         ):
             result = await execution_api.start_test(
-                SimpleNamespace(),
+                SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
                 req=StartRequest(test_type='cts', devices=['SERIAL-1']),
             )
 
@@ -194,7 +194,7 @@ class TestDurableStartTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(execution_api.runtime.get_runtime(), "start_cluster_test") as start,
                 ):
                     result = await execution_api.start_test(
-                        SimpleNamespace(),
+                        SimpleNamespace(state=SimpleNamespace(), headers={}, cookies={}),
                         req=StartRequest(devices=["SERIAL-1"]),
                     )
             finally:

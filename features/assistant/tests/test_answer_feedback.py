@@ -39,3 +39,23 @@ def test_answer_feedback_is_owner_scoped_idempotent_and_keeps_the_original_messa
     assert retained["content"] == response["content"]
     assert retained["data"]["gms_policy_lookup"] == response["data"]["gms_policy_lookup"]
     assert retained["data"]["answer_feedback"]["reason"] == "wrong_value"
+
+
+def test_transcript_cannot_be_overwritten_by_different_owner(tmp_path):
+    original = {"session_id": "c8546e18-b921-47c3-a108-60f465d4208a", "client_id": "actor-a",
+                "owner_id": "account-a", "messages": [{"role": "assistant", "content": "A"}]}
+    session_store.save_transcript(original, tmp_path)
+    session_store.save_transcript({**original, "owner_id": "account-b",
+                                   "messages": [{"role": "assistant", "content": "B"}]}, tmp_path)
+    retained = session_store.load_transcript("c8546e18-b921-47c3-a108-60f465d4208a", tmp_path)
+    assert retained["owner_id"] == "account-a"
+    assert retained["messages"][0]["content"] == "A"
+
+
+def test_ownerless_image_is_not_restored_by_actor():
+    import pytest
+
+    session = {"session_id": "c8546e18-b921-47c3-a108-60f465d4208a", "client_id": "actor-a", "messages": []}
+    with pytest.raises(ValueError, match="Missing image owner"):
+        session_store.save_session_images(session, [])
+    assert session_store.read_session_image(session, "a" * 32, "actor-a") is None

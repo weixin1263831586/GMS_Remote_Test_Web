@@ -1,0 +1,20 @@
+%% Public and private corpora share a retrieval pipeline, not a storage owner.
+flowchart TB
+    Private["私有知识库 / Owner"]
+    Public["公共知识库 / 独立属主"]
+    External["外部知识源 / 版本与授权"]
+    Build["知识构建 / 解析 / 分片"]
+    Retrieve["混合检索 / 可读范围"]
+    Assistant["私人助理 / 知识问答"]
+    Index["结构 / 全文 / 向量索引"]
+    Evidence["原文证据 / 版本核对"]
+    Answer["引用回答 / 证据缺口"]
+
+    Private -->|"私有文档"| Build
+    Public -->|"公共文档"| Build
+    External -->|"授权来源"| Retrieve
+    Build -->|"增量构建"| Index
+    Index -->|"范围内召回"| Retrieve
+    Assistant -.->|"查询"| Retrieve
+    Retrieve -->|"候选证据"| Evidence
+    Evidence -->|"引用核验"| Answer

@@ -518,6 +518,7 @@ async def novnc_websockify_proxy(websocket: WebSocket):
     if not _valid_novnc_access(websocket, user, worker_id):
         await websocket.close(code=4403)
         return
+    websocket.state.requires_live_elevation = True
     subprotocol = _requested_novnc_subprotocol(websocket)
     await websocket.accept(subprotocol=subprotocol)
     upstream_url = f"{NOVNC_UPSTREAM_WS}/websockify"
@@ -553,6 +554,7 @@ async def cluster_novnc_websockify_proxy(websocket: WebSocket, worker_id: str):
     if not _valid_novnc_access(websocket, user, worker_id):
         await websocket.close(code=4403)
         return
+    websocket.state.requires_live_elevation = True
     subprotocol = _requested_novnc_subprotocol(websocket)
     await websocket.accept(subprotocol=subprotocol)
     try:

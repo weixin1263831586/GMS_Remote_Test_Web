@@ -95,6 +95,10 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
             request.state.current_user = CurrentUser(
                 id="id-codex", username="codex", role="user"
             )
+            request.state.auth_method = "session"
+            # These business-flow fixtures represent a verified operator grant;
+            # authentication and denied elevation have dedicated boundary tests.
+            request.state.is_elevated = True
             return await call_next(request)
 
         app.include_router(api.router)

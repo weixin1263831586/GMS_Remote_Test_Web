@@ -45,14 +45,13 @@ async def start_test(
     from features.auth import (
         ensure_agent_device_allowed,
         ensure_agent_worker_allowed,
-        get_authenticated_user,
+        require_identity_context,
     )
 
-    principal = None
-    try:
-        principal = get_authenticated_user(request)
-    except AttributeError:
-        principal = None  # stub request without state (unit tests)
+    identity = require_identity_context(
+        request, development_resolver=runtime.get_client_id_from_request,
+    )
+    principal = identity.principal
     if principal is not None:
         if not principal.has_permission("tests.execute"):
             return error_response("缺少 tests.execute 权限", status_code=403)
@@ -61,11 +60,7 @@ async def start_test(
         if req.worker_id:
             ensure_agent_worker_allowed(request, req.worker_id)
 
-    owner_id = (
-        principal.resource_owner_id
-        if principal is not None
-        else runtime.get_client_id_from_request(request)
-    )
+    owner_id = identity.owner_id
     try:
         from foundation.cluster_port import get_cluster_service
 
@@ -182,21 +177,16 @@ async def stop_test(
     # Mirror the start_test pattern: agent principals must hold the scope;
     # human roles carry tests.cancel via ROLE_PERMISSIONS (dev-mode anonymous
     # callers keep working because the principal is None there).
-    from features.auth import get_authenticated_user
+    from features.auth import require_identity_context
 
-    principal = None
-    try:
-        principal = get_authenticated_user(request)
-    except AttributeError:
-        principal = None  # stub request without state (unit tests)
+    identity = require_identity_context(
+        request, development_resolver=runtime.get_client_id_from_request,
+    )
+    principal = identity.principal
     if principal is not None and not principal.has_permission("tests.cancel"):
         return error_response("缺少 tests.cancel 权限", status_code=403)
 
-    owner_id = (
-        principal.resource_owner_id
-        if principal is not None
-        else runtime.get_client_id_from_request(request)
-    )
+    owner_id = identity.owner_id
     try:
         from foundation.cluster_port import (
             cancel_durable_job,

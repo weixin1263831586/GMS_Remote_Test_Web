@@ -200,7 +200,7 @@ def save_transcript(session: dict[str, Any], directory: Path | str | None = None
     """Persist one session's redacted chat history (messages + steps)."""
     session_id = str(session.get("session_id") or "")
     # 未注册到客户端的临时会话（纯计算/测试裸字典）没有属主，不落盘。
-    if not session.get("client_id") or not _SESSION_ID_RE.match(session_id):
+    if not session.get("client_id") or not session.get("owner_id") or not _SESSION_ID_RE.match(session_id):
         return
     messages = session.get("messages") or []
     steps = session.get("steps") or []
@@ -227,7 +227,11 @@ def save_transcript(session: dict[str, Any], directory: Path | str | None = None
     target = (Path(directory) if directory else default_transcripts_dir()) / f"{session_id}.json"
     with _LOCK, _store_file_lock(target.parent / "transcripts.json"):
         previous = load_transcript(session_id, target.parent) or {}
-        if (previous.get("owner_id") or previous.get("client_id")) == (record["owner_id"] or record["client_id"]):
+        # Never overwrite a different owner's transcript, including legacy
+        # records without a verified owner. Keep such data for offline audit.
+        if previous and (not record["owner_id"] or previous.get("owner_id") != record["owner_id"]):
+            return
+        if previous and record["owner_id"] == previous.get("owner_id"):
             feedback = {item.get("id"): flag for item in previous.get("messages", [])
                         if (flag := (item.get("data") or {}).get("answer_feedback"))}
             record["messages"] = [
@@ -276,10 +280,7 @@ def save_answer_feedback(session_id, message_id, *, owner, client_id, feedback):
         record = load_transcript(session_id, root)
         if not record:
             return None
-        if record.get("owner_id"):
-            if not owner or record["owner_id"] != owner:
-                return None
-        elif owner or not client_id or record.get("client_id") != client_id:
+        if not owner or record.get("owner_id") != owner:
             return None
         for message in record.get("messages") or []:
             if message.get("id") != message_id or message.get("role") != "assistant":
@@ -313,7 +314,7 @@ def _image_owner_key(owner: str) -> str:
 
 def save_session_images(session: dict, images: list[str]) -> list[dict]:
     """Store normalized images privately; transcript contains references only."""
-    owner = str(session.get("owner_id") or session.get("client_id") or "")
+    owner = str(session.get("owner_id") or "")
     if not owner:
         raise ValueError("Missing image owner")
     root = _image_directory(session["session_id"])
@@ -348,7 +349,7 @@ def read_session_image(session: dict, image_id: str, owner: str) -> tuple[bytes,
     """Read only images referenced by the requested owner's user messages."""
     if not owner or not _IMAGE_ID_RE.fullmatch(image_id):
         return None
-    if owner != str(session.get("owner_id") or session.get("client_id") or ""):
+    if owner != str(session.get("owner_id") or ""):
         return None
     for message in session.get("messages", []):
         if message.get("role") != "user":

@@ -10,7 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
 from features.assistant import kkagent_bridge
-from features.assistant.session_log import _append_message, _append_step, _settle_step
+from features.assistant.session_log import _append_message, _append_step, update_step
 from features.assistant.session_registry import _now_iso
 
 
@@ -68,30 +68,20 @@ def restore(session: dict, retry_id: str) -> PlanningState:
 
 
 def progress(session: dict, state: PlanningState, status: str, detail: str, *, waiting=False) -> None:
+    data = {"kind": "agent_model_wait" if waiting else "agent_planning", "started_at": _now_iso()}
     if not state.progress_id:
-        _append_step(session, "Agent 规划", status, detail)
+        _append_step(session, "Agent 规划", status, detail, data)
         state.progress_id = session["steps"][-1]["id"]
-    # display_record replaces records when appending; find the current copy.
+        return
+    # Appending messages/steps may replace records with redacted copies.
     step = next((item for item in session["steps"] if item["id"] == state.progress_id), None)
-    if step:
-        step.update(status=status, detail=detail, data={
-            "kind": "agent_model_wait" if waiting else "agent_planning",
-            "started_at": _now_iso(),
-        })
-        session["updated_at"] = _now_iso()
+    if step is not None:
+        update_step(session, step, status, detail, data)
 
 
 def finish_progress(session: dict, state: PlanningState, status: str, detail: str) -> None:
-    """规划步骤收敛：复用 progress 的就地更新并补记耗时。"""
+    """One terminal transition, retaining the original start and stable step ID."""
     progress(session, state, status, detail)
-    step = next((item for item in session["steps"] if item["id"] == state.progress_id), None)
-    if step is None:
-        return
-    # started_at 固定为首次追加时刻（progress 每轮会刷新 data.started_at，
-    # 那是"本轮模型等待"起点；整体耗时必须从步骤创建算起）。
-    step.setdefault("started_at", step.get("created_at"))
-    _settle_step(step)
-    session["updated_at"] = _now_iso()
 
 
 async def infer(session: dict, state: PlanningState, context: str, parse_decision):
@@ -151,7 +141,7 @@ def pause_for_elevation(session: dict, state: PlanningState, tool_name: str, too
     session["status"] = "awaiting_authorization"
     session["agent_retry"]["elevation_required"] = True
     session["agent_backend"] = {"mode": "kkagent", "state": "awaiting_authorization", "detail": "等待管理员临时授权"}
-    progress(session, state, "warning", f"「{tool_label}」需要管理员临时授权，授权后继续本轮规划")
+    finish_progress(session, state, "warning", f"「{tool_label}」需要管理员临时授权，授权后继续本轮规划")
     _append_message(
         session, "assistant", f"「{tool_label}」需要管理员临时授权。点击下方按钮完成认证后，将继续查询并生成资源选择。",
         data={"quick_actions": [{"label": "管理员授权后继续", "action": "agent_elevate_retry", "params": {"retry_id": retry_id}}]},
@@ -165,7 +155,7 @@ def fail(session: dict, state: PlanningState, detail: str, error_code: str = "fa
         _append_message(session, "assistant", fallback_answer)
         return
     retry_id = _checkpoint(session, state)
-    progress(session, state, "warning", detail + "；已保留本轮进度，可重试")
+    finish_progress(session, state, "warning", detail + "；已保留本轮进度，可重试")
     _append_message(
         session, "assistant", detail + "。本轮规划尚未完成，已保留查询结果和操作回执，点击下方按钮继续。",
         data={"quick_actions": [{"label": "重试本轮规划", "action": "agent_retry", "params": {"retry_id": retry_id}}]},

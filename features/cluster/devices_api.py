@@ -137,19 +137,14 @@ def list_devices(
         for device in devices:
             claim_owner_id = str(device.get("claim_owner_id") or "").strip()
             claim_username = str(device.get("claim_username") or "").strip()
-            owner_id = claim_owner_id or claim_username
-            if owner_id:
-                is_self = bool(
-                    _user
-                    and (
-                        # ADR 0010: claims store the resource-owner ACCOUNT.
-                        _user.resource_owner_id == claim_owner_id
-                        or _user.username in {claim_owner_id, claim_username}
-                    )
-                )
+            if claim_owner_id or claim_username:
+                # A username is display metadata, never an owner ACL.
+                is_self = bool(_user and claim_owner_id
+                               and _user.resource_owner_id == claim_owner_id)
+                may_show_owner = _user is None or _user.role == "admin" or is_self
                 device["claimed_by"] = (
-                    resolve_client_display_id(owner_id)
-                    if _user is None or _user.role == "admin" or is_self
+                    resolve_client_display_id(claim_owner_id)
+                    if may_show_owner and claim_owner_id
                     else "occupied"
                 )
     except (OSError, RuntimeError, TypeError, ValueError) as exc:

@@ -3,7 +3,7 @@
 let syncInProgress = false;
 
 async function syncToolsToServer() {
-    if (syncInProgress) return;
+    if (syncInProgress || !window.gmsPrivateStorageKey(CATEGORIES_STORAGE_KEY)) return;
 
     syncInProgress = true;
     try {
@@ -39,7 +39,7 @@ async function loadToolsFromServer() {
 
             if (result.tools && Object.keys(result.tools).length > 0) {
                 categorizedTools = filterWebsiteOnlyTools(result.tools);
-                localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(categorizedTools));
+                window.gmsWritePrivateStorage(CATEGORIES_STORAGE_KEY, JSON.stringify(categorizedTools));
                 renderToolsGrid();
             }
         }

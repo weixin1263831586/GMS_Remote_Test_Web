@@ -5,7 +5,7 @@ from functools import partial
 from features.retrieval import embedding_configuration_issue, owner_index_job
 
 from .personal_semantic import PersonalSemantic
-from .storage import DB_PATH, KnowledgeStore
+from .storage import DB_PATH, PUBLIC_KNOWLEDGE_OWNER, KnowledgeStore
 
 
 def sync_approved_wiki(config):
@@ -53,7 +53,7 @@ def personal_index_jobs(owners, config):
         return {}
     store = KnowledgeStore()
     jobs = {}
-    for owner in owners.intersection(store.document_owners()):
+    for owner in (set(owners) | {PUBLIC_KNOWLEDGE_OWNER}).intersection(store.document_owners()):
         if embedding:
             key, job = owner_index_job(scope, owner, partial(PersonalSemantic, store, owner))
             jobs[key] = job

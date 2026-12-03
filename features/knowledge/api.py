@@ -1,27 +1,32 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import re
 import contextlib
 import os
 import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
+from zipfile import BadZipFile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
 from features.kkagent import model_catalog_fingerprint
 from features.retrieval import embedding_configuration_issue
-from features.users import owner_id_from_request
 from foundation.errors import handle_api_errors
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response, success_response
 from foundation.uploads import save_upload_to_path
 
 from .evidence_bundle import retrieve_personal_bundle
-from .personal_semantic import PersonalSemantic, read_personal_reference, retrieve_personal_contexts
+from .markdown_bundle import bundle_assets, read_bundle_asset
+from .personal_semantic import PersonalSemantic, _revision, read_personal_reference, retrieve_personal_contexts
 from .policy_imports import (
     IMPORT_SUFFIXES,
     MAX_IMPORT_BYTES,
@@ -30,7 +35,16 @@ from .policy_imports import (
     policy_import_filter,
 )
 from .service import KnowledgeService
-from .storage import ATTACHMENT_DIR, DEFAULT_SPACES
+from .sharing import private_owner, public_reader, readable_scopes, resource_owner, storage_scope, with_access
+from .storage import (
+    ATTACHMENT_DIR,
+    LEGACY_DEFAULT_SPACES,
+    POLICY_IMPORT_SOURCE,
+    PUBLIC_KNOWLEDGE_OWNER,
+    PUBLIC_KNOWLEDGE_SPACE,
+    ImportedDocumentReadOnlyError,
+    file_sha256,
+)
 
 
 router = APIRouter(prefix="/api/knowledge")
@@ -93,12 +107,12 @@ def _user(request: Request) -> str:
     # Knowledge is account-owned data.  Agent token IDs are intentionally
     # rotated, so using the actor/client ID here silently partitions one
     # account's documents on every token rotation.
-    return owner_id_from_request(request)
+    return private_owner(request)
 
 
 def _space_id(user_id: str, requested: str = "") -> str:
     requested = str(requested or "").strip()
-    if requested in {item[0] for item in DEFAULT_SPACES}:
+    if requested in {item[0] for item in LEGACY_DEFAULT_SPACES}:
         return _service.store.default_space_id(user_id, requested)
     owned = {
         item["space_id"] for item in _service.store.list_spaces(user_id)
@@ -155,7 +169,14 @@ async def knowledge_page():
 @personal_router.get("/spaces")
 @handle_api_errors
 async def list_spaces(request: Request):
-    return success_response(data={"spaces": _service.store.list_spaces(_user(request))})
+    owner = _user(request)
+    # Pin the shared corpus first; preserve the store order within private spaces.
+    spaces = []
+    if public_reader(request):
+        spaces.extend(with_access(row, request, PUBLIC_KNOWLEDGE_OWNER)
+                      for row in _service.store.list_spaces(PUBLIC_KNOWLEDGE_OWNER))
+    spaces.extend(with_access(row, request, owner) for row in _service.store.list_spaces(owner))
+    return success_response(data={"spaces": spaces})
 
 
 @personal_router.post("/spaces")
@@ -173,8 +194,8 @@ async def create_space(request: Request):
 @personal_router.get("/tree")
 @handle_api_errors
 async def get_tree(request: Request, space_id: str = Query("gms")):
-    user_id = _user(request)
-    return success_response(data={"nodes": _service.store.list_tree(user_id, _space_id(user_id, space_id))})
+    user_id, resolved = storage_scope(_service.store, request, space_id, default=True)
+    return success_response(data={"nodes": _service.store.list_tree(user_id, resolved) if resolved else []})
 
 
 @personal_router.post("/folders")
@@ -186,13 +207,13 @@ async def create_folder(request: Request):
     title = str(data.get("title") or "").strip()
     if not title:
         return error_response("目录名称不能为空", 400)
-    user_id = _user(request)
-    node = _service.store.create_folder(
-        user_id,
-        _space_id(user_id, str(data.get("space_id") or "")),
-        title,
-        str(data.get("parent_id") or ""),
-    )
+    user_id, resolved = storage_scope(_service.store, request, data.get("space_id"), write=True, default=True)
+    try:
+        node = await asyncio.to_thread(_service.store.create_folder, user_id,
+                                       resolved,
+                                       title, str(data.get("parent_id") or ""))
+    except ValueError as exc:
+        return error_response(str(exc), 400)
     return success_response(data=node)
 
 
@@ -202,16 +223,18 @@ async def create_doc(request: Request):
     data = await _json_object_body(request)
     if data is None:
         return error_response("请求体必须是合法 JSON 对象", 422)
-    user_id = _user(request)
+    user_id, resolved = storage_scope(_service.store, request, data.get("space_id"), write=True, default=True)
     content = str(data.get("content_md") or data.get("content") or "")
     try:
         links = _validated_links(data)
     except ValueError as exc:
         return error_response(str(exc), 400)
+    if str(data.get("source") or "") == POLICY_IMPORT_SOURCE or is_policy_import(data.get("tags")):
+        return error_response("授权规范必须通过授权导入入口", 403)
     note = await asyncio.to_thread(
         _service.create_doc_from_text,
         user_id,
-        space_id=_space_id(user_id, str(data.get("space_id") or "")),
+        space_id=resolved,
         parent_id=str(data.get("parent_id") or ""),
         title=str(data.get("title") or ""),
         content=content,
@@ -221,7 +244,7 @@ async def create_doc(request: Request):
     )
     if note.get("error"):
         return error_response(note["error"], 400)
-    return success_response(data=note, message="文档已创建")
+    return success_response(data=with_access(note, request, user_id), message="文档已创建")
 
 
 @personal_router.get("/docs")
@@ -234,24 +257,86 @@ async def list_docs(
     favorite: bool = Query(False),
     limit: int = Query(100, ge=1, le=500),
 ):
-    docs = _service.store.list_docs(
-        _user(request),
-        space_id=space_id,
-        parent_id=parent_id if parent_id else None,
-        tag=tag,
-        favorite=favorite,
-        limit=limit,
-    )
-    return success_response(data={"docs": [_preview(d) for d in docs], "count": len(docs)})
+    docs = []
+    for owner, resolved in readable_scopes(_service.store, request, space_id):
+        docs.extend(with_access(_preview(row), request, owner) for row in _service.store.list_docs(
+            owner, space_id=resolved, parent_id=parent_id if parent_id else None,
+            tag=tag, favorite=favorite, limit=limit))
+    docs = docs[:limit]
+    return success_response(data={"docs": docs, "count": len(docs)})
+
+
+def _attachment_path(user_id: str, doc_id: str, attachment: dict) -> Path | None:
+    path = Path(str(attachment.get("path") or "")).resolve()
+    root = (_service.store.attachment_dir / user_id / doc_id).resolve()
+    return path if path.is_file() and path.is_relative_to(root) else None
+
+
+def _bundle_document(user_id: str, doc_id: str, document: dict) -> dict:
+    if Path(document.get("source_file") or "").suffix.lower() != ".zip":
+        return document
+    attachment_id = document.get("original_attachment_id")
+    if not attachment_id or not document.get("original_sha256"):
+        return document
+    attachment = _service.store.get_attachment(user_id, doc_id, attachment_id)
+    path = _attachment_path(user_id, doc_id, attachment) if attachment else None
+    if not path:
+        return document
+    try:
+        return {**document, "bundle_assets": bundle_assets(path)}
+    except (OSError, ValueError, BadZipFile):
+        return {**document, "bundle_assets": []}
 
 
 @personal_router.get("/docs/{doc_id}")
 @handle_api_errors
-async def get_doc(request: Request, doc_id: str):
-    doc = _service.store.get_doc(_user(request), doc_id)
+async def get_doc(request: Request, doc_id: str, revision: str = Query("")):
+    user_id = resource_owner(_service.store, request, doc_id)
+    doc = _service.store.get_doc(user_id, doc_id)
     if not doc:
         return error_response("文档不存在", 404)
-    return success_response(data=doc)
+    current = _revision(doc)
+    if revision and revision != current:
+        version = _service.store.find_version(user_id, doc_id, doc["space_id"], revision, _revision)
+        if not version:
+            return error_response("引用版本已变化或无可核对的历史版本，请重新查询", 409)
+        current_doc, cited_doc = await asyncio.gather(
+            asyncio.to_thread(_bundle_document, user_id, doc_id, doc),
+            asyncio.to_thread(_bundle_document, user_id, doc_id, version),
+        )
+        return success_response(data=with_access({**current_doc, "current_revision": current, "cited_version": cited_doc}, request, user_id))
+    current_doc = await asyncio.to_thread(_bundle_document, user_id, doc_id, doc)
+    return success_response(data=with_access({**current_doc, "current_revision": current}, request, user_id))
+
+
+MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_INLINE_IMAGE_TOTAL = 16 * 1024 * 1024
+
+
+def _decode_inline_images(images, content):
+    if not isinstance(images, list) or len(images) > 32 or not isinstance(content, str):
+        raise ValueError("图片附件必须随 Markdown 正文一起保存")
+    result, names, total = [], set(), 0
+    for item in images:
+        if not isinstance(item, dict):
+            raise ValueError("无效的图片附件")
+        name, encoded = item.get("name"), item.get("data")
+        if (not isinstance(name, str) or not re.fullmatch(r"paste-[0-9a-f]{32}\.(?:png|jpg|gif|webp)", name)
+                or name in names or name not in content or not isinstance(encoded, str)):
+            raise ValueError("无效的图片附件引用")
+        if len(encoded) > ((MAX_INLINE_IMAGE_BYTES + 2) // 3) * 4:
+            raise ValueError("单张图片不能超过 8 MB")
+        try:
+            payload = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError("图片编码无效") from exc
+        total += len(payload)
+        mime = _preview_media_type(name, payload[:12], allow_pdf=False)
+        if not mime or len(payload) > MAX_INLINE_IMAGE_BYTES or total > MAX_INLINE_IMAGE_TOTAL:
+            raise ValueError("图片格式不受支持或超过大小限制")
+        names.add(name)
+        result.append((name, mime, payload))
+    return result
 
 
 @personal_router.put("/docs/{doc_id}")
@@ -286,35 +371,61 @@ async def update_doc(request: Request, doc_id: str):
                 return error_response("字段 links 必须是数组", 422)
             if not all(isinstance(link, dict) for link in value):
                 return error_response("字段 links 数组元素必须是对象", 422)
-    doc = _service.store.update_doc(_user(request), doc_id, allowed)
+    try:
+        if "inline_images" in data:
+            allowed["_inline_images"] = _decode_inline_images(data["inline_images"], allowed.get("content_md"))
+        user_id = resource_owner(_service.store, request, doc_id, write=True)
+        doc = await asyncio.to_thread(_service.store.update_doc, user_id, doc_id, allowed)
+    except ImportedDocumentReadOnlyError as exc:
+        return error_response(str(exc), 409)
+    except ValueError as exc:
+        return error_response(str(exc), 422)
     if not doc:
         return error_response("文档不存在", 404)
-    return success_response(data=doc, message="已保存")
+    return success_response(data=with_access({**doc, "current_revision": _revision(doc)}, request, user_id), message="已保存")
 
 
 @personal_router.get("/docs/{doc_id}/versions")
 @handle_api_errors
 async def list_doc_versions(request: Request, doc_id: str, limit: int = Query(100, ge=1, le=500)):
-    user_id = _user(request)
+    user_id = resource_owner(_service.store, request, doc_id)
     if not _service.store.get_doc(user_id, doc_id):
         return error_response("文档不存在", 404)
     versions = _service.store.list_versions(user_id, doc_id, limit)
     return success_response(data={"versions": versions, "count": len(versions)})
 
 
+@personal_router.get("/docs/{doc_id}/versions/{version_id}")
+@handle_api_errors
+async def get_doc_version(request: Request, doc_id: str, version_id: str):
+    user_id = resource_owner(_service.store, request, doc_id)
+    if not _service.store.get_doc(user_id, doc_id):
+        return error_response("文档不存在", 404)
+    version = _service.store.get_version(user_id, doc_id, version_id)
+    if not version:
+        return error_response("历史版本不存在", 404)
+    version = await asyncio.to_thread(_bundle_document, user_id, doc_id, version)
+    return success_response(data={key: value for key, value in version.items() if key != "user_id"})
+
+
 @personal_router.post("/docs/{doc_id}/versions/{version_id}/restore")
 @handle_api_errors
 async def restore_doc_version(request: Request, doc_id: str, version_id: str):
-    doc = _service.store.restore_version(_user(request), doc_id, version_id)
+    try:
+        user_id = resource_owner(_service.store, request, doc_id, write=True)
+        doc = _service.store.restore_version(user_id, doc_id, version_id)
+    except ImportedDocumentReadOnlyError as exc:
+        return error_response(str(exc), 409)
     if not doc:
         return error_response("文档或历史版本不存在", 404)
-    return success_response(data=doc, message="历史版本已恢复")
+    return success_response(data=with_access(doc, request, user_id), message="历史版本已恢复")
 
 
 @personal_router.delete("/nodes/{node_id}")
 @handle_api_errors
 async def delete_node(request: Request, node_id: str):
-    if not await asyncio.to_thread(_service.store.delete_node, _user(request), node_id):
+    owner = resource_owner(_service.store, request, node_id, node=True, write=True)
+    if not await asyncio.to_thread(_service.store.delete_node, owner, node_id):
         return error_response("节点不存在", 404)
     return success_response(message="已删除")
 
@@ -334,10 +445,12 @@ async def move_node(request: Request, node_id: str):
     try:
         ok = await asyncio.to_thread(
             _service.store.move_node,
-            _user(request),
+            resource_owner(_service.store, request, node_id, node=True, write=True),
             node_id,
             str(data.get("parent_id") or ""),
             sort_order,
+            relative_to=str(data.get("relative_to") or ""),
+            position=str(data.get("position") or ""),
         )
     except ValueError as exc:
         return error_response(str(exc), 400)
@@ -356,33 +469,66 @@ async def search_docs(
     limit: int = Query(50, ge=1, le=200),
     model_context: bool = Query(False),
 ):
-    owner = _user(request)
+    scopes = readable_scopes(_service.store, request, space_id)
     if model_context:
         if not q.strip():
             return success_response(data={"items": [], "count": 0})
         if q.startswith(("bundle:lookup:", "bundle:overview:")):
             _, mode, question = q.split(":", 2)
-            result = await asyncio.to_thread(
+            bundles = await asyncio.gather(*(asyncio.to_thread(
                 retrieve_personal_bundle, _service.store, owner, question, mode=mode,
-                space_id=space_id, exclude_document=policy_import_filter(owner),
-            )
+                space_id=resolved, exclude_document=policy_import_filter(owner),
+            ) for owner, resolved in scopes))
+            matched = [(owner, result) for (owner, _), result in zip(scopes, bundles) if result.get("topic_matched")]
+            if len(scopes) == 1:
+                return success_response(data=redact_sensitive_data(bundles[0]))
+            items = []
+            # Interleave independently ranked corpora instead of starving either one.
+            groups = [[with_access(row, request, owner) for row in result.get("items", [])]
+                      for owner, result in matched]
+            for index in range(max((len(group) for group in groups), default=0)):
+                items.extend(group[index] for group in groups if index < len(group))
+            items = items[:18 if mode == "overview" else 12]
+            direct = matched[0][1].get("direct_reference", "") if len(matched) == 1 else ""
+            result = {"items": items, "count": len(items), "topic_matched": bool(matched),
+                      "direct_reference": direct, "coverage_complete": False,
+                      "scope": "authorized_private_and_public",
+                      "retrieval": {"sources": [{"visibility": "public" if owner == PUBLIC_KNOWLEDGE_OWNER else "private",
+                                                 "status": result.get("retrieval", {})}
+                                                for (owner, _), result in zip(scopes, bundles)]}}
             return success_response(data=redact_sensitive_data(result))
         if q.startswith(("read:", "outline:")):
-            result = await asyncio.to_thread(
-                read_personal_reference, _service.store, owner, q, space_id=space_id,
-                exclude_document=policy_import_filter(owner),
-            )
+            # A reference never grants authority. Resolve against authorized
+            # corpora only, preserving the exact original revision.
+            result = {"items": [], "count": 0, "status": "not_found"}
+            for owner, resolved in scopes:
+                candidate = await asyncio.to_thread(read_personal_reference, _service.store, owner, q,
+                                                     space_id=resolved, exclude_document=policy_import_filter(owner))
+                if candidate.get("status") != "not_found":
+                    result = candidate
+                    break
             return success_response(data=redact_sensitive_data(result))
-        contexts, status = await asyncio.to_thread(
-            retrieve_personal_contexts, _service.store, owner, q, space_id=space_id,
+        batches = await asyncio.gather(*(asyncio.to_thread(
+            retrieve_personal_contexts, _service.store, owner, q, space_id=resolved,
             limit=max(1, min(int(limit), 10)), exclude_document=policy_import_filter(owner),
-        )
+        ) for owner, resolved in scopes))
+        ranked = []
+        for (owner, _), (contexts, status) in zip(scopes, batches):
+            ranked.extend((index, with_access(row, request, owner)) for index, row in enumerate(contexts))
+        ranked.sort(key=lambda pair: (not pair[1].get("exact_match"), pair[0]))
+        contexts = [row for _, row in ranked[:max(1, min(int(limit), 10))]]
+        status = batches[0][1] if len(batches) == 1 else {"coverage_complete": False,
+            "sources": [status for _, status in batches]}
         return success_response(data=redact_sensitive_data({
             "items": contexts, "count": len(contexts), "retrieval": status,
         }))
-    docs = _service.store.search(owner, q, space_id=space_id, tag=tag, limit=limit)
-    return success_response(data={"items": [_preview(d) for d in docs], "count": len(docs)})
-
+    ranked = []
+    for owner, resolved in scopes:
+        ranked.extend(with_access(_preview(row), request, owner)
+                      for row in _service.store.search(owner, q, space_id=resolved, tag=tag, limit=limit))
+    ranked.sort(key=lambda row: row.get("rank", 0))
+    docs = ranked[:limit]
+    return success_response(data={"items": docs, "count": len(docs)})
 
 @personal_router.get("/semantic-index")
 @handle_api_errors
@@ -436,42 +582,112 @@ async def list_tags(request: Request):
 async def upload_attachment(request: Request, doc_id: str, file: UploadFile | None = File(None)):
     if not file or not file.filename:
         return error_response("未提供文件", 400)
-    user_id = _user(request)
-    async with _stage_upload(file, user_id) as (tmp_path, safe_name):
-        attachment = _service.store.add_attachment(
-            user_id,
-            doc_id,
-            source_path=str(tmp_path),
-            original_name=safe_name,
-            mime=file.content_type or "",
-        )
+    user_id = resource_owner(_service.store, request, doc_id, write=True)
+    try:
+        async with _stage_upload(file, user_id) as (tmp_path, safe_name):
+            attachment = _service.store.add_attachment(
+                user_id, doc_id, source_path=str(tmp_path), original_name=safe_name, mime=file.content_type or "",
+            )
+    except ImportedDocumentReadOnlyError as exc:
+        return error_response(str(exc), 409)
     return success_response(data=attachment)
+
+
+def _preview_media_type(filename: str, magic: bytes, *, allow_pdf: bool = True) -> str:
+    suffix = Path(filename).suffix.lower()
+    if allow_pdf and suffix == ".pdf" and magic.startswith(b"%PDF-"):
+        return "application/pdf"
+    if suffix == ".png" and magic.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if suffix in {".jpg", ".jpeg"} and magic.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if suffix == ".gif" and magic.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if suffix == ".webp" and magic.startswith(b"RIFF") and magic[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
 
 
 @personal_router.get("/docs/{doc_id}/attachments/{attachment_id}/download")
 @handle_api_errors
-async def download_attachment(request: Request, doc_id: str, attachment_id: str):
-    user_id = _user(request)
-    doc = _service.store.get_doc(user_id, doc_id)
-    attachment = next(
-        (
-            item
-            for item in (doc or {}).get("attachments") or []
-            if item.get("attachment_id") == attachment_id
-        ),
-        None,
-    )
+async def download_attachment(request: Request, doc_id: str, attachment_id: str, preview: bool = Query(False),
+                              resource: str = Query("")):
+    user_id = resource_owner(_service.store, request, doc_id)
+    attachment = _service.store.get_attachment(user_id, doc_id, attachment_id)
     if not attachment:
         return error_response("附件不存在", 404)
-    path = Path(str(attachment.get("path") or "")).resolve()
-    root = (Path(ATTACHMENT_DIR) / user_id / doc_id).resolve()
-    if not path.is_file() or not path.is_relative_to(root):
+    path = _attachment_path(user_id, doc_id, attachment)
+    if not path:
         return error_response("附件文件不存在", 404)
-    return FileResponse(
-        path,
-        filename=str(attachment.get("original_name") or path.name),
-        media_type=str(attachment.get("mime") or "application/octet-stream"),
-    )
+    doc = _service.store.get_doc(user_id, doc_id)
+    if not doc:
+        return error_response("文档不存在", 404)
+    expected = doc.get("original_sha256") if doc.get("original_attachment_id") == attachment_id else ""
+    if not expected:
+        expected = _service.store.original_digest(user_id, doc_id, attachment_id)
+    digest = expected or attachment.get("sha256")
+    if digest and await asyncio.to_thread(file_sha256, path) != digest:
+        return error_response("附件完整性校验失败", 409)
+    filename = str(attachment.get("original_name") or path.name)
+    headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+               "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"}
+    if resource:
+        if not expected or Path(filename).suffix.lower() != ".zip":
+            return error_response("文档资源不存在", 404)
+        try:
+            payload = await asyncio.to_thread(read_bundle_asset, path, resource)
+        except (OSError, ValueError, KeyError, BadZipFile):
+            return error_response("文档资源不存在", 404)
+        inline_type = _preview_media_type(resource, payload[:12], allow_pdf=False) if preview else ""
+        disposition = "inline" if inline_type else "attachment"
+        headers["Content-Disposition"] = disposition + "; filename*=utf-8''" + quote(resource.rsplit("/", 1)[-1], safe="")
+        return Response(payload, media_type=inline_type or "application/octet-stream", headers=headers)
+    inline_type = ""
+    if preview:
+        with path.open("rb") as stream:
+            inline_type = _preview_media_type(filename, stream.read(12))
+    return FileResponse(path, filename=filename,
+                        media_type=inline_type or "application/octet-stream",
+                        content_disposition_type="inline" if inline_type else "attachment",
+                        headers=headers)
+
+
+@personal_router.post("/docs/{doc_id}/versions/upload")
+@handle_api_errors
+async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | None = File(None)):
+    user_id = resource_owner(_service.store, request, doc_id, write=True)
+    current = _service.store.get_doc(user_id, doc_id)
+    if not current:
+        return error_response("文档不存在", 404)
+    if not current["read_only"]:
+        return error_response("仅导入文档支持上传新版本", 409)
+    if not file or not file.filename:
+        return error_response("未提供文件", 400)
+    policy_import = current["source"] == POLICY_IMPORT_SOURCE or is_policy_import(current.get("tags"))
+    catalog = ""
+    if policy_import:
+        require_elevated_admin(request)
+        if Path(file.filename).suffix.lower() not in IMPORT_SUFFIXES:
+            return error_response("授权规范导入仅支持 PDF、HTML", 422)
+        catalog = model_catalog_fingerprint()
+        if not catalog:
+            return error_response("当前模型目录无法验证", 422)
+    try:
+        async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
+            doc = await asyncio.to_thread(_service.replace_doc_from_file, user_id, doc_id,
+                                          file_path=str(path), filename=name, policy_import=policy_import)
+    except ImportedDocumentReadOnlyError as exc:
+        return error_response(str(exc), 409)
+    if not doc:
+        return error_response("文档不存在", 404)
+    if doc.get("error"):
+        return error_response(doc["error"], 400)
+    if policy_import:
+        try:
+            await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
+        except (OSError, sqlite3.Error, ValueError):
+            return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
+    return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
 
 
 @personal_router.post("/upload")
@@ -485,8 +701,10 @@ async def upload_doc_file(
 ):
     if not file or not file.filename:
         return error_response("未提供文件", 400)
-    user_id = _user(request)
+    user_id, resolved = storage_scope(_service.store, request, space_id, write=True, default=True)
     policy_import = is_policy_import(tags)
+    if user_id == PUBLIC_KNOWLEDGE_OWNER and policy_import:
+        return error_response("授权规范不得导入公共知识库", 403)
     model_catalog_hash = ''
     if policy_import:
         require_elevated_admin(request)
@@ -500,7 +718,7 @@ async def upload_doc_file(
         doc = await asyncio.to_thread(
             _service.create_doc_from_file,
             user_id,
-            space_id=_space_id(user_id, space_id),
+            space_id=resolved,
             parent_id=parent_id,
             file_path=str(tmp_path),
             filename=safe_name,
@@ -509,12 +727,14 @@ async def upload_doc_file(
         )
     if doc.get("error"):
         return error_response(doc["error"], 400)
-    if policy_import:
+    if policy_import and doc.get("import_status") != "existing_version":
         try:
             await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
         except (OSError, sqlite3.Error, ValueError):
             return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
-    return success_response(data=doc, message="文件已入库")
+    message = {"duplicate": "文件已存在，未重复导入",
+               "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
+    return success_response(data=with_access(doc, request, user_id), message=message)
 
 
 @personal_router.post("/ask")
@@ -530,14 +750,17 @@ async def ask_knowledge(request: Request):
     include_imports = data.get("include_authorized_imports") is True
     if include_imports:
         require_human_principal(request)
+    requested = str(data.get("space_id") or "")
+    owner, resolved = storage_scope(_service.store, request, requested)
     result = await asyncio.to_thread(
         _service.ask,
-        _user(request),
+        owner,
         str(data.get("question") or ""),
-        space_id=str(data.get("space_id") or ""),
+        space_id=resolved,
+        include_public=not requested and bool(public_reader(request)),
         limit=limit,
         include_external=data.get("include_external") is True,
-        include_authorized_imports=include_imports,
+        include_authorized_imports=include_imports and owner != PUBLIC_KNOWLEDGE_OWNER,
     )
     return success_response(data=result)
 

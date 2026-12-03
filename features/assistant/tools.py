@@ -467,7 +467,7 @@ def knowledge_agent_tools() -> list[AgentTool]:
             name="knowledge_search",
             category="knowledge",
             label="搜索知识空间",
-            description="搜索当前登录用户上传或创建的知识空间文档，返回正文命中片段、文档ID及修订引用。技术术语、内部产品机制和简称优先查询此工具；与公开规范分开引用。",
+            description="搜索当前登录用户私有文档及全员公共知识库，返回正文命中片段、文档ID及修订引用。技术术语、内部产品机制和简称优先查询此工具；与公开规范分开引用。",
             api_path="/api/knowledge/search",
             method="GET",
             params=[

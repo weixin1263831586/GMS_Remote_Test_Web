@@ -268,7 +268,10 @@ async def auth_elevate(request: Request, req: dict):
     current_user = get_authenticated_user(request)
     if getattr(request.state, "auth_method", None) != "session":
         return error_response("仅人类登录会话可申请提权", status_code=403)
-    anonymous_step_up = current_user is None and not authentication_required()
+    anonymous_step_up = (
+        current_user is None and not authentication_required()
+        and not getattr(request.state, "credentials_rejected", False)
+    )
     if current_user is None and not anonymous_step_up:
         return error_response("请先登录", status_code=401)
     username = str(req.get("username", "")).strip()
@@ -455,7 +458,7 @@ async def auth_login(request: Request, req: dict):
         return error_response("用户名或密码错误", status_code=401)
     auth_service.clear_auth_failures("login", username, source_ip)
 
-    token = auth_service.create_session(user.id)
+    token = auth_service.create_session(user.id, replace_token=request.cookies.get(AUTH_COOKIE_NAME))
     response = JSONResponse(
         content={
             "success": True,

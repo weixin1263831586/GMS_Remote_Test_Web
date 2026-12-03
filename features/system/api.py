@@ -279,12 +279,14 @@ ARCHITECTURE_TOPOLOGIES = {
     "FIRMWARE_TOPOLOGY": "firmware-topology.mmd",
     "TEST_FLOW_TOPOLOGY": "test-flow-topology.mmd",
     "AGENT_ANALYSIS_TOPOLOGY": "agent-analysis-topology.mmd",
+    "IDENTITY_TOPOLOGY": "identity-topology.mmd",
+    "KNOWLEDGE_ASSISTANT_TOPOLOGY": "knowledge-assistant-topology.mmd",
 }
 
 
 @router.get("/templates/architecture.html")
 async def get_architecture():
-    """获取系统架构页，使用规范 Mermaid 源渲染六个架构与流程视图。"""
+    """获取系统架构页，提供八个本地架构视图及规范拓扑占位符渲染。"""
     architecture_file = os.path.join(PROJECT_ROOT, 'web', 'templates', 'architecture.html')
     if os.path.exists(architecture_file):
         with open(architecture_file, encoding='utf-8') as f:

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from features.knowledge.service import KnowledgeService
-from features.knowledge.storage import KnowledgeStore
+from features.knowledge.storage import KnowledgeStore, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, _user_default_space_id
 
 
 class KnowledgeStoreTests(unittest.TestCase):
@@ -23,14 +23,14 @@ class KnowledgeStoreTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_default_spaces_and_tree_doc_flow(self):
-        spaces = self.store.list_spaces("u1")
-        self.assertGreaterEqual(len(spaces), 3)
+    def test_user_created_space_and_tree_doc_flow(self):
+        self.assertEqual(self.store.list_spaces("u1"), [])
+        space_id = self.store.create_space("u1", "CTS测试")["space_id"]
 
-        folder = self.store.create_folder("u1", "gms", "CTS问题")
+        folder = self.store.create_folder("u1", space_id, "CTS问题")
         doc = self.service.create_doc_from_text(
             "u1",
-            space_id="gms",
+            space_id=space_id,
             parent_id=folder["node_id"],
             title="CTS Fail",
             content="RK3588 CTS Camera fail root cause",
@@ -41,7 +41,7 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertEqual(doc["title"], "CTS Fail")
         self.assertEqual(doc["tags"], ["CTS", "RK3588"])
         self.assertEqual(doc["links"][0]["target_type"], "redmine_issue")
-        tree = self.store.list_tree("u1", "gms")
+        tree = self.store.list_tree("u1", space_id)
         self.assertTrue(any(n["node_id"] == folder["node_id"] for n in tree))
         self.assertTrue(any(n.get("doc_id") == doc["doc_id"] for n in tree))
 
@@ -61,28 +61,45 @@ class KnowledgeStoreTests(unittest.TestCase):
                 with self.subTest(table=table):
                     self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
-    def test_recovers_schema_and_default_spaces_after_runtime_data_deletion(self):
+    def test_recovers_schema_without_private_presets_after_runtime_data_deletion(self):
         self.store.list_spaces("u1")
-
+        self.store.list_spaces(PUBLIC_KNOWLEDGE_OWNER)
         shutil.rmtree(self.tmp.name)
-
-        spaces = self.store.list_spaces("u1")
-        self.assertGreaterEqual(len(spaces), 3)
+        self.assertEqual(self.store.list_spaces("u1"), [])
+        self.assertEqual([s["space_id"] for s in self.store.list_spaces(PUBLIC_KNOWLEDGE_OWNER)],
+                         [PUBLIC_KNOWLEDGE_SPACE])
         self.assertTrue(self.store.db_path.exists())
         self.assertTrue(self.store.attachment_dir.exists())
 
-    def test_default_spaces_are_stable_for_multiple_users(self):
-        first = self.store.list_spaces("u1")
-        second = self.store.list_spaces("u2")
+    def test_no_private_presets_and_lazy_write_destination_is_owner_scoped(self):
+        for owner in ("u1", "u2"):
+            self.assertEqual(self.store.list_spaces(owner), [])
+            self.assertEqual(self.store.default_space_id(owner, create=False), "")
+        first = self.store.default_space_id("u1")
+        second = self.store.default_space_id("u2")
+        self.assertNotEqual(first, second)
+        for owner, space in (("u1", first), ("u2", second)):
+            self.assertEqual(self.store.default_space_id(owner, "issues"), space)
+            self.assertEqual([(s["space_id"], s["name"]) for s in self.store.list_spaces(owner)],
+                             [(space, "个人知识库")])
 
-        self.assertEqual(first[0]["space_id"], "gms")
-        self.assertNotEqual(second[0]["space_id"], "gms")
-        self.assertEqual(self.store.default_space_id("u1"), first[0]["space_id"])
-        self.assertEqual(self.store.default_space_id("u2"), second[0]["space_id"])
-        for base_id in ("gms", "devices", "issues"):
-            resolved = self.store.default_space_id("u2", base_id)
-            self.assertIn(resolved, {item["space_id"] for item in second})
-            self.assertIn(base_id, resolved)
+    def test_empty_legacy_presets_removed_but_documents_folders_and_custom_spaces_preserved(self):
+        with sqlite3.connect(self.store.db_path) as conn:
+            conn.executemany(
+                "INSERT INTO knowledge_spaces (space_id,user_id,name,icon) VALUES (?,?,?,?)",
+                [("gms", "u1", "GMS测试", "book-open"),
+                 ("devices", "u1", "设备接入", "plug"),
+                 ("issues", "u1", "问题沉淀", "ticket"),
+                 (_user_default_space_id("u2", "gms"), "u2", "GMS测试", "book-open")],
+            )
+        self.store.create_folder("u1", "devices", "Keep folder")
+        doc = self.store.create_doc("u1", space_id="issues", title="Keep doc", content_md="Keep body")
+        custom = self.store.create_space("u1", "GMS测试")
+        self.assertEqual({s["space_id"] for s in self.store.list_spaces("u1")},
+                         {"devices", "issues", custom["space_id"]})
+        self.assertEqual(self.store.list_spaces("u2"), [])
+        self.assertEqual(self.store.get_doc("u1", doc["doc_id"])["content_md"], "Keep body")
+        self.assertEqual(self.store.list_spaces("u1")[0]["user_id"], "u1")
 
     def test_api_space_alias_resolves_to_each_users_owned_default(self):
         from features.knowledge.api import _space_id
@@ -91,8 +108,8 @@ class KnowledgeStoreTests(unittest.TestCase):
             first = _space_id("u1", "issues")
             second = _space_id("u2", "issues")
 
-        self.assertEqual(first, "issues")
-        self.assertNotEqual(second, "issues")
+        self.assertNotEqual(first, second)
+        self.assertIn(first, {item["space_id"] for item in self.store.list_spaces("u1")})
         self.assertIn(second, {item["space_id"] for item in self.store.list_spaces("u2")})
 
     def test_search_indexes_content_tags_and_links(self):
@@ -217,6 +234,22 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertIn("gts-tradefed", result["answer"])
         self.assertIn("GTS 测试", result["contexts"][0]["snippet"])
         self.assertEqual(result["contexts"][0]["title"], "Android_GMS_Developer_Guide_CN")
+
+    def test_manual_sibling_sort_survives_document_update(self):
+        folder = self.store.create_folder("u1", "gms", "folder")
+        parent = folder["node_id"]
+        a = self.service.create_doc_from_text("u1", space_id="gms", parent_id=parent, title="A", content="a")
+        b = self.service.create_doc_from_text("u1", space_id="gms", parent_id=parent, title="B", content="b")
+        self.assertTrue(self.store.move_node("u1", a["node_id"], parent_id=parent,
+                                             relative_to=b["node_id"], position="before"))
+        self.store.update_doc("u1", b["doc_id"], {"content_md": "updated"})
+        siblings = [n["node_id"] for n in self.store.list_tree("u1", "gms") if n["parent_id"] == parent]
+        self.assertEqual(siblings, [a["node_id"], b["node_id"]])
+        with self.assertRaises(ValueError):
+            self.store.move_node("u1", a["node_id"], parent_id=parent,
+                                 relative_to=folder["node_id"], position="before")
+        self.assertFalse(self.store.move_node("other", a["node_id"], parent_id=parent,
+                                              relative_to=b["node_id"], position="after"))
 
     def test_move_node_rejects_cycles(self):
         root = self.store.create_folder("u1", "gms", "root")

@@ -99,12 +99,176 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             expect(answer.locator("thead th")).to_have_count(2)
             expect(answer.locator("tbody td")).to_have_count(2)
             expect(answer.locator("img")).to_have_count(0)
+            expect(answer.locator("tbody td").last).to_contain_text("[1]")
             expect(answer.locator("a")).to_have_attribute("href", "https://example.com/path")
             expect(answer).not_to_contain_text("internal-ref")
             details = page.locator(".agent-knowledge-sources")
             details.locator("summary").click()
             expect(details).to_contain_text("安全补丁等级")
-            expect(details.get_by_role("button", name="打开当前文档")).to_be_visible()
+            expect(details.get_by_role("button", name="打开引用文档")).to_be_visible()
+        finally:
+            page.close()
+
+    def test_shared_markdown_engine_security_and_highlighting(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const raw = [
+                    '# Guide', '', '## Section', '', '---', '', '> Quote', '',
+                    '- Parent', '  - Child', '', '[mail](mailto:dev@example.com)',
+                    '[bad](javascript:alert(1))', '[bad2](https://user:password@example.com/)',
+                    '![remote](https://example.com/private.png)', '<img src=x onerror=alert(1)>',
+                    '', '~~~python', 'print("hi")', '~~~', '',
+                    '| A | B |', '|---|---|', '| one | two | [1]'
+                ].join('\\n');
+                const html = GmsMarkdown.render(raw, 'document');
+                const container = document.createElement('div');
+                container.innerHTML = html;
+                return {
+                    available: GmsMarkdown.available(),
+                    headings: !!container.querySelector('h1') && !!container.querySelector('h2'),
+                    separator: !!container.querySelector('hr'),
+                    nested: !!container.querySelector('ul ul'),
+                    quote: !!container.querySelector('blockquote'),
+                    mail: !!container.querySelector('a[href="mailto:dev@example.com"]'),
+                    safe: !container.querySelector('img,script,[onerror],a[href^="javascript:"]')
+                        && !container.querySelector('a[href*="password"]'),
+                    highlight: !!container.querySelector('pre code .hljs-string'),
+                    copy: !!container.querySelector('button[data-markdown-copy]'),
+                    cited: container.querySelector('tbody td:last-child').textContent.includes('[1]')
+                };
+            }""")
+            self.assertTrue(all(result.values()), result)
+        finally:
+            page.close()
+
+    def test_answer_feedback_uses_compact_shared_controls(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.evaluate("""() => renderAgentMessages({session_id: 'feedback-layout', messages: [{
+                id: 'feedback-message', role: 'assistant', content: '已找到知识证据。',
+                data: {knowledge_route: 'personal', knowledge_sources: [{
+                    doc_id: 'doc-1', title: 'GMS 指南', heading: '安全补丁等级'
+                }]}
+            }]})""")
+            form = page.locator('[data-agent-feedback-id="feedback-message"]')
+            details = form.locator("..")
+            expect(form).to_be_hidden()
+            details.locator("summary").click()
+            expect(form).to_be_visible()
+            for width in (1920, 1280, 390):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    metrics = form.evaluate("""form => {
+                        const details = form.parentElement;
+                        const summary = details.querySelector('summary').getBoundingClientRect();
+                        const select = form.querySelector('select').getBoundingClientRect();
+                        const button = form.querySelector('button').getBoundingClientRect();
+                        const rect = form.getBoundingClientRect();
+                        return {whiteSpace: getComputedStyle(details).whiteSpace,
+                            gap: rect.top - summary.bottom, height: rect.height,
+                            selectHeight: select.height, buttonHeight: button.height,
+                            sameRow: Math.abs(select.top - button.top) < 1,
+                            overflow: form.scrollWidth > form.clientWidth + 1};
+                    }""")
+                    self.assertEqual(metrics["whiteSpace"], "normal", metrics)
+                    self.assertLessEqual(metrics["gap"], 8, metrics)
+                    self.assertAlmostEqual(metrics["selectHeight"], 28, delta=1, msg=metrics)
+                    self.assertAlmostEqual(metrics["buttonHeight"], 28, delta=1, msg=metrics)
+                    self.assertLessEqual(metrics["height"], 64, metrics)
+                    self.assertFalse(metrics["overflow"], metrics)
+                    if width >= 1280:
+                        self.assertTrue(metrics["sameRow"], metrics)
+            form.locator("select").select_option("wrong_source")
+            expect(form.locator("select")).to_have_value("wrong_source")
+            details.locator("summary").click()
+            expect(form).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_knowledge_source_opens_the_cited_heading_in_the_current_document(self):
+        page = self.new_page()
+        content = (
+            "## 附录\n### 谷歌包获取\n这是另一章节。\n"
+            + "配置说明\n" * 55
+            + "## 软件包与资源获取\n```markdown\n### 谷歌包获取\n```\n"
+            + "### 谷歌包获取\n这是引用的章节。\n"
+            + "其它资料\n" * 60
+        )
+        doc = {"doc_id": "doc-1", "node_id": "node-1", "space_id": "gms",
+               "title": "GMS 指南", "content_md": content}
+        page.route("**/api/knowledge/docs/doc-1", lambda route: route.fulfill(json={
+            "success": True, "data": doc,
+        }))
+
+        def open_source(heading):
+            page.evaluate("""heading => {
+                switchPage('agent', null);
+                renderAgentMessages({session_id: 'cited-document', messages: [{
+                    role: 'assistant', content: '请查看指南中的下载地址。',
+                    data: {knowledge_sources: [{doc_id: 'doc-1', title: 'GMS 指南', heading}]}
+                }]});
+            }""", heading)
+            page.locator(".agent-knowledge-sources summary").click()
+            page.get_by_role("button", name="打开引用文档").click()
+            expect(page.locator("[data-kb-title-text]")).to_have_text("GMS 指南")
+
+        try:
+            self.goto_shell(page)
+            open_source("软件包与资源获取 / 谷歌包获取")
+            preview = page.locator("#kb-doc-preview")
+            expect(preview).to_be_visible()
+            expect(page.locator("#kb-doc-content")).to_be_hidden()
+            position = preview.evaluate("""el => {
+                const target = kbFindPreviewHeading(el, '软件包与资源获取 / 谷歌包获取');
+                return {found: !!target, scroll: el.scrollTop,
+                    offset: target.getBoundingClientRect().top - el.getBoundingClientRect().top,
+                    inset: parseFloat(getComputedStyle(el).paddingTop)};
+            }""")
+            self.assertTrue(position["found"])
+            self.assertGreater(position["scroll"], 0)
+            self.assertAlmostEqual(position["offset"], position["inset"], delta=2)
+            open_source("软件包与资源获取 / 已改名的章节")
+            expect(page.get_by_text("无法在当前文档中准确定位引用章节。")).to_be_visible()
+            self.assertEqual(preview.evaluate("el => el.scrollTop"), 0)
+        finally:
+            page.close()
+
+    def test_raw_api_fetch_obeys_document_and_caller_cancellation(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""async () => {
+                const original = window.GmsDocumentAbort;
+                window.GmsDocumentAbort = new AbortController();
+                const caller = new AbortController();
+                const check = async (input, init) => {
+                    try {
+                        await fetch(input, init);
+                        return 'resolved';
+                    } catch (error) {
+                        return error.name;
+                    }
+                };
+                try {
+                    caller.abort();
+                    const callerResult = await check('/api/auth/status', {signal: caller.signal});
+                    const requestResult = await check(new Request('/api/auth/status',
+                        {signal: caller.signal}));
+                    window.GmsDocumentAbort.abort();
+                    const raw = await check('/api/auth/status');
+                    const explicit = await check('/api/auth/status',
+                        {signal: new AbortController().signal});
+                    const request = await check(new Request('/api/auth/status'));
+                    return [callerResult, requestResult, raw, explicit, request];
+                } finally {
+                    window.GmsDocumentAbort = original;
+                }
+            }""")
+            self.assertEqual(result, ["AbortError"] * 5)
         finally:
             page.close()
 
@@ -203,6 +367,62 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_imported_document_is_rendered_and_manual_document_remains_editable(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('notes', null)")
+            page.locator("#page-notes .kb-layout").wait_for(state="visible")
+            # Use an actual authenticated upload before testing the renderer.
+            uploaded = page.request.post(self.base_url + "/api/knowledge/upload", multipart={
+                "space_id": "gms",
+                "file": {"name": "readonly-browser-guide.md", "mimeType": "text/markdown",
+                         "buffer": b"# Browser guide\n\n**Imported evidence**\n\n| A | B |\n| --- | --- |\n| one | two |"},
+            })
+            self.assertTrue(uploaded.ok, uploaded.text())
+            doc = uploaded.json()["data"]
+            self.assertTrue(doc["read_only"])
+            page.evaluate("(id) => kbOpenDoc(id)", doc["doc_id"])
+            expect(page.locator("#kb-doc-preview")).to_be_visible()
+            expect(page.locator("#kb-doc-preview strong")).to_have_text("Imported evidence")
+            expect(page.locator("#kb-doc-preview table")).to_be_visible()
+            expect(page.locator("#kb-doc-preview .kb-document h1")).to_have_text("Browser guide")
+            expect(page.locator("#kb-doc-title")).to_be_hidden()
+            expect(page.locator("[data-kb-title-text]")).to_be_visible()
+            expect(page.locator('#kb-editor [data-click="kbSaveDoc"]')).to_be_hidden()
+            expect(page.locator('#kb-editor [data-click="kbOpenVersionUpload"]')).to_be_visible()
+            self.assertEqual(page.request.put(
+                self.base_url + "/api/knowledge/docs/" + doc["doc_id"],
+                data={"content_md": "forbidden edit"},
+            ).status, 409)
+            result = page.evaluate("""async () => {
+                const imported = {doc_id: 'readonly-fixture', node_id: 'fixture-node', title: 'Imported guide',
+                    read_only: true, source_file: 'guide.pdf', original_attachment_id: 'att_fixture',
+                    original_sha256: 'a'.repeat(64), tags: ['GMS'],
+                    content_md: '# Guide\\n\\n**Important**\\n\\n| A | B |\\n| --- | --- |\\n| one | two |\\n\\n<img src=x onerror=alert(1)>'};
+                kbApplyDocumentMode(imported);
+                const preview = document.getElementById('kb-doc-preview');
+                const editor = document.getElementById('kb-doc-content');
+                const save = document.querySelector('#kb-editor [data-click="kbSaveDoc"]');
+                const update = document.querySelector('#kb-editor [data-click="kbOpenVersionUpload"]');
+                const original = document.querySelector('[data-kb-original]');
+                const readOnly = editor.hidden && editor.readOnly && save.hidden && !update.hidden;
+                const rendered = !!preview.querySelector('strong') && !!preview.querySelector('table')
+                    && !preview.querySelector('img') && preview.textContent.includes('<img');
+                const originalBound = original.href.includes('/readonly-fixture/attachments/att_fixture/download');
+                kbApplyDocumentMode(imported, {version_no: 1, title: 'History', content_md: 'old'});
+                const historical = update.hidden && save.hidden && !document.querySelector('[data-click="kbReturnCurrent"]').hidden;
+                kbApplyDocumentMode({doc_id: 'manual', title: 'Note', read_only: false, content_md: '# Note'});
+                const reader = editor.hidden && editor.readOnly && save.hidden && !preview.hidden;
+                kbStartEdit();
+                const editable = reader && !editor.hidden && !editor.readOnly && !save.hidden && update.hidden && preview.hidden
+                    && !document.getElementById('kb-doc-title').hidden && document.querySelector('[data-kb-title-text]').hidden;
+                return {readOnly, rendered, originalBound, historical, editable};
+            }""")
+            assert all(result.values()), result
+        finally:
+            page.close()
+
     def test_compact_knowledge_and_suite_toolbars_share_geometry(self):
         page = self.new_page()
         try:
@@ -232,7 +452,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                 return page.locator(root).evaluate("""stack => {
                     const [toolbar, content] = stack.children;
                     const panels = content.matches('.ui-workspace-panel')
-                        ? [toolbar, content] : [toolbar, ...content.children];
+                        ? [toolbar, content] : [toolbar, ...content.querySelectorAll(':scope > .ui-workspace-panel')];
                     const a = toolbar.getBoundingClientRect();
                     const b = content.getBoundingClientRect();
                     return {gap: b.top - a.bottom, toolbarHeight: a.height,
@@ -280,7 +500,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             # 模拟 localStorage 里保存了一个已恢复的会话 ID，且服务端按
             # 恢复链路返回落盘对话记录（Controller 重启后的真实响应形态）。
             page.evaluate("""() => {
-                localStorage.setItem('gms_agent_session_id', 'sid-recovered');
+                window.gmsWritePrivateStorage('gms_agent_session_id', 'sid-recovered');
                 agentSessionId = 'sid-recovered';
             }""")
             page.route("**/api/agent/sessions/sid-recovered", lambda route: route.fulfill(
@@ -306,7 +526,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             expect(page.locator("#agent-chat-messages")).to_contain_text("跑 CtsWifiTestCases")
             expect(page.locator("#agent-chat-messages")).to_contain_text("工作流已完成")
             self.assertEqual(
-                page.evaluate("localStorage.getItem('gms_agent_session_id')"), "sid-recovered")
+                page.evaluate("window.gmsReadPrivateStorage('gms_agent_session_id')"), "sid-recovered")
         finally:
             page.close()
 
@@ -383,7 +603,7 @@ class AgentSessionRestartTests(RuntimeUiHarness):
             page.evaluate("switchPage('agent', null)")
             page.wait_for_timeout(600)
             self.assertEqual(
-                page.evaluate("localStorage.getItem('gms_agent_session_id')"),
+                page.evaluate("window.gmsReadPrivateStorage('gms_agent_session_id')"),
                 session_id, "强刷不得清掉本地会话 ID")
             expect(page.locator("#agent-chat-messages")).to_contain_text(
                 "重启恢复回归：跑 CtsWifiTestCases", timeout=8000)

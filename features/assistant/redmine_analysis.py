@@ -14,7 +14,6 @@ from features.redmine import (
     get_analysis_for_assistant,
 )
 from foundation.error_model import ApiError
-from foundation.redaction import redact_sensitive_data
 from foundation.timestamps import elapsed_seconds
 
 from .response import ToolResult
@@ -22,10 +21,9 @@ from .route_invocation import guarded_tool_call
 from .session_log import (
     _append_message,
     _append_step,
-    _persist_transcript,
-    _settle_step,
     clear_monitor_recovery,
     confirm_monitor_recovery,
+    update_step,
 )
 from .session_registry import (
     AgentRequestShim,
@@ -208,11 +206,8 @@ def _update_step(session, active, status, detail):
                      {"redmine_run_id": active["redmine_run_id"], "redmine_issue_id": active["redmine_issue_id"]})
         active["redmine_step_id"] = session["steps"][-1]["id"]
         save_session_anchor(session)
-    elif (step.get("status"), step.get("detail")) != (status, detail):
-        step.update(status=status, detail=redact_sensitive_data(detail), created_at=step.get("created_at") or _now_iso())
-        _settle_step(step)  # 终态补记 finished_at / duration_seconds
-        session["updated_at"] = _now_iso()
-        _persist_transcript(session)
+    else:
+        update_step(session, step, status, detail)
 
 
 def _activity_summary(active: dict, events: list[dict]) -> str:
@@ -285,9 +280,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
     try:
         while monitor_run_is_current(session, monitor_token):
             if time.monotonic() >= deadline:
-                clear_monitor_recovery(
-                    session, active, status="warning", detail="会话重启恢复后等待超时。",
-                )
+                clear_monitor_recovery(session, active)
                 _update_step(session, active, "warning", "本会话等待超时，后台分析未被取消。")
                 finish_run_state(session, "idle")
                 _append_message(session, "assistant", f"Redmine #{issue_id} 仍可在单号分析页面查看。任务：{run_id}。")
@@ -298,10 +291,7 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
             if not outcome.success:
                 errors += 1
                 if errors >= 3 or 400 <= (outcome.data or {}).get("status_code", 500) < 500:
-                    clear_monitor_recovery(
-                        session, active, status="warning",
-                        detail=f"恢复后跟踪失败：{outcome.error}"[:200],
-                    )
+                    clear_monitor_recovery(session, active)
                     _update_step(session, active, "warning", outcome.error)
                     finish_run_state(session, "idle")
                     _append_message(session, "assistant", f"无法继续跟踪 Redmine #{issue_id}：{outcome.error}\n任务：{run_id}。后台任务未被重复提交或取消。")

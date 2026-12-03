@@ -419,3 +419,7 @@ html[data-ui-type-root="shell"] .host-pane-label-icon { font-size: 17px; }
 
 /* Radar change semantics use the same typography tokens as other data pages. */
 html[data-ui-type-root="update-radar"] :is(.radar-subtitle,.radar-added,.radar-modified,.radar-removed,.radar-warning) { font-weight: var(--ui-type-weight-bold); }
+
+/* Keep Markdown code and line-number metrics identical. */
+.markdown-code pre.markdown-code-numbered > code,
+.markdown-code-gutter { font: inherit; line-height: inherit; }

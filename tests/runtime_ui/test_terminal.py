@@ -556,8 +556,8 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                     terminalHeader: getComputedStyle(document.querySelector('#page-terminal .host-workspace-pane-header')).display,
                     desktopReady: document.getElementById('page-desktop').classList.contains('host-workspace-ready'),
                     terminalReady: document.getElementById('page-terminal').classList.contains('host-workspace-ready'),
-                    savedDesktopLayout: JSON.parse(localStorage.getItem('gms_host_workspace')).layout,
-                    savedTerminalLayout: JSON.parse(localStorage.getItem('gms_terminal_workspace')).layout,
+                    savedDesktopLayout: JSON.parse(window.gmsReadPrivateStorage('gms_host_workspace')).layout,
+                    savedTerminalLayout: JSON.parse(window.gmsReadPrivateStorage('gms_terminal_workspace')).layout,
                   };
 
                   applyClusterMode(true);
@@ -1231,7 +1231,7 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 ),
             )
             persisted = page.evaluate(
-                "JSON.parse(localStorage.getItem('gms_terminal_workspace'))"
+                "JSON.parse(window.gmsReadPrivateStorage('gms_terminal_workspace'))"
             )
             self.assertEqual(persisted["panes"], [{"hostId": "default"}])
 

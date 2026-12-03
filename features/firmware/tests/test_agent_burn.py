@@ -145,6 +145,7 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
         async def authenticate_test_request(request, call_next):
             if self.current_user is not None:
                 request.state.current_user = self.current_user
+                request.state.auth_method = "agent_token" if self.current_user.role == AGENT_ROLE else "session"
             return await call_next(request)
 
         self.app.include_router(api.router)
@@ -156,7 +157,8 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
 
     def _set_principal(self, role: str) -> None:
         self.current_user = CurrentUser(
-            id=f"id-{role}", username=role, role=role
+            id=f"id-{role}", username=role, role=role,
+            resource_owner_id="enrolling-account" if role == AGENT_ROLE else f"id-{role}",
         )
 
     def test_agent_principal_passes_gate_without_elevation(self):

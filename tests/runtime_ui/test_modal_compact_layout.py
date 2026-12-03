@@ -20,6 +20,49 @@ class CompactModalLayoutTests(RuntimeUiHarness):
             directory.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(directory / f'compact-{name}-{page.viewport_size["width"]}.png'), animations='disabled')
 
+    def test_knowledge_upload_uses_compact_stable_height(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            modal = page.locator('#kb-upload-modal')
+            panel = modal.locator('.modal-content')
+            status = modal.locator('#kb-upload-status')
+            body = modal.locator('.modal-body')
+            for viewport in VIEWPORTS:
+                with self.subTest(viewport=viewport):
+                    page.set_viewport_size(viewport)
+                    page.evaluate("""() => {
+                        const modal = document.getElementById('kb-upload-modal');
+                        modal.querySelector('.tech-intro').textContent =
+                            '将文件加入当前知识库目录，上传后解析为只读正文。 当前为公共知识库，文件及历史版本将向所有登录用户开放，请确认有共享授权且不含私人凭据。';
+                        modal.querySelector('#kb-upload-status').textContent = '';
+                        ModalManager.open(modal.id);
+                    }""")
+                    expect(panel).to_be_visible()
+                    expect(status).to_be_hidden()
+                    idle = panel.bounding_box()
+                    self.assertLessEqual(idle['height'], 381)
+                    for message in ('上传解析中 11/15: Rockchip_Developer_Guide_Android14_GKI_CN.md',
+                                    '上传解析中 12/15: ' + 'long_file_name_' * 15 + '.md'):
+                        status.evaluate('(el, text) => el.textContent = text', message)
+                        expect(status).to_be_visible()
+                        self.assertAlmostEqual(panel.bounding_box()['height'], idle['height'], delta=1)
+                        status.scroll_into_view_if_needed()
+                        self.assertLessEqual(status.bounding_box()['y'] + status.bounding_box()['height'],
+                                             panel.bounding_box()['y'] + panel.bounding_box()['height'] + 1)
+                        self.assertTrue(body.evaluate('el => el.scrollWidth <= el.clientWidth + 1'))
+                    if viewport['width'] >= 1200:
+                        status.evaluate("(el) => el.textContent = '上传解析中 11/15: Rockchip_Developer_Guide_Android14_GKI_CN.md'")
+                        body.evaluate("el => el.scrollTop = 0")
+                        bottom_gap = panel.bounding_box()['y'] + panel.bounding_box()['height'] - (
+                            status.bounding_box()['y'] + status.bounding_box()['height'])
+                        self.assertLessEqual(bottom_gap, 24)
+                        self.capture(page, 'knowledge-upload')
+                    page.evaluate("ModalManager.close('kb-upload-modal')")
+        finally:
+            page.close()
+
     def test_horizontal_dialog_labels_fit_content_and_align(self):
         page = self.new_page()
         try:

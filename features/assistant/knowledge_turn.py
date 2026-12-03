@@ -5,19 +5,19 @@ import asyncio
 import json
 import re
 
-from features.retrieval import collect_answer_evidence, parse_grounded_answer
+from features.retrieval import collect_answer_evidence, is_sts_command_lookup, parse_grounded_answer, sts_plan_commands
 
 from .knowledge_answer import format_knowledge_answer
 from .session_log import _append_message, _append_step
 from .session_registry import _now_iso
 
 
-_LOOKUP = re.compile(r"(?:查询|命令|服务器|地址|路径|参数|含义|是什么)[？?。]?$")
+_LOOKUP = re.compile(r"(?:查询|命令|服务器|地址|路径|参数|含义|是什么|下载\s*(?:链接|入口))[？?。]?$")
 _OVERVIEW = re.compile(r"(?:机制|原理|说明|介绍|怎么解决|如何解决|处理流程|操作步骤|使用方法)[？?。]?$")
 _TECH_TOPIC = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _/+.-]{0,60}(?:固件|机制|规范|认证|配置|架构|协议|功能)[？?。]?$")
 _EXPLICIT = re.compile(r"^(?:根据|基于|查询|查阅)(?:知识空间|上传文档|知识库|文档)")
 _OPERATION = re.compile(
-    r"执行|帮我操作|立即|开始|启动|停止|取消|删除|修改|下载|烧写|刷机|"
+    r"执行|帮我操作|立即|开始|启动|停止|取消|删除|修改|下载(?!\s*(?:地址|链接|入口|路径))|烧写|刷机|"
     r"连接设备|当前设备|我的设备|当前主机|最新|实时|工单|Redmine|Gerrit|"
     r"设备列表|在线设备|运行状态|任务进度|剩余数量|资源占用|主机状态|"
     r"设备温度|设备电量|设备状态|设备数量|设备在线|主机负载|磁盘空间|内存使用率|"
@@ -35,8 +35,10 @@ def knowledge_route(message):
     # route, never a personal-document-only lookup.
     if _PUBLIC_CDD.search(text):
         return None
-    if not text or len(text) > 300 or _OPERATION.search(text):
+    if not text or len(text) > 300 or _OPERATION.search(text) or _EXECUTION.search(text):
         return None
+    if is_sts_command_lookup(text):
+        return "lookup"
     if _OVERVIEW.search(text) or _TECH_TOPIC.fullmatch(text):
         return "overview"
     if _LOOKUP.search(text):
@@ -76,6 +78,24 @@ def relevant_command_claim(statement, direction):
         + opposite + r"|(?:flashing\s+)?" + opposite + r")\b",
         statement, re.IGNORECASE,
     )
+
+
+def _compare_sts_plans(evidence):
+    by_document = {}
+    for item in evidence:
+        if item.document_id not in by_document and (commands := sts_plan_commands(item.text)):
+            by_document[item.document_id] = (item, commands)
+    rows = list(by_document.values())
+    plans = {frozenset(" ".join(command.casefold().split()) for command in commands) for _, commands in rows}
+    if len(plans) < 2:
+        return []
+    lines = ["匹配到的文档记录了不同的 STS 测试计划。选用命令时请核对测试包版本和固件类型。"]
+    citations = []
+    for item, commands in rows:
+        plan_list = "、".join(f"`{command}`" for command in commands)
+        lines.append(f"- {item.title} 中记载 {plan_list}")
+        citations.append((item, commands[0]))
+    return [("\n\n".join(lines), citations)]
 
 
 async def run_knowledge_turn(session, request, req, *, execute, infer):
@@ -127,11 +147,23 @@ async def run_knowledge_turn(session, request, req, *, execute, infer):
         prompt += "本轮只回答用户指定的锁定或解锁方向，不能将相反操作作为前置步骤；不输出其他测试流程。"
     direct = next((item for item in evidence if mode == "lookup"
                    and item.reference == data.get("direct_reference")), None)
+    comparison = _compare_sts_plans(evidence) if mode == "lookup" and is_sts_command_lookup(question) else []
     model_calls = 0
     model_metrics = {}
-    if direct:
-        claims, gaps = [(direct.text.strip(), [(direct, direct.text)])], []
+    # A direct source answer does not probe the engine; preserve its last known state.
+    engine_state = ""
+    if comparison:
+        claims, gaps = comparison, []
+    elif direct:
+        literal = direct.text.strip()
+        # Preserve multiline shell notes as quoted original text, not an
+        # invented or reformatted command sequence.
+        if "\n" in literal:
+            literal = "原文命令片段：\n\n" + "\n".join(f"> {line}" for line in literal.splitlines())
+        claims, gaps = [(literal, [(direct, direct.text)])], []
     elif infer is None:
+        # No engine on this path; keep the backend status the caller recorded.
+        engine_state = ""
         claims, gaps = [], []
     else:
         model_calls = 1
@@ -141,17 +173,19 @@ async def run_knowledge_turn(session, request, req, *, execute, infer):
             )
             model_metrics = {"engine_elapsed_ms": reply.elapsed_ms,
                              "first_text_event_ms": reply.first_text_event_ms}
+            engine_state = "ready" if reply.ok else "failed"
             claims, gaps = (parse_grounded_answer(reply.text, evidence)
                             if reply.ok and not reply.tools_used else ([], []))
         except asyncio.TimeoutError:
+            engine_state = "timeout"
             claims, gaps = [], []
     if session.get("status") == "cancelled":
         return True
     claims = [(statement, cites) for statement, cites in claims if relevant_command_claim(statement, direction)]
-    # Re-resolve only cited passages through the same authenticated boundary.
+    # Re-resolve cited passages first; verify a fallback only if needed.
     refs = {item.reference: item for _, citations in claims for item, _ in citations}
-    if not claims:
-        refs = {evidence[0].reference: evidence[0]}
+    fallback = evidence[0]
+
     async def current(item):
         reply = await execute(session, request, "knowledge_search",
                               {"q": "read:" + item.reference, "limit": 1})
@@ -167,29 +201,42 @@ async def run_knowledge_turn(session, request, req, *, execute, infer):
         return True
     accepted = [(statement, citations) for statement, citations in claims
                 if all(item.reference in valid for item, _ in citations)]
+    if not accepted and not direction and fallback.reference not in refs:
+        refs[fallback.reference] = fallback
+        if await current(fallback):
+            valid.add(fallback.reference)
+    if session.get("status") == "cancelled":
+        return True
     metadata = {"knowledge_route": mode}
+    answer_state = "verified" if accepted else "no_verified_claims"
     if accepted:
         if len(accepted) != len(claims):
             gaps.append("部分原文已变化，未展示对应结论。")
         body, metadata = format_knowledge_answer(accepted, gaps)
         metadata["knowledge_route"] = mode
         status = "done"
-    elif not claims and not direction and evidence[0].reference in valid:
-        item = evidence[0]
-        quoted = "\n".join(f"> {line}" for line in item.text.splitlines())
+    elif not direction and fallback.reference in valid:
+        quoted = "\n".join(f"> {line}" for line in fallback.text.splitlines())
         body, metadata = format_knowledge_answer([("暂未生成可核对的回答。相关原文如下。\n\n" + quoted,
-                                                   [(item, item.text)])], [])
+                                                   [(fallback, fallback.text)])], [])
         metadata["knowledge_route"] = mode
+        answer_state = "verified_source_fallback"
         status = "warning"
     else:
-        body = "未取得可核对的有效结论，或原文已发生变化。请重新查询。"
+        answer_state = "source_recheck_failed" if refs and not valid else "no_verified_claims"
+        body = ("相关原文未能通过当前版本复核，本次不展示未经确认的内容。"
+                if answer_state == "source_recheck_failed" else
+                "已检索到相关资料，但未生成符合本次问题的可核对结论。")
         status = "warning"
     _append_step(session, "知识回答与引用核对", status,
                  "已核对原文引用。" if accepted else "未生成可核对的结论。",
                  data={"kind": "knowledge_answer", "model_calls": model_calls,
                        "citation_check": "literal_and_values", "independent_verification": False,
+                       "answer_state": answer_state, "retrieved_passages": len(evidence),
+                       "verified_sources": len(valid), "accepted_claims": len(accepted),
                        **model_metrics},
                  started_at=model_start)
-    session["agent_backend"] = {"mode": "kkagent", "state": "ready" if accepted else "failed"}
+    if engine_state:
+        session["agent_backend"] = {"mode": "kkagent", "state": engine_state}
     _append_message(session, "assistant", body, data=metadata)
     return True

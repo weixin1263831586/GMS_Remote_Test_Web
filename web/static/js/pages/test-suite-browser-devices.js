@@ -238,7 +238,7 @@ async function loadDeviceGroups() {
 // 主页 ADB 区"只看关注"开关
 function toggleFollowFilter() {
     state.followFilter = !state.followFilter;
-    localStorage.setItem('gms_follow_filter', state.followFilter ? '1' : '0');
+    window.gmsWritePrivateStorage('gms_follow_filter', state.followFilter ? '1' : '0');
     syncFollowFilterBtn();
     renderDevices();
 }

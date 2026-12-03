@@ -3,7 +3,6 @@
 let categorizedTools = {};
 let currentCategory = 'all';
 const CATEGORIES_STORAGE_KEY = 'gms_tools_categories';
-const TOOLS_STORAGE_KEY = 'gms_tools_list';
 
 // 默认分类
 const DEFAULT_CATEGORIES = {
@@ -25,21 +24,17 @@ const commonEmojis = [
     '🔒', '🔓', '🔑', '🗝️', '🔐', '🔎', '🔍', '🔬'
 ];
 
-function loadToolsList() {
+async function loadToolsList() {
+    if (!window.gmsPrivateStorageKey(CATEGORIES_STORAGE_KEY)) return;
     initToolsPageBody('websites');
-    // 首先尝试从服务器同步数据
-    loadToolsFromServer().then(() => {
-        // 服务器同步完成后，继续处理本地数据
-        continueLoadingLocalData();
-    }).catch(() => {
-        // 如果服务器同步失败，继续处理本地数据
-        continueLoadingLocalData();
-    });
+    await loadToolsFromServer();
+    if (!window.gmsPrivateStorageKey(CATEGORIES_STORAGE_KEY)) return;
+    continueLoadingLocalData();
 }
 
 function continueLoadingLocalData() {
     // 检查本地是否有数据
-    const categorizedStored = localStorage.getItem(CATEGORIES_STORAGE_KEY);
+    const categorizedStored = window.gmsReadPrivateStorage(CATEGORIES_STORAGE_KEY);
     if (categorizedStored) {
         try {
             categorizedTools = JSON.parse(categorizedStored);
@@ -56,28 +51,6 @@ function continueLoadingLocalData() {
         } catch (e) {
             console.error('加载分类数据失败:', e);
         }
-    }
-
-    try {
-        const legacy = JSON.parse(localStorage.getItem(TOOLS_STORAGE_KEY));
-        if (Array.isArray(legacy)) {
-            categorizedTools = {};
-            for (const tool of legacy) {
-                if (typeof tool?.url !== 'string' || !tool.url) continue;
-                const text = `${tool.url} ${tool.title || ''}`.toLowerCase();
-                let category = COMPANY_CATEGORY;
-                if (!COMPANY_KEYWORDS.some(keyword => text.includes(keyword))) {
-                    if (/google|gmail|youtube/.test(text)) category = 'Google';
-                    else if (/github|gitlab|stackoverflow/.test(text)) category = '开发工具';
-                }
-                (categorizedTools[category] ||= []).push(tool);
-            }
-            saveCategories({ sync: false });
-            renderToolsGrid();
-            return;
-        }
-    } catch (error) {
-        console.error('加载旧书签失败:', error);
     }
 
     // 使用默认数据
@@ -103,7 +76,7 @@ function continueLoadingLocalData() {
 
 function saveCategories({ sync = true } = {}) {
     // Persist locally; synchronize only explicit user changes.
-    localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(categorizedTools));
+    window.gmsWritePrivateStorage(CATEGORIES_STORAGE_KEY, JSON.stringify(categorizedTools));
 
     if (sync) {
         void syncToolsToServer();

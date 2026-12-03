@@ -58,6 +58,7 @@ RUNTIME_ASSETS = (
 ARCHITECTURE_SOURCES = (
     "platform-topology.mmd", "usbip-topology.mmd", "aoa-topology.mmd",
     "firmware-topology.mmd", "test-flow-topology.mmd", "agent-analysis-topology.mmd",
+    "identity-topology.mmd", "knowledge-assistant-topology.mmd",
 )
 REQUIRED_UI_PAGES = (
     "features/automation/ui/page.html",

@@ -77,15 +77,27 @@ def expired_session_payload(session_id: str) -> dict[str, Any]:
     }
 
 
-async def get_or_create_session(session_id: str | None, client_id: str) -> dict[str, Any]:
+def session_owned_by(record, client_id: str, owner_id: str = "") -> bool:
+    """An explicit owner always wins over an actor/client identifier."""
+    if not record:
+        return False
+    recorded_owner = str(record.get("owner_id") or "")
+    # Existing private resources always require their explicit owner.
+    # The client argument is only the owner for callers that create a
+    # human/development session without a separate actor.
+    return bool(recorded_owner and recorded_owner == (owner_id or client_id))
+
+
+async def get_or_create_session(session_id: str | None, client_id: str, owner_id: str = "") -> dict[str, Any]:
     async with _agent_sessions_lock:
         existing = _agent_sessions.get(session_id or "")
-        sid = session_id if existing and existing.get("client_id") == client_id else str(uuid.uuid4())
+        sid = session_id if session_owned_by(existing, client_id, owner_id) else str(uuid.uuid4())
         session = _agent_sessions.get(sid)
         if not session:
             session = {
                 "session_id": sid,
                 "client_id": client_id,
+                "owner_id": owner_id or client_id,
                 "title": "",
                 "status": "idle",
                 "messages": [],
@@ -97,6 +109,9 @@ async def get_or_create_session(session_id: str | None, client_id: str) -> dict[
                 "updated_at": _now_iso(),
             }
             _agent_sessions[sid] = session
+        if not session.get("owner_id"):
+            session["owner_id"] = owner_id or client_id
+        session["client_id"] = client_id
         session["updated_at"] = _now_iso()
         return session
 
@@ -202,7 +217,7 @@ def finish_run_state(session: dict[str, Any], status: str) -> None:
     """
     # A recovered monitor is transient. Final status belongs to the real task.
     if session.get("active_run"):
-        from .session_log import clear_monitor_recovery
+        from .session_log import active_monitor_step, clear_monitor_recovery, update_step
 
         uncertain = status in {"error", "cancelled"}
         clear_monitor_recovery(
@@ -210,9 +225,15 @@ def finish_run_state(session: dict[str, Any], status: str) -> None:
             status="warning" if uncertain else "done",
             detail="已停止跟踪，后台任务状态未确认；请到对应任务页面查看。" if uncertain else "",
         )
+        step = active_monitor_step(session, session["active_run"])
+        if step and step.get("status") == "running":
+            update_step(session, step, "warning", "监控已结束，后台任务最终状态未确认。")
     session["status"] = status
     session["active_run"] = None
     clear_session_anchor(session)
+    from .session_log import _persist_transcript
+
+    _persist_transcript(session)
 
 
 def owner_id_from_request_shim(request_shim: Any) -> str:
@@ -260,9 +281,8 @@ def restore_session(session_id: str, client_id: str, owner_id: str = "") -> dict
     锚点存的是会话创建时的 ``client_id``（浏览器稳定 ID）；而路由收到的
     请求主体身份可能是 agent/自动化 actor id（``agent:tok`` 等，ADR 0010
     下与 resource_owner_id 不同）。调用方需同时传入请求主体的
-    resource_owner_id 做属主判定：client_id 直接命中，或 owner 命中，
-    才允许恢复；恢复出的会话以请求主体身份为准，否则同属主重启后将
-    永远「过期」。
+    resource_owner_id 做属主判定：必须命中明确的 owner，
+    不允许通过旧 client_id 绕过资源归属。恢复时保留原 owner。
 
     同属主已有内存会话时必须复用现有对象（只重绑请求主体身份），不能
     从锚点重建覆盖：内存对象正被活跃监控任务持有并更新，重建会让
@@ -272,8 +292,7 @@ def restore_session(session_id: str, client_id: str, owner_id: str = "") -> dict
         anchor = session_store.load_anchors().get(session_id)
         if not anchor:
             return None
-        owner_matches = bool(owner_id) and anchor.get("owner_id") == owner_id
-        if anchor.get("client_id") != client_id and not owner_matches:
+        if not session_owned_by(anchor, client_id, owner_id):
             return None
         existing = _agent_sessions.get(session_id)
         if existing and str(existing.get("owner_id") or "") == str(anchor.get("owner_id") or ""):
@@ -288,15 +307,13 @@ def restore_session(session_id: str, client_id: str, owner_id: str = "") -> dict
                 session["owner_id"] = owner_id
             # Restore history before the first recovery step can replace its transcript.
             transcript = session_store.load_transcript(session_id)
-            if transcript and (
-                (owner_id and transcript.get("owner_id") == owner_id)
-                or (not owner_id and transcript.get("client_id") == client_id)
-            ):
+            if session_owned_by(transcript, client_id, owner_id):
                 session["messages"] = list(transcript.get("messages") or [])
                 session["steps"] = list(transcript.get("steps") or [])
-            from .session_log import clear_legacy_monitor_steps
+            from .session_log import clear_legacy_monitor_steps, close_unowned_steps
 
             clear_legacy_monitor_steps(session)
+            close_unowned_steps(session)
             _agent_sessions[session_id] = session
         return session
 
@@ -317,9 +334,7 @@ def _restore_session_from_transcript(
         return None
     if not record:
         return None
-    if record.get("client_id") != client_id and not (
-        owner_id and record.get("owner_id") == owner_id
-    ):
+    if not session_owned_by(record, client_id, owner_id):
         return None
     session = {
         "session_id": session_id,
@@ -336,12 +351,14 @@ def _restore_session_from_transcript(
         "updated_at": record.get("updated_at") or "",
         "recovered": True,
     }
-    if session["status"] in {"running", "monitoring", "thinking"}:
+    if session["status"] in {"running", "monitoring", "thinking", "planning", "awaiting_authorization", "analyzing"}:
         # 记录里的运行状态已无人续接，不能伪装成进行中。
         session["status"] = "idle"
-    from .session_log import clear_legacy_monitor_steps
+    from .session_log import _persist_transcript, clear_legacy_monitor_steps, close_unowned_steps
 
     clear_legacy_monitor_steps(session)
+    close_unowned_steps(session)
+    _persist_transcript(session)
     _agent_sessions[session_id] = session
     return session
 
@@ -368,18 +385,14 @@ def _session_directory(client_id: str, owner_id: str) -> list[dict[str, Any]]:
     """
     entries: dict[str, dict[str, Any]] = {}
     for session_id, session in _agent_sessions.items():
-        if session.get("client_id") == client_id or (
-            owner_id and session.get("owner_id") == owner_id
-        ):
+        if session_owned_by(session, client_id, owner_id):
             entries[session_id] = _session_directory_entry(session_id, {})
     try:
         anchors = session_store.load_anchors()
     except Exception:
         anchors = {}
     for session_id, anchor in anchors.items():
-        matched = anchor.get("client_id") == client_id or (
-            owner_id and anchor.get("owner_id") == owner_id
-        )
+        matched = session_owned_by(anchor, client_id, owner_id)
         if matched and session_id not in entries:
             entries[session_id] = _session_directory_entry(session_id, anchor)
     try:
@@ -387,9 +400,7 @@ def _session_directory(client_id: str, owner_id: str) -> list[dict[str, Any]]:
     except Exception:
         transcripts = {}
     for session_id, record in transcripts.items():
-        matched = record.get("client_id") == client_id or (
-            owner_id and record.get("owner_id") == owner_id
-        )
+        matched = session_owned_by(record, client_id, owner_id)
         if matched and session_id not in entries:
             entries[session_id] = {
                 "session_id": session_id,
@@ -405,11 +416,11 @@ def _session_directory(client_id: str, owner_id: str) -> list[dict[str, Any]]:
 def delete_session(session_id: str, client_id: str, owner_id: str):
     """Discard an owned session from live state, anchors or saved transcripts."""
     session = _agent_sessions.get(session_id)
-    if not session or session.get("client_id") != client_id:
+    if not session_owned_by(session, client_id, owner_id):
         session = restore_session(session_id, client_id, owner_id)
     if not session:
         session = _restore_session_from_transcript(session_id, client_id, owner_id)
-    if not session or session.get("client_id") != client_id:
+    if not session_owned_by(session, client_id, owner_id):
         return error_response("Agent session not found", 404)
     if session.get("agent_image_busy"):
         return error_response("图片分析尚未结束，请取消或等待完成后删除会话", 409)

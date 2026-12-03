@@ -106,7 +106,7 @@ async function startTest() {
         if (clusterJobId) {
             state.clusterJobId = clusterJobId;
             resetClusterEventCursor();
-            sessionStorage.setItem('active_cluster_job', clusterJobId);
+            window.gmsWritePrivateStorage('active_cluster_job', clusterJobId, true);
             window.GmsWorkspace?.update({
                 worker_id: workspaceWorkerId(),
                 device_ids: devices,
@@ -174,7 +174,7 @@ async function stopTest() {
         state.testStopping = false;
         state.clusterJobId = '';
         resetClusterEventCursor();
-        sessionStorage.removeItem('active_cluster_job');
+        window.gmsRemovePrivateStorage('active_cluster_job', true);
         window.GmsWorkspace?.update({cluster_job_id: '', attempt_id: ''}, {source: 'test-stop'});
         updateTestToggleButton(false);
 

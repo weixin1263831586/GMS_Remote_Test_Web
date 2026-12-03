@@ -1,5 +1,107 @@
 // Shared API helpers.
 
+// Pin each document to the identity it was initialized with. Cookies are
+// shared across tabs; an old document must never act with a new account.
+let gmsDocumentActor = null;
+let gmsIdentityReloading = false;
+const gmsNativeFetch = window.fetch.bind(window);
+const GMS_ACCOUNT_EVENT = 'gms_account_session_changed';
+function gmsReloadIdentity() {
+    if (gmsIdentityReloading) return;
+    gmsIdentityReloading = true;
+    window.GmsDocumentAbort?.abort();
+    window.location.reload();
+}
+function gmsPublishIdentityChange() {
+    try { localStorage.setItem(GMS_ACCOUNT_EVENT, String(Date.now()) + ':' + Math.random().toString(36).slice(2)); } catch (_) {}
+    gmsReloadIdentity();
+}
+window.addEventListener('storage', event => {
+    if (event.key === GMS_ACCOUNT_EVENT) gmsReloadIdentity();
+});
+window.addEventListener('pageshow', event => {
+    if (event.persisted) gmsReloadIdentity();
+});
+window.fetch = async function(input, init = {}) {
+    const url = new URL(input instanceof Request ? input.url : input, location.href);
+    let actor = gmsDocumentActor;
+    if (actor === null && window.parent !== window) {
+        try { actor = window.parent.gmsExpectedDocumentActor?.() ?? null; } catch (_) {}
+    }
+    const localApi = url.origin === location.origin && url.pathname.startsWith('/api/');
+    const documentSignal = localApi ? window.GmsDocumentAbort?.signal : null;
+    if (localApi) {
+        if (gmsIdentityReloading || documentSignal?.aborted) {
+            throw new DOMException('登录页面已失效', 'AbortError');
+        }
+        const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+        if (actor !== null) headers.set('X-GMS-Expected-Actor', encodeURIComponent(actor));
+        // Raw fetch callers and Request objects share the document lifetime
+        // without losing their own cancellation signal.
+        const callerSignal = init.signal ?? (input instanceof Request ? input.signal : null);
+        const signal = documentSignal && callerSignal && callerSignal !== documentSignal
+            ? AbortSignal.any([documentSignal, callerSignal])
+            : documentSignal || callerSignal;
+        init = {...init, headers, signal};
+    }
+    const response = await gmsNativeFetch(input, init);
+    if (localApi && (gmsIdentityReloading || documentSignal?.aborted)) {
+        throw new DOMException('登录页面已失效', 'AbortError');
+    }
+    if (localApi && response.headers.get('X-GMS-Identity-Changed') === '1') {
+        gmsReloadIdentity();
+        throw new DOMException('登录身份已变化', 'AbortError');
+    }
+    return response;
+};
+window.gmsExpectedDocumentActor = () => gmsDocumentActor;
+
+// A WebSocket opened by a stale document must not silently adopt the
+// replacement cookie. Pin the handshake to the same identity as fetch.
+// The public actor ID is not a credential: the server still verifies Cookie.
+const GmsNativeWebSocket = window.WebSocket;
+window.WebSocket = class extends GmsNativeWebSocket {
+    constructor(url, protocols) {
+        const endpoint = new URL(url, location.href);
+        if (endpoint.protocol === 'http:') endpoint.protocol = 'ws:';
+        if (endpoint.protocol === 'https:') endpoint.protocol = 'wss:';
+        const localApi = endpoint.host === location.host && endpoint.pathname.startsWith('/api/');
+        let actor = gmsDocumentActor;
+        if (actor === null && window.parent !== window) {
+            try { actor = window.parent.gmsExpectedDocumentActor?.() ?? null; } catch (_) {}
+        }
+        if (localApi) {
+            if (gmsIdentityReloading || window.GmsDocumentAbort?.signal.aborted) {
+                throw new DOMException('登录页面已失效', 'AbortError');
+            }
+            if (actor !== null) endpoint.searchParams.set('_gms_actor', actor);
+        }
+        super(localApi ? endpoint.href : url, protocols);
+    }
+};
+
+// Account-private browser preferences never fall back to a host or an
+// unscoped legacy key. The document actor is pinned until reload.
+window.gmsPrivateStorageKey = function(key) {
+    if (gmsIdentityReloading || !state.authReady || !gmsDocumentActor) return null;
+    return key + ':' + encodeURIComponent(gmsDocumentActor);
+};
+// Storage namespace is fixed by the authenticated document, never by a
+// transient elevated role or a mutable host display name.
+window.gmsReadPrivateStorage = function(key, session = false) {
+    const scoped = window.gmsPrivateStorageKey(key);
+    try { return scoped ? (session ? sessionStorage : localStorage).getItem(scoped) : null; }
+    catch (_) { return null; }
+};
+window.gmsWritePrivateStorage = function(key, value, session = false) {
+    const scoped = window.gmsPrivateStorageKey(key);
+    try { if (scoped) (session ? sessionStorage : localStorage).setItem(scoped, value); } catch (_) {}
+};
+window.gmsRemovePrivateStorage = function(key, session = false) {
+    const scoped = window.gmsPrivateStorageKey(key);
+    try { if (scoped) (session ? sessionStorage : localStorage).removeItem(scoped); } catch (_) {}
+};
+
 window.GmsDocumentAbort = new AbortController();
 window.addEventListener('pagehide', () => window.GmsDocumentAbort.abort());
 window.addEventListener('pageshow', event => {
@@ -104,7 +206,7 @@ async function _apiCallOnce(url, method, data, opts) {
             result = { success: response.ok };
         }
 
-        if (result.client_id) {
+        if (result.client_id && !state.currentUser) {
             const oldClientId = state.clientId;
             state.clientId = result.client_id;
 
@@ -423,8 +525,7 @@ async function copyAuthBootstrapCommand(button) {
 }
 
 function closeAuthGate() {
-    // 关闭后以未认证状态继续初始化应用；记录 dismissed 让后台 401
-    // 不再自动弹回，用户主动操作触发 401 时会重新弹出登录层。
+    // 关闭只解除遮罩，不授权未认证页面启动。账号切换取消时保留已确认会话。
     state.authGateDismissed = !state.authSetupRequired;
     const usernameInput = document.getElementById('auth-username');
     if (usernameInput) {
@@ -432,7 +533,7 @@ function closeAuthGate() {
         usernameInput.readOnly = false;
     }
     hideAuthGate();
-    continueAppInitialization();
+    if (state.authReady) continueAppInitialization();
 }
 
 document.addEventListener('keydown', event => {
@@ -564,37 +665,9 @@ async function submitAuthForm() {
             }
             throw new Error(result.error || result.message || '认证失败');
         }
-        state.currentUser = result.user || null;
-        state.lastConfirmedUser = state.currentUser;
-        state.clientId = result.client_id || result.user?.id || null;
-        _clearElevationExpiryTimer();
-        state.elevated = result.elevated === true;
-        state.elevatedUntil = result.elevated_until || null;
-        if (state.currentUser?.role === 'admin') state.defaultAdminUsername = state.currentUser.username;
-        updateLoginAccountDisplay();
-        state.authReady = true;
-        state.authSetupRequired = false;
-        state.authGateDismissed = false;
-        hideAuthGate();
-        // 主机识别弹框已打开时增量恢复状态，不刷新页面。
-        const detectOpen = typeof ModalManager !== 'undefined' && ModalManager.isOpen('username-detect-modal');
-        if (detectOpen) {
-            debugLog('[Auth] Login succeeded with username-detect open; recovering state without reload');
-            state.usernameDetectShown = true;
-            try {
-                const cur = await fetch('/api/users/current', { credentials: 'same-origin' });
-                if (cur.ok) {
-                    const ud = await cur.json();
-                    if (ud.client_id) state.clientId = ud.client_id;
-                }
-            } catch (e) {
-                debugLog('[Auth] post-login /api/users/current refresh failed:', e);
-            }
-        } else {
-            // No conflicting modal: a full reload is the simplest way to refresh
-            // all auth-gated data and re-run initialization.
-            window.location.reload();
-        }
+        // A successful login replaces the prior cookie. Rebuild all modules
+        // and embedded pages; never re-use the previous account's state.
+        gmsPublishIdentityChange();
     } catch (error) {
         if (message) message.textContent = error.message;
     } finally {
@@ -603,12 +676,9 @@ async function submitAuthForm() {
 }
 
 async function logoutCurrentUser() {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
-    state.currentUser = null;
-    state.lastConfirmedUser = null;
-    state.clientId = null;
-    updateLoginAccountDisplay();
-    showAuthGate(false);
+    const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    if (!response.ok) throw new Error('退出登录失败');
+    gmsPublishIdentityChange();
 }
 
 function updateLoginAccountDisplay() {
@@ -630,7 +700,7 @@ function updateLoginAccountDisplay() {
         return;
     }
     const isAdmin = user.role === 'admin';
-    target.textContent = `👤 ${isAdmin ? '管理员' : '普通用户'}`;
+    target.textContent = isAdmin ? '👑 管理员' : '👤 普通用户';
     target.dataset.lastConfirmedRole = target.textContent;
     target.title = `当前登录：${user.username}（${isAdmin ? '管理员' : '普通用户'}）`;
     target.setAttribute('aria-label', target.title);
@@ -708,11 +778,8 @@ async function selectClientAccountSwitch(target) {
         ModalManager.open('client-account-switch-modal');
         return;
     }
+    // Keep the existing authenticated session until the replacement succeeds.
     closeClientAccountSwitchModal();
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
-    state.currentUser = null;
-    state.clientId = null;
-    updateLoginAccountDisplay();
     const usernameInput = document.getElementById('auth-username');
     if (usernameInput) {
         usernameInput.dataset.accountSwitchTarget = target;
@@ -726,10 +793,23 @@ async function selectClientAccountSwitch(target) {
     document.getElementById('auth-password')?.focus();
 }
 
+function restoreAccountPreferences() {
+    state.groupView = window.gmsReadPrivateStorage('gms_group_view') === '1';
+    state.followFilter = window.gmsReadPrivateStorage('gms_follow_filter') !== '0';
+    try {
+        const groups = JSON.parse(window.gmsReadPrivateStorage('gms_collapsed_groups') || '[]');
+        state.collapsedGroups = new Set(Array.isArray(groups) ? groups : []);
+    } catch (_) { state.collapsedGroups = new Set(); }
+    state.currentLogTab = window.gmsReadPrivateStorage('gms_test_log_tab', true) === 'module' ? 'module' : 'system';
+    state.browserNotificationsEnabled = window.gmsReadPrivateStorage('gms_browser_notifications') === 'true'
+        && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+}
+
 async function ensureAuthenticatedBeforeAppStart() {
     // Admin role authority and temporary user grants share the effective status.
     // Restoring a browser tab must not revoke another tab's session grant.
     const status = await fetchAuthStatus();
+    gmsDocumentActor = status.authenticated && status.user?.id ? 'user:' + status.user.id : 'anonymous';
     state.authRequired = status.auth_required !== false;
     state.defaultAdminUsername = String(status.default_admin_username || '').trim();
     state.authSetupRequired = Boolean(status.setup_required);
@@ -741,6 +821,7 @@ async function ensureAuthenticatedBeforeAppStart() {
         state.clientId = null;
         updateLoginAccountDisplay();
         state.authReady = !state.authRequired;
+        if (state.authReady) restoreAccountPreferences();
         state.elevated = false;
         state.elevatedUntil = null;
         if (state.authRequired) {
@@ -756,6 +837,7 @@ async function ensureAuthenticatedBeforeAppStart() {
     state.clientId = status.user?.id || null;
     updateLoginAccountDisplay();
     state.authReady = true;
+    restoreAccountPreferences();
     _clearElevationExpiryTimer();
     if (status.elevated) {
         _markElevated(status.elevated_until);
@@ -780,7 +862,7 @@ function applyRoleBasedUiAccess() {
 }
 
 function isPlatformAdmin() {
-    return !state.authRequired || state.currentUser?.role === 'admin';
+    return state.currentUser ? state.currentUser.role === 'admin' : !state.authRequired;
 }
 
 window.AnalysisMode = AnalysisMode;

@@ -200,77 +200,12 @@ function renderWeeklyReportAi(d) {
         box.id = 'weekly-report-ai';
         content.insertBefore(box, content.firstChild);
     }
-    const html = _renderMarkdownLite(d.aiSummary);
+    const html = GmsMarkdown.render(d.aiSummary, 'weekly');
     box.innerHTML = `
         <div style="background: linear-gradient(135deg, var(--primary-color, #2563eb), #7c3aed); color: white; border-radius:10px; padding:12px 16px; margin-bottom:14px;">
             <div data-ui-type-size="card" data-ui-type-weight="bold" style="margin-bottom:8px; display:flex; align-items:center; gap:6px; ">✨ AI 周报总结 ${d.aiProvider ? `<span data-ui-type-size="small" data-ui-type-weight="regular" style="opacity:0.8; ">· ${_esc(d.aiProvider)}</span>` : ''}</div>
             <div data-ui-type-size="body" style="background: rgba(255,255,255,0.14); border-radius:8px; padding:12px 14px; line-height:1.75; ">${html}</div>
         </div>`;
-}
-
-// 轻量渲染标题、列表、粗体、代码和段落。
-function _renderMarkdownLite(md) {
-    const lines = String(md || '').split('\n');
-    const out = [];
-    let i = 0;
-    const inline = (s) => _esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code style="background:rgba(0,0,0,0.15);padding:0 3px;border-radius:3px;">$1</code>');
-    // 每两个前导空格表示一级；圆点和数字标记后的空格可选。
-    const ITEM_RE = /^(\s*)(?:(?:-|\*)\s+|•\s*|\d+\.\s*)(.*)$/;
-    const matchItem = (line) => {
-        const m = ITEM_RE.exec(line);
-        if (!m) return null;
-        const indent = Math.floor((m[1] || '').length / 2); // 2 空格一级
-        return { indent, text: m[2] };
-    };
-    while (i < lines.length) {
-        const line = lines[i];
-        const trimmed = line.trim();
-        if (!trimmed) { i++; continue; }
-        if (/^## /.test(trimmed)) {
-            out.push(`<h4 data-ui-type-size="card" style="margin:10px 0 4px; ">${inline(trimmed.slice(3))}</h4>`);
-            i++; continue;
-        }
-        if (/^### /.test(trimmed)) {
-            out.push(`<div data-ui-type-size="body" data-ui-type-weight="bold" style="margin:8px 0 2px; ">${inline(trimmed.slice(4))}</div>`);
-            i++; continue;
-        }
-        // 列表块：连续若干行，每行都符合（含缩进子项）。用缩进层级嵌套渲染。
-        if (matchItem(line)) {
-            const root = [];
-            const buildLevel = (items) => {
-                const ul = [];
-                let idx = 0;
-                while (idx < items.length) {
-                    const cur = items[idx];
-                    const children = [];
-                    let j = idx + 1;
-                    while (j < items.length && items[j].indent > cur.indent) {
-                        children.push(items[j]);
-                        j++;
-                    }
-                    const childHtml = children.length ? buildLevel(children) : '';
-                    const pad = cur.indent * 16;
-                    ul.push(`<li style="margin:3px 0; padding-left:${pad + 14}px; position:relative;"><span style="position:absolute;left:${pad}px;top:0;">•</span>${inline(cur.text)}${childHtml}</li>`);
-                    idx = j;
-                }
-                return `<ul style="margin:3px 0 6px 4px; padding:0; list-style:none;">${ul.join('')}</ul>`;
-            };
-            const collected = [];
-            while (i < lines.length) {
-                const it = matchItem(lines[i]);
-                if (it) { collected.push(it); i++; continue; }
-                // 列表内允许空行（跳过），但遇到非列表非空行则结束。
-                if (lines[i].trim() === '') { i++; continue; }
-                break;
-            }
-            if (collected.length) out.push(buildLevel(collected));
-            continue;
-        }
-        // 普通段落
-        out.push(`<p style="margin:4px 0;">${inline(trimmed)}</p>`);
-        i++;
-    }
-    return out.join('');
 }
 
 function _themesText(themes, max) {

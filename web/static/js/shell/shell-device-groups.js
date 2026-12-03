@@ -183,7 +183,7 @@
                     const gid = tEl.dataset.mgmtToggle;
                     if (state.collapsedGroups.has(gid)) state.collapsedGroups.delete(gid);
                     else state.collapsedGroups.add(gid);
-                    localStorage.setItem('gms_collapsed_groups', JSON.stringify([...state.collapsedGroups]));
+                    window.gmsWritePrivateStorage('gms_collapsed_groups', JSON.stringify([...state.collapsedGroups]));
                     displayDevicesManagement(filteredDevicesForView());
                     return;
                 }

@@ -318,14 +318,13 @@ class GmsAssistantProxySecurityTests(_IsolatedEnvTestCase):
         self.assertNotIn("x-api-key", {key.lower() for key in captured[0]["headers"]})
 
     def test_browser_session_credentials_never_reach_upstream(self):
-        # 无效 Cookie 在 dev 模式解析为匿名；Authorization 用非 Bearer
-        # 形式（Basic）——无效 Bearer 会被鉴权层在代理之前 fail-closed，
-        # 由下一条测试单独验证。
+        # An unrelated browser cookie and Basic credentials must not be proxied.
+        # Invalid platform session cookies are tested separately below.
         resp, captured = self._proxy_request(
             "https://assistant.example",
             "/gms-assistant/api/public/agents/demo/chat",
             request_headers={
-                "Cookie": "gms_session=controller-secret",
+                "Cookie": "browser_cookie=controller-secret",
                 "Authorization": "Basic dXNlcjpwYXNz",
                 "Accept": "application/json",
             },
@@ -337,6 +336,15 @@ class GmsAssistantProxySecurityTests(_IsolatedEnvTestCase):
         self.assertNotIn("authorization", sent)
         self.assertEqual(sent.get("accept"), "application/json")
         self.assertEqual(sent.get("host"), "assistant.example")
+
+    def test_invalid_session_cookie_fails_closed_before_upstream(self):
+        resp, captured = self._proxy_request(
+            "https://assistant.example",
+            "/gms-assistant/api/public/agents/demo/chat",
+            request_headers={"Cookie": "gms_session=invalid-session"},
+        )
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(captured, [])
 
     def test_invalid_bearer_on_proxied_path_fails_closed_before_upstream(self):
         # Invalid Bearer never downgrades to anonymous

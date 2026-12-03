@@ -236,7 +236,7 @@ function clearActiveTestContext() {
     state.testing = false;
     state.testStarting = false;
     state.testStopping = false;
-    sessionStorage.removeItem('active_cluster_job');
+    window.gmsRemovePrivateStorage('active_cluster_job', true);
     updateTestToggleButton(false);
 }
 
@@ -355,7 +355,7 @@ window.addEventListener('gms:workspace-context', event => {
     if (contextJobId && contextJobId !== state.clusterJobId && !reportProvenanceOnly) {
         state.clusterJobId = contextJobId;
         resetClusterEventCursor();
-        sessionStorage.setItem('active_cluster_job', contextJobId);
+        window.gmsWritePrivateStorage('active_cluster_job', contextJobId, true);
         wakeTestStatusPolling();
     }
 
@@ -398,7 +398,7 @@ async function switchTestWorker() {
     state.testing = false;
     state.testStarting = false;
     state.testStopping = false;
-    sessionStorage.removeItem('active_cluster_job');
+    window.gmsRemovePrivateStorage('active_cluster_job', true);
     updateTestToggleButton(false);
     // 切主机后按新的 worker scope 重过滤日志面板，
     // 其他 Worker 的历史保留在 DOM 中（隐藏而非删除）。
@@ -447,7 +447,7 @@ async function refreshTestStatusForWorker(workerId) {
             state.clusterJobId = job.id;
             resetClusterEventCursor();
             state.testStopping = job.status === 'stopping';
-            sessionStorage.setItem('active_cluster_job', job.id);
+            window.gmsWritePrivateStorage('active_cluster_job', job.id, true);
             window.GmsWorkspace?.update(
                 {cluster_job_id: job.id, attempt_id: job.attempt_id || ''},
                 {source: 'worker-switch'}
@@ -462,7 +462,7 @@ async function refreshTestStatusForWorker(workerId) {
             state.testStopping = false;
             state.clusterJobId = '';
             resetClusterEventCursor();
-            sessionStorage.removeItem('active_cluster_job');
+            window.gmsRemovePrivateStorage('active_cluster_job', true);
             window.GmsWorkspace?.update(
                 {cluster_job_id: '', attempt_id: ''},
                 {source: 'worker-switch-idle'}

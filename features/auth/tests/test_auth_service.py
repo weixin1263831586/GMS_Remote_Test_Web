@@ -61,19 +61,23 @@ class AuthServiceConcurrencyTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             db_path = Path(tmp) / 'auth.sqlite3'
             services = [AuthService(db_path), AuthService(db_path)]
-            services[0].create_initial_admin('admin1', 'strongpass1')
-            services[0].create_user('admin2', 'strongpass1', role='admin')
+            admins = [
+                services[0].create_initial_admin('admin1', 'strongpass1'),
+                services[0].create_user('admin2', 'strongpass1', role='admin'),
+            ]
             self.assertEqual(
-                sorted(str(user.get('id') or user.get('username')) for user in services[0].list_users()),
+                sorted(str(user['username']) for user in services[0].list_users()),
                 ['admin1', 'admin2'],
             )
+            self.assertEqual({user['id'] for user in services[0].list_users()},
+                             {admin.id for admin in admins})
             barrier = threading.Barrier(2)
             outcomes = []
 
             def demote(index):
                 barrier.wait()
                 try:
-                    services[index].update_user(f'admin{index + 1}', role='user')
+                    services[index].update_user(admins[index].id, role='user')
                     outcomes.append('demoted')
                 except ValueError:
                     outcomes.append('rejected')

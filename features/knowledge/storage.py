@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -8,7 +9,7 @@ import shutil
 import sqlite3
 import threading
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,29 @@ DB_PATH: Path = settings.data_root / "knowledge/knowledge.sqlite3"
 ATTACHMENT_DIR: Path = settings.data_root / "knowledge/attachments"
 POLICY_IMPORT_SOURCE = "authorized_policy_import"
 POLICY_IMPORT_TAG = "external-policy-ai-approved"
-DEFAULT_SPACES = [
+
+
+class ImportedDocumentReadOnlyError(ValueError):
+    """Imported content is immutable outside the original-file version path."""
+
+
+def is_imported_document(doc: dict[str, Any]) -> bool:
+    return bool(doc.get("source_file") or doc.get("original_attachment_id") or doc.get("source") == POLICY_IMPORT_SOURCE
+                or POLICY_IMPORT_TAG in (doc.get("tags") or []))
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+PUBLIC_KNOWLEDGE_OWNER = "public knowledge"
+PUBLIC_KNOWLEDGE_SPACE = "public_knowledge"
+
+LEGACY_DEFAULT_SPACES = [
     ("gms", "GMS测试", "book-open"),
     ("devices", "设备接入", "plug"),
     ("issues", "问题沉淀", "ticket"),
@@ -102,7 +125,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         self._schema_lock = threading.RLock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.attachment_dir.mkdir(parents=True, exist_ok=True)
-        # 已确保播种默认空间的用户集合（避免每次读操作都跑 COUNT 探测）。
+        # 已完成公共空间初始化或旧空分类清理的账号集合。
         self._ensured_users: set[str] = set()
         self._initialize_schema()
 
@@ -143,54 +166,72 @@ class KnowledgeStore(KnowledgeVersionMixin):
             return {row[0] for row in conn.execute("SELECT DISTINCT user_id FROM knowledge_docs")}
 
     def ensure_default_spaces(self, user_id: str) -> None:
+        """Initialize only the public corpus and retire empty legacy presets."""
         if user_id in self._ensured_users:
-            # Opening the connection detects a runtime data/ deletion and
-            # clears the cache before deciding whether seeding can be skipped.
+            # Detect deletion of the runtime database before trusting the cache.
             with self._connect():
                 pass
             if user_id in self._ensured_users:
                 return
-        now = utc_iso()
         with self._connect() as conn:
-            for idx, (sid, name, icon) in enumerate(DEFAULT_SPACES):
-                hashed_id = _user_default_space_id(user_id, sid)
-                owned = conn.execute(
-                    "SELECT 1 FROM knowledge_spaces WHERE user_id=? AND space_id IN (?, ?)",
-                    (user_id, sid, hashed_id),
-                ).fetchone()
-                if owned:
-                    continue
-                exists = conn.execute(
-                    "SELECT user_id FROM knowledge_spaces WHERE space_id = ?",
-                    (sid,),
-                ).fetchone()
-                space_id = sid if not exists else hashed_id
+            if user_id == PUBLIC_KNOWLEDGE_OWNER:
+                now = utc_iso()
                 conn.execute(
                     """INSERT OR IGNORE INTO knowledge_spaces
                        (space_id, user_id, name, icon, sort_order, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (space_id, user_id, name, icon, idx * 10, now, now),
+                       VALUES (?, ?, ?, ?, 0, ?, ?)""",
+                    (PUBLIC_KNOWLEDGE_SPACE, user_id, "公共知识库", "book-open", now, now),
                 )
+            else:
+                for sid, name, icon in LEGACY_DEFAULT_SPACES:
+                    conn.execute(
+                        """DELETE FROM knowledge_spaces
+                           WHERE user_id=? AND space_id IN (?, ?) AND name=? AND icon=?
+                             AND NOT EXISTS (SELECT 1 FROM knowledge_nodes n
+                                             WHERE n.space_id=knowledge_spaces.space_id
+                                               AND n.user_id=knowledge_spaces.user_id)
+                             AND NOT EXISTS (SELECT 1 FROM knowledge_docs d
+                                             WHERE d.space_id=knowledge_spaces.space_id
+                                               AND d.user_id=knowledge_spaces.user_id)""",
+                        (user_id, sid, _user_default_space_id(user_id, sid), name, icon),
+                    )
             conn.commit()
         self._ensured_users.add(user_id)
 
-    def default_space_id(self, user_id: str, base_id: str = "gms") -> str:
+    def default_space_id(self, user_id: str, base_id: str = "gms", *, create: bool = True) -> str:
+        """Resolve an existing private space; create one only for an actual implicit write."""
         self.ensure_default_spaces(user_id)
         hashed_id = _user_default_space_id(user_id, base_id)
         with self._connect() as conn:
             row = conn.execute(
                 """SELECT space_id FROM knowledge_spaces
-                   WHERE user_id = ? AND space_id IN (?, ?)
-                   ORDER BY CASE WHEN space_id = ? THEN 0 ELSE 1 END LIMIT 1""",
+                   WHERE user_id=? AND space_id IN (?, ?)
+                   ORDER BY CASE WHEN space_id=? THEN 0 ELSE 1 END LIMIT 1""",
                 (user_id, base_id, hashed_id, base_id),
             ).fetchone()
             if row:
                 return row["space_id"]
             row = conn.execute(
-                "SELECT space_id FROM knowledge_spaces WHERE user_id = ? ORDER BY sort_order, instant_key(updated_at) DESC LIMIT 1",
+                """SELECT space_id FROM knowledge_spaces WHERE user_id=?
+                   ORDER BY sort_order, instant_key(updated_at) DESC LIMIT 1""",
                 (user_id,),
             ).fetchone()
-            return row["space_id"] if row else base_id
+            if row:
+                return row["space_id"]
+            if not create:
+                return ""
+            # Compatibility for report/diagnosis saves and authorized imports:
+            # a private destination is created lazily, never a shared corpus.
+            space_id = _user_default_space_id(user_id, "personal")
+            now = utc_iso()
+            conn.execute(
+                """INSERT OR IGNORE INTO knowledge_spaces
+                   (space_id, user_id, name, icon, sort_order, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 1000, ?, ?)""",
+                (space_id, user_id, "个人知识库", "book-open", now, now),
+            )
+            conn.commit()
+            return space_id
 
     def list_spaces(self, user_id: str) -> list[dict[str, Any]]:
         self.ensure_default_spaces(user_id)
@@ -240,13 +281,14 @@ class KnowledgeStore(KnowledgeVersionMixin):
                    FROM knowledge_nodes n
                    LEFT JOIN knowledge_docs d ON d.node_id = n.node_id
                    WHERE n.user_id = ? AND n.space_id = ? AND n.archived = 0
-                   ORDER BY n.parent_id, n.sort_order, instant_key(n.updated_at) DESC""",
+                   ORDER BY n.parent_id, n.sort_order, instant_key(n.created_at) DESC, n.node_id""",
                 (user_id, space_id),
             ).fetchall()
         return [dict(r) for r in rows]
 
     def create_folder(self, user_id: str, space_id: str, title: str, parent_id: str = "") -> dict[str, Any]:
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             return self._insert_node(conn, user_id, space_id, "folder", title, parent_id)
 
     def create_doc(
@@ -263,6 +305,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         source: str = "manual",
         source_file: str = "",
         links: list[dict[str, Any]] | None = None,
+        original_path: str = "",
     ) -> dict[str, Any]:
         now = utc_iso()
         record = {
@@ -279,7 +322,22 @@ class KnowledgeStore(KnowledgeVersionMixin):
             "updated_at": now,
         }
         tag_names = _csv(tags)
-        with self._connect() as conn:
+        if user_id == PUBLIC_KNOWLEDGE_OWNER and (
+            space_id != PUBLIC_KNOWLEDGE_SPACE or source == POLICY_IMPORT_SOURCE or POLICY_IMPORT_TAG in tag_names
+        ):
+            raise ValueError("公共知识库不能存储受限授权规范")
+        digest = file_sha256(Path(original_path)) if original_path else ""
+        with self._original_transaction() as (conn, created_files):
+            conn.execute("BEGIN IMMEDIATE")
+            if digest:
+                # Serialize lookup and insertion: concurrent uploads cannot both create a document.
+                restricted = source == POLICY_IMPORT_SOURCE or POLICY_IMPORT_TAG in tag_names
+                duplicate = self._find_duplicate_import(conn, user_id, space_id, digest, restricted)
+                if duplicate:
+                    doc_id, historical = duplicate
+                    existing = self.get_doc(user_id, doc_id)
+                    if existing:
+                        return {**existing, "import_status": "existing_version" if historical else "duplicate"}
             node = self._insert_node(conn, user_id, space_id, "doc", title, parent_id, now=now)
             record["node_id"] = node["node_id"]
             conn.execute(
@@ -292,10 +350,36 @@ class KnowledgeStore(KnowledgeVersionMixin):
             )
             self._replace_tags(conn, user_id, record["doc_id"], tag_names)
             self._replace_links(conn, user_id, record["doc_id"], links or [])
+            if original_path:
+                attachment_id, saved_digest = self._insert_original(conn, user_id, record["doc_id"], original_path, source_file, created_files)
+                if saved_digest != digest:
+                    raise ValueError("导入文件在保存过程中发生变化")
+                conn.execute("UPDATE knowledge_docs SET original_attachment_id=?, original_sha256=? WHERE doc_id=?",
+                             (attachment_id, digest, record["doc_id"]))
             self._replace_fts(conn, record["doc_id"])
             self._save_version(conn, user_id, record["doc_id"], title=title)
             conn.commit()
-        return self.get_doc(user_id, record["doc_id"]) or {}
+        doc = self.get_doc(user_id, record["doc_id"]) or {}
+        return {**doc, "import_status": "created"} if original_path else doc
+
+    def _find_duplicate_import(self, conn, user_id, space_id, digest, restricted):
+        """Match immutable originals, including prior versions, within one ownership/policy scope."""
+        row = conn.execute("""
+            SELECT d.doc_id, CASE WHEN d.original_sha256=? THEN 0 ELSE 1 END AS historical
+            FROM knowledge_docs d JOIN knowledge_nodes n ON n.node_id=d.node_id
+            WHERE d.user_id=? AND d.space_id=? AND n.archived=0
+              AND (d.source=? OR EXISTS (
+                  SELECT 1 FROM knowledge_doc_tags dt JOIN knowledge_tags t ON t.tag_id=dt.tag_id
+                  WHERE dt.doc_id=d.doc_id AND t.name=?
+              ))=?
+              AND (d.original_sha256=? OR EXISTS (
+                  SELECT 1 FROM knowledge_doc_versions v
+                  WHERE v.user_id=d.user_id AND v.doc_id=d.doc_id AND v.original_sha256=?
+              ))
+            ORDER BY historical, instant_key(d.created_at), d.doc_id LIMIT 1
+        """, (digest, user_id, space_id, POLICY_IMPORT_SOURCE, POLICY_IMPORT_TAG,
+              int(restricted), digest, digest)).fetchone()
+        return (row["doc_id"], bool(row["historical"])) if row else None
 
     def _insert_node(
         self,
@@ -309,6 +393,14 @@ class KnowledgeStore(KnowledgeVersionMixin):
         now: str | None = None,
     ) -> dict[str, Any]:
         now = now or utc_iso()
+        parent_id = parent_id or ""
+        if (user_id == PUBLIC_KNOWLEDGE_OWNER) != (space_id == PUBLIC_KNOWLEDGE_SPACE):
+            raise ValueError("无效的公共知识库归属")
+        self._validate_node_parent(conn, user_id, space_id, parent_id)
+        sort_order = conn.execute("""
+            SELECT COALESCE(MIN(sort_order), 1010)-10 FROM knowledge_nodes
+            WHERE user_id=? AND space_id=? AND parent_id=? AND archived=0
+        """, (user_id, space_id, parent_id)).fetchone()[0]
         record = {
             "node_id": _id("node"),
             "user_id": user_id,
@@ -316,7 +408,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             "parent_id": parent_id or "",
             "type": node_type,
             "title": (title or ("新文档" if node_type == "doc" else "新目录")).strip()[:200],
-            "sort_order": 1000,
+            "sort_order": sort_order,
             "archived": 0,
             "created_at": now,
             "updated_at": now,
@@ -330,6 +422,11 @@ class KnowledgeStore(KnowledgeVersionMixin):
         )
         record.pop("user_id", None)
         return record
+
+    def has_node(self, user_id: str, node_id: str) -> bool:
+        with self._connect() as conn:
+            return conn.execute("SELECT 1 FROM knowledge_nodes WHERE user_id=? AND node_id=? AND archived=0",
+                                (user_id, node_id)).fetchone() is not None
 
     def get_doc(self, user_id: str, doc_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
@@ -346,25 +443,39 @@ class KnowledgeStore(KnowledgeVersionMixin):
             doc["tags"] = self._doc_tags(conn, doc_id)
             doc["links"] = self._doc_links(conn, doc_id)
             doc["attachments"] = self._doc_attachments(conn, doc_id)
+            doc["read_only"] = is_imported_document(doc)
+            if doc["read_only"] and not doc["original_attachment_id"] and doc["source_file"]:
+                candidates = [a for a in doc["attachments"] if a["original_name"] == doc["source_file"]]
+                if len(candidates) == 1:
+                    doc["legacy_original_attachment_id"] = candidates[0]["attachment_id"]
             return doc
 
     def update_doc(self, user_id: str, doc_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         now = utc_iso()
-        allowed_doc = {"content_md", "raw_content", "summary", "source", "source_file", "favorite"}
-        with self._connect() as conn:
+        allowed_doc = {"content_md", "raw_content", "summary", "favorite"}
+        with self._original_transaction() as (conn, created_files):
+            conn.execute("BEGIN IMMEDIATE")
             current = conn.execute(
-                "SELECT d.*, n.title FROM knowledge_docs d JOIN knowledge_nodes n ON n.node_id=d.node_id WHERE d.user_id=? AND d.doc_id=?",
+                "SELECT d.*, n.title FROM knowledge_docs d JOIN knowledge_nodes n ON n.node_id=d.node_id WHERE d.user_id=? AND d.doc_id=? AND n.archived=0",
                 (user_id, doc_id),
             ).fetchone()
             if not current:
                 return None
+            current_tags = self._doc_tags(conn, doc_id)
+            read_only = is_imported_document({**dict(current), "tags": current_tags})
+            if any(key in updates and updates[key] != current[key] for key in ("source", "source_file")):
+                raise ImportedDocumentReadOnlyError("文档来源不可修改")
+            if read_only and {"content_md", "raw_content", "summary", "_inline_images", "_restore_attachment_ids"} & updates.keys():
+                raise ImportedDocumentReadOnlyError("导入文档正文只读，请上传新版本")
+            if "tags" in updates and (POLICY_IMPORT_TAG in current_tags or current["source"] == POLICY_IMPORT_SOURCE):
+                updates = {**updates, "tags": [tag for tag in _csv(updates["tags"]) if tag != POLICY_IMPORT_TAG] + [POLICY_IMPORT_TAG]}
+            elif "tags" in updates and POLICY_IMPORT_TAG in _csv(updates["tags"]):
+                raise ImportedDocumentReadOnlyError("授权规范必须通过授权导入入口")
             if "title" in updates:
                 conn.execute(
                     "UPDATE knowledge_nodes SET title=?, updated_at=? WHERE node_id=? AND user_id=?",
                     (str(updates["title"] or "无标题")[:200], now, current["node_id"], user_id),
                 )
-            if current["source"] == POLICY_IMPORT_SOURCE or POLICY_IMPORT_TAG in self._doc_tags(conn, doc_id):
-                updates = {**updates, "source": POLICY_IMPORT_SOURCE}
             fields = [f for f in allowed_doc if f in updates]
             if fields:
                 sets = ", ".join(f"{f}=?" for f in fields) + ", updated_at=?"
@@ -378,16 +489,164 @@ class KnowledgeStore(KnowledgeVersionMixin):
             if "links" in updates:
                 self._replace_links(conn, user_id, doc_id, list(updates.get("links") or []))
             conn.execute("UPDATE knowledge_nodes SET updated_at=? WHERE node_id=? AND user_id=?", (now, current["node_id"], user_id))
+            conn.execute("UPDATE knowledge_docs SET updated_at=? WHERE user_id=? AND doc_id=?", (now, user_id, doc_id))
+            if not read_only:
+                if '_restore_attachment_ids' in updates:
+                    conn.execute("UPDATE knowledge_attachments SET active=0 WHERE user_id=? AND doc_id=?", (user_id, doc_id))
+                    conn.executemany("UPDATE knowledge_attachments SET active=1 WHERE user_id=? AND doc_id=? AND attachment_id=?",
+                                     [(user_id, doc_id, aid) for aid in updates['_restore_attachment_ids']])
+                if '_inline_images' in updates:
+                    self._insert_inline_images(conn, user_id, doc_id, updates['_inline_images'], created_files)
+                if 'content_md' in updates and '_restore_attachment_ids' not in updates:
+                    content = str(updates['content_md'] or '')
+                    rows = conn.execute("SELECT attachment_id, original_name FROM knowledge_attachments WHERE user_id=? AND doc_id=? AND inline_image=1",
+                                        (user_id, doc_id)).fetchall()
+                    conn.executemany("UPDATE knowledge_attachments SET active=? WHERE attachment_id=?",
+                                     [(int(row['original_name'] in content), row['attachment_id']) for row in rows])
+                self._update_attachment_revision(conn, user_id, doc_id)
+            self._replace_fts(conn, doc_id)
+            if not read_only or ("title" in updates and str(updates["title"] or "无标题")[:200] != current["title"]):
+                self._save_version(conn, user_id, doc_id)
+            conn.commit()
+        return self.get_doc(user_id, doc_id)
+
+    def _update_attachment_revision(self, conn, user_id, doc_id):
+        rows = conn.execute("""SELECT attachment_id, sha256 FROM knowledge_attachments
+                               WHERE user_id=? AND doc_id=? AND active=1 ORDER BY attachment_id""",
+                            (user_id, doc_id)).fetchall()
+        digest = hashlib.sha256(json.dumps([list(row) for row in rows]).encode()).hexdigest() if rows else ""
+        conn.execute("UPDATE knowledge_docs SET attachment_revision=? WHERE user_id=? AND doc_id=?",
+                     (digest, user_id, doc_id))
+
+    def _insert_inline_images(self, conn, user_id, doc_id, images, created_files):
+        """Write immutable, owner-scoped images inside the document transaction."""
+        directory = self.attachment_dir / user_id / doc_id
+        directory.mkdir(parents=True, exist_ok=True)
+        for name, mime, payload in images:
+            digest = hashlib.sha256(payload).hexdigest()
+            existing = conn.execute("""SELECT sha256, inline_image FROM knowledge_attachments
+                                       WHERE user_id=? AND doc_id=? AND original_name=?""",
+                                    (user_id, doc_id, name)).fetchone()
+            if existing:
+                if not existing['inline_image'] or existing['sha256'] != digest:
+                    raise ValueError("图片附件标识冲突")
+                continue
+            attachment_id = _id("att")
+            destination = directory / f"{attachment_id}_{name}"
+            created_files.append(destination)
+            destination.write_bytes(payload)
+            conn.execute("""INSERT INTO knowledge_attachments
+                            (attachment_id,user_id,doc_id,original_name,path,mime,size,sha256,inline_image,created_at)
+                            VALUES (?,?,?,?,?,?,?,?,1,?)""",
+                         (attachment_id,user_id,doc_id,name,str(destination),mime,len(payload),digest,utc_iso()))
+
+    @contextmanager
+    def _original_transaction(self):
+        """Roll back copied originals if the database transaction fails."""
+        created_files = []
+        with closing(self._connect()) as conn:
+            try:
+                with conn:
+                    yield conn, created_files
+            except Exception:
+                for path in created_files:
+                    path.unlink(missing_ok=True)
+                raise
+
+    def _insert_original(self, conn, user_id, doc_id, source_path, filename, created_files):
+        attachment_id = _id("att")
+        safe_name = os.path.basename(filename) or "document"
+        directory = self.attachment_dir / user_id / doc_id
+        directory.mkdir(parents=True, exist_ok=True)
+        destination = directory / f"{attachment_id}_{safe_name}"
+        try:
+            shutil.copyfile(source_path, destination)
+            digest = file_sha256(destination)
+            created_files.append(destination)
+            conn.execute("""INSERT INTO knowledge_attachments
+                         (attachment_id,user_id,doc_id,original_name,path,mime,size,extracted_text,created_at)
+                         VALUES (?,?,?,?,?,?,?,?,?)""",
+                         (attachment_id,user_id,doc_id,safe_name,str(destination),"",destination.stat().st_size,"",utc_iso()))
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+        return attachment_id, digest
+
+    def replace_import(self, user_id, doc_id, *, source_path, filename, text, summary, source):
+        """Replace parsed content, original binding, FTS and version snapshot together."""
+        digest = file_sha256(Path(source_path))
+        with self._original_transaction() as (conn, created_files):
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("SELECT * FROM knowledge_docs WHERE user_id=? AND doc_id=?", (user_id, doc_id)).fetchone()
+            if not current:
+                return None
+            tags = self._doc_tags(conn, doc_id)
+            if not is_imported_document({**dict(current), "tags": tags}):
+                raise ImportedDocumentReadOnlyError("仅导入文档支持上传新版本")
+            if (current["source"] == POLICY_IMPORT_SOURCE or POLICY_IMPORT_TAG in tags) and source != POLICY_IMPORT_SOURCE:
+                raise ImportedDocumentReadOnlyError("授权规范须重新授权导入")
+            if current["original_sha256"] == digest:
+                existing = conn.execute("SELECT path FROM knowledge_attachments WHERE user_id=? AND doc_id=? AND attachment_id=?",
+                                        (user_id, doc_id, current["original_attachment_id"])).fetchone()
+                if existing:
+                    path = Path(existing["path"]).resolve()
+                    root = (self.attachment_dir / user_id / doc_id).resolve()
+                    if path.is_relative_to(root) and path.is_file() and file_sha256(path) == digest:
+                        return self.get_doc(user_id, doc_id)
+            conn.execute("UPDATE knowledge_attachments SET extracted_text='' WHERE user_id=? AND doc_id=?", (user_id, doc_id))
+            attachment_id, saved_digest = self._insert_original(conn, user_id, doc_id, source_path, filename, created_files)
+            now = utc_iso()
+            conn.execute("""UPDATE knowledge_docs SET content_md=?,raw_content=?,summary=?,source=?,source_file=?,
+                         original_attachment_id=?,original_sha256=?,updated_at=? WHERE user_id=? AND doc_id=?""",
+                         (text,text,summary,source,filename,attachment_id,saved_digest,now,user_id,doc_id))
+            conn.execute("UPDATE knowledge_nodes SET updated_at=? WHERE node_id=? AND user_id=?", (now,current["node_id"],user_id))
             self._replace_fts(conn, doc_id)
             self._save_version(conn, user_id, doc_id)
             conn.commit()
         return self.get_doc(user_id, doc_id)
-    def move_node(self, user_id: str, node_id: str, parent_id: str = "", sort_order: int | None = None) -> bool:
+
+    def get_attachment(self, user_id, doc_id, attachment_id):
+        with self._connect() as conn:
+            row = conn.execute("""SELECT a.* FROM knowledge_attachments a JOIN knowledge_docs d ON d.doc_id=a.doc_id
+                                  JOIN knowledge_nodes n ON n.node_id=d.node_id
+                                  WHERE a.user_id=? AND d.user_id=? AND a.doc_id=? AND a.attachment_id=? AND n.archived=0""",
+                               (user_id,user_id,doc_id,attachment_id)).fetchone()
+            return dict(row) if row else None
+
+    @staticmethod
+    def _validate_node_parent(conn, user_id, space_id, parent_id):
+        if parent_id and not conn.execute("""
+            SELECT 1 FROM knowledge_nodes WHERE user_id=? AND space_id=? AND node_id=?
+            AND type='folder' AND archived=0
+        """, (user_id, space_id, parent_id)).fetchone():
+            raise ValueError("目标目录不存在或不属于当前知识库")
+
+    def move_node(self, user_id: str, node_id: str, parent_id: str = "", sort_order: int | None = None,
+                  *, relative_to: str = "", position: str = "") -> bool:
         parent_id = parent_id or ""
         with self._connect() as conn:
             # 防环检查和父节点更新必须串行化；否则两个并发移动都可能在
             # 对方提交前通过检查，最终形成 A -> B -> A。
             conn.execute("BEGIN IMMEDIATE")
+            node = conn.execute("SELECT * FROM knowledge_nodes WHERE user_id=? AND node_id=? AND archived=0",
+                                (user_id, node_id)).fetchone()
+            if not node:
+                return False
+            if relative_to:
+                if position not in {"before", "after"} or relative_to == node_id:
+                    raise ValueError("无效的排序位置")
+                siblings = [row[0] for row in conn.execute("""
+                    SELECT node_id FROM knowledge_nodes WHERE user_id=? AND space_id=? AND parent_id=? AND archived=0
+                    ORDER BY sort_order, instant_key(created_at) DESC, node_id
+                """, (user_id, node["space_id"], node["parent_id"]))]
+                if relative_to not in siblings or parent_id != node["parent_id"]:
+                    raise ValueError("只能在同一目录内调整顺序")
+                siblings.remove(node_id)
+                siblings.insert(siblings.index(relative_to) + int(position == "after"), node_id)
+                conn.executemany("UPDATE knowledge_nodes SET sort_order=? WHERE user_id=? AND node_id=?",
+                                 [(index * 10, user_id, sibling) for index, sibling in enumerate(siblings)])
+                conn.commit()
+                return True
             if parent_id:
                 # 新父节点不得是自身或自身子树，否则会形成 parent 环，
                 # delete_node 的递归 CTE 将无限递归。
@@ -405,6 +664,12 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 ).fetchall()
                 if any(row["node_id"] == parent_id for row in subtree):
                     raise ValueError("不能把节点移动到它自身或其子节点下")
+            self._validate_node_parent(conn, user_id, node["space_id"], parent_id)
+            if sort_order is None and parent_id != node["parent_id"]:
+                sort_order = conn.execute("""
+                    SELECT COALESCE(MIN(sort_order), 1010)-10 FROM knowledge_nodes
+                    WHERE user_id=? AND space_id=? AND parent_id=? AND archived=0
+                """, (user_id, node["space_id"], parent_id)).fetchone()[0]
             cur = conn.execute(
                 """UPDATE knowledge_nodes
                    SET parent_id=?, sort_order=COALESCE(?, sort_order), updated_at=?
@@ -416,6 +681,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
 
     def delete_node(self, user_id: str, node_id: str) -> bool:
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 """WITH RECURSIVE descendants(node_id, type) AS (
                        SELECT node_id, type FROM knowledge_nodes
@@ -440,12 +706,12 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 ).fetchall()
             ]
             for did in doc_ids:
-                self._delete_doc_files(user_id, did)
                 for tbl in (
                     "knowledge_fts",
                     "knowledge_doc_tags",
                     "knowledge_attachments",
                     "knowledge_links",
+                    "knowledge_doc_versions",
                     "knowledge_docs",
                 ):
                     conn.execute(f"DELETE FROM {tbl} WHERE doc_id=?", (did,))
@@ -454,6 +720,8 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 [user_id, *list(ids)],
             )
             conn.commit()
+            for did in doc_ids:
+                self._delete_doc_files(user_id, did)
             return cur.rowcount > 0
 
     def list_doc_ids(self, user_id: str, *, space_id: str = "", tag: str = "", limit: int = 12) -> list[str]:
@@ -646,12 +914,13 @@ class KnowledgeStore(KnowledgeVersionMixin):
         doc = self.get_doc(user_id, doc_id)
         if not doc:
             raise ValueError("文档不存在")
+        if doc["read_only"]:
+            raise ImportedDocumentReadOnlyError("导入文档不能追加附件，请上传新版本")
         att_id = _id("att")
         dest_dir = self.attachment_dir / user_id / doc_id
         dest_dir.mkdir(parents=True, exist_ok=True)
         safe_name = os.path.basename(original_name) or "attachment"
         dest = dest_dir / f"{att_id}_{safe_name}"
-        shutil.copyfile(source_path, dest)
         record = {
             "attachment_id": att_id,
             "user_id": user_id,
@@ -659,20 +928,36 @@ class KnowledgeStore(KnowledgeVersionMixin):
             "original_name": safe_name,
             "path": str(dest),
             "mime": mime,
-            "size": dest.stat().st_size,
+            "size": 0,
+            "sha256": "",
             "extracted_text": extracted_text,
             "created_at": utc_iso(),
         }
-        with self._connect() as conn:
+        with self._original_transaction() as (conn, created_files):
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("""SELECT d.*, n.archived FROM knowledge_docs d JOIN knowledge_nodes n ON n.node_id=d.node_id
+                                      WHERE d.user_id=? AND d.doc_id=? AND n.archived=0""", (user_id, doc_id)).fetchone()
+            if not current:
+                raise ValueError("文档不存在")
+            if is_imported_document({**dict(current), "tags": self._doc_tags(conn, doc_id)}):
+                raise ImportedDocumentReadOnlyError("导入文档不能追加附件，请上传新版本")
+            created_files.append(dest)
+            shutil.copyfile(source_path, dest)
+            record["size"] = dest.stat().st_size
+            record["sha256"] = file_sha256(dest)
             conn.execute(
                 """INSERT INTO knowledge_attachments
-                   (attachment_id, user_id, doc_id, original_name, path, mime, size, extracted_text, created_at)
-                   VALUES (:attachment_id, :user_id, :doc_id, :original_name, :path, :mime, :size, :extracted_text, :created_at)""",
+                   (attachment_id, user_id, doc_id, original_name, path, mime, size, extracted_text, created_at, sha256)
+                   VALUES (:attachment_id, :user_id, :doc_id, :original_name, :path, :mime, :size, :extracted_text, :created_at, :sha256)""",
                 record,
             )
+            conn.execute("UPDATE knowledge_docs SET updated_at=? WHERE user_id=? AND doc_id=?", (utc_iso(), user_id, doc_id))
+            self._update_attachment_revision(conn, user_id, doc_id)
             self._replace_fts(conn, doc_id)
+            self._save_version(conn, user_id, doc_id)
             conn.commit()
         record.pop("user_id", None)
+        record.pop("path", None)
         return record
 
     def _replace_tags(self, conn: sqlite3.Connection, user_id: str, doc_id: str, tags: list[str]) -> None:
@@ -729,7 +1014,11 @@ class KnowledgeStore(KnowledgeVersionMixin):
         attachments = " ".join(
             r["extracted_text"] or r["original_name"] or ""
             for r in conn.execute(
-                "SELECT original_name, extracted_text FROM knowledge_attachments WHERE doc_id=?",
+                """SELECT original_name, extracted_text FROM knowledge_attachments WHERE doc_id=? AND active=1
+                   AND attachment_id NOT IN (SELECT original_attachment_id FROM knowledge_doc_versions
+                       WHERE doc_id=knowledge_attachments.doc_id AND original_attachment_id != '')
+                   AND attachment_id NOT IN (SELECT original_attachment_id FROM knowledge_docs
+                       WHERE doc_id=knowledge_attachments.doc_id AND original_attachment_id != '')""",
                 (doc_id,),
             ).fetchall()
         )
@@ -801,7 +1090,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         return [
             dict(r)
             for r in conn.execute(
-                "SELECT attachment_id, original_name, mime, size, created_at FROM knowledge_attachments WHERE doc_id=? ORDER BY instant_key(created_at)",
+                "SELECT attachment_id, original_name, mime, size, created_at, sha256 FROM knowledge_attachments WHERE doc_id=? AND active=1 ORDER BY instant_key(created_at), attachment_id",
                 (doc_id,),
             ).fetchall()
         ]

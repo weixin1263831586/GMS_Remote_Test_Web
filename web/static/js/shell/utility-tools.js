@@ -142,15 +142,16 @@ function ut_getCategoryInfo(category) {
 }
 
 function ut_loadToolsList() {
+    if (!window.gmsPrivateStorageKey(UT_STORAGE_KEY)) return;
     initToolsPageBody('tools');
     try {
-        ut_categoryMeta = JSON.parse(localStorage.getItem(UT_CATEGORY_META_KEY) || '{}') || {};
+        ut_categoryMeta = JSON.parse(window.gmsReadPrivateStorage(UT_CATEGORY_META_KEY) || '{}') || {};
     } catch (e) {
         console.error('加载常用工具分类信息失败:', e);
         ut_categoryMeta = {};
     }
 
-    const stored = localStorage.getItem(UT_STORAGE_KEY);
+    const stored = window.gmsReadPrivateStorage(UT_STORAGE_KEY);
     if (stored) {
         try {
             ut_categorizedTools = JSON.parse(stored);
@@ -200,7 +201,7 @@ const UT_HIDDEN_CATEGORIES_KEY = 'gms_utility_tools_hidden_categories';
 // to re-create the category during built-in tool reconciliation.
 function ut_getHiddenCategories() {
     try {
-        const values = JSON.parse(localStorage.getItem(UT_HIDDEN_CATEGORIES_KEY) || '[]');
+        const values = JSON.parse(window.gmsReadPrivateStorage(UT_HIDDEN_CATEGORIES_KEY) || '[]');
         return new Set(Array.isArray(values) ? values.filter(name => typeof name === 'string') : []);
     } catch (_error) {
         return new Set();
@@ -211,12 +212,12 @@ function ut_setCategoryHidden(category, hidden) {
     const categories = ut_getHiddenCategories();
     if (hidden) categories.add(category);
     else categories.delete(category);
-    localStorage.setItem(UT_HIDDEN_CATEGORIES_KEY, JSON.stringify([...categories]));
+    window.gmsWritePrivateStorage(UT_HIDDEN_CATEGORIES_KEY, JSON.stringify([...categories]));
 }
 
 function ut_getHiddenBuiltins() {
     try {
-        return new Set(JSON.parse(localStorage.getItem(UT_HIDDEN_BUILTINS_KEY) || '[]'));
+        return new Set(JSON.parse(window.gmsReadPrivateStorage(UT_HIDDEN_BUILTINS_KEY) || '[]'));
     } catch (e) {
         return new Set();
     }
@@ -225,7 +226,7 @@ function ut_getHiddenBuiltins() {
 function ut_hideBuiltin(builtinId) {
     const hidden = ut_getHiddenBuiltins();
     hidden.add(builtinId);
-    localStorage.setItem(UT_HIDDEN_BUILTINS_KEY, JSON.stringify([...hidden]));
+    window.gmsWritePrivateStorage(UT_HIDDEN_BUILTINS_KEY, JSON.stringify([...hidden]));
 }
 
 function ut_ensureBuiltInTools() {
@@ -257,8 +258,8 @@ function ut_ensureBuiltInTools() {
 }
 
 function ut_saveCategories() {
-    localStorage.setItem(UT_STORAGE_KEY, JSON.stringify(ut_categorizedTools));
-    localStorage.setItem(UT_CATEGORY_META_KEY, JSON.stringify(ut_categoryMeta));
+    window.gmsWritePrivateStorage(UT_STORAGE_KEY, JSON.stringify(ut_categorizedTools));
+    window.gmsWritePrivateStorage(UT_CATEGORY_META_KEY, JSON.stringify(ut_categoryMeta));
 }
 
 function ut_renderToolsGrid() {

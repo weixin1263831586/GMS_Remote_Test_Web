@@ -1,18 +1,4 @@
 // Redmine core; loaded by page.html in dependency order.
-//
-// 原 markdown-table.js（414 B）并入本文件：_splitMarkdownTableRow 只被
-// _renderMarkdownTable 调用，单独成文件只增加一次请求与资产白名单。
-
-// GFM 表格单元格内的 \| 是字面管道符，不是列分隔符。
-function _splitMarkdownTableRow(row) {
-  var guard = '\u0000';
-  var cells = String(row).split('\\|').join(guard).split('|').map(function (cell) {
-    return cell.split(guard).join('|').trim();
-  });
-  if (cells.length && cells[0] === '') cells.shift();
-  if (cells.length && cells[cells.length - 1] === '') cells.pop();
-  return cells;
-}
 
 function scrollToSection(id) {
   var el = document.getElementById(id);
@@ -601,18 +587,10 @@ function renderFormattedContent(text, defaultClass) {
   }
   if (lastIdx < text.length) parts.push({type:'text', content:text.slice(lastIdx), lang:''});
 
-  // If no HTML blocks found, try markdown ```lang``` blocks
-  if (parts.length <= 1 && parts[0] && parts[0].type === 'text') {
-    parts = [];
-    lastIdx = 0;
-    var mdRe = new RegExp(_F3 + '(\\w*)' + _NL + '([\\s\\S]*?)' + _F3, 'g');
-    var mm;
-    while ((mm = mdRe.exec(text)) !== null) {
-      if (mm.index > lastIdx) parts.push({type:'text', content:text.slice(lastIdx, mm.index), lang:''});
-      parts.push({type:'code', content:mm[2]||'', lang:(mm[1]||'').toLowerCase()});
-      lastIdx = mdRe.lastIndex;
-    }
-    if (lastIdx < text.length) parts.push({type:'text', content:text.slice(lastIdx), lang:''});
+  // Markdown fences use the common parser. Legacy HTML code and raw logs retain
+  // their explicit business formatting path below.
+  if (lastIdx === 0 && /^(?: {0,3})(?:`{3,}|~{3,})/m.test(text)) {
+    return '<div class="' + cls + '">' + renderMarkdownDoc(text) + '</div>';
   }
 
   // 自动识别堆栈、命令和键值日志并格式化为代码块。
@@ -631,7 +609,7 @@ function renderFormattedContent(text, defaultClass) {
   for (var i = 0; i < parts.length; i++) {
     var p = parts[i];
     if (p.type === 'text') {
-      if (p.content.trim()) result += '<div class="' + cls + '">' + _nl2br(linkifyRedmineIssueRefs(esc(p.content), {stopPropagation: false})) + '</div>';
+      if (p.content.trim()) result += '<div class="' + cls + '">' + renderMarkdownDoc(p.content) + '</div>';
     } else {
       if (p.lang === 'diff') result += renderDiffBlock(p.content);
       else if (p.lang === 'shell' || p.lang === 'bash' || p.lang === 'sh') result += renderShellBlock(p.content);
@@ -710,192 +688,114 @@ function _guessCodeLang(codeLines) {
   return '';
 }
 
-// 工单文档的轻量 Markdown 渲染。
+// Redmine-specific evidence and key/value decoration; Markdown syntax is parsed centrally.
 function renderMarkdownDoc(text) {
   text = normalizeDisplayText(text);
   if (!text.trim()) return '';
-  var lines = text.split(_NL);
-  var html = '';
-  var i = 0;
-  while (i < lines.length) {
-    var line = lines[i];
-    // Fenced code block ```lang ... ```
-    var fence = line.match(/^```(\w*)\s*$/);
-    if (fence) {
-      var lang = fence[1] || '';
-      var buf = [];
-      i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
-      i++; // skip closing fence
-      var code = buf.join(_NL);
-      if (lang === 'diff') html += renderDiffBlock(code);
-      else if (lang === 'shell' || lang === 'bash' || lang === 'sh') html += renderShellBlock(code);
-      else html += renderGenericCodeBlock(code, lang);
-      continue;
-    }
-    // HTML <pre><code> 代码块。
-    if (/<pre><code/.test(line)) {
-      var hbuf = [];
-      while (i < lines.length && !/<\/code><\/pre>/.test(lines[i])) { hbuf.push(lines[i]); i++; }
-      if (i < lines.length) { hbuf.push(lines[i]); i++; }
-      html += renderFormattedContent(hbuf.join(_NL), 'field-content');
-      continue;
-    }
-    // Table: a line with | followed by a delimiter row（GFM 分隔行：单元格只含
-    // - 与对齐冒号，如 |---|---|、| --- | --- |、|:---|---:|。旧正则的
-    // [\s:-|] 意外构成 ':'-'|' 字符区间、把字面 - 排除，紧凑分隔行命不中，
-    // 整张表退化为纯文本；这里按「单元格必须含 -」重写，内容行不会误判）。
-    if (/^\s*\|/.test(line) && i + 1 < lines.length
-      && /^\s*\|(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*\|?)?\s*$/.test(lines[i + 1])) {
-      var rows = [];
-      while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(lines[i]); i++; }
-      html += _renderMarkdownTable(rows);
-      continue;
-    }
-    // Headings
-    var h = line.match(/^(#{1,6})\s+(.*)$/);
-    if (h) {
-      var level = h[1].length;
-      // H1 是报告自带的文档标题(与弹窗标题重复),降级为 h3 视觉,避免一屏
-      // 被 24px+ 的大标题挤占;H2 起才是正文章节。
-      if (level === 1) level = 3;
-      html += '<h' + level + ' class="md-h">' + esc(h[2]) + '</h' + level + '>';
-      i++; continue;
-    }
-    // Unordered list
-    if (/^\s*[-*]\s+/.test(line)) {
-      var items = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*]\s+/, '')); i++; }
-      // "问题概况"等节的 "- **键**：内容" bullet 渲染为键值行(键锚点列),
-      // 非该形态的 bullet 保持普通列表项。
-      if (items.every(function(t){ return /^(\*\*|【)[^*】]+(\*\*|】)[:：]/.test(t); })) {
-        html += '<div class="md-kv-list">' + items.map(function(t){
-          var kv = t.match(/^(\*\*|【)([^*】]+)(\*\*|】)[:：]\s*([\s\S]*)$/);
-          return '<div class="md-kv-row"><b>' + esc(kv[2]) + '</b><span>' + _inlineMd(esc(kv[4] || '-')) + '</span></div>';
-        }).join('') + '</div>';
-        continue;
-      }
-      html += '<ul class="md-ul">' + items.map(function(t){
-        var claim = _claimBadgeHtml(t);
-        return '<li>' + (claim || _inlineMd(esc(t))) + '</li>';
-      }).join('') + '</ul>';
-      continue;
-    }
-    // Ordered list
-    if (/^\s*\d+\.\s+/.test(line)) {
-      var oitems = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { oitems.push(lines[i].replace(/^\s*\d+\.\s+/, '')); i++; }
-      html += '<ol class="md-ol">' + oitems.map(function(t){ return '<li>' + _inlineMd(esc(t)) + '</li>'; }).join('') + '</ol>';
-      continue;
-    }
-    // Analysis key/value lines: "失败模块: ...", "关键报错: ...",
-    // "高度相似的历史单: #621439 ..." etc.
-    if (_isKvLine(line)) {
-      var kvRows = [];
-      while (i < lines.length && _isKvLine(lines[i])) {
-        var kv = lines[i].split(/[:：]/);
-        var key = kv.shift() || '';
-        var val = kv.join(':') || '';
-        kvRows.push({key:key.trim(), val:val.trim()});
-        i++;
-      }
-      html += '<div class="md-kv-list">' + kvRows.map(function(row) {
-        return '<div class="md-kv-row"><b>' + esc(row.key) + '</b><span>' + _inlineMd(esc(row.val || '-')) + '</span></div>';
-      }).join('') + '</div>';
-      continue;
-    }
-    // Code-like log lines in plain text.
-    if (_isCodeLikeLine(line, lines, i)) {
-      var cbuf = [];
-      while (i < lines.length && (_isCodeLikeLine(lines[i], lines, i) || (lines[i].trim() === '' && cbuf.length))) {
-        cbuf.push(lines[i]); i++;
-      }
-      html += renderGenericCodeBlock(cbuf.join(_NL), _guessCodeLang(cbuf));
-      continue;
-    }
-    // Blank line
-    if (!line.trim()) { i++; continue; }
-    // Paragraph (merge consecutive non-empty plain lines)
-    var para = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|[-*]\s|\d+\.\s|\|)/.test(lines[i]) && !/<pre><code/.test(lines[i])) {
-      para.push(lines[i]); i++;
-    }
-    if (!para.length) {
-      html += '<p class="md-p">' + _inlineMd(esc(line)) + '</p>';
-      i++;
-      continue;
-    }
-    html += '<p class="md-p">' + _nl2br(_inlineMd(esc(para.join(_NL)))) + '</p>';
-  }
-  return html;
+  // Legacy HTML code wrappers contain literal logs, never executable markup.
+  text = text.replace(_HTML_RE, (_, lang, code) => {
+    const ticks = String.fromCharCode(96);
+    let longest = 2;
+    for (const run of code.match(/\x60+/g) || []) longest = Math.max(longest, run.length);
+    const fence = ticks.repeat(longest + 1);
+    return _NL + fence + (lang || '') + _NL + code + _NL + fence + _NL;
+  });
+  const fragment = GmsMarkdown.fragment(text, 'redmine');
+  decorateRedmineClaims(fragment);
+  decorateRedmineKeyValues(fragment);
+  decorateRedmineReferences(fragment);
+  return GmsMarkdown.serialize(fragment);
 }
 
-// AI 诊断「关键结论」claim 行:- [事实][EV-001,EV-002] 文本。
-// 渲染为 彩色徽章 + EV 引用 chip + 正文;非 claim 行返回 null 走原路径。
-function _claimBadgeHtml(text) {
-  var m = String(text).match(/^\[(事实|推断|待验证)\](?:\[([^\]]*)\])?\s*([\s\S]+)$/);
-  if (!m) return null;
-  var refs = (m[2] || '').split(',').map(function(s){ return s.trim(); }).filter(Boolean);
-  var chips = refs.map(function(r){ return '<span class="claim-ref">' + esc(r) + '</span>'; }).join(' ');
-  // chip 后补真实空格:纯文本复制时徽章/chip/正文不粘连。
-  return '<span class="claim-line"><span class="claim-badge ui-status claim-'
-    + ({ '事实': 'fact is-success', '推断': 'inference is-info', '待验证': 'unverified is-warning' })[m[1]]
-    + '">' + m[1] + '</span>' + ' '
-    + chips + ' '
-    + '<span class="claim-text">' + _inlineMd(esc(m[3])) + '</span></span>';
-}
-
-function _renderMarkdownTable(rows) {
-  if (rows.length < 2) return esc(rows.join(_NL));
-  var header = _splitMarkdownTableRow(rows[0]);
-  var body = rows.slice(2).map(function(r){
-    var cells = _splitMarkdownTableRow(r);
-    // AI 输出可能行列不齐：补空/截断到表头列数，保证弹框内网格对齐。
-    while (cells.length < header.length) cells.push('');
-    if (cells.length > header.length) cells = cells.slice(0, header.length);
-    return '<tr>' + cells.map(function(c){return '<td>' + _inlineMd(esc(c)) + '</td>';}).join('') + '</tr>';
-  }).join('');
-  return '<table class="md-table"><thead><tr>' + header.map(function(c){return '<th>' + esc(c) + '</th>';}).join('') + '</tr></thead><tbody>' + body + '</tbody></table>';
-}
-
-function sanitizeHref(raw) {
-  // URL scheme 白名单：Markdown 链接来自 Redmine issue/评论、AI 输出与
-  // 历史分析结果，禁止 javascript:/data:/vbscript:/file: 等点击触发型
-  // unsafe navigation / XSS 入口。相对路径仅允许站内 /... 形式。
-  var value = String(raw == null ? '' : raw).trim();
-  if (!value) return '#';
-  // 站内相对地址(以 / 开头且非 // 协议相对形式)。
-  if (value.charAt(0) === '/' && value.charAt(1) !== '/') return value;
-  // 必须是显式 http(s) 绝对地址;其余(含 ../、./、裸文本)一律拒绝。
-  if (!/^https?:[/][/]/i.test(value)) return '#';
-  try {
-    var u = new URL(value, window.location.origin);
-    return u.href;
-  } catch (e) {
-    return '#';
+function decorateRedmineClaims(fragment) {
+  for (const item of fragment.querySelectorAll('li')) {
+    const body = item.firstElementChild?.tagName === 'P' ? item.firstElementChild : item;
+    const first = body.firstChild;
+    if (!first || first.nodeType !== Node.TEXT_NODE) continue;
+    const claim = first.textContent.match(/^\[(事实|推断|待验证)\](?:\[([^\]]*)\])?\s*/);
+    if (!claim) continue;
+    const badge = document.createElement('span');
+    badge.className = 'claim-badge ui-status claim-' + ({
+      '事实': 'fact is-success', '推断': 'inference is-info', '待验证': 'unverified is-warning'
+    })[claim[1]];
+    badge.textContent = claim[1];
+    const prefix = document.createDocumentFragment();
+    prefix.append(badge, ' ');
+    for (const ref of (claim[2] || '').split(',').map(value => value.trim()).filter(Boolean)) {
+      const chip = document.createElement('span');
+      chip.className = 'claim-ref';
+      chip.textContent = ref;
+      prefix.append(chip, ' ');
+    }
+    first.textContent = first.textContent.slice(claim[0].length);
+    body.insertBefore(prefix, first);
   }
 }
 
-function _inlineMd(text) {
-  // `code`, **bold**, [link](url)
-  return String(text || '')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, function(_, label, url) {
-      // url 已经过外层 esc();sanitizeHref 再做 scheme 白名单。
-      return '<a href="' + esc(sanitizeHref(url)) + '" target="_blank" rel="noopener">' + label + '</a>';
-    })
-    .replace(/(^|[^\w/])#(\d{5,})\b/g, function(_, prefix, id) {
-      return prefix + renderRedmineIssueLink(id, {stopPropagation: false});
+function decorateRedmineKeyValues(fragment) {
+  // Retain the compact domain-specific presentation using parsed DOM nodes.
+  for (const list of fragment.querySelectorAll('ul')) {
+    const items = Array.from(list.children);
+    if (!items.length || items.some(item => item.querySelector('ul,ol') ||
+        item.querySelectorAll(':scope > p').length > 1)) continue;
+    const rows = items.map(item => {
+      const body = item.firstElementChild?.tagName === 'P' ? item.firstElementChild : item;
+      if (body !== item && item.children.length !== 1) return null;
+      const first = body.firstChild;
+      if (first?.nodeName === 'STRONG' && first.nextSibling?.nodeType === Node.TEXT_NODE &&
+          /^[:：]/.test(first.nextSibling.textContent)) return {body, label: first.textContent, first};
+      const match = first?.nodeType === Node.TEXT_NODE && first.textContent.match(/^【([^】]+)】[:：]\s*/);
+      return match ? {body, label: match[1], first, prefix: match[0]} : null;
     });
+    if (rows.some(row => !row)) continue;
+    const grid = document.createElement('div');
+    grid.className = 'md-kv-list';
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = 'md-kv-row';
+      const key = document.createElement('b');
+      key.textContent = row.label;
+      const value = document.createElement('span');
+      if (row.prefix) row.first.textContent = row.first.textContent.slice(row.prefix.length);
+      else {
+        row.first.nextSibling.textContent = row.first.nextSibling.textContent.replace(/^[:：]\s*/, '');
+        row.first.remove();
+      }
+      value.append(...row.body.childNodes);
+      line.append(key, value);
+      grid.append(line);
+    }
+    list.replaceWith(grid);
+  }
 }
 
-function _isKvLine(line) {
-  var s = String(line || '').trim();
-  if (!s || s.length > 500) return false;
-  if (!/^[^:：]{2,40}[:：]\s*\S/.test(s)) return false;
-  return /^(失败模块|失败用例|关键报错|高度相似|描述\/附件报错|附件证据|历史回复|测试模块|测试用例|模块|问题|根因|方案说明|解决方法|补丁方向|验证方式|参考文档|应用目录|建议参考历史单)[:：]/.test(s);
+function decorateRedmineReferences(fragment) {
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    if (node.parentElement?.closest('a,code,pre,.claim-ref,.claim-badge,.markdown-code-toolbar')) continue;
+    const pattern = /(^|[^\w/])#(\d{5,})\b/g;
+    let match, end = 0;
+    const links = document.createDocumentFragment();
+    while ((match = pattern.exec(node.textContent))) {
+      const href = GmsMarkdown.safeHref(redmineIssueUrl(match[2]), {allowLocal: true});
+      if (!href) continue;
+      links.append(node.textContent.slice(end, match.index) + match[1]);
+      const anchor = document.createElement('a');
+      anchor.className = 'redmine-issue-link';
+      anchor.dataset.redmineIssueId = match[2];
+      anchor.href = href;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      anchor.textContent = '#' + match[2];
+      links.append(anchor);
+      end = pattern.lastIndex;
+    }
+    if (end) { links.append(node.textContent.slice(end)); node.replaceWith(links); }
+  }
 }
+
 function renderDiffBlock(code) {
   var lines = code.split(_NL).map(function(line) {
     var e = esc(line);

@@ -7,6 +7,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 from features.test_execution import transfers_api
 from features.test_execution.models import (
@@ -216,6 +217,8 @@ class RemoteSuiteDownloadTests(unittest.IsolatedAsyncioTestCase):
     class _FakeRequest:
         def __init__(self):
             self.headers = {}
+            self.cookies = {}
+            self.state = SimpleNamespace()
 
     def _install_runtime(self, ssh_manager, suites_path="/srv/suites"):
         class ConfigManager:

@@ -105,6 +105,96 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_all_step_types_follow_activity_and_terminal_order(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.locator("#agent-steps").wait_for(state="visible")
+            result = page.evaluate("""() => {
+                const plan = {id: 'plan', title: 'Agent 规划', status: 'running',
+                    detail: '正在规划第 3 步', activity_seq: 4};
+                const search = {id: 'search', title: '搜索知识空间', status: 'done', activity_seq: 2};
+                const review = {id: 'review', title: '证据复核', status: 'warning', activity_seq: 3};
+                const steps = [plan, search, review];
+                const session = {session_id: 'generic-order', status: 'thinking', steps};
+                const order = () => agentExecutionSteps(session).map(s => s.id).join(',');
+                renderAgentSteps(session);
+                const activeLast = order() === 'search,review,plan'
+                    && document.querySelector('#agent-steps .agent-step:last-child').textContent.includes('Agent 规划');
+                plan.status = 'done';
+                plan.activity_seq = 5;
+                plan.duration_seconds = 18;
+                session.status = 'idle';
+                renderAgentSteps(session);
+                const completedLast = order() === 'search,review,plan';
+                steps.push({id: 'next', title: '下一轮任务', status: 'running', activity_seq: 6});
+                const nextTurn = order() === 'search,review,plan,next';
+                const unchanged = steps[0] === plan && steps[1] === search;
+                steps.unshift({id: 'legacy', title: '历史任务', status: 'done'});
+                const mixedHistory = order() === 'legacy,search,review,plan,next';
+                const first = beginAgentMutation();
+                const second = beginAgentMutation();
+                const staleIgnored = !isCurrentAgentRequest(first) && isCurrentAgentRequest(second);
+                finishAgentMutation(first);
+                const newerStillPending = agentMutationPending === second;
+                finishAgentMutation(second);
+                invalidateAgentRequests();
+                const switchedIgnored = !isCurrentAgentRequest(second);
+                return {activeLast, completedLast, nextTurn, unchanged, mixedHistory, staleIgnored, newerStillPending, switchedIgnored};
+            }""")
+            assert all(result.values()), result
+        finally:
+            page.close()
+
+    def test_cancelled_step_rejects_late_poll_snapshot(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('agent', null)")
+            page.locator("#agent-steps").wait_for(state="visible")
+            result = page.evaluate("""async () => {
+                const originalFetch = window.fetch;
+                const running = {session_id: 'step-race', status: 'thinking', messages: [],
+                    steps: [{id: 'plan', title: 'Agent 规划', status: 'running', detail: '等待模型'}]};
+                const cancelled = {...running, status: 'cancelled',
+                    steps: [{...running.steps[0], status: 'warning', detail: '已取消本轮规划'}]};
+                let release;
+                let pollCalls = 0;
+                const response = session => ({ok: true, json: async () => ({success: true, data: {session}})});
+                window.fetch = (url, options) => {
+                    if (String(url).endsWith('/api/agent/sessions/step-race/cancel')) {
+                        return Promise.resolve(response(cancelled));
+                    }
+                    if (String(url).endsWith('/api/agent/sessions/step-race')) {
+                        pollCalls += 1;
+                        return new Promise(resolve => {release = () => resolve(response(running));});
+                    }
+                    return originalFetch(url, options);
+                };
+                try {
+                    invalidateAgentRequests();
+                    renderAgentSession(running);
+                    const pending = fetchAgentSession();
+                    await fetchAgentSession();
+                    await cancelAgentSession();
+                    release();
+                    await pending;
+                    const card = document.querySelector('#agent-steps .agent-step:last-child');
+                    return {singleFlight: pollCalls === 1,
+                        cancelled: agentCurrentSession.status === 'cancelled',
+                        terminal: card.dataset.status === 'warning' && card.textContent.includes('已取消本轮规划'),
+                        noPolling: agentPollTimer === null};
+                } finally {
+                    window.fetch = originalFetch;
+                    stopAgentPolling();
+                    invalidateAgentRequests();
+                }
+            }""")
+            assert all(result.values()), result
+        finally:
+            page.close()
+
     def test_agent_times_follow_browser_timezone(self):
         page = self.new_page()
         try:

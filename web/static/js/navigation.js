@@ -239,7 +239,7 @@ function scheduleDeferredPagePreload(initialPage) {
 }
 
 async function continueAppInitialization() {
-    if (_appInitStarted) return;
+    if (!state.authReady || _appInitStarted) return;
     _appInitStarted = true;
     const initialPage = window.__targetPage || 'test';
     const needsTestWorkspace = initialPage === 'test';

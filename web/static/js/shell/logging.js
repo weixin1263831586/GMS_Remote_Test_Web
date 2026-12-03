@@ -218,7 +218,7 @@ function isLogScrolledNearBottom(logOutput) {
 function switchLogTab(tabName) {
     const target = tabName === 'module' ? 'module' : 'system';
     state.currentLogTab = target;
-    sessionStorage.setItem('gms_test_log_tab', target);
+    window.gmsWritePrivateStorage('gms_test_log_tab', target, true);
 
     document.querySelectorAll('#page-test [data-log-tab][role="tab"]').forEach(btn => {
         const selected = btn.dataset.logTab === target;

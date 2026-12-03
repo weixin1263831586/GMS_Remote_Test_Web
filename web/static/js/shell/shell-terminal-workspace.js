@@ -92,12 +92,12 @@
         function saveTerminalWorkspace() {
             if(hostWorkspaceClusterEnabled)terminalWorkspace.clusterState=snapshotTerminalClusterState();
             const stateToSave=terminalWorkspace.clusterState||snapshotTerminalClusterState();
-            localStorage.setItem('gms_terminal_workspace',JSON.stringify({layout:stateToSave.layout,panes:stateToSave.panes}));
+            window.gmsWritePrivateStorage('gms_terminal_workspace',JSON.stringify({layout:stateToSave.layout,panes:stateToSave.panes}));
         }
         function initializeTerminalWorkspaceState() {
             if (window.terminalWorkspaceInitialized) return;
             try {
-                const saved=JSON.parse(localStorage.getItem('gms_terminal_workspace')||'{}');
+                const saved=JSON.parse(window.gmsReadPrivateStorage('gms_terminal_workspace')||'{}');
                 if(HOST_WORKSPACE_COUNTS[saved.layout])terminalWorkspace.layout=saved.layout;
                 if(Array.isArray(saved.panes))terminalWorkspace.panes=saved.panes;
             } catch(_) {}

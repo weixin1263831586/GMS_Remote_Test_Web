@@ -133,9 +133,8 @@ def validate_websocket_request(
 
     if not websocket_origin_allowed(connection):
         return None, 4403
-    user = auth_service.get_user_for_token(
-        connection.cookies.get(AUTH_COOKIE_NAME),
-    )
-    if authentication_required() and not user:
+    token = connection.cookies.get(AUTH_COOKIE_NAME)
+    user = auth_service.get_user_for_token(token)
+    if (authentication_required() or token) and not user:
         return None, 4401
     return user, None

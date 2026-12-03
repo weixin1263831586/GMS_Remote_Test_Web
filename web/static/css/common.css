@@ -228,7 +228,7 @@ body {
     display: grid;
     gap: 2px;
     flex-shrink: 0;
-    padding: var(--ui-spacing-sm) 5px;
+    padding: var(--ui-spacing-sm) 3px;
     margin-top: auto;
     border-top: 1px solid var(--border-color);
     background: transparent;
@@ -239,7 +239,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--ui-spacing-xs);
+    gap: 2px;
     min-width: 0;
     color: var(--text-secondary);
 
@@ -247,7 +247,9 @@ body {
 }
 
 .client-account-switch-trigger {
+    flex: 1 1 auto;
     min-width: 0;
+    white-space: nowrap;
     margin: 0;
     padding: 0;
     border: 0;
@@ -256,6 +258,14 @@ body {
 
 
     cursor: pointer;
+}
+
+.client-account-switch-trigger > span {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .client-account-switch-trigger:hover,
@@ -558,7 +568,8 @@ body {
 }
 
 .embedded-frame-shell:not([data-frame-has-content="true"])[data-frame-state="loading"] > iframe,
-.embedded-frame-shell:not([data-frame-has-content="true"])[data-frame-state="error"] > iframe {
+.embedded-frame-shell:not([data-frame-has-content="true"])[data-frame-state="error"] > iframe,
+.embedded-frame-shell[data-frame-state="auth-required"] > iframe {
     visibility: hidden;
 }
 

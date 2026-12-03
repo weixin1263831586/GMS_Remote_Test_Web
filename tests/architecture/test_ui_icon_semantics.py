@@ -237,3 +237,11 @@ def test_download_button_does_not_restore_a_legacy_glyph():
     labels = re.findall(r"(?:downloadBtn|extractBtn)\.textContent\s*=\s*'([^']+)'", source)
     assert "下载套件" in labels and "下载中" in labels and "解压套件" in labels
     assert all(re.fullmatch(r"(?:下载|解压)[\u4e00-\u9fff. …]+", label) for label in labels), labels
+
+
+def test_cluster_sidebar_and_page_title_use_original_network_glyph():
+    sidebar = (ROOT / "web/shell/components/sidebar.html").read_text(encoding="utf-8")
+    entry = sidebar.split('data-page="cluster"', 1)[1].split("</a>", 1)[0]
+    assert '<span class="sidebar-icon">🖧</span>' in entry
+    page = (ROOT / "web/shell/pages/cluster.html").read_text(encoding="utf-8")
+    assert '<span class="page-title-icon" aria-hidden="true">🖧</span> 主机集群' in page

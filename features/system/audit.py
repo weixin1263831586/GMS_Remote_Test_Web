@@ -13,7 +13,7 @@ from features.auth import CurrentUser, require_elevated_admin_when_auth_required
 from features.system.models import SecurityPageViewRequest
 from features.system.security_audit_utils import AUDIT_PAGE_VIEW_SKIP_PAGES
 from features.system.state import global_state
-from features.users import get_client_id_from_request, parse_client_id
+from features.users import audit_request_identity
 from foundation.errors import handle_api_errors
 from foundation.responses import ApiResponse
 from foundation.security_audit import security_audit_logger
@@ -31,8 +31,7 @@ async def record_security_page_view(req: SecurityPageViewRequest, request: Reque
     if req.page in AUDIT_PAGE_VIEW_SKIP_PAGES:
         return ApiResponse.success({'skipped': True})
 
-    client_id = get_client_id_from_request(request)
-    username, client_ip = parse_client_id(client_id)
+    identity_fields = audit_request_identity(request)
     # log_event 持有跨进程文件锁并执行 fsync，属阻塞调用，须放到线程执行。
     record = await asyncio.to_thread(
         security_audit_logger.log_event,
@@ -47,9 +46,7 @@ async def record_security_page_view(req: SecurityPageViewRequest, request: Reque
             'path': '/#' + req.page,
             'status_code': 200,
             'duration_ms': 0,
-            'client_ip': client_ip,
-            'client_id': client_id,
-            'username': username,
+            **identity_fields,
             'user_agent': request.headers.get('user-agent', '')[:300],
         },
     )

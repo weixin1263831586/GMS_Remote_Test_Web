@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 
 from features.auth import (
     CurrentUser,
+    authentication_required,
+    auth_service,
     get_authenticated_user,
     require_authenticated_user_when_auth_required,
     require_elevated_admin,
@@ -60,20 +62,21 @@ def _is_loopback_device_host(device_host: str) -> bool:
 @router.get("/api/users/current")
 async def get_client_info(request: Request):
     """获取当前平台用户信息（返回 user_id 用于 WebSocket 连接）"""
-    client_id = get_client_id_from_request(request)
     user = get_authenticated_user(request)
-
-    runtime.get_or_create_user_state(client_id)
-
     client_ip = get_client_ip(request)
-    username = get_client_username_from_request(request, getattr(user, "username", client_id))
+    username = get_client_username_from_request(request)
     display_client_id = get_client_display_id_from_request(request)
-    with runtime.global_state.user_states_lock:
-        state = runtime.global_state.user_states.get(client_id)
-        if state is not None:
-            state["client_username"] = username
-            state["client_ip"] = client_ip
-            state["display_client_id"] = display_client_id
+    # Pre-login discovery returns host metadata, not an authenticated actor.
+    # Never allocate account runtime state for a pre-login/expired session.
+    client_id = user.actor_id if user else display_client_id
+    if user or (not authentication_required() and not getattr(request.state, "credentials_rejected", False)):
+        runtime.get_or_create_user_state(client_id)
+        with runtime.global_state.user_states_lock:
+            state = runtime.global_state.user_states.get(client_id)
+            if state is not None:
+                state["client_username"] = username
+                state["client_ip"] = client_ip
+                state["display_client_id"] = display_client_id
 
     logger.info(f"[ClientInfo] GET - IP: {client_ip} | Username: {username} | ClientID: {client_id}")
 
@@ -215,6 +218,9 @@ async def list_users(
     with runtime.global_state.user_states_lock:
         state_items = list(runtime.global_state.user_states.items())
 
+    # Authenticated accounts and configured SSH hosts are separate records.
+    # Development-only synthetic clients have no platform account registry.
+    accounts = {str(row['id']): row for row in auth_service.list_users()} if authentication_required() else {}
     temp_users = {}
     for ip, username in configured_client_hosts.items():
         ip = str(ip or '').strip()
@@ -240,7 +246,11 @@ async def list_users(
         # Agent Service Token 的内部主体（agent:<token_id>）会为自身请求
         # 刷新状态，但它不是可管理的人类客户端；Token 生命周期由 Agent
         # 接入页负责展示，不能泄漏到用户列表。
-        if str(client_id or "").startswith("agent:"):
+        if str(client_id or "").startswith(("agent:", "automation:")):
+            continue
+        account = accounts.get(str(client_id))
+        if authentication_required() and account is None:
+            # Terminal rooms and machine actors are not human accounts.
             continue
         # 检查会话是否活跃（最近24小时内有活动）
         is_online = False
@@ -278,12 +288,19 @@ async def list_users(
             ip,
         ) or client_id
 
-        if ip in local_addresses or ip in vpn_gateway_addresses:
+        if account is None and (ip in local_addresses or ip in vpn_gateway_addresses):
             continue
 
         configured_username = str(configured_client_hosts.get(ip) or '').strip()
         is_configured = bool(configured_username)
-        if is_configured and (
+        if account is not None:
+            # Never replace the login name with the machine's SSH username.
+            username = str(account['username'])
+            is_online = bool(account.get('active_session_count')) and not account.get('disabled')
+            # Only the actual source-bound client account represents the
+            # configured host for removal/management purposes.
+            is_configured = username == format_client_display_id(configured_username, ip) if configured_username else False
+        elif is_configured and (
             not username
             or username == 'unknown'
             or (configured_username and username != configured_username)
@@ -309,8 +326,11 @@ async def list_users(
 
         # 平台登录用户是状态隔离边界。多用户可能经同一个反向代理或
         # Tailscale 出口访问，不能按 IP 折叠，否则谁刷新就只剩谁。
-        user_key = f"host:{display_client_id}" if display_client_id else (client_id or ip)
-        temp_users.pop(f"configured:{display_client_id}", None)
+        user_key = f"account:{client_id}" if account is not None else f"host:{display_client_id}"
+        if account is not None:
+            user_info['role'] = account['role']
+        if is_configured or account is None:
+            temp_users.pop(f"configured:{display_client_id}", None)
         if is_configured and configured_username:
             temp_users.pop(
                 f"configured:{format_client_display_id(configured_username, ip)}",
@@ -348,16 +368,17 @@ async def list_users(
             for lease in (job.get("leases") or [])
             if lease.get("status") in {"active", "orphaned"} and lease.get("device_id")
         ]
-        user_info = next((item for item in users if owner_id in {
-            str(item.get("user_id") or ""), str(item.get("client_id") or ""),
-            str(item.get("username") or ""),
-        } or owner_display_id == str(item.get("client_id") or "")), None)
+        user_info = next((item for item in users
+                          if owner_id == str(item.get("user_id") or "")), None)
         if user_info is None:
             # Historical jobs remain available in reports/cluster history, but
             # an inactive owner with no client record is not a manageable user.
             if not active_jobs:
                 continue
             owner_username, owner_ip = parse_client_id(owner_display_id)
+            owner_account = accounts.get(owner_id)
+            if owner_account is not None:
+                owner_username = str(owner_account['username'])
             user_info = {
                 "client_id": owner_display_id,
                 "user_id": owner_id,

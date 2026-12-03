@@ -60,7 +60,9 @@ class BuildAccessTests(unittest.TestCase):
                 username=username,
                 role=role,
                 extra_permissions=frozenset(scopes),
+                resource_owner_id=f"owner-{username}" if role == "agent_service" else f"id-{username}",
             )
+            request.state.auth_method = "agent_token" if role == "agent_service" else "session"
             return await call_next(request)
 
         app.include_router(build_api.router)
@@ -138,7 +140,7 @@ class BuildAccessTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.service.created_request["owner"], "id-kkagent")
+        self.assertEqual(self.service.created_request["owner"], "owner-kkagent")
 
     def test_zero_scope_agent_token_cannot_discover_or_cancel(self):
         # cancel 类路由挂无条件 require_permission:任何模式下零 scope 都被拒。
@@ -158,8 +160,10 @@ class BuildAccessTests(unittest.TestCase):
             username = request.headers.get("X-Test-User", "kkagent")
             role = request.headers.get("X-Test-Role", "agent_service")
             request.state.current_user = CurrentUser(
-                id=f"id-{username}", username=username, role=role
+                id=f"id-{username}", username=username, role=role,
+                resource_owner_id=f"owner-{username}" if role == "agent_service" else f"id-{username}",
             )
+            request.state.auth_method = "agent_token" if role == "agent_service" else "session"
             return await call_next(request)
 
         env = {"GMS_ENV": "production", "GMS_AUTH_REQUIRED": "true"}
@@ -189,7 +193,9 @@ class BuildAccessTests(unittest.TestCase):
             request.state.current_user = CurrentUser(
                 id=f"id-{username}", username=username, role=role,
                 extra_permissions=scopes,
+                resource_owner_id=f"owner-{username}" if role == "agent_service" else f"id-{username}",
             )
+            request.state.auth_method = "agent_token" if role == "agent_service" else "session"
             return await call_next(request)
 
         env = {"GMS_ENV": "production", "GMS_AUTH_REQUIRED": "true"}

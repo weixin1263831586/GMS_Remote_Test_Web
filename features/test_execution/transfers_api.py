@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from features.auth import (
     require_elevated_admin_when_auth_required,
+    require_identity_context,
     require_human_principal_when_auth_required,
 )
 from features.devices import ssh_connection_failed_response
@@ -195,7 +196,7 @@ async def download_test_suite_from_url(
 
     filename = sanitize_suite_filename_from_url(download_url)
     archive_path = os.path.join(save_dir, filename)
-    owner_id = runtime.get_client_id_from_request(request)
+    owner_id = require_identity_context(request, development_resolver=runtime.get_client_id_from_request).owner_id
 
     if is_config_host_local(config):
         # 本地主机才落盘：远端套件目录不该在 Controller 本机被创建
@@ -290,7 +291,7 @@ async def get_test_suite_download_status(request: Request, task_id: str):
     _cleanup_old_suite_tasks()
     task = runtime.suite_task_store.get(
         task_id,
-        runtime.get_client_id_from_request(request),
+        require_identity_context(request, development_resolver=runtime.get_client_id_from_request).owner_id,
     )
     if not task:
         return error_response("Download task not found", 404)
@@ -363,7 +364,7 @@ async def start_test_suite_extract(
     task_id = str(uuid.uuid4())
     runtime.suite_task_store.create({
         "task_id": task_id,
-        "owner_id": runtime.get_client_id_from_request(request),
+        "owner_id": require_identity_context(request, development_resolver=runtime.get_client_id_from_request).owner_id,
         "kind": "extract", "status": "queued", "progress": 0,
         "archive_path": archive_path, "extract_dir": extract_dir,
         "target_dir_name": target_dir_name, "extracted_count": 0, "total_count": 0,
@@ -387,7 +388,7 @@ async def get_test_suite_extract_status(request: Request, task_id: str):
     _cleanup_old_suite_tasks()
     task = runtime.suite_task_store.get(
         task_id,
-        runtime.get_client_id_from_request(request),
+        require_identity_context(request, development_resolver=runtime.get_client_id_from_request).owner_id,
     )
     if not task:
         return error_response("Extract task not found", 404)

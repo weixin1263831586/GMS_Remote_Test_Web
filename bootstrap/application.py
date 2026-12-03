@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 from contextlib import suppress
+from urllib.parse import unquote
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,7 +38,7 @@ from features.system.security_audit_utils import (
     summarize_audit_request,
     summarize_audit_response,
 )
-from features.users import get_client_id_from_request, get_client_ip, parse_client_id
+from features.users import audit_request_identity
 from foundation.error_model import register_api_error_handler
 from foundation.product import (
     APPLICATION_DESCRIPTION,
@@ -225,6 +226,9 @@ def create_app(services: AppServices | None = None) -> FastAPI:
     if trusted_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
     app.add_middleware(GZipMiddleware, minimum_size=500)
+    from features.auth.websocket_lifecycle import BrowserWebSocketSessionMiddleware
+
+    app.add_middleware(BrowserWebSocketSessionMiddleware)
 
     def _is_public_path(path: str, method: str) -> bool:
         if method == 'OPTIONS':
@@ -348,7 +352,16 @@ def create_app(services: AppServices | None = None) -> FastAPI:
             credentials_rejected = bool(
                 getattr(request.state, 'credentials_rejected', False)
             )
-            if (
+            expected_actor = request.headers.get("X-GMS-Expected-Actor")
+            actual_actor = f"user:{current_user.actor_id}" if current_user else "anonymous"
+            if session_required and expected_actor is not None and unquote(expected_actor) != actual_actor:
+                response = JSONResponse(
+                    content={"success": False, "error": "登录身份已变化，请刷新页面",
+                             "error_code": "account_changed"},
+                    status_code=409,
+                    headers={"X-GMS-Identity-Changed": "1", "Cache-Control": "no-store"},
+                )
+            elif (
                 (auth_required and session_required and not current_user)
                 or (credentials_rejected and session_required)
             ):
@@ -413,16 +426,10 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 except Exception:
                     response_summary = {'captured': False}
             if final_audit:
-                try:
-                    client_id = get_client_id_from_request(request)
-                    username, client_ip = parse_client_id(client_id)
-                except Exception:
-                    client_ip = get_client_ip(request)
-                    username = 'unknown'
-                    client_id = f'{username}@{client_ip}'
                 with suppress(Exception):
                     security_audit_logger.log_event(
                         {
+                            **audit_request_identity(request),
                             'action_type': (
                                 'api' if path.startswith('/api/') else 'page_visit'
                             ),
@@ -443,9 +450,6 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                                 (time.perf_counter() - started_at) * 1000,
                                 2,
                             ),
-                            'client_ip': client_ip,
-                            'client_id': client_id,
-                            'username': username,
                             'user_agent': request.headers.get(
                                 'user-agent',
                                 '',

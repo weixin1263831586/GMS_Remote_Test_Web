@@ -8,6 +8,8 @@ from zipfile import ZipFile
 
 from lxml import etree, html
 
+from .markdown_bundle import read_bundle_document
+
 
 TEXT_SUFFIXES = {
     ".txt", ".md", ".markdown", ".log", ".json", ".yaml", ".yml", ".xml",
@@ -164,6 +166,8 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
             text = _pdf_text(file_path, policy_import=policy_import)
         elif suffix == ".docx":
             text = _docx_text(file_path)
+        elif suffix == ".zip" and not policy_import:
+            text, source = read_bundle_document(file_path), "markdown_bundle"
         else:
             text = ""
     except Exception:

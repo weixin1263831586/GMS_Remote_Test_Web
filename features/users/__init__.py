@@ -1,4 +1,5 @@
 from .clients import (
+    audit_request_identity,
     format_client_display_id,
     get_client_display_id_from_request,
     get_client_id_from_request,
@@ -9,6 +10,7 @@ from .clients import (
     is_manual_username_fallback_error,
     normalize_client_display_id,
     owner_id_from_request,
+    request_identity_context,
     parse_client_id,
     probe_windows_usbipd,
     resolve_client_display_id,
@@ -31,6 +33,7 @@ from .workspace_context import load_workspace_context, save_workspace_context
 
 
 __all__ = [
+    "audit_request_identity",
     "ClientInfoRequest",
     "auto_assign_new_devices",
     "build_device_group_map",
@@ -52,6 +55,7 @@ __all__ = [
     "normalize_client_display_id",
     "normalize_device_groups",
     "owner_id_from_request",
+    "request_identity_context",
     "parse_client_id",
     "probe_windows_usbipd",
     "resolve_client_display_id",

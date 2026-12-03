@@ -221,11 +221,11 @@ async function requestBrowserNotificationPermission() {
 
     if (permission === 'granted') {
         state.browserNotificationsEnabled = true;
-        localStorage.setItem('gms_browser_notifications', 'true');
+        window.gmsWritePrivateStorage('gms_browser_notifications', 'true');
         showToast('浏览器通知已开启', 'success');
     } else {
         state.browserNotificationsEnabled = false;
-        localStorage.setItem('gms_browser_notifications', 'false');
+        window.gmsWritePrivateStorage('gms_browser_notifications', 'false');
         showToast('浏览器通知未授权', 'warning');
     }
 }

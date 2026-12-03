@@ -6,7 +6,7 @@ import re
 import shlex
 import time
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from features.auth import (
@@ -1091,6 +1091,9 @@ async def burn_firmware(
                 return ApiError.internal(message).to_response()
     except ApiError as api_error:
         return api_error.to_response()
+    except HTTPException:
+        # Authentication/owner rejection is a client error, not an internal failure.
+        raise
     except Exception:
         message = record_internal_error(logger, "烧写固件", "Error in burn_firmware")
         return ApiError.internal(message).to_response()

@@ -519,6 +519,12 @@ class SecurityAuditLogger:
             'client_ip',
             'client_id',
             'username',
+            'user_id',
+            'actor_id',
+            'owner_id',
+            'host_id',
+            'authority_type',
+            'elevated_by_user_id',
             'query',
             'error',
         )

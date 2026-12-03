@@ -1,5 +1,9 @@
 """Personal documents stay human-only while external search retains its scope."""
 
+import base64
+import io
+from zipfile import ZipFile
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -28,7 +32,7 @@ def personal_client(tmp_path, monkeypatch):
         request.state.auth_method = method
         request.state.current_user = CurrentUser(
             id="owner" if method == "session" else "agent:test",
-            username="test", role="user" if method == "session" else "agent_service",
+            username="test", role=request.headers.get("X-Role", "user") if method == "session" else "agent_service",
             resource_owner_id=request.headers.get("X-Owner", "owner"),
             extra_permissions=frozenset(filter(None, request.headers.get("X-Scopes", "").split(","))),
         )
@@ -68,3 +72,366 @@ def test_external_sources_are_not_subject_to_personal_human_gate(personal_client
     monkeypatch.setattr(api._external_api, "federated_status", lambda: [])
     response = client.get("/api/knowledge/external/sources", headers={"X-Auth": "agent_token", "X-Scopes": "knowledge.read"})
     assert response.status_code == 200
+
+
+
+def test_import_readonly_version_upload_and_original_integrity(personal_client, tmp_path, monkeypatch):
+    from features.knowledge.personal_semantic import _revision
+
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    first = client.post("/api/knowledge/upload", files={"file": ("guide.md", b"# Guide\n\noldtoken", "text/markdown")})
+    assert first.status_code == 200, first.text
+    doc = first.json()["data"]
+    assert doc["read_only"] and len(doc["original_sha256"]) == 64
+    path = f"/api/knowledge/docs/{doc['doc_id']}"
+    original = path + f"/attachments/{doc['original_attachment_id']}/download"
+    assert client.get(original).content == b"# Guide\n\noldtoken"
+    assert client.get(original, headers={"X-Owner": "other"}).status_code == 404
+    assert client.put(path, json={"title": "Renamed", "tags": ["manual-tag"]}).status_code == 200
+    for patch in ({"content_md": "edited"}, {"raw_content": "edited"}, {"summary": "edited"},
+                  {"source": "manual"}, {"source_file": ""}):
+        assert client.put(path, json=patch).status_code == 409
+    versions = client.get(path + "/versions").json()["data"]["versions"]
+    assert len(versions) == 2  # Original snapshot and title-only revision.
+    old_version = versions[-1]
+    assert client.post(path + f"/versions/{old_version['version_id']}/restore").status_code == 409
+    assert client.post(path + "/attachments", files={"file": ("other.txt", b"other")}).status_code == 409
+    assert client.post(path + "/versions/upload", files={"file": ("bad.bin", b"bad")}).status_code == 400
+    assert client.get(path).json()["data"]["original_sha256"] == doc["original_sha256"]
+    updated = client.post(path + "/versions/upload", files={"file": ("guide.md", b"# Guide\n\nnewtoken")})
+    assert updated.status_code == 200, updated.text
+    new = updated.json()["data"]
+    assert new["doc_id"] == doc["doc_id"] and new["title"] == "Renamed"
+    assert new["original_sha256"] != doc["original_sha256"] and _revision(new) != _revision(doc)
+    assert client.get(original).content == b"# Guide\n\noldtoken"
+    cited = client.get(path, params={"revision": _revision(doc)}).json()["data"]["cited_version"]
+    assert cited["version_id"] == old_version["version_id"] and cited["raw_content"].endswith("oldtoken")
+    assert client.get(path, params={"revision": "0" * 64}).status_code == 409
+    assert client.get(path + f"/versions/{old_version['version_id']}").json()["data"]["raw_content"].endswith("oldtoken")
+    assert not store.search("owner", "oldtoken")
+    assert store.search("owner", "newtoken")
+    duplicate = client.post(path + "/versions/upload", files={"file": ("guide.md", b"# Guide\n\nnewtoken")})
+    assert duplicate.status_code == 200
+    assert len(client.get(path + "/versions").json()["data"]["versions"]) == 3
+    latest = path + f"/attachments/{new['original_attachment_id']}/download"
+    from pathlib import Path
+    Path(store.get_attachment("owner", doc["doc_id"], new["original_attachment_id"])["path"]).write_bytes(b"tampered")
+    assert client.get(latest).status_code == 409
+    assert client.delete(f"/api/knowledge/nodes/{doc['node_id']}").status_code == 200
+    assert client.get(original).status_code == 404
+    assert client.get(path + f"/versions/{old_version['version_id']}").status_code == 404
+
+
+@pytest.mark.parametrize(("filename", "payload", "expected"), [
+    ("diagram.png", b"\x89PNG\r\n\x1a\n" + b"sample", "image/png"),
+    ("fake.png", b"<svg onload=alert(1)>", "application/octet-stream"),
+    ("diagram.svg", b"<svg onload=alert(1)>", "application/octet-stream"),
+])
+def test_attachment_preview_is_owner_scoped_and_raster_only(personal_client, monkeypatch, filename, payload, expected):
+    client, store, doc = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    path = f"/api/knowledge/docs/{doc['doc_id']}/attachments"
+    response = client.post(path, files={"file": (filename, payload)})
+    assert response.status_code == 200, response.text
+    attachment = response.json()["data"]
+    url = path + f"/{attachment['attachment_id']}/download"
+    preview = client.get(url, params={"preview": True})
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == expected
+    assert preview.headers["x-content-type-options"] == "nosniff"
+    assert preview.headers["content-disposition"].startswith("inline" if expected == "image/png" else "attachment")
+    assert client.get(url).headers["content-type"] == "application/octet-stream"
+    assert client.get(url, params={"preview": True}, headers={"X-Owner": "other"}).status_code == 404
+
+
+
+def _markdown_package(contents, extra=None):
+    stream = io.BytesIO()
+    with ZipFile(stream, "w") as archive:
+        archive.writestr("guide.md", "# Guide\n\n![图](assets/图.png)\n\n[附件](assets/note.txt)")
+        archive.writestr("assets/图.png", base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jv1sAAAAASUVORK5CYII="))
+        archive.writestr("assets/note.txt", contents)
+        if extra:
+            archive.writestr(extra, "invalid")
+    return stream.getvalue()
+
+
+def test_markdown_package_resources_are_version_bound(personal_client, monkeypatch):
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    upload = client.post("/api/knowledge/upload", files={"file": ("guide.zip", _markdown_package("old"))})
+    assert upload.status_code == 200, upload.text
+    doc = upload.json()["data"]
+    assert doc["read_only"]
+    path = f"/api/knowledge/docs/{doc['doc_id']}"
+    current = client.get(path).json()["data"]
+    assert {"path": "assets/图.png", "image": True} in current["bundle_assets"]
+    old = path + f"/attachments/{doc['original_attachment_id']}/download"
+    image = client.get(old, params={"resource": "assets/图.png", "preview": True})
+    assert image.status_code == 200 and image.headers["content-type"] == "image/png"
+    assert client.get(old, params={"resource": "../secret.txt"}).status_code == 404
+    assert client.get(old, params={"resource": "guide.md"}).status_code == 404
+    assert client.get(old, params={"resource": "assets/note.txt"},
+                      headers={"X-Owner": "other"}).status_code == 404
+    assert client.get(old, params={"resource": "assets/note.txt"}).content == b"old"
+    updated = client.post(path + "/versions/upload",
+                          files={"file": ("guide.zip", _markdown_package("new"))})
+    assert updated.status_code == 200, updated.text
+    latest = path + f"/attachments/{updated.json()['data']['original_attachment_id']}/download"
+    assert client.get(latest, params={"resource": "assets/note.txt"}).content == b"new"
+    assert client.get(old, params={"resource": "assets/note.txt"}).content == b"old"
+    versions = client.get(path + "/versions").json()["data"]["versions"]
+    previous = client.get(path + f"/versions/{versions[-1]['version_id']}").json()["data"]
+    assert previous["original_attachment_id"] == doc["original_attachment_id"]
+    assert previous["bundle_assets"] == current["bundle_assets"]
+    assert client.post("/api/knowledge/upload", files={
+        "file": ("bad.zip", _markdown_package("invalid", "../escape.txt"))
+    }).status_code == 400
+
+
+
+def test_import_title_ignores_fences_and_falls_back_to_filename(personal_client, monkeypatch):
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    for content, expected in (
+        (b"\x60\x60\x60shell\n# not a heading\nmake systemimage\n\x60\x60\x60", "Android notes"),
+        (b"# Real title\n\n\x60\x60\x60shell\nmake systemimage\n\x60\x60\x60", "Real title"),
+    ):
+        response = client.post("/api/knowledge/upload", files={
+            "file": ("Android notes.md", content, "text/markdown")
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["title"] == expected
+
+ 
+def test_manual_image_and_attachment_versions_are_immutable(personal_client):
+    client, store, doc = personal_client
+    path = f"/api/knowledge/docs/{doc['doc_id']}"
+    name = "paste-" + "a" * 32 + ".png"
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7VQAAAAASUVORK5CYII=")
+    content = f"# Note\n\n![screen]({name})"
+    body = {"content_md": content, "raw_content": content,
+            "inline_images": [{"name": name, "data": base64.b64encode(png).decode()}]}
+    assert client.put(path, json=body, headers={"X-Owner": "other"}).status_code == 404
+    response = client.put(path, json=body)
+    assert response.status_code == 200, response.text
+    attachment = response.json()["data"]["attachments"][0]
+    url = path + f"/attachments/{attachment['attachment_id']}/download?preview=true"
+    assert client.get(url).content == png
+    assert client.get(url).headers["content-type"] == "image/png"
+    assert client.get(url, headers={"X-Owner": "other"}).status_code == 404
+    versions = client.get(path + "/versions").json()["data"]["versions"]
+    version = versions[0]["version_id"]
+    assert client.put(path, json={"content_md": "without picture", "raw_content": "without picture"}).status_code == 200
+    assert client.get(path).json()["data"]["attachments"] == []
+    historical = client.get(path + f"/versions/{version}").json()["data"]
+    assert historical["attachments"] == [attachment]
+    restored = client.post(path + f"/versions/{version}/restore").json()["data"]
+    assert restored["content_md"] == content and restored["attachments"] == [attachment]
+    invalid = {**body, "inline_images": [{"name": name, "data": "not base64"}]}
+    assert client.put(path, json=invalid).status_code == 422
+    assert store.get_doc("owner", doc["doc_id"])["content_md"] == content
+
+
+def test_attachment_only_revision_changes_and_restores_manifest(personal_client, monkeypatch):
+    client, store, doc = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    endpoint = f"/api/knowledge/docs/{doc['doc_id']}"
+    initial = client.get(endpoint).json()["data"]
+    initial_version = client.get(endpoint + "/versions").json()["data"]["versions"][0]["version_id"]
+    upload = client.post(endpoint + "/attachments", files={"file": ("notes.txt", b"attachment")})
+    assert upload.status_code == 200, upload.text
+    current = client.get(endpoint).json()["data"]
+    assert current["current_revision"] != initial["current_revision"]
+    cited = client.get(endpoint, params={"revision": initial["current_revision"]}).json()["data"]["cited_version"]
+    assert cited["attachments"] == []
+    latest_version = client.get(endpoint + "/versions").json()["data"]["versions"][0]["version_id"]
+    assert client.post(endpoint + f"/versions/{initial_version}/restore").json()["data"]["attachments"] == []
+    assert client.post(endpoint + f"/versions/{latest_version}/restore").json()["data"]["attachments"] == current["attachments"]
+
+
+
+def test_import_deduplicates_bytes_within_owner_space_and_preserves_versions(personal_client, monkeypatch):
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    payload = b"# Duplicate guide\n\nOriginal"
+    def upload(name, content, **kwargs):
+        return client.post("/api/knowledge/upload", files={"file": (name, content)}, **kwargs)
+    first = upload("guide.md", payload).json()["data"]
+    assert first["import_status"] == "created"
+    repeat = upload("renamed.md", payload).json()["data"]
+    assert repeat["doc_id"] == first["doc_id"] and repeat["import_status"] == "duplicate"
+    endpoint = f"/api/knowledge/docs/{first['doc_id']}"
+    assert len(client.get(endpoint + "/versions").json()["data"]["versions"]) == 1
+    assert len(store.get_doc("owner", first["doc_id"])["attachments"]) == 1
+    updated = client.post(endpoint + "/versions/upload", files={"file": ("guide.md", b"# Duplicate guide\n\nUpdated")})
+    assert updated.status_code == 200
+    old = upload("guide.md", payload).json()["data"]
+    assert old["doc_id"] == first["doc_id"] and old["import_status"] == "existing_version"
+    assert "Updated" in old["content_md"]
+    different = upload("guide.md", b"# Duplicate guide\n\nDifferent").json()["data"]
+    assert different["doc_id"] != first["doc_id"]
+    other_space_id = store.create_space("owner", "Other space")["space_id"]
+    other_space = upload("guide.md", payload, data={"space_id": other_space_id}).json()["data"]
+    assert other_space["doc_id"] != first["doc_id"]
+    other_owner = upload("guide.md", payload, headers={"X-Owner": "other"}).json()["data"]
+    assert other_owner["doc_id"] != first["doc_id"]
+    tree = client.get("/api/knowledge/tree", params={"space_id": first["space_id"]}).json()["data"]["nodes"]
+    matches = [node for node in tree if node.get("doc_id") in {first["doc_id"], different["doc_id"]}]
+    assert len(matches) == 2
+
+
+def test_concurrent_import_is_atomic(personal_client, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, store, _ = personal_client
+    path = tmp_path / "concurrent.md"
+    path.write_bytes(b"# Concurrent import")
+    space = store.default_space_id("owner", "gms")
+
+    def create(_):
+        return store.create_doc("owner", space_id=space, title="Concurrent import",
+                                content_md="# Concurrent import", source="md",
+                                source_file=path.name, original_path=str(path))
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(create, range(4)))
+    assert len({doc["doc_id"] for doc in results}) == 1
+    assert sum(doc["import_status"] == "created" for doc in results) == 1
+    assert len(store.list_versions("owner", results[0]["doc_id"])) == 1
+
+
+
+def test_public_corpus_is_explicit_and_read_only_for_ordinary_users(personal_client, monkeypatch):
+    client, store, private = personal_client
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+    admin = {"X-Owner": "owner", "X-Role": "admin"}
+    ordinary = {"X-Owner": "other"}
+    public_space = PUBLIC_KNOWLEDGE_SPACE
+    spaces = client.get("/api/knowledge/spaces", headers=ordinary).json()["data"]["spaces"]
+    shared = next(row for row in spaces if row["space_id"] == public_space)
+    assert shared["visibility"] == "public" and not shared["can_manage"]
+    payload = {"space_id": public_space, "title": "Shared rotation guide",
+               "content_md": "屏幕旋转命令：\nsettings get system user_rotation\n"}
+    assert client.post("/api/knowledge/docs", json=payload, headers=ordinary).status_code == 403
+    assert client.post("/api/knowledge/docs", json=payload, headers=admin).status_code == 200
+    shared_doc = store.list_docs(PUBLIC_KNOWLEDGE_OWNER)[0]
+    endpoint = f"/api/knowledge/docs/{shared_doc['doc_id']}"
+    read = client.get(endpoint, headers=ordinary).json()["data"]
+    assert read["visibility"] == "public" and not read["can_manage"]
+    assert client.get(endpoint, headers=admin).json()["data"]["can_manage"]
+    assert client.get(f"/api/knowledge/docs/{private['doc_id']}", headers=ordinary).status_code == 404
+    assert client.get(f"/api/knowledge/docs/{private['doc_id']}", headers={"X-Owner": "other", "X-Role": "admin"}).status_code == 404
+    assert client.put(endpoint, json={"content_md": "changed"}, headers=ordinary).status_code == 403
+    assert client.delete(f"/api/knowledge/nodes/{shared_doc['node_id']}", headers=ordinary).status_code == 403
+    assert client.get(endpoint + "/versions", headers=ordinary).status_code == 200
+    versions = client.get(endpoint + "/versions", headers=ordinary).json()["data"]["versions"]
+    version = versions[0]["version_id"]
+    assert client.post(endpoint + f"/versions/{version}/restore", headers=ordinary).status_code == 403
+    assert client.post(endpoint + "/attachments", files={"file": ("test.txt", b"shared")}, headers=ordinary).status_code == 403
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    attachment = client.post(endpoint + "/attachments", files={"file": ("test.txt", b"shared")}, headers=admin)
+    assert attachment.status_code == 200, attachment.text
+    aid = attachment.json()["data"]["attachment_id"]
+    assert client.get(endpoint + f"/attachments/{aid}/download", headers=ordinary).content == b"shared"
+    assert client.get(endpoint + f"/attachments/{aid}/download", headers={"X-Auth": "agent_token"}).status_code == 403
+    assert client.get("/api/knowledge/tree", params={"space_id": public_space}, headers=ordinary).json()["data"]["nodes"]
+    assert client.post("/api/knowledge/upload", files={"file": ("policy.pdf", b"placeholder")},
+                       data={"space_id": public_space, "tags": "external-policy-ai-approved"}, headers=admin).status_code == 403
+
+
+def test_public_and_private_evidence_are_recalled_without_cross_owner_leakage(personal_client, monkeypatch):
+    client, store, _ = personal_client
+    from features.knowledge import evidence_bundle, personal_semantic
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+    monkeypatch.setattr(personal_semantic, "local_embedding", lambda _: None)
+    monkeypatch.setattr(personal_semantic, "local_reranker", lambda _: None)
+    monkeypatch.setattr(personal_semantic, "policy_import_filter", lambda _: lambda _doc: False)
+    monkeypatch.setattr(evidence_bundle, "policy_import_filter", lambda _: lambda _doc: False)
+    monkeypatch.setattr(api, "policy_import_filter", lambda _: lambda _doc: False)
+    store.ensure_default_spaces(PUBLIC_KNOWLEDGE_OWNER)
+    public = store.create_doc(PUBLIC_KNOWLEDGE_OWNER, space_id=PUBLIC_KNOWLEDGE_SPACE, title="Shared",
+                              content_md="屏幕旋转命令：\nsettings get system user_rotation\n")
+    own = store.create_doc("other", space_id=store.default_space_id("other"), title="Mine",
+                           content_md="屏幕旋转命令：\nsettings put system user_rotation 1\n")
+    secret = store.create_doc("owner", space_id=store.default_space_id("owner"), title="Private",
+                              content_md="屏幕旋转命令：\nsettings put system user_rotation 2\n")
+    params = {"q": "bundle:lookup:屏幕旋转命令", "model_context": "true"}
+    headers = {"X-Owner": "other"}
+    data = client.get("/api/knowledge/search", params=params, headers=headers).json()["data"]
+    ids = {row["doc_id"] for row in data["items"]}
+    assert {public["doc_id"], own["doc_id"]} <= ids
+    assert secret["doc_id"] not in ids
+    assert not data["direct_reference"]
+    shared = next(row for row in data["items"] if row["doc_id"] == public["doc_id"])
+    read = client.get("/api/knowledge/search", params={"q": "read:" + shared["reference"], "model_context": "true"}, headers=headers)
+    assert shared["snippet"] in read.json()["data"]["items"][0]["snippet"]
+
+
+def test_new_account_lists_only_public_space_until_user_creates_private_space(personal_client):
+    client, store, _ = personal_client
+    headers = {"X-Owner": "new-owner"}
+    assert store.list_spaces("new-owner") == []
+    spaces = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"]
+    assert [s["space_id"] for s in spaces] == ["public_knowledge"]
+    tree = client.get("/api/knowledge/tree", headers=headers)
+    assert tree.status_code == 200 and tree.json()["data"]["nodes"] == []
+    assert store.list_spaces("new-owner") == []
+    response = client.post("/api/knowledge/spaces", headers=headers, json={"name": "Android系统"})
+    assert response.status_code == 200
+    spaces = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"]
+    assert [s["name"] for s in spaces] == ["公共知识库", "Android系统"]
+
+
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_public_knowledge_is_first_and_private_order_is_preserved(personal_client, role):
+    client, store, _ = personal_client
+    headers = {"X-Owner": "owner", "X-Role": role}
+    store.create_space("owner", "Android系统")
+    store.create_space("owner", "GMS测试")
+    store.create_space("other", "Other private library")
+    private_ids = [row["space_id"] for row in store.list_spaces("owner")]
+    spaces = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"]
+    assert [row["space_id"] for row in spaces] == ["public_knowledge", *private_ids]
+    assert spaces[0]["visibility"] == "public"
+    assert spaces[0]["can_manage"] == (role == "admin")
+    assert all(row["visibility"] == "private" for row in spaces[1:])
+
+
+def test_public_write_endpoints_require_admin_for_upload_folder_move_and_version(personal_client, monkeypatch):
+    client, store, _ = personal_client
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+
+    admin = {"X-Owner": "owner", "X-Role": "admin"}
+    ordinary = {"X-Owner": "other", "X-Role": "user"}
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    scope = {"space_id": PUBLIC_KNOWLEDGE_SPACE}
+    folder_url = "/api/knowledge/folders"
+    upload_url = "/api/knowledge/upload"
+    assert client.post(folder_url, json={**scope, "title": "Blocked"}, headers=ordinary).status_code == 403
+    folder = client.post(folder_url, json={**scope, "title": "Shared folder"}, headers=admin)
+    assert folder.status_code == 200, folder.text
+    parent = folder.json()["data"]["node_id"]
+    payload = {**scope, "parent_id": parent}
+    blocked = client.post(upload_url, data=payload, files={"file": ("blocked.md", b"# Blocked")}, headers=ordinary)
+    assert blocked.status_code == 403
+    uploaded = client.post(upload_url, data=payload, files={"file": ("shared.md", b"# Original")}, headers=admin)
+    assert uploaded.status_code == 200, uploaded.text
+    doc = uploaded.json()["data"]
+    endpoint = "/api/knowledge/docs/" + doc["doc_id"]
+    node = "/api/knowledge/nodes/" + doc["node_id"]
+    for headers in (ordinary, {**ordinary, "X-Auth": "agent_token", "X-Scopes": "knowledge.read"}):
+        assert client.post(node + "/move", json={"parent_id": ""}, headers=headers).status_code == 403
+        assert client.delete(node, headers=headers).status_code == 403
+        assert client.delete("/api/knowledge/nodes/" + parent, headers=headers).status_code == 403
+        assert client.post(endpoint + "/versions/upload", files={"file": ("shared.md", b"# Unauthorized")}, headers=headers).status_code == 403
+        assert client.put(endpoint, json={"title": "Unauthorized"}, headers=headers).status_code == 403
+    assert len(store.list_docs(PUBLIC_KNOWLEDGE_OWNER)) == 1
+    assert client.get(endpoint, headers=ordinary).json()["data"]["content_md"] == doc["content_md"]
+    assert client.post(endpoint + "/versions/upload", files={"file": ("shared.md", b"# Authorized update")}, headers=admin).status_code == 200
+    assert client.post(node + "/move", json={"parent_id": ""}, headers=admin).status_code == 200
+    assert client.delete(node, headers=admin).status_code == 200
+    assert client.delete("/api/knowledge/nodes/" + parent, headers=admin).status_code == 200
+    assert not store.list_docs(PUBLIC_KNOWLEDGE_OWNER)

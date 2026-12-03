@@ -63,6 +63,7 @@ from features.assistant.session_registry import (
 )
 from features.assistant.session_registry import (
     get_or_create_session as _get_or_create_session,
+    session_owned_by,
 )
 from features.assistant.session_registry import (
     restore_session as _restore_session,
@@ -152,11 +153,12 @@ async def agent_chat(request: Request, req: AgentChatRequest = Body(...)):
         if len(req.images) > 3:
             return error_response("每次最多发送 3 张图片", 400)
 
+    require_human_principal_when_auth_required(request)
     client_id = get_client_id_from_request(request)
-    session = await _get_or_create_session(req.session_id, client_id)
+    owner_id = owner_id_from_request(request)
+    session = await _get_or_create_session(req.session_id, client_id, owner_id)
     if session.get("agent_image_busy"):
         return error_response("本轮图片分析尚未完成", 409)
-    session["owner_id"] = owner_id_from_request(request)
     if req.images:
         from features.assistant.image_input import analyze_image_turn
 
@@ -579,7 +581,7 @@ async def get_agent_image(session_id: str, image_id: str, request: Request):
     require_human_principal_when_auth_required(request)
     from features.assistant import session_store
 
-    owner = owner_id_from_request(request) or get_client_id_from_request(request)
+    owner = owner_id_from_request(request)
     session = _agent_sessions.get(session_id) or session_store.load_transcript(session_id)
     image = session_store.read_session_image(session, image_id, owner) if session else None
     if image is None:
@@ -600,7 +602,7 @@ async def get_agent_session(session_id: str, request: Request):
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     session = _agent_sessions.get(session_id)
-    if not session or session.get("client_id") != client_id:
+    if not session_owned_by(session, client_id, owner_id):
         # Controller 重启后内存会话丢失；优先从落盘对话记录恢复消息正文，
         # 活跃运行再叠加持久锚点续接监控协程直到任务终态。
         session = _restore_session(session_id, client_id, owner_id)
@@ -624,7 +626,7 @@ async def get_agent_session(session_id: str, request: Request):
         if not session:
             # 无活跃运行的重启恢复：从落盘记录重建只读对话历史。
             session = _restore_session_from_transcript(session_id, client_id, owner_id)
-    if not session or session.get("client_id") != client_id:
+    if not session_owned_by(session, client_id, owner_id):
         return success_response(_expired_session_payload(session_id), "Agent session expired")
     clear_legacy_monitor_steps(session)
     active = session.get("active_run") or {}
@@ -669,9 +671,9 @@ async def cancel_agent_session(session_id: str, request: Request):
     client_id = get_client_id_from_request(request)
     owner_id = owner_id_from_request(request)
     session = _agent_sessions.get(session_id)
-    if not session or session.get("client_id") != client_id:
+    if not session_owned_by(session, client_id, owner_id):
         session = _restore_session(session_id, client_id, owner_id)
-    if not session or session.get("client_id") != client_id:
+    if not session_owned_by(session, client_id, owner_id):
         return success_response(_expired_session_payload(session_id), "Agent session expired")
     task = _agent_monitor_tasks.pop(session_id, None)
     if task and not task.done():
@@ -681,6 +683,9 @@ async def cancel_agent_session(session_id: str, request: Request):
     from features.assistant.project_agent import cancel_project_turn
 
     cancel_project_turn(session_id)
+    from .session_log import close_unowned_steps
+
+    close_unowned_steps(session, detail="本会话已取消，执行结果未确认。")
     detail = ("已停止跟踪 Redmine 分析；后台任务仍可在 Redmine 单号分析页面查看或停止。"
               if redmine_active else "如果测试仍在运行，请到测试界面停止测试")
     _append_step(session, "Agent 已取消", "warning", detail)

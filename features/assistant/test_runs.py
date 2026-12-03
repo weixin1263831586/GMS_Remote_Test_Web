@@ -20,8 +20,7 @@ from features.assistant.failure_analysis import (
 from features.assistant.session_log import (
     _append_message,
     _append_step,
-    _persist_transcript,
-    _settle_step,
+    update_step,
     active_monitor_step,
     clear_monitor_recovery,
     confirm_monitor_recovery,
@@ -78,7 +77,7 @@ async def _start_test_with_plan(session: dict[str, Any], request_shim: AgentRequ
         return superseded_plan_result(payload)
     if payload.get("success"):
         correlation = payload.get("data") or {}
-        _append_step(
+        active_run["test_step_id"] = _append_step(
             session,
             "启动测试" if not retry_timestamp else "启动 retry",
             "running",
@@ -238,11 +237,9 @@ async def _monitor_agent_run(
                 failed = job_failed or _report_failed(report)
                 step = active_monitor_step(session, active_run)
                 if step and step.get("status") == "running":
-                    step["status"] = ("warning" if job.get("status") == "cancelled"
-                                      else "error" if job_failed else "done")
-                    step["detail"] = f"{cluster_job_id} / {job.get('status')}"
-                    _settle_step(step)
-                    _persist_transcript(session)
+                    update_step(session, step, "warning" if job.get("status") == "cancelled"
+                                else "error" if job_failed else "done",
+                                f"{cluster_job_id} / {job.get('status')}")
                 _append_step(
                     session,
                     "读取集群测试结果",
@@ -325,6 +322,10 @@ async def _monitor_agent_run(
             if not _monitor_run_is_current(session, monitor_token):
                 # 等待期间被新一轮计划替换：跳过步骤/消息写入，终态与锚点清理由新任务负责。
                 return
+            step = active_monitor_step(session, session.get("active_run") or {})
+            if step and step.get("status") == "running":
+                update_step(session, step, "done" if report else "warning",
+                            "测试执行已结束，已取得报告" if report else "测试已停止，未找到本次报告")
             if report:
                 latest_report_timestamp = report.get("timestamp")
                 failed = _report_failed(report)

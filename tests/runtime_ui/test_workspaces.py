@@ -1470,11 +1470,12 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 ('#page-notes #kb-search-input', "全库搜索输入框"),
                 ('#page-notes [data-click="kbSearch"]', "搜索按钮"),
                 ('#page-notes [data-click="kbOpenUpload"]', "上传文件入库"),
-                ('#page-notes [data-click="kbSaveDoc"]', "保存"),
             ):
                 locator = page.locator(selector)
                 expect(locator).to_have_count(1)
                 expect(locator).to_be_visible()
+            # Save is intentionally hidden until a manual document enters edit mode.
+            expect(page.locator('#page-notes [data-click="kbSaveDoc"]')).to_have_count(1)
             # desktop/terminal 单机状态条：先按项目约定初始化工作区，再等
             # scope 应用、状态条可见（workspace-ready 类在挂载完成后加上）。
             for name, init_fn in (

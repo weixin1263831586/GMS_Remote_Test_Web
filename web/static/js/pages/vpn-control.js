@@ -274,8 +274,8 @@ async function checkRouting(targetHost) {
 
                             try {
                                 // 保存命令到 sessionStorage，供终端页面使用
-                                sessionStorage.setItem('pending_terminal_command', command);
-                                sessionStorage.setItem('command_source', 'route_check');
+                                window.gmsWritePrivateStorage('pending_terminal_command', command, true);
+                                window.gmsWritePrivateStorage('command_source', 'route_check', true);
 
                                 closeDialog();
 

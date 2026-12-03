@@ -138,6 +138,10 @@ _STRONG_MARKERS = (
 _AUTH_ONLY_MARKERS = (
     "require_authenticated_user",
     "get_authenticated_user",
+    "get_identity_context",
+    "require_identity_context",
+    "request_identity_context",
+    "audit_request_identity",
     "principal_owner_id",
     "principal_display_name",
     "owner_id_from_request",

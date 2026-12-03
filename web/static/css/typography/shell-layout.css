@@ -249,7 +249,14 @@ html[data-ui-type-root="shell"] .agent-role { font-weight: var(--ui-type-weight-
 html[data-ui-type-root="shell"] .agent-time { font-size: var(--ui-type-size-compact); font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="shell"] .agent-message-body { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] .agent-answer :is(h3, h4, h5, h6) { font-size: var(--ui-type-size-card); }
-html[data-ui-type-root="shell"] .agent-answer code { font-family: var(--ui-type-font-mono); }
+html[data-ui-type-root] :is(.gms-markdown, .markdown-code) code { font-family: var(--ui-type-font-mono); }
+html[data-ui-type-root] .gms-markdown { font-size: var(--ui-type-size-body); }
+html[data-ui-type-root="shell"] .weekly-markdown :is(h1,h2,h3,h4,h5,h6) { font-size: var(--ui-type-size-card); }
+html[data-ui-type-root="shell"] .kb-document h1 { font-size: var(--ui-type-size-page); font-weight: var(--ui-type-weight-bold); }
+html[data-ui-type-root="shell"] .kb-document h2 { font-size: var(--ui-type-size-dialog); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="shell"] .kb-document h3 { font-size: var(--ui-type-size-section); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="shell"] .kb-document h4 { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="shell"] .kb-document :is(h5,h6) { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="shell"] .agent-plan-key { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .agent-plan-value { font-size: var(--ui-type-size-small); font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="shell"] .agent-plan-note { font-size: var(--ui-type-size-small); }
@@ -266,7 +273,7 @@ html[data-ui-type-root="shell"] #agent-status { font-size: var(--ui-type-size-sm
 html[data-ui-type-root="shell"] #agent-engine-status { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .agent-model-line { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #agent-model-check.btn-xxs { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #kb-doc-title { font-size: var(--ui-type-size-section); font-weight: var(--ui-type-weight-semibold); }
+html[data-ui-type-root="shell"] :is(#kb-doc-title, [data-kb-title-text]) { font-size: var(--ui-type-size-section); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #kb-doc-tags,
 html[data-ui-type-root="shell"] #kb-search-input { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #kb-doc-content { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-body); }

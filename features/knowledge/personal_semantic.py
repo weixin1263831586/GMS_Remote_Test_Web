@@ -35,8 +35,12 @@ def _redacted_body(doc):
 
 
 def _revision(doc):
-    return hashlib.sha256(json.dumps(["redacted-v2", doc.get("title"), doc.get("space_id"), _body(doc)],
-                                     ensure_ascii=False).encode()).hexdigest()
+    fields = ["redacted-v2", doc.get("title"), doc.get("space_id"), _body(doc)]
+    if doc.get("original_sha256"):
+        fields.append(doc["original_sha256"])
+    if doc.get('attachment_revision'):
+        fields.append(['attachments', doc['attachment_revision']])
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
 
 
 def _chunk_token(doc_id, revision, start, end):

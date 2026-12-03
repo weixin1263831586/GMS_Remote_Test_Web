@@ -5,7 +5,6 @@
 OpenGrok、favicon 仍归 assets.py。
 """
 
-import contextlib
 import json
 import logging
 import os
@@ -15,7 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from features.users import get_client_display_id_from_request, get_client_id_from_request
+from features.users import owner_id_from_request
 from foundation.config import TOOLS_DATA_FILE
 from foundation.errors import handle_api_errors
 from foundation.private_config import write_private_json
@@ -105,23 +104,6 @@ def _save_user_tools_entry(all_tools_data, client_id, tools, request):
     return save_tools_data(all_tools_data)
 
 
-def _tools_data_keys_for_request(request: Request) -> list[str]:
-    keys = []
-    with contextlib.suppress(Exception):
-        keys.append(get_client_display_id_from_request(request))
-    with contextlib.suppress(Exception):
-        keys.append(get_client_id_from_request(request))
-    return [key for index, key in enumerate(keys) if key and key not in keys[:index]]
-
-
-def _tools_data_primary_key_for_request(request: Request) -> str:
-    with contextlib.suppress(Exception):
-        display_id = get_client_display_id_from_request(request)
-        if display_id:
-            return display_id
-    return get_client_id_from_request(request)
-
-
 @router.post("/api/websites/save")
 @handle_api_errors
 async def save_user_tools(request: Request):
@@ -133,7 +115,7 @@ async def save_user_tools(request: Request):
             return error_response('Invalid JSON body', status_code=400)
         if not isinstance(data, dict):
             return error_response('Invalid request body', status_code=400)
-        client_id = _tools_data_primary_key_for_request(request)
+        client_id = owner_id_from_request(request)
 
         if not client_id:
             return error_response('Unable to identify user', status_code=400)
@@ -164,18 +146,14 @@ async def save_user_tools(request: Request):
 async def load_user_tools(request: Request):
     """Return the calling user's tools/shortcuts data."""
     try:
-        client_id = _tools_data_primary_key_for_request(request)
+        client_id = owner_id_from_request(request)
 
         if not client_id:
             return error_response('Unable to identify user', status_code=400)
 
         all_tools_data = load_tools_data()
 
-        user_data = {}
-        for key in _tools_data_keys_for_request(request):
-            user_data = all_tools_data.get(key, {})
-            if user_data:
-                break
+        user_data = all_tools_data.get(client_id, {})
         tools = user_data.get('tools', {})
         last_updated = user_data.get('last_updated')
 
@@ -203,7 +181,7 @@ async def sync_user_tools(request: Request):
             return error_response('Invalid JSON body', status_code=400)
         if not isinstance(data, dict):
             return error_response('Invalid request body', status_code=400)
-        client_id = _tools_data_primary_key_for_request(request)
+        client_id = owner_id_from_request(request)
 
         if not client_id:
             return error_response('Unable to identify user', status_code=400)
@@ -219,11 +197,7 @@ async def sync_user_tools(request: Request):
             return error_response(str(exc), status_code=400)
 
         all_tools_data = load_tools_data()
-        server_user_data = {}
-        for key in _tools_data_keys_for_request(request):
-            server_user_data = all_tools_data.get(key, {})
-            if server_user_data:
-                break
+        server_user_data = all_tools_data.get(client_id, {})
         server_tools = server_user_data.get('tools', {})
         server_timestamp = server_user_data.get('last_updated')
 

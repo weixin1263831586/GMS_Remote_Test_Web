@@ -24,6 +24,39 @@ def test_answer_rejects_fabricated_reference_and_command():
     assert "getprop" in claims[0][0]
 
 
+@pytest.mark.parametrize(("statement", "accepted"), [
+    ("使用 `run sts-engbuild`", True),
+    ("使用 `run sts-engbuild -m Example`", False),
+    ("使用 run sts-dynamic-full 完成测试", False),
+])
+def test_answer_requires_literal_sts_plan_and_quoted_command_arguments(statement, accepted):
+    command = "run sts-engbuild"
+    original = f"按需使用 `{command}`。"
+    evidence = collect_answer_evidence([{
+        "doc_id": "d", "reference": "r", "source_revision": "v", "snippet": original,
+    }])
+    raw = json.dumps({"claims": [{"statement": statement,
+                                 "citations": [{"id": "E1", "quote": original}]}]})
+    claims, _ = parse_grounded_answer(raw, evidence)
+    assert bool(claims) is accepted
+
+
+@pytest.mark.parametrize(("link", "accepted"), [
+    ("https://example.invalid/releases/patches", True),
+    ("https://example.invalid/releases/patches-old", False),
+    ("https://example.invalid/releases", False),
+])
+def test_answer_requires_the_exact_download_url_in_the_cited_quote(link, accepted):
+    original = "补丁下载地址：<https://example.invalid/releases/patches>"
+    evidence = collect_answer_evidence([{
+        "doc_id": "d", "reference": "r", "source_revision": "v", "snippet": original,
+    }])
+    raw = json.dumps({"claims": [{"statement": f"使用[补丁发布页]({link})。",
+                                 "citations": [{"id": "E1", "quote": original}]}]})
+    claims, _ = parse_grounded_answer(raw, evidence)
+    assert bool(claims) is accepted
+
+
 def test_evidence_deduplicates_without_truncating_passages():
     first = {"doc_id": "d", "reference": "r", "source_revision": "v", "snippet": "12345"}
     second = {**first, "reference": "r2", "snippet": "abcdef"}
@@ -93,3 +126,12 @@ def test_policy_quote_guards_limit_date_and_applicability(statement, accepted):
     claims, _ = parse_grounded_answer(json.dumps({"claims": [{"statement": statement,
                                                                "citations": [{"id": "E1", "quote": original}]}]}), evidence)
     assert bool(claims) is accepted
+
+
+
+def test_settings_command_must_be_literal_even_when_values_match():
+    evidence = collect_answer_evidence([{"doc_id": "d", "reference": "r", "source_revision": "v",
+                                        "snippet": "settings put system user_rotation 1"}])
+    result = {"claims": [{"statement": "使用 \x60settings put global user_rotation 1\x60",
+                          "citations": [{"id": "E1", "quote": evidence[0].text}]}]}
+    assert not parse_grounded_answer(json.dumps(result), evidence)[0]

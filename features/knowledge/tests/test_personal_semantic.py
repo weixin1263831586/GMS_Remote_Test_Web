@@ -77,6 +77,7 @@ def test_assistant_search_returns_owner_body_match_without_embedding(tmp_path, m
     import json
     from types import SimpleNamespace
 
+    from features.auth import CurrentUser
     from features.knowledge import api
 
     store = KnowledgeStore(tmp_path / "kb.sqlite3", tmp_path / "attachments")
@@ -87,7 +88,6 @@ def test_assistant_search_returns_owner_body_match_without_embedding(tmp_path, m
     monkeypatch.setattr(personal_semantic, "local_embedding", lambda _source: None)
     monkeypatch.setattr(personal_semantic, "policy_import_filter", exclude)
     monkeypatch.setattr(api, "policy_import_filter", exclude)
-    monkeypatch.setattr(api, "_user", lambda _request: "u1")
     monkeypatch.setattr(api, "_service", SimpleNamespace(store=store))
     owner_space = store.default_space_id("u1")
     other_space = store.default_space_id("u2")
@@ -99,8 +99,12 @@ def test_assistant_search_returns_owner_body_match_without_embedding(tmp_path, m
                      content_md="VBA restricted fixture", source=POLICY_IMPORT_SOURCE)
     store.create_doc("u2", space_id=other_space, title="Other owner",
                      content_md="VBA other owner fixture")
+    request = SimpleNamespace(
+        state=SimpleNamespace(current_user=CurrentUser("u1", "owner", "user", "Owner"), auth_method="session"),
+        headers={}, cookies={},
+    )
     response = asyncio.run(api.search_docs(
-        object(), q="VBA", space_id="", tag="", limit=5, model_context=True,
+        request, q="VBA", space_id="", tag="", limit=5, model_context=True,
     ))
     payload = json.loads(response.body)["data"]
     assert [item["doc_id"] for item in payload["items"]] == [document["doc_id"]]

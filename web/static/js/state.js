@@ -42,25 +42,21 @@ const state = {
     suiteBrowser: { selectedSuitePath: '', currentPath: '', highlightPath: '', suiteRoot: '' },
     deviceGroups: [],
     deviceGroupsLoaded: false,
-    groupView: localStorage.getItem('gms_group_view') === '1',
+    groupView: false,
     groupFilter: '',
     // 主页 ADB 区：是否只显示"关注"分组里的设备（无关注分组时显示全部）
-    followFilter: localStorage.getItem('gms_follow_filter') !== '0',
-    collapsedGroups: new Set(JSON.parse(localStorage.getItem('gms_collapsed_groups') || '[]')),
+    followFilter: true,
+    collapsedGroups: new Set(),
     domCache: {},
     lastLogCount: 0,
     wsLogStallTicks: 0,
-    currentLogTab: sessionStorage.getItem('gms_test_log_tab') === 'module'
-        ? 'module'
-        : 'system',
+    currentLogTab: 'system',
     pendingDeviceRefresh: null,
     deviceRefreshPromise: null,
     isRefreshingDevices: false,
     notifications: [],
     unreadNotifications: 0,
-    browserNotificationsEnabled:
-        (typeof Notification !== 'undefined' && Notification.permission === 'granted') ||
-        localStorage.getItem('gms_browser_notifications') === 'true'
+    browserNotificationsEnabled: false
 };
 
 const DEBUG = false;

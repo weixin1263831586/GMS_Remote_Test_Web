@@ -362,6 +362,10 @@ function buildSecurityAuditRowsHtml(records) {
             '点击查看审计详情',
             `时间: ${formatAuditTime(record.timestamp)}`,
             `用户/IP: ${userIpText}`,
+            `实际主体: ${record.actor_id || '-'}`,
+            `资源归属: ${record.owner_id || '-'}`,
+            `授权类型: ${record.authority_type || '-'}`,
+            `授权管理员 ID: ${record.elevated_by_user_id || '-'}`,
             `操作: ${operationLine}`,
         ].join('\n');
         return `
@@ -480,6 +484,12 @@ async function showSecurityAuditDetail(auditId) {
             username: record.username,
             client_ip: record.client_ip,
             client_id: record.client_id,
+            user_id: record.user_id,
+            actor_id: record.actor_id,
+            owner_id: record.owner_id,
+            host_id: record.host_id,
+            authority_type: record.authority_type,
+            elevated_by_user_id: record.elevated_by_user_id,
             user_agent: record.user_agent,
             error: record.error || ''
         };

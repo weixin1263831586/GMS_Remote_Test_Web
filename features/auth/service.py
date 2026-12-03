@@ -190,9 +190,8 @@ class AuthService(
         if role not in {"admin", "device_operator", "user"}:
             raise ValueError("角色必须是 admin、device_operator 或 user")
         now = to_utc_iso(utc_now())
-        # 账号内部 id 直接使用用户名本身：用户管理页把它反解为
-        # username@ip 展示（不再出现随机 token 形式的"陌生用户"行）。
-        user_id = username
+        # Account identity is immutable and unrelated to login/SSH names.
+        user_id = "usr_" + secrets.token_hex(16)
         with self._lock, self._connect() as conn:
             try:
                 conn.execute(
@@ -222,8 +221,7 @@ class AuthService(
         self._validate_password(password)
         cleaned_display_name = display_name.strip()
         now = to_utc_iso(utc_now())
-        # 与 create_user 一致：初始管理员的内部 id 也使用用户名本身。
-        user_id = username
+        user_id = "usr_" + secrets.token_hex(16)
         with self._lock, self._connect() as conn:
             # Serialize the emptiness check with the insert across processes.
             conn.execute('BEGIN IMMEDIATE')
@@ -314,13 +312,18 @@ class AuthService(
                 return existing
             raise
 
-    def create_session(self, user_id: str) -> str:
+    def create_session(self, user_id: str, *, replace_token: str | None = None) -> str:
         token = secrets.token_urlsafe(32)
         token_hash = self.hash_token(token)
         now = utc_now()
         expires_at = now + timedelta(hours=SESSION_ABSOLUTE_HOURS)
         idle_expires_at = now + timedelta(hours=SESSION_IDLE_HOURS)
         with self._connect() as conn:
+            # Rotate only the browser's previous session, not other devices.
+            # The revocation and new session are committed atomically.
+            if replace_token:
+                conn.execute("UPDATE platform_sessions SET revoked_at=? WHERE token_hash=?",
+                             (to_utc_iso(now), self.hash_token(replace_token)))
             # Sessions are otherwise append-only. Opportunistic cleanup on
             # login bounds the table without requiring a scheduler.
             conn.execute(
@@ -433,6 +436,17 @@ class AuthService(
                     user_id,
                 ),
             )
+            if removes_admin:
+                # Do not allow old grants to revive if this admin is later
+                # re-enabled or promoted again.
+                conn.execute(
+                    """
+                    UPDATE platform_sessions
+                    SET elevated_until = NULL, elevated_by_user_id = NULL
+                    WHERE elevated_by_user_id = ?
+                    """,
+                    (user_id,),
+                )
             updated = conn.execute(
                 "SELECT * FROM platform_users WHERE id = ?",
                 (user_id,),
@@ -521,32 +535,37 @@ class AuthService(
             conn.commit()
             return cur.rowcount > 0
 
-    def get_elevated_until(self, token: str | None) -> str | None:
-        """Return the ISO elevation-expiry timestamp for a session, or None.
-
-        None means the session is not currently elevated. An expired elevation
-        (past ``elevated_until``) is treated as not elevated.
-        """
+    def get_elevation_grant(self, token: str | None) -> dict[str, str] | None:
+        """Return a live grant only while its authorizing admin remains enabled."""
         if not token:
             return None
-        token_hash = self.hash_token(token)
-        now = utc_now()
+        now = to_utc_iso(utc_now())
         with self._connect() as conn:
             row = conn.execute(
                 """
-                SELECT elevated_until FROM platform_sessions
-                WHERE token_hash = ? AND revoked_at IS NULL
+                SELECT s.elevated_until, s.elevated_by_user_id
+                FROM platform_sessions s
+                JOIN platform_users actor ON actor.id = s.user_id
+                JOIN platform_users authorizer ON authorizer.id = s.elevated_by_user_id
+                WHERE s.token_hash = ? AND s.revoked_at IS NULL
+                  AND s.expires_at > ? AND s.idle_expires_at > ?
+                  AND s.elevated_until > ?
+                  AND actor.disabled = 0
+                  AND authorizer.role = 'admin' AND authorizer.disabled = 0
                 """,
-                (token_hash,),
+                (self.hash_token(token), now, now, now),
             ).fetchone()
-        if not row or not row["elevated_until"]:
+        if not row:
             return None
-        try:
-            if from_utc_iso(row["elevated_until"]) <= now:
-                return None
-        except Exception:
-            return None
-        return row["elevated_until"]
+        return {
+            "elevated_until": str(row["elevated_until"]),
+            "elevated_by_user_id": str(row["elevated_by_user_id"]),
+        }
+
+    def get_elevated_until(self, token: str | None) -> str | None:
+        """Return the fixed expiration of a currently valid administrator grant."""
+        grant = self.get_elevation_grant(token)
+        return grant["elevated_until"] if grant else None
 
     def clear_elevation(self, token: str | None) -> bool:
         """Clear admin verification from one live browser session."""

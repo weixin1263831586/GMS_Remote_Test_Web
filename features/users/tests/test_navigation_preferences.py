@@ -29,8 +29,9 @@ class NavigationPreferencesTests(unittest.TestCase):
             request.state.current_user = CurrentUser(
                 id=f"id-{username}",
                 username=username,
-                role="user",
+                role=request.headers.get("X-Test-Role", "user"),
             )
+            request.state.auth_method = "session"
             return await call_next(request)
 
         app.include_router(config_api.router)
@@ -87,7 +88,7 @@ class NavigationPreferencesTests(unittest.TestCase):
             "get_or_create_user_state",
             return_value={},
         ):
-            response = self.client.get("/api/config/read")
+            response = self.client.get("/api/config/read", headers={"X-Test-Role": "admin"})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["wifi"]["password"], "")

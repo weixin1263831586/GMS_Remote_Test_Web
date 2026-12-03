@@ -1,4 +1,4 @@
-/* System architecture v2: scoped visual language for all six canonical workflow views.
+/* System architecture v2: scoped visual language for all eight canonical architecture views.
    The workspace header/tabs still belong exclusively to workspace-tabs.css. */
 .architecture-v2 {
   --arch-v2-purple:#a583f5;
@@ -18,6 +18,8 @@
   background:#15151e;
 }
 .architecture-v2 main{max-width:none}
+/* The combined topic needs extra label room; retain the shared tab sizing rules. */
+#arch-tab-knowledge-assistant{--workspace-tab-width:144px}
 .architecture-v2 .arch-pane{min-width:0}
 .architecture-v2 .arch-v2-panel,
 .architecture-v2 .arch-v2-info-panel{

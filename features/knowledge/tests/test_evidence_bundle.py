@@ -1,4 +1,6 @@
 """Structure storage, current references and real knowledge routing fixtures."""
+import pytest
+
 from features.knowledge import evidence_bundle, personal_semantic
 from features.knowledge.personal_semantic import _redacted_body, _revision, read_personal_reference
 from features.knowledge.storage import KnowledgeStore
@@ -57,6 +59,60 @@ def test_exact_command_bundle_has_current_literal_reference(tmp_path, monkeypatc
                                    exclude_document=lambda _: False)["status"] == "not_found"
 
 
+def test_sts_command_lookup_keeps_current_passages_from_both_guides(tmp_path, monkeypatch):
+    store = make_store(tmp_path, monkeypatch)
+    owner = "u1"
+    sources = {}
+    for title, content, command in [
+        ("Security Patch Guide", "# 安全补丁\n## STS测试命令\n使用 userdebug。\n\n```shell\n"
+         "run sts-engbuild\n```\n", "run sts-engbuild"),
+        ("GMS Developer Guide", "# 认证测试\n## STS\n使用 userdebug 固件。\n\n"
+         "| 范围 | 命令 |\n| --- | --- |\n| 全量 | `run sts-dynamic-full` |\n", "run sts-dynamic-full"),
+    ]:
+        doc = store.create_doc(owner, space_id=store.default_space_id(owner), title=title, content_md=content)
+        sources[doc["doc_id"]] = command
+    store.create_doc("u2", space_id=store.default_space_id("u2"), title="Private",
+                     content_md="# STS测试命令\n`run sts-private`\n")
+
+    result = evidence_bundle.retrieve_personal_bundle(
+        store, owner, "STS测试命令", mode="lookup", exclude_document=lambda _: False)
+
+    assert result["topic_matched"]
+    assert {row["doc_id"] for row in result["items"]} == sources.keys()
+    assert {row["doc_id"] for row in result["items"][:2]} == sources.keys()
+    for row in result["items"][:2]:
+        read = read_personal_reference(store, owner, "read:" + row["reference"], exclude_document=lambda _: False)
+        original = read["items"][0]
+        assert original["doc_id"] == row["doc_id"]
+        assert original["source_revision"] == row["source_revision"]
+        assert sources[row["doc_id"]] in row["snippet"] in original["snippet"]
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_download_lookup_retains_labelled_link_after_the_preview_cut(tmp_path, monkeypatch, conflict):
+    store = make_store(tmp_path, monkeypatch)
+    owner = "u1"
+    link = "- 最新 mainline 包及 SDK 补丁下载地址：<https://example.invalid/mainline/patches>"
+    body = "# 软件包与资源获取\n## 谷歌包获取\n" + "集成 mainline 包需要相应的补丁。" * 40 + "\n"
+    body += "- 最新 mainline 包下载地址：<https://example.invalid/mainline/package>\n" + link + "\n"
+    if conflict:
+        body += link.replace("/patches>", "/alternate>") + "\n"
+    doc = store.create_doc(owner, space_id=store.default_space_id(owner), title="Guide", content_md=body)
+    result = evidence_bundle.retrieve_personal_bundle(
+        store, owner, "Mainline包补丁下载地址", mode="lookup", exclude_document=lambda _: False)
+    assert result["topic_matched"]
+    assert result["items"][0]["snippet"].index(link) > 600
+    ref = result["direct_reference"]
+    if conflict:
+        assert not ref
+        return
+    selected = next(row for row in result["items"] if row["reference"] == ref)
+    assert selected["snippet"] == link
+    read = read_personal_reference(store, owner, "read:" + ref, exclude_document=lambda _: False)
+    assert read["items"][0]["doc_id"] == doc["doc_id"]
+    assert link in read["items"][0]["snippet"]
+
+
 def test_overview_samples_distinct_major_sections(tmp_path, monkeypatch):
     store = make_store(tmp_path, monkeypatch)
     owner = "u1"
@@ -98,3 +154,32 @@ def test_combined_acronyms_recall_both_heading_branches(tmp_path, monkeypatch):
     assert result["topic_matched"]
     headings = {row["heading_path"] for row in result["items"]}
     assert "Guide / GRF" in headings and "Guide / SSI" in headings
+
+
+
+def test_headerless_shell_note_returns_exact_current_command_block(tmp_path, monkeypatch):
+    store = make_store(tmp_path, monkeypatch)
+    owner = "u1"
+    commands = ("屏幕旋转命令：\n"
+                "settings get system user_rotation\n"
+                "settings put system accelerometer_rotation 0\n"
+                "settings put system user_rotation 1\n")
+    # Long unrelated lines before the note; no Markdown heading.
+    body = "\x60\x60\x60shell\n测试屏幕帧率：\n" + "logcat -d # padding\n" * 45
+    body += "\n" + commands + "\n其他命令：\ngetprop ro.build.version.release\n\x60\x60\x60\n"
+    doc = store.create_doc(owner, space_id=store.default_space_id(owner), title="Android系统", content_md=body)
+    result = evidence_bundle.retrieve_personal_bundle(
+        store, owner, "屏幕旋转命令", mode="lookup", exclude_document=lambda _: False)
+    assert result["topic_matched"] and result["direct_reference"]
+    first = result["items"][0]
+    assert first["reference"] == result["direct_reference"]
+    assert first["snippet"] == commands
+    assert first["doc_id"] == doc["doc_id"]
+    assert all(row is first or row["end_char"] <= first["start_char"] or row["start_char"] >= first["end_char"]
+               for row in result["items"])
+    read = read_personal_reference(store, owner, "read:" + first["reference"], exclude_document=lambda _: False)
+    assert commands in read["items"][0]["snippet"]
+    assert read["items"][0]["source_revision"] == first["source_revision"]
+    store.update_doc(owner, doc["doc_id"], {"content_md": "updated", "raw_content": "updated"})
+    assert read_personal_reference(store, owner, "read:" + first["reference"],
+                                   exclude_document=lambda _: False)["status"] == "stale"

@@ -51,6 +51,8 @@ ARCHITECTURE_VIEWS = {
     'firmware': 'firmware-topology.mmd',
     'test-flow': 'test-flow-topology.mmd',
     'agent-analysis': 'agent-analysis-topology.mmd',
+    'identity': 'identity-topology.mmd',
+    'knowledge-assistant': 'knowledge-assistant-topology.mmd',
 }
 
 
@@ -88,7 +90,7 @@ def test_business_flows_show_real_ownership_and_monitoring_boundaries():
     assert ('Monitor', 'Reply', '状态 / 结果', '-->') in agent_edges
 
     page = (ROOT / 'web/templates/architecture.html').read_text(encoding='utf-8')
-    for name in ('platform', 'usbip', 'aoa', 'firmware', 'test-flow', 'agent-analysis'):
+    for name in ARCHITECTURE_VIEWS:
         assert f'id="arch-tab-{name}"' in page
         assert f'data-arch-pane="{name}"' in page
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
@@ -273,7 +275,7 @@ def _assert_graph_preserved(source_name):
         if 'data-source' in group.attrib
     } == expected_markers
 
-def test_six_views_use_one_visual_scene_without_duplicate_expanders():
+def test_eight_views_use_one_visual_scene_without_duplicate_expanders():
     page = (ROOT / 'web/templates/architecture.html').read_text(encoding='utf-8')
     renderer = (ROOT / 'web/static/js/pages/architecture-scenes.js').read_text(encoding='utf-8')
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
@@ -283,8 +285,8 @@ def test_six_views_use_one_visual_scene_without_duplicate_expanders():
     assert 'architecture-scenes.css' in page
     assert 'architecture-scene-data.js' in page
     assert 'architecture-scenes.js' in page
-    assert page.count('data-arch-pane=') == 6
-    assert page.count('arch-v2-flow-bottom') == 5
+    assert page.count('data-arch-pane=') == len(ARCHITECTURE_VIEWS)
+    assert page.count('arch-v2-flow-bottom') == len(ARCHITECTURE_VIEWS) - 1
     assert '<details' not in page and '{{' not in page
     for view in ARCHITECTURE_VIEWS:
         assert (f"'{view}':" in data or f'{view}:' in data), view
@@ -345,7 +347,7 @@ def test_scene_edges_leave_minimum_arrow_clearance():
     """
     data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
     routes = re.findall(r"\['(M\d+ \d+(?: [HV]\d+)*)','(?:data|command|report|both)'", data)
-    assert len(routes) >= 55, 'expected all six scenes, not a partial extraction'
+    assert len(routes) >= 72, 'expected all eight scenes, not a partial extraction'
     for route in routes:
         values = re.findall(r'[MHV]|\d+', route)
         assert values[0] == 'M'
@@ -428,3 +430,21 @@ def test_scene_routes_attach_to_nodes_and_keep_all_labels_visible():
             assert not any(_overlaps((rect[0]-5, rect[1]-3, rect[2]+5, rect[3]+3), box)
                            for box in labels), (view, label)
             labels.append(rect)
+
+
+def test_identity_and_knowledge_topologies_preserve_authorization_boundaries():
+    sources = ROOT / 'docs' / 'architecture'
+    nodes, edges = parse_topology((sources / 'identity-topology.mmd').read_text(encoding='utf-8'))
+    assert all(term in nodes['Identity'] for term in ('User', 'Actor', 'Owner', 'Host'))
+    assert ('Machine', 'Identity', '受控凭据', '-.->') in edges
+    assert ('Permission', 'Business', '权限门禁', '-.->') in edges
+    assert ('Business', 'Private', 'Owner', '-->') in edges
+    assert ('Business', 'Public', '公共权限', '-->') in edges
+    nodes, edges = parse_topology((sources / 'knowledge-assistant-topology.mmd').read_text(encoding='utf-8'))
+    assert 'Owner' in nodes['Private'] and '独立属主' in nodes['Public']
+    assert ('Index', 'Retrieve', '范围内召回', '-->') in edges
+    assert ('Assistant', 'Retrieve', '查询', '-.->') in edges
+    assert ('Evidence', 'Answer', '引用核验', '-->') in edges
+    data = (ROOT / 'web/static/js/pages/architecture-scene-data.js').read_text(encoding='utf-8')
+    for term in ('公共知识库仅管理员可维护', '不进入公共索引', '证据不足', 'Host ID 仅按需'):
+        assert term in data

@@ -46,6 +46,9 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             summary TEXT DEFAULT '',
             source TEXT DEFAULT 'manual',
             source_file TEXT DEFAULT '',
+            original_attachment_id TEXT NOT NULL DEFAULT '',
+            original_sha256 TEXT NOT NULL DEFAULT '',
+            attachment_revision TEXT NOT NULL DEFAULT '',
             favorite INTEGER DEFAULT 0,
             created_at TEXT DEFAULT '',
             updated_at TEXT DEFAULT ''
@@ -70,6 +73,9 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             mime TEXT DEFAULT '',
             size INTEGER DEFAULT 0,
             extracted_text TEXT DEFAULT '',
+            sha256 TEXT NOT NULL DEFAULT '',
+            active INTEGER NOT NULL DEFAULT 1,
+            inline_image INTEGER NOT NULL DEFAULT 0,
             created_at TEXT DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS knowledge_links (
@@ -129,4 +135,14 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(knowledge_docs)')}
+    for name in ('original_attachment_id', 'original_sha256', 'attachment_revision'):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE knowledge_docs ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_knowledge_docs_import_hash ON knowledge_docs(user_id, space_id, original_sha256)")
+    attachment_columns = {row[1] for row in conn.execute('PRAGMA table_info(knowledge_attachments)')}
+    for name, definition in (('sha256', "TEXT NOT NULL DEFAULT ''"), ('active', 'INTEGER NOT NULL DEFAULT 1'),
+                             ('inline_image', 'INTEGER NOT NULL DEFAULT 0')):
+        if name not in attachment_columns:
+            conn.execute(f"ALTER TABLE knowledge_attachments ADD COLUMN {name} {definition}")
     conn.commit()

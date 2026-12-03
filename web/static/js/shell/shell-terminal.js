@@ -29,7 +29,7 @@ async function loadTerminalClusterHosts() {
     }
     window.terminalClusterHosts = hosts;
     const previous = window.GmsWorkspace?.get?.().worker_id ||
-        localStorage.getItem('gms_terminal_worker') || terminalConfig.worker_id;
+        window.gmsReadPrivateStorage('gms_terminal_worker') || terminalConfig.worker_id;
     if (hosts.some(host => host.worker_id === previous && host.status !== 'offline')) {
         applyTerminalHost(previous, false, false);
     }
@@ -48,7 +48,7 @@ function applyTerminalHost(workerId, reconnect = true, syncWorkspace = true) {
     terminalConfig.worker_id = host.worker_id;
     terminalConfig.ssh_host = host.address;
     terminalConfig.ssh_user = host.ssh_user;
-    localStorage.setItem('gms_terminal_worker', host.worker_id);
+    window.gmsWritePrivateStorage('gms_terminal_worker', host.worker_id);
     if (syncWorkspace) {
         window.GmsWorkspace?.update({
             worker_id: host.worker_id,

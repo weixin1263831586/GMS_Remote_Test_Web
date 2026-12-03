@@ -44,7 +44,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pytest -q tests/test_live_module_audit.py tests/test_soak_host_config.py
+          python -m pytest -q tests/test_live_module_audit.py tests/test_soak_host_config.py tests/test_account_ownership_audit.py
           make repository-test PY=python PYTEST_ARGS="--collect-only" \
             > "$RUNNER_TEMP/gms-test-collection.txt"
           tail -n 1 "$RUNNER_TEMP/gms-test-collection.txt"
@@ -107,7 +107,16 @@ jobs:
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/gms-live-venv"
           "$RUNNER_TEMP/gms-live-venv/bin/python" -m pip install --disable-pip-version-check "requests==2.34.2"
+      - name: Inventory persisted account references without data writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python tools/scripts/testing/audit_account_ownership.py \
+            --data-root "$HOME/GMS_Remote_Test_Web/data" \
+            --output "$RUNNER_TEMP/gms-account-ownership.json"
       - name: Authenticated read-only live feature-module verification
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           GMS_SOAK_BASE_URL: ${{ vars.GMS_SOAK_BASE_URL || secrets.GMS_SOAK_BASE_URL }}
@@ -154,6 +163,7 @@ jobs:
           path: |
             ${{ runner.temp }}/gms-live-modules.json
             ${{ runner.temp }}/gms-live-modules.exit
+            ${{ runner.temp }}/gms-account-ownership.json
           if-no-files-found: warn
           retention-days: 7
       - name: Require successful critical live interfaces

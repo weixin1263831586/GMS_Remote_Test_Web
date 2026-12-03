@@ -203,7 +203,8 @@ class ClusterRepositoryTests(unittest.TestCase):
                 "serial": "ABC",
             }],
             owner_id="other-id",
-            username="other-user",
+            # Even matching login/display names must never imply ownership.
+            username="viewer",
             source_type="cluster-job",
             source_id="job:privacy",
             ttl_seconds=60,

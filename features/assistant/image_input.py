@@ -14,7 +14,7 @@ from features.kkagent import UniversalAIAnalyzer
 from features.users import runtime as users_runtime
 from foundation.responses import error_response, success_response
 
-from .session_log import _append_message, _append_step, _settle_step, session_payload
+from .session_log import _append_message, _append_step, _persist_transcript, session_payload, update_step
 from .session_store import save_session_images
 
 
@@ -97,8 +97,7 @@ async def analyze_image_turn(session: dict, message: str, values: list[str]):
             analyzer = UniversalAIAnalyzer(users_runtime.config_manager.get_ai_config())
             if not analyzer.image_provider():
                 return error_response("未配置支持图片输入的本地模型（capabilities: image_in 或 vision），图片尚未发送", 503)
-            _append_step(session, "图片分析", "running", f"正在分析 {len(images)} 张图片")
-            step_id = session["steps"][-1]["id"]
+            step_id = _append_step(session, "图片分析", "running", f"正在分析 {len(images)} 张图片")
             retrieval_context = []
             if message.strip():
                 try:
@@ -112,27 +111,18 @@ async def analyze_image_turn(session: dict, message: str, values: list[str]):
                 return error_response("图片分析已取消", 409)
             options = {"retrieval_context": retrieval_context} if retrieval_context else {}
             result = await asyncio.to_thread(analyzer.generate_image_analysis, message, images, **options)
-            step = next((item for item in session.get("steps", []) if item["id"] == step_id), None)
             if session.get("status") != "thinking":
-                if step:
-                    step.update(status="warning", detail="图片分析已取消")
-                    _settle_step(step)
+                update_step(session, step_id, "warning", "图片分析已取消")
                 return error_response("图片分析已取消", 409)
             if not result.get("success"):
-                if step:
-                    step.update(status="error", detail="视觉模型调用失败")
-                    _settle_step(step)
+                update_step(session, step_id, "error", "视觉模型调用失败")
                 return error_response("视觉模型调用失败，请检查模型配置或重试；图片未转发到其他模型", 502)
             try:
                 attachments = save_session_images(session, images)
             except (OSError, ValueError):
-                if step:
-                    step.update(status="error", detail="图片保存失败")
-                    _settle_step(step)
+                update_step(session, step_id, "error", "图片保存失败")
                 return error_response("图片保存失败或会话存储已达上限，请检查存储或新建会话", 503)
-            if step:
-                step.update(status="done", detail=f"已分析 {len(images)} 张图片")
-                _settle_step(step)
+            update_step(session, step_id, "done", f"已分析 {len(images)} 张图片")
             _append_message(session, "user", message,
                             data={"image_count": len(images), "image_attachments": attachments})
             _append_message(session, "assistant", result["content"], data={"image_analysis": True, "retrieval_context": {"scope": "public_cdd_only",
@@ -141,12 +131,16 @@ async def analyze_image_turn(session: dict, message: str, values: list[str]):
             session["status"] = prior_status
             session.pop("agent_image_busy", None)
             return success_response({"session": session_payload(session)}, "Agent updated")
+    except asyncio.CancelledError:
+        if step_id:
+            update_step(session, step_id, "warning", "图片分析已取消")
+        raise
     finally:
         if step_id:
-            unfinished = next((item for item in session.get("steps", []) if item["id"] == step_id), None)
-            if unfinished and unfinished.get("status") == "running":
-                unfinished.update(status="error", detail="图片分析未完成")
-                _settle_step(unfinished)
+            cancelled = session.get("status") == "cancelled"
+            update_step(session, step_id, "warning" if cancelled else "error",
+                        "图片分析已取消" if cancelled else "图片分析未完成")
         session.pop("agent_image_busy", None)
         if session.get("status") == "thinking":
             session["status"] = prior_status
+        _persist_transcript(session)
