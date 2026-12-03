@@ -31,10 +31,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
-        id: decoder
-        with:
-          python-version: '3.11'
-      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: '3.10'
       - name: Verify real local OCR and preview existing public PDFs
@@ -56,10 +52,12 @@ jobs:
           export GMS_SKIP_RUNTIME_ENV=1
           export PYTHONDONTWRITEBYTECODE=1
           "$py" -m pytest -q features/knowledge/tests/test_document_parsers.py features/knowledge/tests/test_storage.py features/knowledge/tests/test_personal_api_access.py
-          "${{ steps.decoder.outputs.python-path }}" -m venv "$scratch/pdf-venv"
-          decoder="$scratch/pdf-venv/bin/python"
-          "$decoder" -m pip install --disable-pip-version-check -r requirements.txt
-          export GMS_PDF_PYTHON="$decoder"
+          # Exercise the actual deployment installer from the 3.10 controller,
+          # including the missing-system-Python fallback, not a separate setup.
+          GMS_PDF_BASE_PYTHON=managed GMS_PDF_VENV="$scratch/pdf-venv" \
+            GMS_PDF_PYTHON="$scratch/pdf-venv/bin/python" \
+            bash scripts/deployment/install_pdf_runtime.sh
+          export GMS_PDF_PYTHON="$scratch/pdf-venv/bin/python"
           "$py" -m tools.scripts.testing.audit_pdf_decoder
           # Read-only preview, no production database writes or private uploads.
           controller="$HOME/GMS_Remote_Test_Web"
