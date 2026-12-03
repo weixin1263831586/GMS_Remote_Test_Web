@@ -102,7 +102,7 @@ def test_key_auth_falls_back_to_agent_and_default_keys_when_configured_key_is_mi
 
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
         patch.object(manager, '_load_ssh_key', return_value=None),
     ):
         result = manager.create_connection({
@@ -348,7 +348,7 @@ def test_pool_explicit_port_matches_connection_creation_and_isolates_targets():
     config = {'host': 'host-a:22', 'port': 2222, 'username': 'tester', 'password': 'secret'}
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
     ):
         assert manager.create_connection(config) is client
     assert client._gms_pool_identity == ('host-a', '2222', 'tester')
@@ -380,7 +380,7 @@ def test_ssh_failed_connection_closes_client():
     client.connect.side_effect = OSError('offline')
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
     ):
         assert manager.create_connection({'host': 'host-a', 'username': 'tester', 'password': 'pw'}) is None
     client.close.assert_called_once_with()
@@ -393,7 +393,7 @@ def test_async_ssh_replaces_and_closes_inactive_connection():
     manager.connections[('host-a', 2222, 'tester')] = stale
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=replacement),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
     ):
         assert asyncio.run(manager.connect('host-a:2222', 'tester', 'pw')) is replacement
     stale.close.assert_called_once_with()
@@ -408,7 +408,7 @@ def test_async_ssh_failed_connection_closes_client():
     client.connect.side_effect = OSError('offline')
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
         pytest.raises(OSError, match='offline'),
     ):
         asyncio.run(manager.connect('host-a', 'tester', 'pw'))

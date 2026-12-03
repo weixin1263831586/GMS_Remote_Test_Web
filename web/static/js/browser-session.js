@@ -78,16 +78,28 @@
     };
 
     const NativeWebSocket = window.WebSocket;
+    const documentSockets = new Set();
+    lifetime.signal.addEventListener('abort', () => {
+        for (const socket of documentSockets) {
+            if (socket.readyState < NativeWebSocket.CLOSING) socket.close(1000, 'Document session ended');
+        }
+        documentSockets.clear();
+    }, {once: true});
     window.WebSocket = class extends NativeWebSocket {
         constructor(url, protocols) {
             const endpoint = new URL(url, location.href);
             if (endpoint.protocol === 'http:') endpoint.protocol = 'ws:';
             if (endpoint.protocol === 'https:') endpoint.protocol = 'wss:';
-            if (endpoint.host === location.host && endpoint.pathname.startsWith('/api/')) {
+            const local = endpoint.host === location.host;
+            if (local) {
                 requireActiveDocument();
                 endpoint.searchParams.set('_gms_actor', actor);
             }
             super(endpoint.href, protocols);
+            if (local) {
+                documentSockets.add(this);
+                this.addEventListener('close', () => documentSockets.delete(this), {once: true});
+            }
         }
     };
 

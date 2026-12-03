@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from foundation.processes import run_local_shell_command
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_connection import open_ssh_connection
 
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -200,10 +200,9 @@ class SshTmuxBuildBackend:
 
         from foundation.ssh_executor import ssh_executor
 
-        ssh = paramiko.SSHClient()
-        configure_strict_host_keys(ssh)
+        ssh = None
         try:
-            ssh.connect(**self._connect_kwargs(server))
+            ssh = open_ssh_connection(**self._connect_kwargs(server))
             # 共享 SSH 执行原语：stdout/stderr 并发 drain 后再取退出码。
             # 此前顺序 read stdout→read stderr→recv_exit_status 在 Android
             # 大输出构建（ninja/make/merge_target_files）下会因对端 channel
@@ -227,7 +226,8 @@ class SshTmuxBuildBackend:
         except (paramiko.SSHException, OSError, TimeoutError) as exc:
             raise BuildExecutionError(f"连接构建服务器失败：{exc}") from exc
         finally:
-            ssh.close()
+            if ssh is not None:
+                ssh.close()
 
     @staticmethod
     def _launch_paths(job_id: str, workspace: str) -> dict[str, str]:
@@ -351,10 +351,9 @@ class SshTmuxBuildBackend:
         """Stream one build artifact over SFTP as ``(binary stream, size)``."""
         import paramiko
 
-        ssh = paramiko.SSHClient()
-        configure_strict_host_keys(ssh)
+        ssh = None
         try:
-            ssh.connect(**self._connect_kwargs(server))
+            ssh = open_ssh_connection(**self._connect_kwargs(server))
             sftp = ssh.open_sftp()
             try:
                 size = int(sftp.stat(path).st_size or 0)
@@ -373,7 +372,8 @@ class SshTmuxBuildBackend:
         except (paramiko.SSHException, OSError, TimeoutError) as exc:
             raise BuildExecutionError(f"读取构建产物失败：{exc}") from exc
         finally:
-            ssh.close()
+            if ssh is not None:
+                ssh.close()
 
     def discover_artifacts(self, *, server: dict[str, Any], workspace: str, patterns: list[str]) -> list[dict[str, Any]]:
         if not patterns:

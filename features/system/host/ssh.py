@@ -17,7 +17,7 @@ from foundation.config import get_ubuntu_user
 from foundation.networking import split_host_port
 from foundation.ssh import SSHD_INSTALL_GUIDE
 from foundation.ssh_executor import ssh_executor
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_connection import open_ssh_connection, open_ssh_connection_async
 
 
 logger = logging.getLogger(__name__)
@@ -91,14 +91,12 @@ class SSHManager:
         ssh = None
         try:
             host, port, username = _connection_identity(config)
-            ssh = paramiko.SSHClient()
-            configure_strict_host_keys(ssh)
             password = config.get('password') or config.get('ubuntu_pswd', '')
 
             if config.get('use_key_auth', False):
                 key = self._load_ssh_key(config.get('private_key_path', '~/.ssh/id_rsa'))
                 if key:
-                    ssh.connect(
+                    ssh = open_ssh_connection(
                         host,
                         port=port,
                         username=username,
@@ -114,7 +112,7 @@ class SSHManager:
                         "[SSH] Configured private key is unavailable; "
                         "trying SSH agent and default key files"
                     )
-                    ssh.connect(
+                    ssh = open_ssh_connection(
                         host,
                         port=port,
                         username=username,
@@ -127,9 +125,8 @@ class SSHManager:
             else:
                 if not password:
                     logger.error("[SSH] No SSH password configured")
-                    ssh.close()
                     return None
-                ssh.connect(
+                ssh = open_ssh_connection(
                     host,
                     port=port,
                     username=username,
@@ -391,27 +388,16 @@ class SSHAsyncManager:
 
             logger.info(f"[SSH] Connecting to {host}...")
 
-            def _connect():
-                ssh = paramiko.SSHClient()
-                try:
-                    configure_strict_host_keys(ssh)
-                    ssh.connect(
-                        hostname=host,
-                        username=username,
-                        password=password,
-                        port=port,
-                        timeout=timeout,
-                        look_for_keys=False,
-                        allow_agent=False,
-                    )
-                except Exception:
-                    with contextlib_suppress(Exception):
-                        ssh.close()
-                    raise
-                return ssh
-
             try:
-                ssh = await asyncio.to_thread(_connect)
+                ssh = await open_ssh_connection_async(
+                    hostname=host,
+                    username=username,
+                    password=password,
+                    port=port,
+                    timeout=timeout,
+                    look_for_keys=False,
+                    allow_agent=False,
+                )
                 self.connections[connection_key] = ssh
                 logger.info(f"[SSH] Connected to {host}")
                 return ssh

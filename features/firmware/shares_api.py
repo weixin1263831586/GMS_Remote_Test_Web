@@ -26,7 +26,7 @@ from foundation.error_model import ApiError
 from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
 from foundation.secrets import decrypt_secret, encrypt_secret
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_connection import open_ssh_connection
 
 from . import runtime
 
@@ -248,8 +248,7 @@ def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: 
     # 前端临时输入的密码优先于 config 解析出的凭据。
     if password:
         creds["password"] = password
-    client = paramiko.SSHClient()
-    configure_strict_host_keys(client)
+    client = None
     connect_kwargs = {
         "hostname": creds["hostname"],
         "port": creds["port"],
@@ -258,21 +257,21 @@ def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: 
         "timeout": 10,
         "banner_timeout": 10,
         "auth_timeout": 10,
-        "allow_agent": True,
+        "allow_agent": not bool(creds["password"]),
         "look_for_keys": not bool(creds["password"]),
     }
     if creds["key_filename"]:
         connect_kwargs["key_filename"] = creds["key_filename"]
     try:
         try:
-            client.connect(**connect_kwargs)
+            client = open_ssh_connection(**connect_kwargs)
         except paramiko.PasswordRequiredException:
             if not creds["password"]:
                 raise
             connect_kwargs.pop("key_filename", None)
             connect_kwargs["allow_agent"] = False
             connect_kwargs["look_for_keys"] = False
-            client.connect(**connect_kwargs)
+            client = open_ssh_connection(**connect_kwargs)
         sftp = client.open_sftp()
         try:
             yield sftp, creds
@@ -280,8 +279,9 @@ def _sftp_client(host: str, user: str | None, config: dict[str, Any], password: 
             with suppress(Exception):
                 sftp.close()
     finally:
-        with suppress(Exception):
-            client.close()
+        if client is not None:
+            with suppress(Exception):
+                client.close()
 
 
 def _stat_remote(host: str, user: str | None, path: str, config: dict[str, Any], password: str | None = None) -> dict[str, Any]:

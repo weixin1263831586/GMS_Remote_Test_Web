@@ -11,7 +11,6 @@ import threading
 import time
 from datetime import timedelta
 
-import paramiko
 from starlette.websockets import WebSocketState
 
 from foundation.common_utils import CommonUtils
@@ -24,7 +23,7 @@ from foundation.config import (
     USER_STATE_STALE_RUNNING_HOURS,
 )
 from foundation.networking import split_host_port
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_connection import open_ssh_connection
 from foundation.timestamps import parse_utc, utc_now
 
 
@@ -237,9 +236,7 @@ class GlobalState:
             return None
 
         try:
-            ssh = paramiko.SSHClient()
-            configure_strict_host_keys(ssh)
-            ssh.connect(hostname=hostname, port=port, username=username, password=password, timeout=10)
+            ssh = open_ssh_connection(hostname=hostname, port=port, username=username, password=password, timeout=10)
             logger.info(f"[Device SSH Pool] Connected to {pool_key}")
             return ssh
         except Exception as e:

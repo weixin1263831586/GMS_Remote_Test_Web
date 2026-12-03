@@ -14,6 +14,7 @@ from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
 
 from features.system.host.ssh import ssh_manager
+from foundation.ssh_connection import open_ssh_terminal
 from features.system.state import global_state
 from foundation.config import config_manager
 from foundation.networking import is_local_host
@@ -304,8 +305,7 @@ async def handle_adb_shell_connect(
                 conn = ssh_manager.get_connection(config)
                 if not conn:
                     return None, None
-                ch = conn.invoke_shell(term='xterm-256color')
-                ch.setblocking(0)
+                ch = open_ssh_terminal(conn, resize=False)
                 return conn, ch
 
             ssh, channel = await asyncio.to_thread(_open_adb_channel)
@@ -556,9 +556,7 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
                 conn = ssh_manager.create_connection(ssh_config, raise_on_error=True)
                 if not conn:
                     return None, None, None
-                ch = conn.invoke_shell(term='xterm-256color')
-                ch.setblocking(0)
-                ch.resize_pty(width=80, height=24)
+                ch = open_ssh_terminal(conn)
                 return conn, ch, None
             except Exception as exc:
                 return None, None, exc

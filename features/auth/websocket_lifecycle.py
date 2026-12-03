@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 
 from starlette.requests import HTTPConnection
 
@@ -19,6 +20,7 @@ class BrowserWebSocketSessionMiddleware:
     def __init__(self, app, *, poll_interval: float = 1.0):
         self.app = app
         self.poll_interval = poll_interval
+        self.connections = {}  # ASGI connection ID -> authenticated actor and route
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "websocket":
@@ -103,4 +105,10 @@ class BrowserWebSocketSessionMiddleware:
                 if message["type"] == "websocket.close":
                     closed = True
 
-        await self.app(scope, guarded_receive, guarded_send)
+        connection_id = uuid.uuid4().hex
+        self.connections[connection_id] = (original.actor_id, scope.get('path', ''))
+        connection.state.transport_connection_id = connection_id
+        try:
+            await self.app(scope, guarded_receive, guarded_send)
+        finally:
+            self.connections.pop(connection_id, None)
