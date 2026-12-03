@@ -25,7 +25,6 @@ from features.system.api import router
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SKILL_SOURCE = ROOT / "agent" / "gms-remote-test" / "skill"
 
 
 def _build_app() -> FastAPI:

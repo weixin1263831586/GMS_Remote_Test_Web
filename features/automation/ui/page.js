@@ -1,5 +1,3 @@
-function switchMonitorPane(pane) { switchWorkflowPane(pane); }
-
 let atsBackgroundPane = 'runs';
 let atsDialogFocus = null;
 let atsWizardStep = 1;

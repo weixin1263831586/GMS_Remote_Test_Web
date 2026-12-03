@@ -87,6 +87,8 @@ class RuntimeUpdateRadarTests(RuntimeUiHarness):
             self.assertEqual(writes, [])
             popup.get_by_role('button', name='修改', exact=True).click()
             expect(popup.locator('#radar-settings-modal')).to_be_visible()
+            expect(popup.locator('#radar-settings-modal .tech-frame')).to_have_count(1)
+            expect(popup.locator('#radar-settings-modal .tech-header-rule')).to_have_count(1)
             expect(popup.locator('#radar-time')).to_have_value('04:00')
             expect(popup.locator('#radar-notify')).to_have_value('changes')
             popup.locator('#radar-recipients').fill('team@example.test; second@example.test')

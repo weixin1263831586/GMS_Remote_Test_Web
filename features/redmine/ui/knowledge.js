@@ -2,8 +2,7 @@
 // 知识库：成熟案例、批量导入、案例分析和回复草稿。
 let currentCaseOffset = 0;
 const casePageSize = 30;
-let pendingReferenceIssueId = 0;
-let pendingInternalSource = null; // {type:'issue'|'case', id}
+let pendingInternalCaseId = null;
 const REDMINE_CASE_VIEW_STORAGE_KEY = 'redmineCaseView';
 const REDMINE_CASE_VIEWS = new Set(['facts', 'cases']);
 let caseView = new URLSearchParams(window.location.search).get('case_view') || '';
@@ -151,29 +150,6 @@ async function submitImportRecent(n) {
 }
 
 // ---- Per-issue knowledge actions ----
-async function analyzeIssueCase(issueId) {
-  try {
-    const data = await api(`/api/redmine-agent/issues/${issueId}/analyze-case`, {method:'POST'});
-    if (data.status==='done'||data.status==='exists') { notifyUser('已入库', `#${issueId} → 模块 ${data.module||'-'}`); showCaseFact(issueId); }
-    else notifyUser('分析失败', data.error||data.status, 'error');
-  } catch(e){ notifyUser('分析失败', e.message, 'error'); }
-}
-
-async function findSimilarCase(issueId) {
-  openKnowledgeModal(`#${issueId} 相似工单`, '<div class="muted">检索中…</div>');
-  try {
-    const data = await api(`/api/redmine-agent/issues/${issueId}/similar?limit=10`);
-    const items = data.similar || [];
-    if (!items.length) { setKnowledgeBody('<div class="muted">知识库暂无相似工单。请先批量导入历史单。</div>'); return; }
-    setKnowledgeBody(items.map(s=>`<div class="ref-item">
-      ${renderRedmineIssueLink(s.issue_id, {stopPropagation: false})}
-      <span class="ref-badge ui-status ${s.similarity_level === 'high' ? 'is-danger' : s.similarity_level === 'medium' ? 'is-warning' : ''} ${esc(s.similarity_level)}">${s.similarity_level==='high'?'高':s.similarity_level==='medium'?'中':'低'} ${s.score}</span>
-      <span class="ref-title">${esc(s.subject||'')}</span>
-      <span class="muted">[${esc(s.module||'-')}${s.error_signature?'/'+esc(s.error_signature):''}]</span>
-    </div>`).join(''));
-  } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
-}
-
 async function toggleIssueWorkbench(issueId) {
   const panel = document.getElementById('issue-workbench-' + issueId);
   if (!panel) return;
@@ -274,53 +250,6 @@ async function draftReply(issueId, matureCaseId) {
   } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
 }
 
-async function draftAgentReply(issueId, matureCaseId) {
-  openKnowledgeModal(`🤖 AI+知识库回复 #${issueId}`, '<div class="muted">正在拉取/分析工单并生成回复，可能需要几十秒…</div>');
-  try {
-    const data = await api(`/api/redmine-agent/issues/${issueId}/agent-reply`, {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(matureCaseId ? {mature_case_id: matureCaseId} : {})
-    });
-    const body = `<div class="muted" style="margin-bottom:6px">Redmine ${renderRedmineIssueLink(issueId, {stopPropagation: false})} · 来源: ${esc(data.source || '-')} · 模块 ${esc(data.module||'-')} ${data.error_signature?'/ '+esc(data.error_signature):''}</div>
-      ${data.patch_direction ? `<div class="field"><div class="field-label">补丁方向</div>${renderFormattedContent(data.patch_direction, 'field-content')}</div>` : ''}
-      <textarea id="replyDraftArea" rows="16" style="width:100%">${esc(data.reply_draft||'')}</textarea>
-      <div style="margin-top:8px"><button data-click="copyReplyDraft" data-r0="el">复制</button></div>`;
-    setKnowledgeBody(body);
-  } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
-}
-
-function copyReplyDraft(btn) {
-  const area = document.getElementById('replyDraftArea');
-  if (!area) return;
-  navigator.clipboard.writeText(area.value).then(function(){ notifyUser('已复制', '回复草稿已复制到剪贴板'); });
-  if (btn) { var old = btn.textContent; btn.textContent = '✓'; setTimeout(function(){ btn.textContent = old; }, 1500); }
-}
-
-async function sendReplyToRedmine(issueId, btn) {
-  const area = document.getElementById('replyDraftArea');
-  if (!area) { notifyUser('无回复内容', '请先生成回复草稿', 'error'); return; }
-  const text = (area.value || '').trim();
-  if (!text) { notifyUser('回复为空', '请先生成或编辑回复草稿', 'error'); return; }
-  if (!await confirmUserAction(
-    '发送 Redmine 回复',
-    '确认将此回复发送到 Redmine #' + issueId + '？'
-  )) return;
-  if (btn) { btn.disabled = true; var old = btn.textContent; btn.textContent = '⏳ 发送中…'; }
-  try {
-    const data = await api('/api/redmine/reply', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({issue_id: String(issueId), reply_text: text}),
-    });
-    notifyUser('已发送', data && data.message ? data.message : '回复已发送到 Redmine #' + issueId);
-    if (btn) { btn.textContent = '✓ 已发送'; }
-  } catch (e) {
-    notifyUser('发送失败', e.message, 'error');
-  } finally {
-    if (btn) { btn.disabled = false; setTimeout(function(){ btn.textContent = old; }, 2000); }
-  }
-}
-
 async function agentReplyDraft(issueId, btn) {
   if (!issueId) return;
   if (btn) { btn.disabled = true; var oldBtn = btn.textContent; btn.textContent = '⏳ 生成中…'; }
@@ -343,13 +272,6 @@ async function agentReplyDraft(issueId, btn) {
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = oldBtn; }
   }
-}
-
-function copyPatchDirection(btn) {
-  const code = document.querySelector('#patchDirectionBlock code');
-  if (!code) return;
-  navigator.clipboard.writeText(code.textContent).then(function(){ notifyUser('已复制', '补丁方向已复制到剪贴板'); });
-  if (btn) { var old = btn.textContent; btn.textContent = '✓'; setTimeout(function(){ btn.textContent = old; }, 1500); }
 }
 
 async function showCaseFact(issueId) {
@@ -377,43 +299,18 @@ async function buildMatureFromIssue(issueId) {
   } catch(e){ notifyUser('构建失败', e.message, 'error'); }
 }
 
-// ---- Reference output + evaluation ----
-function openReferenceModal(issueId) { pendingReferenceIssueId = issueId; showModal('referenceModal'); }
-
-async function submitReference() {
-  const issueId = pendingReferenceIssueId;
-  const payload = {
-    source: document.getElementById('referenceSource').value,
-    title: document.getElementById('referenceTitle').value,
-    markdown: document.getElementById('referenceMarkdown').value,
-  };
-  try {
-    await api(`/api/redmine-agent/issues/${issueId}/reference-output`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
-    hideModal('referenceModal');
-    compareCase(issueId);
-  } catch(e){ notifyUser('导入失败', e.message, 'error'); }
-}
-
-async function compareCase(issueId) {
-  openKnowledgeModal(`⚖️ 质量对比 #${issueId}`, '<div class="muted">评测中…</div>');
-  try {
-    const data = await api(`/api/redmine-agent/issues/${issueId}/evaluate-case`, {method:'POST'});
-    setKnowledgeBody(`
-      <div class="field"><div class="field-label">Redmine工单</div><div class="field-content">${renderRedmineIssueLink(issueId, {stopPropagation: false})}</div></div>
-      <div class="field"><div class="field-label">评分</div><div class="field-content" style="font-size:var(--ui-type-size-display);font-weight:var(--ui-type-weight-semibold)">${data.score||0}/100</div></div>
-      ${(data.missing_fields||[]).length?`<div class="field"><div class="field-label">缺失字段</div><div class="field-content">${data.missing_fields.map(esc).join(', ')}</div></div>`:''}
-      ${(data.mismatch_fields||[]).length?`<div class="field"><div class="field-label">不一致字段</div><div class="field-content">${data.mismatch_fields.map(m=>`${esc(m.field)}: 内部=${esc(m.internal)} / 参考=${esc(m.reference)}`).join('<br>')}</div></div>`:''}
-      ${(data.suggestions||[]).length?`<div class="field"><div class="field-label">优化建议</div><div class="field-content">${data.suggestions.map(esc).join('<br>')}</div></div>`:''}
-      <div class="muted" style="margin-top:8px">注:参考输出仅用于评测,不参与自动回复。</div>`);
-  } catch(e){ setKnowledgeBody(`<div class="muted">失败: ${esc(e.message)}</div>`); }
+function copyReplyDraft(btn) {
+  const area = document.getElementById('replyDraftArea');
+  if (!area) return;
+  navigator.clipboard.writeText(area.value).then(function(){ notifyUser('已复制', '回复草稿已复制到剪贴板'); });
+  if (btn) { var old = btn.textContent; btn.textContent = '✓'; setTimeout(function(){ btn.textContent = old; }, 1500); }
 }
 
 // ---- Internal issue creation ----
-function startCreateInternal(issueId) { pendingInternalSource = {type:'issue', id: issueId}; showModal('internalCreateModal'); }
-function startCreateInternalCase(caseId) { pendingInternalSource = {type:'case', id: caseId}; showModal('internalCreateModal'); }
+function startCreateInternalCase(caseId) { pendingInternalCaseId = caseId; showModal('internalCreateModal'); }
 
 async function confirmInternalCreate() {
-  if (!pendingInternalSource || confirmInternalCreate._busy) return;
+  if (!pendingInternalCaseId || confirmInternalCreate._busy) return;
   confirmInternalCreate._busy = true;
   const payload = {
     project_id: document.getElementById('internalProjectId').value,
@@ -422,11 +319,11 @@ async function confirmInternalCreate() {
     assigned_to_id: document.getElementById('internalAssignedId').value || null,
     confirmed: true,
   };
-  const src = pendingInternalSource;
+  const caseId = pendingInternalCaseId;
   try {
-    const url = src.type==='case' ? `/api/redmine-agent/mature-cases/${src.id}/create-internal` : `/api/redmine-agent/issues/${src.id}/create-internal`;
+    const url = `/api/redmine-agent/mature-cases/${caseId}/create-internal`;
     const data = await api(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
-    pendingInternalSource = null;
+    pendingInternalCaseId = null;
     hideModal('internalCreateModal');
     if (data.success) notifyUser('已创建', '内部工单 #'+data.internal_issue_id);
     else notifyUser('创建未完成', data.error||'请检查 Redmine 凭据/配置', 'warning');

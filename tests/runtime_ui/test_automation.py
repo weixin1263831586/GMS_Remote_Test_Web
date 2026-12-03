@@ -115,8 +115,13 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(dialog).to_be_visible()
             expect(page.locator('#automation-flash-mode')).to_have_value('skip')
             self.assertEqual(page.locator('#automation-flash-mode option').count(), 3)
-            first_height = dialog.locator('.modal-content').bounding_box()["height"]
-            self.assertLess(first_height, 480)
+            # The shared pinned frame keeps the footer in place across steps.
+            frame_height = dialog.locator('.modal-content').bounding_box()["height"]
+            self.assertAlmostEqual(
+                frame_height,
+                page.evaluate("Math.round(Math.min(0.8 * innerHeight, innerHeight - 16))"),
+                delta=1,
+            )
             expect(dialog.locator('.task-wizard-steps [aria-current="step"]')).to_have_count(1)
             colors = dialog.locator('.task-wizard-steps button').evaluate_all(
                 "buttons => buttons.map(button => getComputedStyle(button).backgroundColor)"
@@ -127,6 +132,9 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.locator('#task-wizard-next').click()
             expect(page.locator('#automation-artifact')).to_be_visible()
             expect(page.locator('#build-config-section')).to_be_hidden()
+            self.assertAlmostEqual(
+                dialog.locator('.modal-content').bounding_box()["height"], frame_height, delta=0.5
+            )
             self.capture_ats_evidence(page, '02-existing-firmware')
             page.locator('#task-wizard-back').click()
             page.locator('#automation-flash-mode').select_option('build')

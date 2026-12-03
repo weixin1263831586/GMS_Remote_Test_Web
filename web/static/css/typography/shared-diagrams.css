@@ -1,9 +1,12 @@
 /* === Canonical typography ownership: shared components and controls === */
 /* web/static/css/ui-foundations.css */
 #page-test .test-action-icon { font-size: 1.1em; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
-#page-test .adb-button-frame .reboot-icon { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-bold); }
+#page-test .adb-button-frame .reboot-icon { font-size: var(--ui-type-size-card); }
 #page-test.page-ui-rework .middle-row .adb-button-frame .btn-xxs { font-size: var(--ui-type-size-small); }
 #page-test.page-ui-rework .adb-button-frame .test-action-icon { font-size: 1.08em; }
+@media (min-width: 1200px) and (max-width: 1799.98px) {
+    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon { font-size: 1em; }
+}
 .page-title-icon { font-size: var(--ui-type-size-page-heading); }
 .ui-name { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 .ui-meta { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-regular); }

@@ -84,10 +84,13 @@ def _parse_dt(value: Any) -> datetime | None:
 
 
 def _time_key(value: Any, granularity: str = "day") -> str:
-    """Generate date key at given granularity: day/week/month/year."""
+    """Convert a source timestamp into a Controller-local calendar key."""
     parsed = _parse_dt(value)
-    if not parsed:
-        return ""
+    return _local_time_key(parsed, granularity) if parsed is not None else ""
+
+
+def _local_time_key(parsed: datetime, granularity: str) -> str:
+    """Format a timestamp already converted to the Controller's calendar."""
     if granularity == "day":
         return parsed.date().isoformat()
     if granularity == "week":

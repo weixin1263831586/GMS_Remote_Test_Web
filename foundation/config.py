@@ -39,8 +39,6 @@ SERVER_PORT = settings.server_port
 GMS_ENV = settings.environment
 SERVER_HOST = settings.server_host
 DEFAULT_SERVER_URL = os.getenv('GMS_SERVER_URL', f'http://server:{SERVER_PORT}')
-PROXY_HEADERS_ENABLED = settings.proxy_headers_enabled
-FORWARDED_ALLOW_IPS = settings.forwarded_allow_ips
 
 
 DEFAULT_FAVICON_TIMEOUT = 10

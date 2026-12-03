@@ -301,6 +301,11 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 const navImage = nav.querySelector('img');
                 const titleImage = title.querySelector('img.section-title-icon, img.page-title-icon');
                 if (navImage) return navImage.getAttribute('src') === titleImage?.getAttribute('src') ? [] : [item.dataset.page];
+                const navUse = nav.querySelector('svg use');
+                if (navUse) {
+                    const titleUse = title.querySelector('.page-title-icon svg use, .section-title-icon svg use');
+                    return titleUse?.getAttribute('href') === navUse.getAttribute('href') ? [] : [item.dataset.page];
+                }
                 return nav.textContent.trim() === title.querySelector('.page-title-icon')?.textContent.trim()
                     && !nav.querySelector('svg') ? [] : [item.dataset.page];
             })""")
@@ -340,17 +345,13 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                     const use = button.querySelector('svg.ui-icon > use');
                     const svg = use?.closest('svg');
                     const emoji = button.querySelector('.test-action-icon');
-                    const power = button.querySelector('.reboot-icon');
-                    const icon = emoji || svg || power;
-                    const originalPower = button.dataset.click === 'rebootDevices'
-                        && power?.textContent.trim() === '⏻';
+                    const icon = emoji || svg;
                     return {
-                        label: button.textContent.replace(emoji?.textContent || '', '').replace(/^\s*⏻\s*/, '').trim(),
+                        label: button.textContent.replace(emoji?.textContent || '', '').trim(),
                         disabled: button.disabled,
                         symbol: use?.getAttribute('href')?.split('#')[1] || null,
                         emoji: emoji?.textContent.trim() || null,
                         decorative: !!icon && icon.getAttribute('aria-hidden') === 'true',
-                        originalPower,
                         color: icon ? getComputedStyle(icon).color : null,
                         labelColor: getComputedStyle(button).color,
                         width: icon?.getBoundingClientRect().width || 0,
@@ -359,8 +360,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             }""")
             self.assertGreaterEqual(len(data), 20)
             plain_labels = {'复制部署命令'}
-            self.assertTrue(all((item['decorative'] and item['width'] > 5)
-                                or item['originalPower'] for item in data
+            self.assertTrue(all(item['decorative'] and item['width'] > 5 for item in data
                                 if item['label'] not in plain_labels), data)
             for item in data:
                 if item['label'] in plain_labels:
@@ -376,12 +376,12 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
             }.items():
                 self.assertEqual(icons[label]['emoji'], glyph, (label, data))
             self.assertIsNone(icons['Remount']['symbol'])
-            self.assertTrue(icons['重启设备']['originalPower'])
-            self.assertIsNone(icons['重启设备']['symbol'])
+            self.assertEqual(icons['重启设备']['symbol'], 'power')
+            self.assertGreater(icons['重启设备']['width'], 5)
             self.assertNotEqual(icons['重启设备']['color'],
                                 icons['重启设备']['labelColor'])
-            # The device toolbar now uses color Emoji plus the red power glyph,
-            # so no SVG color requirement remains for these three action rows.
+            # The device toolbar uses color Emoji plus the red power symbol,
+            # so no SVG color requirement remains for the other action rows.
             self.assertEqual(icons['Remount']['emoji'], '⚡')
         finally:
             page.close()
@@ -390,7 +390,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (1200, 800), (390, 844)):
+            for width, height in ((1920, 1080), (1792, 856), (1600, 900), (1440, 900), (1200, 800), (390, 844)):
                 with self.subTest(width=width):
                     page.set_viewport_size({'width': width, 'height': height})
                     metrics = page.evaluate("""async () => {
@@ -416,7 +416,8 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                                 leftInset: rects[0].left - canvas.left,
                                 rightInset: canvas.right - rects.at(-1).right,
                                 wrapping: rects.some(rect => Math.abs(rect.top - rects[0].top) > 1),
-                                truncated: buttons.some(button => button.scrollWidth > button.clientWidth + 1),
+                                truncated: buttons.filter(button => button.scrollWidth > button.clientWidth + 1)
+                                    .map(button => [button.dataset.click, button.clientWidth, button.scrollWidth]),
                             };
                         });
                     }""")

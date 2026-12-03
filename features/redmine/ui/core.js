@@ -181,9 +181,6 @@ function linkifyRedmineIssueRefs(escapedText, options) {
 function redmineIssueAttachmentsUrl(issueId) {
   return redmineIssueUrl(issueId) + '#attachments';
 }
-function redmineAttachmentDownloadUrl(attachmentId) {
-  return redmineBaseUrl() + '/attachments/download/' + encodeURIComponent(String(attachmentId || '').trim()) + '/';
-}
 function redmineIssueUrls(items) {
   return (items || []).map(function(item) { return item.issue_id || ''; }).filter(Boolean).map(redmineIssueUrl);
 }

@@ -53,20 +53,6 @@ class _PlainResponse:
         return _Stream()
 
 
-def _oversize_stream(chunks):
-    class _Oversize:
-        def __init__(self):
-            self._chunks = list(chunks)
-
-        async def iter_chunked(self, size):
-            for chunk in self._chunks:
-                yield chunk
-            # 超限发生在流尾：模拟服务端声明大小绕过后的真实超量
-            yield b"x" * 1024
-
-    return _Oversize()
-
-
 async def _run_stream(fetcher, response, temporary):
     return await fetcher._stream_to_disk(response, temporary, hashlib.sha256())
 

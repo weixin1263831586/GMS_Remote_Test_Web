@@ -47,16 +47,11 @@
 
 }
 #page-test button:disabled > .test-action-icon { opacity: .55; }
-/* Original text power glyph stays unchanged; only its color is highlighted.
-   Use the theme danger token instead of recoloring the whole reboot button. */
-#page-test .adb-button-frame .reboot-icon {
-  display: inline-block;
+/* Device reboot uses the danger color beside the other power actions. */
+#page-test .adb-button-frame .reboot-icon > .ui-icon {
   color: var(--danger-color, #f06b78);
-
-
-  line-height: 1;
-  margin-right: 2px;
 }
+#page-test .adb-button-frame button:disabled .reboot-icon > .ui-icon { color: var(--text-muted, #878796); }
 /* Both rows use the first row's eleven-column pitch; narrow panes scroll. */
 #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) {
   --device-action-gap: 2px;
@@ -98,10 +93,10 @@
         --device-action-min-width: var(--ui-action-width-icon);
     }
 }
-@media (min-width: 1200px) and (max-width: 1599.98px) {
-    #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
-        width: 1.05em;
-        height: 1.05em;
+@media (min-width: 1200px) and (max-width: 1799.98px) {
+    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
+        width: 1em;
+        height: 1em;
     }
     #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) button > svg.ui-icon {
         width: 1em;
@@ -110,7 +105,7 @@
 }
 @media (min-width: 1200px) and (max-width: 1299.98px) {
     #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) { --device-action-gap: 1px; }
-    #page-test.page-ui-rework :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
+    #page-test.page-ui-rework .middle-row :is(.adb-button-frame, .vnc-button-frame) .test-action-icon {
         width: 0.9em;
         height: 0.9em;
     }
@@ -118,8 +113,7 @@
 
 /* The shared .page-header-row > .section-title gap (6px) is the only spacing between page icon and label. */
 .page-title-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; flex: none; margin-right: 0; line-height: 1; }
-/* 图片版标题图标（当前为 APK 分析的 JADX logo）：固定 16 × 14px；
-   其余 Emoji 标题图标仍使用统一的 14px 字号和 20px 容器宽度。 */
+/* JADX 标题图标使用独立的 16 × 14px 图像尺寸。 */
 img.page-title-icon { width: 16px; height: var(--ui-type-size-page-heading); object-fit: contain; }
 .section-title > .ui-icon { margin-right: 6px; }
 button > .ui-icon { margin-right: 6px; }

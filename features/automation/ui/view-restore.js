@@ -24,13 +24,6 @@ function formatDevices(value) {
         return String(value);
     }
 }
-function runMeta(run) {
-    const parts = [];
-    if (run.project) parts.push(run.project);
-    if (run.gerrit_change_id) parts.push(run.gerrit_patchset ? `${run.gerrit_change_id} / PS${run.gerrit_patchset}` : run.gerrit_change_id);
-    if (run.owner) parts.push(run.owner);
-    return parts.join(' · ');
-}
 async function resolveReportRun(runId) {
     try {
         return atsRuns.find(item => item.id === runId)

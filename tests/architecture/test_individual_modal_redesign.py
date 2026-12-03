@@ -31,7 +31,7 @@ def test_every_shell_dialog_has_its_own_structural_variant() -> None:
 
 def test_standalone_dialogs_have_independent_variants() -> None:
     expected = {
-        "features/redmine/ui/page.html": 10,
+        "features/redmine/ui/page.html": 9,
         "features/gerrit/ui/page.html": 7,
         "features/cluster/ui/page.html": 2,
         "features/devices/ui/page.html": 1,

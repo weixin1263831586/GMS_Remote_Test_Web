@@ -217,10 +217,6 @@ function renderMiniIssueList(title, items, emptyText, sectionId) {
   return `<section class="stats-section" id="${sectionId || ''}"><h2>${esc(title)}</h2><div class="issue-mini-list">${rows || `<div class="muted">${esc(emptyText || '暂无数据')}</div>`}</div></section>`;
 }
 
-function renderGroupCards(title, data) {
-  const cards = Object.entries(data || {}).map(([k,v]) => `<div class="stat-card"><div class="value">${v}</div><div class="label">${esc(k)}</div></div>`).join('');
-  return `<section class="stats-section"><h2>${esc(title)}</h2><div class="stats-grid ui-kpi-grid">${cards || '<div class="muted">无数据</div>'}</div></section>`;
-}
 function renderSummaryHeader(title, controlsHtml, metaHtml) {
   return `<div class="dashboard-summary-header">
     <h2 class="dashboard-summary-title">${esc(title)}</h2>

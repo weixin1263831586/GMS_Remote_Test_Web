@@ -106,11 +106,6 @@ def heading_level(node: html.HtmlElement) -> int:
     return int(node.tag[1]) if re.fullmatch(r'h[1-6]', node.tag or '') else 0
 
 
-def heading_nodes(article: html.HtmlElement, levels: tuple[int, ...] = (2, 3)) -> list[html.HtmlElement]:
-    tags = ' or '.join(f'self::h{level}' for level in levels)
-    return article.xpath(f'.//*[{tags}]')
-
-
 def section_siblings(heading: html.HtmlElement) -> list[html.HtmlElement]:
     level = heading_level(heading)
     nodes: list[html.HtmlElement] = []
@@ -283,19 +278,6 @@ def meaningful_requirement_heading(title: str, level: int) -> bool:
     return not any(re.search(pattern, normalized, flags=re.IGNORECASE) for pattern in noisy_patterns)
 
 
-def focused_section_siblings(heading: html.HtmlElement) -> list[html.HtmlElement]:
-    level = heading_level(heading)
-    nodes: list[html.HtmlElement] = []
-    for sibling in heading.itersiblings():
-        sibling_level = heading_level(sibling)
-        if sibling_level and sibling_level <= level:
-            break
-        if sibling_level:
-            break
-        nodes.append(sibling)
-    return nodes
-
-
 def requirement_ids(text: str) -> list[str]:
     ids = re.findall(r'\[([A-Z]+(?:-[A-Z]+)?-[0-9][A-Z0-9_.-]*)\]', text)
     return sorted(dict.fromkeys(ids))
@@ -334,42 +316,6 @@ def classify_requirement_versions(text: str, inherited_kind: str = '') -> list[t
         seen.add(item)
         deduped.append(item)
     return deduped
-
-
-def classify_marker_kind(text: str) -> str:
-    if re.search(r'Start of requirements added in Android|Start of Android\s+\d{2}(?:\s+QPR\d+)?\s+requirements', text, re.I):
-        return 'added'
-    if re.search(r'Start of requirements changed in Android', text, re.I):
-        return 'changed'
-    return ''
-
-
-def requirement_candidate_nodes(siblings: list[html.HtmlElement]) -> list[html.HtmlElement]:
-    candidates: list[html.HtmlElement] = []
-    for sibling in siblings:
-        if sibling.tag in ('p', 'li', 'td'):
-            candidates.append(sibling)
-        candidates.extend(sibling.xpath('.//*[self::p or self::li or self::td]'))
-    return candidates
-
-
-def nearest_requirement_path(node: html.HtmlElement, fallback_path: str) -> str:
-    headings = node.xpath('preceding::*[self::h2 or self::h3 or self::h4 or self::h5 or self::h6]')
-    heading = None
-    for candidate in reversed(headings):
-        if meaningful_requirement_heading(text_content(candidate), heading_level(candidate)):
-            heading = candidate
-            break
-    if heading is None:
-        return fallback_path
-    chain = [text_content(heading)]
-    level = heading_level(heading)
-    for previous in reversed(headings[:headings.index(heading)]):
-        previous_level = heading_level(previous)
-        if previous_level < level and meaningful_requirement_heading(text_content(previous), previous_level):
-            chain.append(text_content(previous))
-            level = previous_level
-    return ' / '.join(reversed(chain))
 
 
 # 月份目录允许缩写和全称；从同一份月份名称生成双向索引。

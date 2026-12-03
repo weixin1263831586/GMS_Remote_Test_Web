@@ -382,17 +382,6 @@ function dailyBriefObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-// 与服务端 evidence_gate.result_analysis_mode 同构：无 evidence_gate 的
-// 历史结果按 triage 特征（根因为空/占位且类型 unknown）判定，不能把
-// undefined !== 'triage' 当成 diagnostic 放行「存为案例」。
-function dailyBriefAnalysisMode(r, gate) {
-  if (gate.analysis_mode) return gate.analysis_mode === 'triage' ? 'triage' : 'diagnostic';
-  var rootCause = String(r.root_cause || '').trim();
-  var placeholder = rootCause === '' || rootCause === '未进行深度诊断';
-  var type = r.root_cause_type || 'unknown';
-  return placeholder && type === 'unknown' ? 'triage' : 'diagnostic';
-}
-
 function showDailyBriefIssueFallback(issueId) {
   var modalId = ModalLifecycle.nextId('dailyBriefIssueModal');
   var modal = document.createElement('div');

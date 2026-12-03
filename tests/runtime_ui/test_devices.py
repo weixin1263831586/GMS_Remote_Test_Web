@@ -175,7 +175,8 @@ class RuntimeDevicesTests(RuntimeUiHarness):
                 }"""
             )
             self.assertEqual(attach_style["resize"], "none")
-            self.assertEqual(attach_style["width"], 620)
+            # The attach dialog uses the shared modal-l tier (760px).
+            self.assertEqual(attach_style["width"], 760)
             expect(
                 page.locator("#usbip-attach-modal .modal-content")
             ).to_have_class(re.compile(r"\bdevice-routing-modal-content\b"))
@@ -322,7 +323,8 @@ class RuntimeDevicesTests(RuntimeUiHarness):
                 }"""
             )
             self.assertEqual(manage_style["resize"], "none")
-            self.assertEqual(manage_style["width"], 620)
+            # The same shared modal-l tier applies while managing a connection.
+            self.assertEqual(manage_style["width"], 760)
             expect(
                 page.locator("#usbip-attach-modal .modal-content")
             ).to_have_class(re.compile(r"\bdevice-routing-modal-content\b"))

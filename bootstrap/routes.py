@@ -324,5 +324,6 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
             )
         )
     init_templates(templates)
+    app.state.shell_templates = templates
     for router in ALL_ROUTERS:
         app.include_router(router)

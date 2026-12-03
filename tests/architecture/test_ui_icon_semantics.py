@@ -144,9 +144,10 @@ def test_test_workspace_action_icons_preserve_color_and_semantics():
     actions = re.findall(r'data-click="([^"]+)"', adb_actions)
     assert actions.index("wakeDevices") + 1 == actions.index("rebootDevices")
 
-    # Reboot preserves the original red ⏻ glyph; Remount uses colorful ⚡.
-    assert ('data-click="rebootDevices"><span class="reboot-icon" '
-            'aria-hidden="true">⏻</span> 重启设备</button>') in source
+    # Reboot uses the shared red power symbol; Remount uses colorful ⚡.
+    assert ('data-click="rebootDevices"><span class="reboot-icon" aria-hidden="true">'
+            '<svg class="ui-icon" aria-hidden="true"><use href="/static/icons/ui.svg#power"></use></svg>'
+            '</span> 重启设备</button>') in source
     css = (ROOT / "web/static/css/ui-foundations.css").read_text(encoding="utf-8")
     assert '#page-test .adb-button-frame .reboot-icon' in css
     assert 'color: var(--danger-color, #f06b78);' in css
@@ -164,7 +165,7 @@ def test_test_workspace_action_icons_preserve_color_and_semantics():
         buttons = re.findall(r'<button\b[^>]*>.*?</button>', region, re.DOTALL)
         assert buttons, section
         assert all('test-action-icon' in button or 'class="ui-icon"' in button
-                   or 'class="reboot-icon" aria-hidden="true">⏻</span>' in button
+                   or 'class="reboot-icon" aria-hidden="true"><svg class="ui-icon"' in button
                    or any(f'data-click="{action}"' in button for action in plain_actions)
                    for button in buttons), section
 

@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -75,6 +76,22 @@ def test_daily_cutoff_rollover_keeps_boundary_issue(monkeypatch):
         ]
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('closed_on', ['2026-04-18T17:30:00Z', 'invalid'])
+def test_trend_buckets_local_day_once_and_falls_back_to_updated_on(monkeypatch, closed_on):
+    client = fake_client()
+    client.fetch_issues_by_assignee = AsyncMock(return_value=[
+        SimpleNamespace(closed_on=closed_on, updated_on='2026-04-18T17:30:00Z'),
+    ])
+    try:
+        with monkeypatch.context() as settings:
+            settings.setenv('TZ', 'Asia/Shanghai')
+            time.tzset()
+            trends = asyncio.run(client.resolved_trends_by_assignee(123))
+    finally:
+        time.tzset()
+    assert trends['resolved_daily'] == [{'date': '2026-04-19', 'count': 1}]
 
 
 def test_trend_limit_freshness_and_owner_are_separate_cache_keys():

@@ -22,7 +22,7 @@ import aiohttp
 from redminelib import Redmine
 
 from features.redmine.evidence.service import MAX_ATTACHMENT_BYTES, MAX_REDIRECTS, _attachment_path_ok, _same_origin
-from features.redmine.users import RESOLVED_STATUS_NAMES, _parse_dt, _sorted_slice, _time_key
+from features.redmine.users import RESOLVED_STATUS_NAMES, _local_time_key, _parse_dt, _sorted_slice
 from features.redmine.utils import (
     COMPILED_ISSUE_LINK_PATTERN,
     build_redmine_download_url,
@@ -751,7 +751,10 @@ class RedmineClient:
                 )
                 if not closed_at or not keep_predicate(closed_at):
                     continue
-                self._bump_trend(buckets, closed_at, granularity_fields.keys())
+                for granularity, bucket in buckets.items():
+                    key = _local_time_key(closed_at, granularity)
+                    if key:
+                        bucket[key] = bucket.get(key, 0) + 1
             return self._format_trend(buckets, granularity_fields, label_keys)
 
         try:
@@ -765,17 +768,6 @@ class RedmineClient:
                 "Redmine %s trend fetch failed for assignee %s: %s", label, assignee_id, exc, exc_info=True
             )
             return {field: [] for field in granularity_fields.values()}
-
-    @staticmethod
-    def _bump_trend(
-        buckets: dict[str, dict[str, int]],
-        closed_at: datetime,
-        granularities,
-    ) -> None:
-        for granularity in granularities:
-            key = _time_key(closed_at, granularity)
-            if key:
-                buckets[granularity][key] = buckets[granularity].get(key, 0) + 1
 
     @staticmethod
     def _format_trend(

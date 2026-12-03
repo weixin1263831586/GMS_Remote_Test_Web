@@ -159,15 +159,6 @@ def get_page_state(conn: sqlite3.Connection, source_url: str) -> sqlite3.Row | N
     ).fetchone()
 
 
-def load_known_issue_keys(conn: sqlite3.Connection) -> set[tuple[str, str, str, str, str, str]]:
-    return {
-        (row['product_section'], row['issue_type'], row['test_module'], row['test_case'], row['exemption_id'], row['android_versions'])
-        for row in conn.execute(
-            "SELECT product_section,issue_type,test_module,test_case,exemption_id,android_versions FROM mainline_known_issues"
-        )
-    }
-
-
 def upsert_page_state(
     conn: sqlite3.Connection,
     page: ReleasePage,
@@ -260,11 +251,6 @@ _SECURITY_PATCH_COLUMNS = (
     'cve_id, mainline_module, version_note, product_section, '
     'release_year, release_label, source_url, source_title, last_seen_at'
 )
-
-
-def replace_page_patches(conn: sqlite3.Connection, source_url: str, patches: list[SecurityPatch], timestamp: str) -> None:
-    conn.execute('DELETE FROM mainline_security_patches WHERE source_url = ?', (source_url,))
-    upsert_security_patches(conn, patches, timestamp)
 
 
 def upsert_security_patches(conn: sqlite3.Connection, patches: list[SecurityPatch], timestamp: str) -> None:

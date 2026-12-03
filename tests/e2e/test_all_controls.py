@@ -239,15 +239,31 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
         page.route(re.compile(r'.*/api(?:/.*)?(?:\?.*)?$'), handle_api)
 
     def capture_errors(self, page):
-        captured = {'page_errors': [], 'console_errors': [], 'http_errors': [], 'resource_failures': []}
+        captured = {
+            'page_errors': [], 'console_errors': [], 'http_errors': [], 'resource_failures': [],
+            'aborted': [], 'navigations': {}, 'request_documents': {},
+        }
+
+        def frame_navigated(frame):
+            captured['navigations'][frame] = captured['navigations'].get(frame, 0) + 1
+
+        def resource_started(request):
+            if request.resource_type in {'script', 'stylesheet'} and request.service_worker is None:
+                frame = request.frame
+                captured['request_documents'][request] = (frame, captured['navigations'].get(frame, 0))
 
         def resource_failed(request):
             if request.resource_type not in {'script', 'stylesheet'}:
                 return
-            if captured.get('reloading') and request.failure == 'net::ERR_ABORTED':
-                return  # Reload intentionally disposes of the previous embedded document.
+            document = captured['request_documents'].pop(request, None)
+            if request.failure == 'net::ERR_ABORTED':
+                captured['aborted'].append((request.url, document))
+                return
             captured['resource_failures'].append({'url': request.url, 'error': request.failure})
 
+        page.on('framenavigated', frame_navigated)
+        page.on('request', resource_started)
+        page.on('requestfinished', lambda request: captured['request_documents'].pop(request, None))
         page.on('requestfailed', resource_failed)
         page.on('pageerror', lambda exc: captured['page_errors'].append(str(exc)))
         page.on(
@@ -273,6 +289,16 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
 
     def assert_clean_browser(self, page, captured):
         unhandled = page.evaluate('window.__e2eUnhandledRejections || []')
+        for url, document in captured['aborted']:
+            # Reloads, dialog closure and embedded workspace refreshes dispose
+            # a document before its pending subresources finish; the abort is
+            # intentional. An abort inside a document that stayed is a failure.
+            if document is not None:
+                frame, generation = document
+                if frame.is_detached() or generation != captured['navigations'].get(frame, 0):
+                    continue
+            captured['resource_failures'].append({'url': url, 'error': 'net::ERR_ABORTED'})
+        captured['aborted'] = []
         self.assertEqual(captured['page_errors'], [])
         self.assertEqual(captured['console_errors'], [])
         self.assertEqual(captured['http_errors'], [])
@@ -490,11 +516,7 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
                         "name => document.getElementById('page-' + name)?.dataset.initState === 'ready'",
                         arg=page_name,
                     )
-                    captured['reloading'] = True
-                    try:
-                        page.reload(wait_until='load')
-                    finally:
-                        captured['reloading'] = False
+                    page.reload(wait_until='load')
                     self.wait_for_shell_scripts(page)
                     expect(page.locator(f'#page-{page_name}')).to_have_class(re.compile(r'active'))
                     page.wait_for_function(

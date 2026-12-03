@@ -48,14 +48,11 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.locator('#dailyBriefCard [data-click="showDailyBriefIssue"]').click()
             # 「查看分析」已与单号分析统一为 singleIssueAnalysisModal 布局
             # （openSingleIssueReportModal）；dailyBriefIssueModal- 前缀仅
-            # 剩旧格式 fallback 路径会创建。
-            expect(page.locator('[id^="singleIssueAnalysisModal-"]')).to_have_class(
-                re.compile(r"show")
-            )
+            # 剩旧格式 fallback 路径会创建。动态报告弹框关闭后从 DOM 移除。
+            modal = page.locator('[id^="singleIssueAnalysisModal-"]')
+            expect(modal).to_have_class(re.compile(r"\bshow\b"))
             page.keyboard.press("Escape")
-            expect(page.locator('[id^="singleIssueAnalysisModal-"]')).not_to_have_class(
-                re.compile(r"show")
-            )
+            expect(modal).to_have_count(0)
             self.assert_no_page_errors(page_errors)
         finally:
             page.close()
@@ -941,6 +938,9 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.evaluate("switchPage('cluster', null)")
             frame = self.frame_for(page, "#cluster-frame")
             frame.wait_for_selector("#workers .cluster-loading-message", state="attached")
+            # The loading rows are static markup; the tab switch API is defined
+            # by the page scripts, which may execute after the rows are parsed.
+            frame.wait_for_function("typeof selectClusterDashboardTab === 'function'")
             geometry = frame.evaluate(
                 """() => {
                     const pane = document.getElementById('tab-management');

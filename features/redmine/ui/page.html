@@ -12,13 +12,13 @@
   <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261128-css-reference-cleanup">
   <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261128-component-audit">
   <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261203-action-icons">
 <link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
 <link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
 <link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
 <script src="/static/js/password-controls.js?v=20261202-modal-residue-final" defer></script>
 <link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261202-runtime-audit">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261203-redmine-modal">
 <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
 <script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
 <script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final"></script>
@@ -26,7 +26,7 @@
 <script src="/static/js/utils.js?v=20261202-modal-residue-final"></script>
  <script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final"></script>
     <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261202-runtime-audit">
+    <link rel="stylesheet" href="/static/css/typography.css?v=20261203-icon-semantics">
 </head>
 <body>
 <!-- REDMINE_WORKSPACE_START -->
@@ -321,16 +321,16 @@
 <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
 <script src="/static/js/embedded-workspace.js?v=20261202-modal-residue-final"></script>
 <script src="/static/js/embedded-ui/modal-controller.js?v=20261202-modal-residue-final"></script>
-<script src="/redmine-agent/assets/core.js?v=20261202-modal-residue"></script>
+<script src="/redmine-agent/assets/core.js?v=20261203-live-actions"></script>
 <script src="/redmine-agent/assets/settings.js"></script>
 <script src="/redmine-agent/assets/issues.js?v=20261128-component-audit"></script>
 <script src="/redmine-agent/assets/statistics.js"></script>
-<script src="/redmine-agent/assets/knowledge.js?v=20261128-component-audit"></script>
+<script src="/redmine-agent/assets/knowledge.js?v=20261203-live-actions"></script>
 <script src="/redmine-agent/assets/daily-brief-session.js?v=20261202-modal-residue"></script>
 <script src="/redmine-agent/assets/daily-brief-timeline.js"></script>
 <script src="/redmine-agent/assets/analysis-timeline.js?v=20261202-modal-residue"></script>
 <script src="/redmine-agent/assets/single-issue.js?v=20261202-modal-residue"></script>
-<script src="/redmine-agent/assets/daily-brief.js?v=20261202-modal-residue"></script>
+<script src="/redmine-agent/assets/daily-brief.js?v=20261203-live-actions"></script>
 <script src="/redmine-agent/assets/page.js?v=20261202-modal-final"></script>
 <!-- REDMINE_SCRIPTS_END -->
 
@@ -371,26 +371,6 @@
       <button class="secondary" data-click="hideModal" data-a0="knowledgeModal">关闭</button>
     </div>
   </div>
-</div>
-
-<!-- Reference Output Import Modal -->
-<div id="referenceModal" class="modal">
-  <div class="modal-content modal-xs tech-dialog tech-dialog--redmine-reference"><svg class="tech-frame" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M16 1H986L999 14V584L984 599H16L1 584V16Z" vector-effect="non-scaling-stroke"/></svg><span class="tech-corner-mark tech-corner-mark--tl" aria-hidden="true"></span><span class="tech-corner-mark tech-corner-mark--br" aria-hidden="true"></span>
-    <div class="modal-header tech-dialog-header">
-      <div class="tech-title-group"><span class="tech-title-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#link"></use></svg></span><span class="tech-title-divider" aria-hidden="true"></span><span class="modal-title">导入参考输出(仅评测,不进自动回复)</span></div>
-      <span class="tech-header-ticks" aria-hidden="true"></span><button type="button" class="modal-close" aria-label="关闭" data-click="hideModal" data-a0="referenceModal">&times;</button>
-    <svg class="tech-header-rule" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 15H490L506 1H916" vector-effect="non-scaling-stroke"/></svg></div>
-    <div class="modal-body modal-stack">
-      <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="referenceSource">来源</label>
-        <select id="referenceSource"><option value="gms_assistant">gms_assistant</option><option value="manual">manual</option><option value="imported">imported</option></select>
-      </div>
-      <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="referenceTitle">标题</label><input type="text" id="referenceTitle" placeholder="参考案例标题"></div>
-      <div class="tech-field-card tech-field-stack"><span class="tech-field-glyph" aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></span><label for="referenceMarkdown">Markdown 正文</label><textarea id="referenceMarkdown" rows="6"></textarea></div>
-
-    </div>
-
-<div class="modal-buttons tech-dialog-actions"><span class="tech-footer-decoration" aria-hidden="true"></span><button class="secondary" data-click="hideModal" data-a0="referenceModal">取消</button><button data-click="submitReference">导入并评测</button></div>
-</div>
 </div>
 
 <!-- Internal Issue Confirm Modal -->

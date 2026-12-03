@@ -182,16 +182,6 @@ class FakeRedmineServer:
         self._server.server_close()
 
 
-def _runtime_config(base_url: str) -> dict:
-    return {
-        "redmine": {"base_url": base_url, "domain": ""},
-        "redmine_auth": {
-            "username": "tester",
-            "encrypted_password": "ignored",
-        },
-    }
-
-
 class EvidencePipelineFixture:
     """公共夹具（无测试方法）：隔离密钥/owner 目录/store 缓存。
 

@@ -107,16 +107,6 @@ def _is_executable_source(source: Path) -> bool:
         return False
 
 
-def sync_tree(source_dir: Path, target_dir: Path) -> None:
-    if not source_dir.is_dir():
-        fail(f"source directory missing: {source_dir}")
-    for source in sorted(source_dir.rglob("*")):
-        if not source.is_file() or "__pycache__" in source.parts:
-            continue
-        rel = source.relative_to(source_dir)
-        sync_one(source, target_dir / rel)
-
-
 def prune_stale(plugin_dir: Path, expected: set[str]) -> list[str]:
     """Remove generated files that are no longer produced (keep PRESERVED)."""
     removed = []

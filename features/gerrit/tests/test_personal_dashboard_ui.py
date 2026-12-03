@@ -43,33 +43,6 @@ def dashboard():
                 "/gerrit-dashboard/render.js": (
                     ROOT / "features/gerrit/ui/render.js", "text/javascript",
                 ),
-                **{
-                    f"/static/js/{name}": (ROOT / "web/static/js" / name, "text/javascript")
-                    for name in ("workspace-tabs.js", "dialog-prompts.js", "dialog-frame.js", "password-controls.js")
-                },
-                "/static/js/utils.js": (
-                    ROOT / "web/static/js/utils.js", "text/javascript",
-                ),
-                "/static/js/embedded-workspace.js": (
-                    ROOT / "web/static/js/embedded-workspace.js",
-                    "text/javascript",
-                ),
-                "/static/js/embedded-ui/modal-controller.js": (
-                    ROOT / "web/static/js/embedded-ui/modal-controller.js",
-                    "text/javascript",
-                ),
-                "/static/js/shell/act-bridge.js": (
-                    ROOT / "web/static/js/shell/act-bridge.js",
-                    "text/javascript",
-                ),
-                # SVG 图标依赖这两项：缺省时 .ui-icon 落到浏览器默认
-                # 300×150，透明框会盖住内容区并拦截卡片点击。
-                "/static/css/ui-foundations.css": (
-                    ROOT / "web/static/css/ui-foundations.css", "text/css",
-                ),
-                "/static/icons/ui.svg": (
-                    ROOT / "web/static/icons/ui.svg", "image/svg+xml",
-                ),
             }
             if url.path in assets:
                 if url.path == "/gerrit-dashboard/page.js" and state.get("before_entry"):
@@ -78,6 +51,13 @@ def dashboard():
                 route.fulfill(
                     content_type=content_type, body=path.read_text()
                 )
+                return
+            if url.path.startswith("/static/"):
+                static = ROOT / "web" / url.path.lstrip("/")
+                if static.is_file():
+                    route.fulfill(path=static)
+                else:
+                    route.fulfill(status=404)
                 return
             state["requests"].append(url)
             data = {}

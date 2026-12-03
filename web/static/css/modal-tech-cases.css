@@ -205,7 +205,6 @@
 .tech-dialog--gerrit-trend-detail .modal-body { background: var(--tech-input); }
 .tech-dialog--redmine-batch-import textarea { min-height: 160px; }
 .tech-dialog--redmine-knowledge .modal-body { background: var(--tech-input); }
-.tech-dialog--redmine-reference .tech-field-card { margin-bottom: 12px; }
 .tech-dialog--redmine-internal-create .tech-field-card { margin-bottom: 12px; }
 .tech-dialog--gerrit-personal .tech-field-card,
 .tech-dialog--gerrit-department .tech-field-card,

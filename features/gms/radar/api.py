@@ -9,7 +9,6 @@ from fastapi.responses import HTMLResponse, Response
 
 from features.auth import access as auth_access
 from features.auth import is_elevated, require_authenticated_user_when_auth_required, require_role_when_auth_required
-from foundation.config import settings as runtime_settings
 
 from .models import CATEGORIES, RadarConfig
 from .service import get_service
@@ -21,10 +20,11 @@ ADMIN = Depends(require_role_when_auth_required('admin'))
 
 
 @router.get('/gms-update-radar', response_class=HTMLResponse)
-def radar_page(_user=READ):
+def radar_page(request: Request, _user=READ):
     html = Path(__file__).with_name('ui').joinpath('page.html').read_text(encoding='utf-8')
-    dialog = runtime_settings.project_root / 'web/shell/dialogs/update-radar-settings.html'
-    html = html.replace('{{RADAR_SETTINGS_DIALOG}}', dialog.read_text(encoding='utf-8'))
+    templates = request.app.state.shell_templates
+    dialog = templates.get_template('dialogs/update-radar-settings.html').render(request=request)
+    html = html.replace('{{RADAR_SETTINGS_DIALOG}}', dialog)
     return HTMLResponse(html,
                         headers={'Cache-Control': 'no-cache'})
 

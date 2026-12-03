@@ -33,20 +33,6 @@ from typing import Any
 #: 读模型 schema 版本（形状变更时递增；消费方按版本窄化）。
 DIAGNOSIS_READ_MODEL_SCHEMA_VERSION = 1
 
-#: 章节固定顺序（canonical 键序；dict 构造即按此排列）。
-READ_MODEL_SECTIONS = (
-    "schema_version",
-    "producer",
-    "subject",
-    "failure_identity",
-    "evidence",
-    "background",
-    "similar_cases",
-    "failure_cluster",
-    "conclusion",
-    "recommended_actions",
-)
-
 #: 根因置信度封闭词表（与 Redmine ``root_cause_type`` 同源）。
 CONCLUSION_STATUSES = ("confirmed", "likely", "possible", "unknown")
 

@@ -53,6 +53,7 @@ RE_SIZE_SPLIT = re.compile(
 OWNED_PY = ("features/", "foundation/", "bootstrap/", "worker/",
             "agent/gms-remote-test/", "scripts/", "tests/",
             "tools/scripts/", "plugins/codesearch/")
+SELF_PATH = "tools/scripts/maintenance/audit_repository_inventory.py"
 # Retired package roots remain in the import checker to catch stale references.
 LOCAL_IMPORT_ROOTS = {"features", "foundation", "bootstrap", "worker", "workflows", "scripts_local", "tests"}
 EXTERNAL = ("http:", "https:", "mailto:", "tel:", "//")
@@ -220,10 +221,12 @@ def examine() -> dict:
                     oversized.append(item)
                     findings.append(item)
                 if name.startswith(OWNED_PY) and "/tests/" not in name and not name.startswith("tests/"):
-                    if name != "tools/scripts/maintenance/audit_repository_inventory.py" and RE_RETIRED_SDK.search(source):
+                    if name != SELF_PATH and RE_RETIRED_SDK.search(source):
                         retired_sdk.append(name)
                         findings.append({"kind": "retired_sdk_reference", "path": name})
-                    if suffix == ".py" and RE_SIZE_SPLIT.search(source):
+                    # Records modules that document a completed size split; the
+                    # matcher text itself must not make this script a candidate.
+                    if suffix == ".py" and name != SELF_PATH and RE_SIZE_SPLIT.search(source):
                         size_split_candidates.append(name)
             if suffix == ".py" and ("/" not in name or name.startswith(OWNED_PY)):
                 try:
