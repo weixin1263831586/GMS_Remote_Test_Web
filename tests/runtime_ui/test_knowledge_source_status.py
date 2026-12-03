@@ -728,27 +728,29 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.skipTest("Actual local PDF decoder is supplied by its dedicated Runner")
         from tempfile import TemporaryDirectory
 
-        from tools.scripts.testing.audit_pdf_decoder import write_native_pdf
+        from tools.scripts.testing.audit_pdf_decoder import write_native_pdf, write_scanned_pdf
 
         page = self.new_page()
         try:
             self.goto_shell(page)
             with TemporaryDirectory() as scratch:
-                source = Path(scratch) / "guide.pdf"
-                write_native_pdf(source)
-                response = page.request.post(self.base_url + "/api/knowledge/upload", multipart={
-                    "space_id": "gms",
-                    "file": {"name": source.name, "mimeType": "application/pdf", "buffer": source.read_bytes()},
-                }, timeout=180000)
-            self.assertTrue(response.ok, response.text())
-            doc = response.json()["data"]
-            self.assertTrue(doc["read_only"])
-            page.evaluate("switchPage('notes', null)")
-            expect(page.locator("#page-notes .kb-layout")).to_be_visible()
-            page.evaluate("id => kbOpenDoc(id)", doc["doc_id"])
-            expect(page.locator("#kb-doc-preview")).to_contain_text("Android API Level 33")
-            expect(page.locator("#kb-doc-preview")).to_contain_text("PDF 第 1 页")
-            expect(page.locator("#kb-doc-content")).to_be_hidden()
+                for name, create_pdf in (("native", write_native_pdf), ("scanned", write_scanned_pdf)):
+                    with self.subTest(pdf=name):
+                        source = Path(scratch) / f"{name}.pdf"
+                        create_pdf(source)
+                        response = page.request.post(self.base_url + "/api/knowledge/upload", multipart={
+                            "space_id": "gms",
+                            "file": {"name": source.name, "mimeType": "application/pdf", "buffer": source.read_bytes()},
+                        }, timeout=600000)
+                        self.assertTrue(response.ok, response.text())
+                        doc = response.json()["data"]
+                        self.assertTrue(doc["read_only"])
+                        page.evaluate("switchPage('notes', null)")
+                        expect(page.locator("#page-notes .kb-layout")).to_be_visible()
+                        page.evaluate("id => kbOpenDoc(id)", doc["doc_id"])
+                        expect(page.locator("#kb-doc-preview")).to_contain_text("Android API Level 33")
+                        expect(page.locator("#kb-doc-preview")).to_contain_text("PDF 第 1 页")
+                        expect(page.locator("#kb-doc-content")).to_be_hidden()
         finally:
             page.close()
 
