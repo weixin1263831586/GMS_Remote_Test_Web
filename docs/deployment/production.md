@@ -78,6 +78,9 @@ WebSocket 和正在进行的分块上传。保持连接超时与 `python app.py`
 `GMS_PYTHON_BIN`。`restart_services.sh` 用 systemd 当前加载的 `ExecStart` 和
 `User` 检查 Web 服务。无 systemd 时，使用 `GMS_PYTHON_BIN` 或项目 `.venv`。
 未配置解释器且项目尚无 `.venv` 时，脚本使用系统 `python3`。
+PDF 解析不使用该 `.venv`：Docling 需要 Python 3.11+，安装器在主解释器
+无法导入解析依赖时创建独立 `.venv-pdf`；旧部署用 `./restart_services.sh --install-pdf-runtime`
+补装，普通重启只做只读预检并在缺失时告警。
 
 `bootstrap.server` 保留 Uvicorn CLI 参数，默认使用项目的 HTTP 协议实现。
 停机时，Worker 空闲命令轮询在下一次检查（最多约 0.5 秒）正常返回，

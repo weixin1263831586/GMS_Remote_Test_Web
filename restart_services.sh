@@ -206,6 +206,16 @@ prepare_pdf_runtime() {
             "GMS_PDF_VENV=${GMS_PDF_VENV:-}" \
             bash "${PROJECT_DIR}/scripts/deployment/install_pdf_runtime.sh" \
             || fail_service_action "PDF 解析环境安装失败，尚未停止现有服务"
+    else
+        # A plain restart never installs; report the gap before an upload returns 503.
+        local status python="${PYTHON_BIN}"
+        if [[ -f "$SYSTEMD_UNIT_FILE" ]]; then
+            python="$(gms_systemd_executable "$SYSTEMD_SERVICE")" || python="${PYTHON_BIN}"
+        fi
+        status="$(gms_pdf_runtime_status "$python" "$service_user" "${PROJECT_DIR}")" || status=unknown
+        if [[ "$status" == missing ]]; then
+            echo -e "${YELLOW}  ⚠ PDF 解析环境未就绪：知识空间 PDF 上传/版本更新将返回 503。安装 Python 3.11+ 与 python3-venv 后执行 $0 --install-pdf-runtime${NC}"
+        fi
     fi
 }
 

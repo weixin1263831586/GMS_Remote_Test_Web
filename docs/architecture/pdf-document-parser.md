@@ -20,7 +20,7 @@
 
 ## Python 运行环境与安全边界
 
-Web 服务保留 Python 3.10 基线；Docling 的传递依赖安全修复版本要求 Python 3.11+，因此 Python 3.10 不安装 Docling。使用服务账号运行 `bash scripts/deployment/install_pdf_runtime.sh` 创建 `.venv-pdf`。优先复用已有解析环境或系统 Python 3.11+（含 venv/ensurepip）；如果缺失，则通过临时引导环境安装固定版本 uv，自动下载独立 Python 3.11 到解析虚拟环境内的 .managed-python 目录，不修改系统 Python 或 PATH。引导仍需要系统 python3-venv 及可访问 PyPI、Astral Python 分发源和 OCR 模型源的网络；离线部署可通过 GMS_PDF_BASE_PYTHON 指定预装解释器。显式设置 GMS_PDF_BASE_PYTHON=managed 可强制首次安装使用独立解释器。如采用非默认路径，设置服务环境变量 `GMS_PDF_PYTHON` 为独立环境的 Python 可执行文件。3.11+ 控制器可直接使用 requirements.txt 安装的解析依赖，也会优先使用已配置或已安装的独立解析环境。3.10 控制器通过统一解析接口调用本地隔离子进程，限制运行时间和输出大小，不将原文打印到日志。尚未接入编译发布包的独立解析环境安装流程；旧部署运行 `./restart_services.sh --install-pdf-runtime`，在停止服务之前由 Web 服务账号安装并实测本地解析环境；失败则保留现有服务。普通重启不自动联网安装。源码安装流程在主解释器无法导入解析依赖时创建独立解析环境。解析依赖缺失或解释器不可用时，知识空间上传及版本更新返回 HTTP 503，而非把环境故障误报为 HTTP 400。
+Web 服务保留 Python 3.10 基线；Docling 的传递依赖安全修复版本要求 Python 3.11+，因此 Python 3.10 不安装 Docling。使用服务账号运行 `bash scripts/deployment/install_pdf_runtime.sh` 创建 `.venv-pdf`。优先复用已有解析环境或系统 Python 3.11+（含 venv/ensurepip）；如果缺失，则通过临时引导环境安装固定版本 uv，自动下载独立 Python 3.11 到解析虚拟环境内的 .managed-python 目录，不修改系统 Python 或 PATH。引导仍需要系统 python3-venv 及可访问 PyPI、Astral Python 分发源和 OCR 模型源的网络；离线部署可通过 GMS_PDF_BASE_PYTHON 指定预装解释器。显式设置 GMS_PDF_BASE_PYTHON=managed 可强制首次安装使用独立解释器。如采用非默认路径，设置服务环境变量 `GMS_PDF_PYTHON` 为独立环境的 Python 可执行文件。3.11+ 控制器可直接使用 requirements.txt 安装的解析依赖，也会优先使用已配置或已安装的独立解析环境。3.10 控制器通过统一解析接口调用本地隔离子进程，限制运行时间和输出大小，不将原文打印到日志。尚未接入编译发布包的独立解析环境安装流程；旧部署运行 `./restart_services.sh --install-pdf-runtime`，在停止服务之前由 Web 服务账号安装并实测本地解析环境；失败则保留现有服务。普通重启不自动联网安装，只在停止服务前只读预检解析环境（`GMS_PDF_PYTHON` → `.venv-pdf` → 服务解释器自身的 Python 3.11+ 与 Docling），缺失时告警但不阻断重启。源码安装流程在主解释器无法导入解析依赖时创建独立解析环境。解析依赖缺失或解释器不可用时，知识空间上传及版本更新返回 HTTP 503，而非把环境故障误报为 HTTP 400。
 
 ## PDF 图片与区域证据
 

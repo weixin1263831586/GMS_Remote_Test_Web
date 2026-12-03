@@ -177,6 +177,21 @@ fi
         service_python = project / "missing environment" / ".venv" / "bin" / "python"
     elif service_case == "incorrect_interpreter":
         service_python = Path("/usr/bin/true")
+    elif service_case in ("pdf_runtime_missing", "pdf_runtime_ready"):
+        # Exit 3 mirrors the Python < 3.11 gate in foundation.document_parser.py.
+        service_python = project / "service environment" / "bin" / "python3"
+        service_python.parent.mkdir(parents=True)
+        service_python.write_text(
+            '#!/bin/bash\n'
+            'if [[ "$1" == -c ]]; then\n'
+            '    [[ "$RESTART_CASE" == pdf_runtime_ready ]] || exit 3\n'
+            '    exit 0\n'
+            'fi\n'
+            '[[ "$1" == - ]] || exit 1\n'
+            'printf "gms-controller-python-ok\\n"\n',
+            encoding="utf-8",
+        )
+        service_python.chmod(0o755)
     else:
         service_python = project / "service environment" / "bin" / "python3"
         service_python.parent.mkdir(parents=True)
@@ -188,6 +203,11 @@ fi
         )
         service_python.chmod(0o755)
     environment["RESTART_SERVICE_PYTHON"] = str(service_python)
+    if service_case == "pdf_runtime_isolated":
+        decoder = project / ".venv-pdf/bin/python"
+        decoder.parent.mkdir(parents=True)
+        decoder.write_text('#!/bin/bash\n[[ "$1" == -c ]] && exit 0\nexit 1\n', encoding="utf-8")
+        decoder.chmod(0o755)
     if service_case == "incorrect_management_interpreter":
         environment["GMS_PYTHON_BIN"] = "/usr/bin/true"
     system_units = project / "systemd"
@@ -230,6 +250,7 @@ fi
         )
     environment.pop("GMS_SKIP_RUNTIME_ENV", None)
     environment.pop("ENV_FILE", None)
+    environment.pop("GMS_PDF_PYTHON", None)
     environment.pop("RESTART_FIXTURE", None)
     environment.pop("RESTART_SECRET_FIXTURE", None)
     if layout == "process_only":
@@ -503,3 +524,19 @@ def test_restart_invalid_environment_keeps_running_services_untouched(tmp_path):
     assert "运行环境配置读取失败" in result.stderr
     assert calls == []
     assert "服务管理完成" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("service_case", "warns"),
+    [("pdf_runtime_missing", True), ("pdf_runtime_ready", False), ("pdf_runtime_isolated", False)],
+)
+def test_restart_reports_missing_pdf_runtime_without_blocking(tmp_path, service_case, warns):
+    result, calls, _project = run_restart(tmp_path, "structured", service_case)
+    assert result.returncode == 0, result.stderr
+    assert "unbound variable" not in result.stderr
+    assert ("PDF 解析环境未就绪" in result.stdout) is warns
+    if warns:
+        assert "知识空间 PDF 上传/版本更新将返回 503" in result.stdout
+        assert "--install-pdf-runtime" in result.stdout
+    assert "服务管理完成" in result.stdout
+    assert "restart gms-web-app.service" in calls

@@ -118,3 +118,35 @@ PY
     gms_print_command "${as_user[@]}" "$python" -m pip install "${pip_args[@]}" -r "$project/requirements.txt"
     return 1
 }
+
+# Read-only PDF decoder preflight mirroring foundation/document_parser.py:
+# GMS_PDF_PYTHON, then <project>/.venv-pdf/bin/python, else the Web service
+# interpreter itself, which must be Python 3.11+ with Docling. Prints
+# ready|missing|unknown and never installs or changes anything.
+gms_pdf_runtime_status() {
+    local service_python="$1" service_user="$2" project="$3" decoder configured rc=0
+    local -a as_user=()
+    if [[ -n "$service_user" && "$service_user" != "$(id -un)" ]]; then
+        as_user=(sudo -H -u "$service_user" --)
+    fi
+    configured="${GMS_PDF_PYTHON:-}"
+    [[ "$configured" == /*/bin/python ]] || configured=""
+    decoder="${configured:-${project}/.venv-pdf/bin/python}"
+    if [[ -z "$configured" && ! -e "$decoder" ]]; then
+        # A compiled gms-runtime embeds the parser; its decoder wiring is not in place.
+        [[ -n "$service_python" && "${service_python##*/}" != gms-runtime ]] || { printf 'unknown\n'; return 0; }
+        decoder="$service_python"
+    fi
+    "${as_user[@]}" test -x "$decoder" || { printf 'missing\n'; return 0; }
+    "${as_user[@]}" "$decoder" -c 'import sys; sys.exit(3 if sys.version_info < (3, 11) else 0)' 2>/dev/null || rc=$?
+    case "$rc" in
+        0) ;;
+        3) printf 'missing\n'; return 0 ;;
+        *) printf 'unknown\n'; return 0 ;;
+    esac
+    if "${as_user[@]}" "$decoder" -c 'import docling.document_converter, rapidocr, onnxruntime' 2>/dev/null; then
+        printf 'ready\n'
+    else
+        printf 'missing\n'
+    fi
+}

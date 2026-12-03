@@ -8,6 +8,7 @@ Controller 与 Worker 推荐环境：
 
 - 受测 Controller / Worker 宿主为 Ubuntu 22.04；其他环境的限制见[支持矩阵](../platform-support-matrix.md)
 - Python 3.10+
+- PDF 解析额外需要 Python 3.11+ 与 venv（Ubuntu 22.04：`python3.11`、`python3.11-venv`）。缺少时 `install.sh` 会安装失败；已部署环境可用 `./restart_services.sh --install-pdf-runtime` 补装，未补装时知识空间 PDF 上传返回 503
 - systemd
 - OpenSSH Client / Server
 - ADB / Fastboot
