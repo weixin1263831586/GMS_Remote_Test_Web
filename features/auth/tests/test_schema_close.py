@@ -48,7 +48,7 @@ class AuthSchemaConnectionCloseTests(unittest.TestCase):
                 originals.append(conn)
                 return conn
 
-            with patch.object(schema.sqlite3, "connect", side_effect=tracked_connect):
+            with patch.object(schema, "open_sqlite", side_effect=tracked_connect):
                 schema.initialize_auth_schema(db_path)
 
             self.assertTrue(originals)
@@ -67,7 +67,7 @@ class AuthSchemaConnectionCloseTests(unittest.TestCase):
                 originals.append(conn)
                 return conn
 
-            with patch.object(schema.sqlite3, "connect", side_effect=tracked_connect), patch.object(
+            with patch.object(schema, "open_sqlite", side_effect=tracked_connect), patch.object(
                 schema, "initialize_auth_attempt_schema", side_effect=sqlite3.OperationalError("boom")
             ), self.assertRaises(sqlite3.OperationalError):
                 schema.initialize_auth_schema(db_path)

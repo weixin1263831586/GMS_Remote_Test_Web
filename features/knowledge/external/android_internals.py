@@ -43,6 +43,7 @@ from typing import Any
 
 from features.retrieval import fuse_rankings
 from foundation.config import settings
+from foundation.database import open_sqlite
 from foundation.processes import run_local_command
 
 from .base import (
@@ -596,8 +597,7 @@ class AndroidInternalsProvider:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         started = time.time()
         try:
-            conn = sqlite3.connect(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)
-            conn.row_factory = sqlite3.Row
+            conn = open_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)
             try:
                 conn.execute(f"PRAGMA busy_timeout = {REINDEX_BUSY_TIMEOUT_MS}")
                 conn.execute("PRAGMA journal_mode = WAL")
@@ -690,8 +690,7 @@ class AndroidInternalsProvider:
         if not db_path.exists():
             raise ExternalKnowledgeError("索引不存在，请先执行一次 reindex")
         try:
-            conn = sqlite3.connect(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)
-            conn.row_factory = sqlite3.Row
+            conn = open_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)
             try:
                 conn.execute(f"PRAGMA busy_timeout = {REINDEX_BUSY_TIMEOUT_MS}")
                 conn.execute("BEGIN IMMEDIATE")
@@ -872,8 +871,7 @@ class AndroidInternalsProvider:
         db_path = index_db_path()
         if not db_path.exists():
             raise sqlite3.OperationalError("index database does not exist yet")
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
+        conn = open_sqlite(db_path, readonly=True)
         try:
             yield conn
         finally:

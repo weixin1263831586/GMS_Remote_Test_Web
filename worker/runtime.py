@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import signal
-import sqlite3
 import subprocess
 import threading
 import time
@@ -14,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from foundation.database import ensure_schema
+from foundation.database import ensure_schema, open_sqlite
 from foundation.job_env import filter_job_env as _filter_job_env
 from foundation.process_sync import hold_sync_lock
 from foundation.processes import run_local_command
@@ -52,9 +51,8 @@ class WorkerRuntime:
     _SCHEMA_VERSION = 1
 
     def _open_connection(self):
-        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn = open_sqlite(self.db_path)
         try:
-            conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
             if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                 with hold_sync_lock(self.db_path.with_suffix(".schema.lock")):

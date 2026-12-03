@@ -7,7 +7,6 @@ import hashlib
 import hmac
 import os
 import shutil
-import sqlite3
 import subprocess
 import threading
 import time
@@ -22,6 +21,7 @@ from features.auth import CurrentUser, require_role
 from features.system.metrics import metrics_token, render_metrics
 from foundation.automation_port import get_worker_status
 from foundation.config import settings
+from foundation.database import connect_sqlite
 from foundation.product import APPLICATION_VERSION, SERVICE_NAME
 from foundation.security import bearer_token
 from foundation.timestamps import utc_iso
@@ -61,8 +61,7 @@ def _check_database_write(root: Path) -> dict[str, Any]:
     path = root / "health/health.sqlite3"
     path.parent.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
-    with sqlite3.connect(path, timeout=5) as connection:
-        connection.execute("PRAGMA busy_timeout=5000")
+    with connect_sqlite(path, timeout=5) as connection:
         connection.execute(
             "CREATE TABLE IF NOT EXISTS readiness_probe "
             "(probe_id INTEGER PRIMARY KEY CHECK(probe_id=1), checked_at REAL NOT NULL)"

@@ -7,12 +7,13 @@ document headings or other restricted source material to public CI artifacts.
 import argparse
 import json
 import re
-import sqlite3
 from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from lxml import html
+
+from foundation.database import connect_readonly
 
 from .fetching import build_session, fetch_html
 from .parsers.critical import (
@@ -150,7 +151,7 @@ def main():
     args = parser.parse_args()
     args.verbose = False
     source = next(item for item in SOURCES if item.key == 'gms_bulletins')
-    with sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True) as conn:
+    with connect_readonly(args.db) as conn:
         urls = [row[0] for row in conn.execute(
             "SELECT url FROM gms_update_bulletin_months WHERE status!='ready' ORDER BY url"
         )]

@@ -81,6 +81,46 @@ def ensure_schema(
             _initialized.popitem(last=False)
 
 
+def _readonly_uri(path: Path | str) -> str:
+    """Build a ``mode=ro`` URI; the database file must already exist."""
+    return f"{Path(path).resolve().as_uri()}?mode=ro"
+
+
+def open_sqlite(path: Path | str, *, timeout: float = 30, readonly: bool = False) -> sqlite3.Connection:
+    """Open a caller-owned connection with row mapping and a busy timeout.
+
+    ``readonly=True`` opens the file through a ``mode=ro`` URI so a reader can
+    never create or modify the database; the caller still closes the
+    connection (wrap in :func:`contextlib.closing`). Journal and foreign-key
+    pragmas stay with :func:`connect_sqlite`, whose managed transaction scope
+    is the only place they are toggled.
+    """
+    if readonly:
+        connection = sqlite3.connect(_readonly_uri(path), uri=True, timeout=timeout)
+    else:
+        connection = sqlite3.connect(path, timeout=timeout)
+    connection.row_factory = sqlite3.Row
+    connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+    return connection
+
+
+@contextmanager
+def connect_readonly(path: Path | str, *, timeout: float = 5) -> Iterator[sqlite3.Connection]:
+    """Managed read-only scope: never commits, always closes."""
+    connection = open_sqlite(path, timeout=timeout, readonly=True)
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def open_memory_sqlite() -> sqlite3.Connection:
+    """Shared in-memory database for registries used from several threads."""
+    connection = sqlite3.connect(":memory:", check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
 def open_initialized_sqlite(
     path: Path, initialize: Callable[[sqlite3.Connection], object], *, timeout: float = 10,
 ) -> sqlite3.Connection:

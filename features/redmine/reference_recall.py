@@ -7,7 +7,6 @@ import hashlib
 import json
 import re
 import sqlite3
-from contextlib import closing
 from dataclasses import replace
 
 from features.auth import auth_service
@@ -21,6 +20,7 @@ from features.knowledge import (
 )
 from features.retrieval import summarize_evidence
 from foundation.config_paths import sanitize_owner_id
+from foundation.database import connect_readonly
 from foundation.error_model import ApiError
 
 from .users import owner_redmine_root
@@ -40,8 +40,7 @@ def collect_snapshot_references(owner_id, snapshot_id, *, query="", data_root=No
     if not db.is_file():
         raise ApiError.not_found("证据快照不存在。")
     try:
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn, conn:
-            conn.row_factory = sqlite3.Row
+        with connect_readonly(db, timeout=3) as conn:
             snapshot = conn.execute(
                 "SELECT issue_id,status,manifest_json FROM redmine_evidence_snapshots WHERE snapshot_id=?", (snapshot_id,),
             ).fetchone()

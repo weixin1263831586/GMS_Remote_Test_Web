@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from features.kkagent import model_catalog_fingerprint
 from features.retrieval import fuse_rankings
 from foundation.config import config_manager, settings
+from foundation.database import open_sqlite
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.timestamps import as_utc, parse_utc, utc_iso, utc_now
 
@@ -119,11 +120,10 @@ class WebKnowledgeProvider:
         path = self._path()
         if write:
             path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(path, timeout=10)
+            conn = open_sqlite(path, timeout=10)
         else:
-            conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+            conn = open_sqlite(path, timeout=5, readonly=True)
         with closing(conn), conn:
-            conn.row_factory = sqlite3.Row
             if write:
                 conn.executescript(_SCHEMA)
                 self._migrate_citations(conn)

@@ -9,6 +9,7 @@ import sqlite3
 from pathlib import Path
 
 from foundation.config import settings
+from foundation.database import connect_readonly
 from foundation.timestamps import utc_iso
 
 from .mainline_records import escape_like, query_security_patches_by_cve
@@ -39,8 +40,7 @@ def _lookup(path, table, columns, terms, *, kind, limit):
         return {"status": "not_applicable", "items": []}
     try:
         coverage = {}
-        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3) as conn:
-            conn.row_factory = sqlite3.Row
+        with connect_readonly(path, timeout=3) as conn:
             critical = kind == "critical_patch"
             if critical:
                 available = {row[1] for row in conn.execute('PRAGMA table_info(gms_update_bulletin_patches)')}

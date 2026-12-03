@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.database import open_sqlite
 
 from .agent_enrollment import AgentTokenEnrollmentMixin
 from .agent_tokens import AgentTokenServiceMixin
@@ -95,18 +96,14 @@ class AuthService(
         self._ensure_initialized()
         # Recreate the schema if data/ was removed after startup.
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.execute('PRAGMA busy_timeout=30000')
-        conn.row_factory = sqlite3.Row
+        conn = open_sqlite(self.db_path)
         existing_tables = {str(row[0]) for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()}
         if not self._REQUIRED_TABLES.issubset(existing_tables):
             conn.close()
             self.initialize()
-            conn = sqlite3.connect(self.db_path, timeout=30)
-            conn.execute('PRAGMA busy_timeout=30000')
-            conn.row_factory = sqlite3.Row
+            conn = open_sqlite(self.db_path)
         return conn
 
     def users_exist(self) -> bool:

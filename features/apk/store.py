@@ -12,6 +12,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from foundation.database import open_sqlite
+
 
 logger = logging.getLogger(__name__)
 
@@ -51,10 +53,7 @@ class ApkTaskStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.execute("PRAGMA busy_timeout=30000")
-        conn.row_factory = sqlite3.Row
-        return conn
+        return open_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         conn = self._open_connection()

@@ -4,14 +4,15 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from foundation.database import open_sqlite
+
 from .rate_limit import initialize_auth_attempt_schema
 
 
 def initialize_auth_schema(db_path: Path) -> None:
     """Create and migrate authentication tables."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(db_path, timeout=30)) as conn, conn:
-        conn.execute("PRAGMA busy_timeout=30000")
+    with closing(open_sqlite(db_path)) as conn, conn:
         try:
             conn.execute("PRAGMA journal_mode=WAL")
         except sqlite3.OperationalError as exc:

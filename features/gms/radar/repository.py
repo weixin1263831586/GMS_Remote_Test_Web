@@ -1,13 +1,12 @@
 """Durable schedule, scan claims, and before/after change records."""
 
 import json
-import sqlite3
 from contextlib import ExitStack, closing, contextmanager
 from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from foundation.database import ensure_schema
+from foundation.database import ensure_schema, open_sqlite
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.timestamps import as_utc, parse_utc, utc_iso
@@ -64,8 +63,7 @@ class RadarStore:
     @contextmanager
     def connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, timeout=30)
-        conn.row_factory = sqlite3.Row
+        conn = open_sqlite(self.path)
         try:
             ensure_schema(conn, self.path, self._initialize)
             yield conn
@@ -73,7 +71,7 @@ class RadarStore:
             conn.close()
 
     def _initialize_for_reader(self, _reader):
-        with closing(sqlite3.connect(self.path, timeout=30)) as writer:
+        with closing(open_sqlite(self.path)) as writer:
             self._initialize(writer)
 
     @contextmanager
@@ -81,9 +79,7 @@ class RadarStore:
         if not self.path.exists():
             with self.connect():
                 pass
-        uri = self.path.resolve().as_uri() + '?mode=ro'
-        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as reader:
-            reader.row_factory = sqlite3.Row
+        with closing(open_sqlite(self.path, readonly=True)) as reader:
             ensure_schema(reader, self.path, self._initialize_for_reader)
             yield reader
 

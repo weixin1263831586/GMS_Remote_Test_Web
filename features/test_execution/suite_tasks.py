@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from foundation.database import open_sqlite
+
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
 from .suite_download_security import (
@@ -56,10 +58,7 @@ class SuiteTaskStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.db_path, timeout=30)
-        connection.execute("PRAGMA busy_timeout=30000")
-        connection.row_factory = sqlite3.Row
-        return connection
+        return open_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         connection = self._open_connection()

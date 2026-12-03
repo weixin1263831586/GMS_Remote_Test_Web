@@ -14,10 +14,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import sqlite3
 from typing import Any
 
 from foundation.config import settings
+from foundation.database import open_sqlite
 from foundation.redaction import redact_sensitive_text
 
 from .api_helpers import ReportDiagnosisRequest, _get_knowledge_base
@@ -43,8 +43,7 @@ def query_mainline_exemptions(request: ReportDiagnosisRequest) -> list[dict]:
         query_mainline_exemption_match,
     )
 
-    conn = sqlite3.connect(str(_MAINLINE_DB_PATH))
-    conn.row_factory = sqlite3.Row
+    conn = open_sqlite(_MAINLINE_DB_PATH)
     try:
         from features.gms import init_gms_update_db
         from foundation.database import ensure_schema
@@ -81,8 +80,7 @@ def query_mainline_security_patches(request: ReportDiagnosisRequest) -> list[dic
         query_mainline_security_patches as query_patches,
     )
 
-    conn = sqlite3.connect(str(_MAINLINE_DB_PATH))
-    conn.row_factory = sqlite3.Row
+    conn = open_sqlite(_MAINLINE_DB_PATH)
     try:
         from features.gms import init_gms_update_db
         from foundation.database import ensure_schema

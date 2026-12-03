@@ -5,10 +5,10 @@ import hashlib
 import json
 import re
 import sqlite3
-from contextlib import closing
 from pathlib import Path
 
 from features.retrieval import IntelligentSource, RetrievalHit, RetrievalResult
+from foundation.database import connect_readonly
 from foundation.redaction import redact_sensitive_text
 
 from ..users import owner_redmine_root
@@ -85,8 +85,7 @@ class SnapshotCorpus:
         db = self.root / "evidence.sqlite3"
         if not db.is_file():
             raise SnapshotNotFoundError("Snapshot not found")
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
-            conn.row_factory = sqlite3.Row
+        with connect_readonly(db, timeout=3) as conn:
             conn.execute("BEGIN")
             row = conn.execute("SELECT * FROM redmine_evidence_snapshots WHERE snapshot_id=?",
                                (self.snapshot_id,)).fetchone()

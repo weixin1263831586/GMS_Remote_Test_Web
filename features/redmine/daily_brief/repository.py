@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config_paths import sanitize_owner_id
+from foundation.database import open_sqlite
 from foundation.timestamps import register_sqlite_time_functions, utc_iso, utc_now
 
 from ..users import owner_redmine_root
@@ -99,8 +100,7 @@ class DailyBriefRepository:
     })
 
     def _open_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
+        conn = open_sqlite(self.db_path)
         register_sqlite_time_functions(conn)
         return conn
 

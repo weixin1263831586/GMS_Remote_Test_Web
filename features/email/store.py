@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.database import open_sqlite
 from foundation.timestamps import utc_iso as utc_now_iso
 
 
@@ -37,10 +38,7 @@ class EmailOutboxStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=30000")
-        return conn
+        return open_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         conn = self._open_connection()
