@@ -48,7 +48,7 @@ jobs:
           export GMS_DATA_ROOT="$scratch/data"
           export GMS_SKIP_RUNTIME_ENV=1
           export PYTHONDONTWRITEBYTECODE=1
-          "$py" -m pytest -q features/knowledge/tests/test_document_parsers.py features/knowledge/tests/test_storage.py
+          "$py" -m pytest -q features/knowledge/tests/test_document_parsers.py features/knowledge/tests/test_storage.py features/knowledge/tests/test_personal_api_access.py
           "${{ steps.decoder.outputs.python-path }}" -m venv "$scratch/pdf-venv"
           decoder="$scratch/pdf-venv/bin/python"
           "$decoder" -m pip install --disable-pip-version-check -r requirements.txt
@@ -59,4 +59,7 @@ jobs:
           "$py" -m tools.scripts.maintenance.reparse_pdf_documents \
             --db "$controller/data/knowledge/knowledge.sqlite3" \
             --attachments "$controller/data/knowledge/attachments" \
-            --owner "public knowledge" --space public_knowledge
+            --owner "public knowledge" --space public_knowledge --verify-index
+          "$py" -m playwright install chromium
+          GMS_PDF_LIVE_TEST=1 "$py" -m pytest -q tests/runtime_ui/test_knowledge_source_status.py::RuntimeKnowledgeSourceStatusTests::test_real_pdf_upload_and_markdown_reader --junitxml="$scratch/pdf-browser.xml"
+          "$py" -c 'import sys, xml.etree.ElementTree as ET; root=ET.parse(sys.argv[1]).getroot(); suites=list(root.iter("testsuite")); assert sum(int(s.get("tests", 0)) for s in suites)==1 and all(int(s.get("skipped", 0))==0 for s in suites)' "$scratch/pdf-browser.xml"

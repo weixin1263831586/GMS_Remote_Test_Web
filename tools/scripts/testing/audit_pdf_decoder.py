@@ -9,21 +9,25 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from foundation.document_parser import parse_pdf
 
 
+def write_native_pdf(path):
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=595, height=842)
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
+                             NameObject("/Subtype"): NameObject("/Type1"),
+                             NameObject("/BaseFont"): NameObject("/Helvetica")})
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 20 Tf 50 740 Td (Android API Level 33) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    writer.write(path)
+
+
 def main():
     with TemporaryDirectory() as directory:
         root = Path(directory)
         native = root / "native.pdf"
-        writer = PdfWriter()
-        page = writer.add_blank_page(width=595, height=842)
-        font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
-                                 NameObject("/Subtype"): NameObject("/Type1"),
-                                 NameObject("/BaseFont"): NameObject("/Helvetica")})
-        page[NameObject("/Resources")] = DictionaryObject({
-            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
-        stream = DecodedStreamObject()
-        stream.set_data(b"BT /F1 20 Tf 50 740 Td (Android API Level 33) Tj ET")
-        page[NameObject("/Contents")] = writer._add_object(stream)
-        writer.write(native)
+        write_native_pdf(native)
         result = parse_pdf(native)
         assert "Android API Level 33" in result.markdown
         assert result.structure["page_count"] == 1

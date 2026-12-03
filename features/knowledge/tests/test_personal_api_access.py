@@ -435,3 +435,36 @@ def test_public_write_endpoints_require_admin_for_upload_folder_move_and_version
     assert client.delete(node, headers=admin).status_code == 200
     assert client.delete("/api/knowledge/nodes/" + parent, headers=admin).status_code == 200
     assert not store.list_docs(PUBLIC_KNOWLEDGE_OWNER)
+
+
+def test_pdf_picture_resources_follow_exact_version_and_owner(personal_client, monkeypatch):
+    import hashlib
+
+    from features.knowledge import parsers
+    from foundation.document_parser import ParsedPdf
+
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7VQAAAAASUVORK5CYII=")
+    name = "pdf-images/" + hashlib.sha256(png).hexdigest() + ".png"
+    markdown = f"## PDF 第 1 页\n\nAPI Level 33\n\n![picture]({name})"
+    monkeypatch.setattr(parsers, "parse_pdf", lambda path: ParsedPdf(markdown, {
+        "parser_revision": "fixture", "assets": {name: base64.b64encode(png).decode()}}))
+    response = client.post("/api/knowledge/upload", files={"file": ("guide.pdf", b"%PDF-1.7 fake")})
+    assert response.status_code == 200, response.text
+    doc = response.json()["data"]
+    path = f"/api/knowledge/docs/{doc['doc_id']}"
+    original = path + f"/attachments/{doc['original_attachment_id']}/download"
+    assert client.get(path).json()["data"]["bundle_assets"] == [{"path": name, "image": True, "pdf": True}]
+    picture = client.get(original, params={"resource": name, "preview": True})
+    assert picture.content == png and picture.headers["content-type"] == "image/png"
+    assert client.get(original, params={"resource": name}, headers={"X-Owner": "other"}).status_code == 404
+    assert client.get(original, params={"resource": "../bad"}).status_code == 404
+    version = client.get(path + "/versions").json()["data"]["versions"][0]["version_id"]
+    monkeypatch.setattr(parsers, "parse_pdf", lambda path: ParsedPdf("## PDF 第 1 页\n\nAPI Level 34", {
+        "parser_revision": "fixture2", "assets": {}}))
+    update = client.post(path + "/versions/upload", files={"file": ("guide.pdf", b"%PDF-1.7 fake")})
+    assert update.status_code == 200, update.text
+    assert update.json()["data"]["original_attachment_id"] == doc["original_attachment_id"]
+    assert client.get(original, params={"resource": name}).status_code == 404
+    assert client.get(original, params={"resource": name, "pdf_version": version}).content == png
