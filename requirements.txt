@@ -3,7 +3,7 @@ scp==0.15.0
 lxml==6.1.0
 pypdf==7.1.1
 # Local document conversion and Chinese/English OCR (CPU ONNX Runtime).
-docling[rapidocr]==2.154.0
+docling[rapidocr]==2.154.0; python_version >= "3.11"
 fastapi==0.141.1
 starlette==1.3.1
 jinja2==3.1.6

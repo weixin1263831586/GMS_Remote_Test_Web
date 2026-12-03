@@ -10,8 +10,8 @@ import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from foundation.document_parser import PDF_PARSER_REVISION, parse_pdf
 from features.knowledge.storage import POLICY_IMPORT_SOURCE, POLICY_IMPORT_TAG, file_sha256
+from foundation.document_parser import PDF_PARSER_REVISION, parse_pdf
 
 
 def candidates(db, owner, space):

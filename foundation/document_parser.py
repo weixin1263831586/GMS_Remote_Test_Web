@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import subprocess
+import sys
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 
 logger = logging.getLogger(__name__)
@@ -40,6 +44,8 @@ def has_broken_text(text: str) -> bool:
 
 @lru_cache(maxsize=2)
 def _converter(full_page: bool):
+    if sys.version_info < (3, 11):
+        raise PdfParseError("PDF 解析需要独立 Python 3.11+ 环境，请运行 PDF 环境安装脚本")
     from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
@@ -112,6 +118,39 @@ def parse_pdf_markdown(path: str | Path) -> str:
 
 
 def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
+    """Use the dedicated decoder environment on Python 3.10 controllers."""
+    if sys.version_info < (3, 11):
+        root = Path(__file__).resolve().parents[1]
+        executable = Path(os.environ.get("GMS_PDF_PYTHON", str(root / ".venv-pdf/bin/python")))
+        if executable.is_file():
+            return _parse_isolated(root, executable, Path(path), include_structure)
+    return _parse_local(path, include_structure=include_structure)
+
+
+def _parse_isolated(root, executable, path, include_structure):
+    # No shell, no document content in the process log, and no network API.
+    try:
+        with _CONVERSION_LOCK, TemporaryDirectory(prefix="gms-pdf-") as directory:
+            output = Path(directory) / "result.json"
+            run = subprocess.run(
+                [str(executable), "-m", "foundation.document_parser", str(path.resolve()),
+                 str(output), "1" if include_structure else "0"],
+                cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=3600, check=False,
+            )
+            if run.returncode or not output.is_file() or output.stat().st_size > 100 * 1024 * 1024:
+                raise PdfParseError("独立 PDF 解析进程失败或结果超限")
+            result = json.loads(output.read_text(encoding="utf-8"))
+            if result.get("error"):
+                raise PdfParseError(result["error"])
+            return ParsedPdf(result["markdown"], result["structure"])
+    except PdfParseError:
+        raise
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise PdfParseError("独立 PDF 解析进程异常，请检查本地解析环境") from exc
+
+
+def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
     """Convert locally, retry suspect pages, retain physical page numbering.
 
     An image-only/blank page may remain without text after OCR. Such pages are
@@ -172,3 +211,22 @@ def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
     except Exception as exc:
         logger.warning("PDF conversion failed: %s", type(exc).__name__)
         raise PdfParseError("PDF 解析失败，请检查文件或本地 OCR 模型") from exc
+
+
+def _decoder_main():
+    # The isolated interpreter executes this entrypoint directly. Do not call
+    # parse_pdf here: an incorrectly configured interpreter must not recurse.
+    if len(sys.argv) != 4 or sys.version_info < (3, 11):
+        return 2
+    path, output, include = sys.argv[1:]
+    try:
+        result = _parse_local(path, include_structure=include == "1")
+        payload = {"markdown": result.markdown, "structure": result.structure}
+    except PdfParseError as exc:
+        payload = {"error": str(exc)}
+    Path(output).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_decoder_main())

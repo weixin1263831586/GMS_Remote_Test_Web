@@ -17,3 +17,7 @@
 ## 批量重新解析与实机验证
 
 使用控制器可信 OS 账号运行 `python -m tools.scripts.maintenance.reparse_pdf_documents --db data/knowledge/knowledge.sqlite3 --attachments data/knowledge/attachments --owner 'public knowledge' --space public_knowledge`。默认只读预览；确认结果后显式加 `--apply` 更新正文、版本和索引。失败逐文档报告，不覆盖旧正文。可用 `--after` 和 `--limit` 继续批次；授权规范必须通过原授权导入流程处理。Runner 专项工作流使用实际 Docling/RapidOCR 模型验证文字层及扫描件，并只读预览公共知识库原始 PDF。日志不输出正文或原文件路径。测试成功不代表对技术数字、表格、图片的人工逐项对照通过。
+
+## Python 运行环境与安全边界
+
+Web 服务保留 Python 3.10 基线；Docling 的传递依赖安全修复版本要求 Python 3.11+，因此 Python 3.10 不安装 Docling。使用服务账号运行 `bash scripts/deployment/install_pdf_runtime.sh` 创建 `.venv-pdf`（需要已安装 Python 3.11 和 venv）。如采用非默认路径，设置服务环境变量 `GMS_PDF_PYTHON` 为独立环境的 Python 可执行文件。3.11+ 控制器可直接使用 requirements.txt 安装的解析依赖。3.10 控制器通过统一解析接口调用本地隔离子进程，限制运行时间和输出大小，不将原文打印到日志。尚未接入编译发布包的独立解析环境安装流程；旧部署应手动安装后验证。
