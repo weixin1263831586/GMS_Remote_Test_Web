@@ -8,6 +8,8 @@ from zipfile import ZipFile
 
 from lxml import etree, html
 
+from foundation.document_parser import PdfParseError, parse_pdf_markdown
+
 from .markdown_bundle import read_bundle_document
 
 
@@ -134,25 +136,6 @@ def _docx_text(path):
     return "\n\n".join(blocks)
 
 
-def _pdf_text(path, *, policy_import):
-    from pypdf import PdfReader
-
-    reader = PdfReader(str(path))
-    if policy_import and (reader.is_encrypted or len(reader.pages) > 500):
-        return ""
-    parts = []
-    total = 0
-    for number, page in enumerate(reader.pages, 1):
-        text = (page.extract_text() or "").strip()
-        if not text:
-            continue
-        total += len(text)
-        if total > MAX_CHARS:
-            return ""
-        parts.append(f"## PDF 第 {number} 页\n\n{text}")
-    return "\n\n".join(parts)
-
-
 def parse_file(path: str, filename: str = "", *, policy_import: bool = False) -> dict[str, str]:
     file_path = Path(path)
     suffix = (file_path.suffix or Path(filename).suffix).lower()
@@ -163,13 +146,15 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
         elif suffix in TEXT_SUFFIXES:
             text = file_path.read_text(encoding="utf-8", errors="replace")
         elif suffix == ".pdf":
-            text = _pdf_text(file_path, policy_import=policy_import)
+            text = parse_pdf_markdown(file_path)
         elif suffix == ".docx":
             text = _docx_text(file_path)
         elif suffix == ".zip" and not policy_import:
             text, source = read_bundle_document(file_path), "markdown_bundle"
         else:
             text = ""
+    except PdfParseError as exc:
+        return {"text": "", "source": source, "error": str(exc)}
     except Exception:
         # Uploads may be malformed, encrypted or unsupported.
         text = ""

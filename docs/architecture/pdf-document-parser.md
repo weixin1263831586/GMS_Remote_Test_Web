@@ -1,0 +1,11 @@
+# 公共 PDF 文档解析
+
+知识空间上传、更新版本和受限规范导入，以及 Redmine PDF 附件分析，统一调用 `foundation.document_parser.parse_pdf_markdown`。普通 HTML、DOCX、Markdown 等格式仍保留既有解析入口及安全约束。前端沿用统一 Markdown 渲染器，不在浏览器解码 PDF。
+
+- Docling 结构化解析 + RapidOCR（中文模型兼容英文）+ CPU ONNX Runtime；禁止远程推理。首次使用需要本地模型缓存（允许下载模型权重，不上传原文），离线部署应预先准备模型。
+- 发现 U+FFFD、私用区、CID 标记或控制字符时，对对应原始页强制 OCR；复检失败、页码缺失、超限、解析失败时拒绝导入，更新版本也不会覆盖原文。
+- 保留原始 PDF 与物理页码。空白/无可识别文字的页面不编造内容。图片仍使用 Docling 占位符，不能视为完整图像证据。
+- 默认限制 100 MiB、500 页、500 万字符；重用模型并串行化转换。单次 Docling 转换超时 600 秒；这不是整个上传请求的 SLA。
+- 既有 PDF Markdown 和索引不会被自动替换：使用知识空间“更新版本”提交同一原始 PDF 后，沿既有版本与索引机制重新构建。不要直接删除乱码字符或让 LLM 猜测技术数值。
+- 安装：在系统实际使用的 Python 环境执行 `python -m pip install -r requirements.txt`。模型首次加载及全仓库依赖兼容性应在 Runner 上验证。
+- 专项测试：`python -m pytest features/knowledge/tests/test_document_parsers.py -q`。这些单元测试使用替身验证质量门禁，不代表实际 OCR 字符准确率；需另行用 Rockchip 原文逐页核对。
