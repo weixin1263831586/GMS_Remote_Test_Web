@@ -20,10 +20,10 @@
 
 ## Python 运行环境与安全边界
 
-Web 服务保留 Python 3.10 基线；Docling 的传递依赖安全修复版本要求 Python 3.11+，因此 Python 3.10 不安装 Docling。使用服务账号运行 `bash scripts/deployment/install_pdf_runtime.sh` 创建 `.venv-pdf`（需要已安装 Python 3.11 和 venv）。如采用非默认路径，设置服务环境变量 `GMS_PDF_PYTHON` 为独立环境的 Python 可执行文件。3.11+ 控制器可直接使用 requirements.txt 安装的解析依赖，也会优先使用已配置或已安装的独立解析环境。3.10 控制器通过统一解析接口调用本地隔离子进程，限制运行时间和输出大小，不将原文打印到日志。尚未接入编译发布包的独立解析环境安装流程；旧部署运行 `./restart_services.sh --install-pdf-runtime`，在停止服务之前由 Web 服务账号安装并实测本地解析环境；失败则保留现有服务。普通重启不自动联网安装。源码安装流程在主解释器无法导入解析依赖时创建独立解析环境。解析依赖缺失或解释器不可用时，知识空间上传及版本更新返回 HTTP 503，而非把环境故障误报为 HTTP 400。
+Web 服务保留 Python 3.10 基线；Docling 的传递依赖安全修复版本要求 Python 3.11+，因此 Python 3.10 不安装 Docling。使用服务账号运行 `bash scripts/deployment/install_pdf_runtime.sh` 创建 `.venv-pdf`。优先复用已有解析环境或系统 Python 3.11+（含 venv/ensurepip）；如果缺失，则通过临时引导环境安装固定版本 uv，自动下载独立 Python 3.11 到解析虚拟环境内的 .managed-python 目录，不修改系统 Python 或 PATH。引导仍需要系统 python3-venv 及可访问 PyPI、Astral Python 分发源和 OCR 模型源的网络；离线部署可通过 GMS_PDF_BASE_PYTHON 指定预装解释器。显式设置 GMS_PDF_BASE_PYTHON=managed 可强制首次安装使用独立解释器。如采用非默认路径，设置服务环境变量 `GMS_PDF_PYTHON` 为独立环境的 Python 可执行文件。3.11+ 控制器可直接使用 requirements.txt 安装的解析依赖，也会优先使用已配置或已安装的独立解析环境。3.10 控制器通过统一解析接口调用本地隔离子进程，限制运行时间和输出大小，不将原文打印到日志。尚未接入编译发布包的独立解析环境安装流程；旧部署运行 `./restart_services.sh --install-pdf-runtime`，在停止服务之前由 Web 服务账号安装并实测本地解析环境；失败则保留现有服务。普通重启不自动联网安装。源码安装流程在主解释器无法导入解析依赖时创建独立解析环境。解析依赖缺失或解释器不可用时，知识空间上传及版本更新返回 HTTP 503，而非把环境故障误报为 HTTP 400。
 
 ## PDF 图片与区域证据
 
 Docling 生成图片后按内容哈希写入版本绑定的资源清单，Markdown 使用受控相对路径；知识空间复用现有资源解析器与原始附件下载权限校验。历史版本使用对应版本的资源，禁止把原生失效 OCR 页误当证据。私人助理检索及显式读取附带物理页码；仅当所选 Docling 文本块在未脱敏原文中唯一精确匹配且坐标有效时返回区域坐标，不能匹配时只返回页码。复杂表格、跨页图注和 OCR 识别准确性仍需实际验证。图片资源不进入模型视觉理解链路。
 
-Runner 新增 `--verify-index`：使用只读生产原文和旧正文在独立临时库执行真实更新版本、全文索引、图片资源校验与跨 Owner 隔离，并通过 Playwright 真实上传、阅读原生 PDF。测试数据与生产数据库分离；未执行生产 `--apply`。
+Runner 新增 `--verify-index`：使用只读生产原文和旧正文在独立临时库执行真实更新版本、全文索引、图片资源校验与跨 Owner 隔离，并通过 Playwright 真实上传、阅读原生及扫描 PDF。专项 Runner 从 Python 3.10 使用正式安装脚本创建独立解析环境，验证缺少系统 Python 3.11 的安装路径。测试数据与生产数据库分离；未执行生产 `--apply`。
