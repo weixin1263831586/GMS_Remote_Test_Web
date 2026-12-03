@@ -5,12 +5,15 @@ set -euo pipefail
 
 RESTART_STARTED=$SECONDS
 CLEAN_CACHE=false
+INSTALL_PDF_RUNTIME=false
 for argument in "$@"; do
     case "$argument" in
         --clean-cache) CLEAN_CACHE=true ;;
+        --install-pdf-runtime) INSTALL_PDF_RUNTIME=true ;;
         -h|--help)
-            echo "用法: $0 [--clean-cache]"
+            echo "用法: $0 [--clean-cache] [--install-pdf-runtime]"
             echo "默认保留 Python 缓存；--clean-cache 清理项目源码缓存。"
+            echo "--install-pdf-runtime 在停止服务前安装并实测 Docling / RapidOCR。"
             exit 0
             ;;
         *) echo "未知参数: $argument" >&2; exit 2 ;;
@@ -185,6 +188,27 @@ check_controller_python() {
         || fail_service_action "Web Python 启动检查失败，尚未停止任何服务"
 }
 
+prepare_pdf_runtime() {
+    local service_user="$(id -un)"
+    if [[ -f "$SYSTEMD_UNIT_FILE" ]]; then
+        service_user="$(systemctl show "$SYSTEMD_SERVICE" --property=User --value)" \
+            || fail_service_action "无法读取 PDF 解析服务账号"
+        service_user="${service_user:-root}"
+    fi
+    local -a as_user=()
+    if [[ "$service_user" != "$(id -un)" ]]; then
+        as_user=(sudo -H -u "$service_user" --)
+    fi
+    if [[ "$INSTALL_PDF_RUNTIME" == true ]]; then
+        "${as_user[@]}" env \
+            "GMS_PDF_BASE_PYTHON=${GMS_PDF_BASE_PYTHON:-}" \
+            "GMS_PDF_PYTHON=${GMS_PDF_PYTHON:-}" \
+            "GMS_PDF_VENV=${GMS_PDF_VENV:-}" \
+            bash "${PROJECT_DIR}/scripts/deployment/install_pdf_runtime.sh" \
+            || fail_service_action "PDF 解析环境安装失败，尚未停止现有服务"
+    fi
+}
+
 ensure_vpn_proxy_control() {
     [[ -f "$VPN_PROXY_CONFIG" && -f "$SYSTEMD_UNIT_FILE" ]] || return 0
 
@@ -313,6 +337,7 @@ echo ""
 # Prepare TLS and installed service paths before stopping a working service.
 update_systemd_units
 check_controller_python
+prepare_pdf_runtime
 ensure_vpn_proxy_control
 ensure_https_cert
 echo -e "${BLUE}配置与证书准备耗时: $((SECONDS - RESTART_STARTED)) 秒${NC}"
