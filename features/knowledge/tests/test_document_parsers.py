@@ -176,8 +176,6 @@ def test_pdf_assets_are_content_addressed():
 
 
 def test_pdf_runtime_unavailable_is_not_an_invalid_document(tmp_path, monkeypatch):
-    from foundation import document_parser
-
     monkeypatch.setenv("GMS_PDF_PYTHON", str(tmp_path / "missing-python"))
     result = parse_file(str(tmp_path / "source.pdf"))
     assert not result["text"]
