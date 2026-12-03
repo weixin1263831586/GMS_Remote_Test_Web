@@ -22,7 +22,9 @@ usable_python() {
 # Reuse the already-installed decoder first, independent of the system PATH.
 if ! usable_python "$target/bin/python"; then
     python="${GMS_PDF_BASE_PYTHON:-}"
-    if [[ -n "$python" ]]; then
+    if [[ "$python" == managed ]]; then
+        python=""
+    elif [[ -n "$python" ]]; then
         usable_python "$python" || {
             echo 'GMS_PDF_BASE_PYTHON 不可用：需要 Python 3.11+、venv 和 ensurepip。' >&2
             exit 1
