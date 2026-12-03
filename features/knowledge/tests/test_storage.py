@@ -29,6 +29,24 @@ class KnowledgeStoreTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_same_pdf_original_can_be_reparsed_without_duplicate_attachment(self):
+        source = Path(self.tmp.name) / "sample.pdf"
+        source.write_bytes(b"original PDF")
+        space_id = self.store.create_space("u1", "PDF")["space_id"]
+        original = self.store.create_doc(
+            "u1", space_id=space_id, title="sample", content_md="rk�",
+            raw_content="rk�", source="pdf", source_file=source.name,
+            original_path=str(source),
+        )
+        updated = self.store.replace_import(
+            "u1", original["doc_id"], source_path=str(source), filename=source.name,
+            text="rk3588", summary="rk3588", source="pdf",
+        )
+        self.assertEqual(updated["content_md"], "rk3588")
+        self.assertEqual(updated["original_sha256"], original["original_sha256"])
+        self.assertEqual(updated["original_attachment_id"], original["original_attachment_id"])
+        self.assertEqual(self.store.get_doc("u1", original["doc_id"])["content_md"], "rk3588")
+
     def test_independent_connections_can_apply_the_same_legacy_schema_upgrade(self):
         root = Path(self.tmp.name)
         db = root / "legacy.sqlite3"

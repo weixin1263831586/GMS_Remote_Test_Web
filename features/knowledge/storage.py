@@ -585,6 +585,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 raise ImportedDocumentReadOnlyError("仅导入文档支持上传新版本")
             if (current["source"] == POLICY_IMPORT_SOURCE or POLICY_IMPORT_TAG in tags) and source != POLICY_IMPORT_SOURCE:
                 raise ImportedDocumentReadOnlyError("授权规范须重新授权导入")
+            reusable_attachment = None
             if current["original_sha256"] == digest:
                 existing = conn.execute("SELECT path FROM knowledge_attachments WHERE user_id=? AND doc_id=? AND attachment_id=?",
                                         (user_id, doc_id, current["original_attachment_id"])).fetchone()
@@ -592,9 +593,17 @@ class KnowledgeStore(KnowledgeVersionMixin):
                     path = Path(existing["path"]).resolve()
                     root = (self.attachment_dir / user_id / doc_id).resolve()
                     if path.is_relative_to(root) and path.is_file() and file_sha256(path) == digest:
-                        return self.get_doc(user_id, doc_id)
+                        if current["content_md"] == text:
+                            return self.get_doc(user_id, doc_id)
+                        # Same immutable source, better parser output: retain original
+                        # binding and publish a new searchable document revision.
+                        reusable_attachment = current["original_attachment_id"]
+                        filename = current["source_file"]
             conn.execute("UPDATE knowledge_attachments SET extracted_text='' WHERE user_id=? AND doc_id=?", (user_id, doc_id))
-            attachment_id, saved_digest = self._insert_original(conn, user_id, doc_id, source_path, filename, created_files)
+            if reusable_attachment:
+                attachment_id, saved_digest = reusable_attachment, digest
+            else:
+                attachment_id, saved_digest = self._insert_original(conn, user_id, doc_id, source_path, filename, created_files)
             now = utc_iso()
             conn.execute("""UPDATE knowledge_docs SET content_md=?,raw_content=?,summary=?,source=?,source_file=?,
                          original_attachment_id=?,original_sha256=?,updated_at=? WHERE user_id=? AND doc_id=?""",

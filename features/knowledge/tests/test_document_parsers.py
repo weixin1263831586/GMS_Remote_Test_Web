@@ -123,3 +123,18 @@ def test_docx_footnotes_and_endnotes_stay_with_body_and_table(tmp_path):
     assert "| 4 GB [尾注 1: Android 16 only.] |" in text
     assert "[脚注 9: 原文缺失]" in text
     assert "Not evidence" not in text
+
+
+def test_pdf_does_not_discard_corrupt_page_if_ocr_returns_nothing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from foundation import document_parser
+
+    monkeypatch.setattr(document_parser, "_page_count", lambda _: 1)
+    monkeypatch.setattr(document_parser, "_convert",
+                        lambda path, full_page=False, **kwargs:
+                        SimpleNamespace(pages={1: None},
+                                        export_to_markdown=lambda **kw: "" if full_page else "rk�"))
+    result = parse_file(str(tmp_path / "source.pdf"))
+    assert not result["text"]
+    assert "文本缺失" in result["error"]

@@ -114,11 +114,14 @@ def parse_pdf_markdown(path: str | Path) -> str:
             total = 0
             for number in range(1, count + 1):
                 markdown = _markdown(document, number)
-                if has_broken_text(markdown) or not _has_text(markdown):
+                broken = has_broken_text(markdown)
+                if broken or not _has_text(markdown):
                     recovered = _convert(path, full_page=True, page_range=(number, number))
                     if set(recovered.pages) != {number}:
                         raise PdfParseError(f"PDF 第 {number} 页 OCR 页码不匹配")
                     markdown = _markdown(recovered, number)
+                    if broken and not _has_text(markdown):
+                        raise PdfParseError(f"PDF 第 {number} 页 OCR 后文本缺失")
                 if has_broken_text(markdown):
                     raise PdfParseError(f"PDF 第 {number} 页 OCR 后仍存在乱码")
                 if not _has_text(markdown):
