@@ -696,7 +696,7 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
     if not doc:
         return error_response("文档不存在", 404)
     if doc.get("error"):
-        return error_response(doc["error"], 400)
+        return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
     if policy_import:
         try:
             await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
@@ -741,7 +741,7 @@ async def upload_doc_file(
             policy_import=policy_import,
         )
     if doc.get("error"):
-        return error_response(doc["error"], 400)
+        return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
     if policy_import and doc.get("import_status") != "existing_version":
         try:
             await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
