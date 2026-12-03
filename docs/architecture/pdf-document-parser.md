@@ -13,3 +13,7 @@
 ## 结构化证据
 
 新导入与重新解析在同一数据库事务内保存 Docling JSON、逐页 Markdown 字符范围及 OCR 覆盖页，按所有者、文档、原始文件哈希与 Markdown 哈希隔离。旧正文与旧版本不能误用新坐标。原生 JSON 中被 OCR 覆盖的页仅用于诊断，不得作为检索证据；以 pages 中 selected 指定的结果为准。当前 UI 与 RAG 尚未消费区域坐标，图片仍为占位符。
+
+## 批量重新解析与实机验证
+
+使用控制器可信 OS 账号运行 `python -m tools.scripts.maintenance.reparse_pdf_documents --db data/knowledge/knowledge.sqlite3 --attachments data/knowledge/attachments --owner 'public knowledge' --space public_knowledge`。默认只读预览；确认结果后显式加 `--apply` 更新正文、版本和索引。失败逐文档报告，不覆盖旧正文。可用 `--after` 和 `--limit` 继续批次；授权规范必须通过原授权导入流程处理。Runner 专项工作流使用实际 Docling/RapidOCR 模型验证文字层及扫描件，并只读预览公共知识库原始 PDF。日志不输出正文或原文件路径。测试成功不代表对技术数字、表格、图片的人工逐项对照通过。

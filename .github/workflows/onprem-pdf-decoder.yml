@@ -1,0 +1,53 @@
+name: On-prem PDF decoder and retained public corpus
+on:
+  push:
+    branches:
+      - audit/unified-websocket-ssh-20261203
+    paths:
+      - foundation/document_parser.py
+      - features/knowledge/**
+      - requirements.txt
+      - tools/scripts/testing/audit_pdf_decoder.py
+      - tools/scripts/maintenance/reparse_pdf_documents.py
+      - .github/workflows/onprem-pdf-decoder.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: onprem-pdf-decoder
+  cancel-in-progress: true
+jobs:
+  real-pdf:
+    if: github.repository == 'weixin1263831586/GMS_Remote_Test_Web'
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.10'
+      - name: Verify real local OCR and preview existing public PDFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = "ats-041055-64g"
+          test "$(id -un)" = "hcq"
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/pdf-decoder.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          python -m venv "$scratch/venv"
+          py="$scratch/venv/bin/python"
+          "$py" -m pip install --disable-pip-version-check -r requirements-dev.txt
+          export GMS_DATA_ROOT="$scratch/data"
+          export GMS_SKIP_RUNTIME_ENV=1
+          export PYTHONDONTWRITEBYTECODE=1
+          "$py" -m pytest -q features/knowledge/tests/test_document_parsers.py features/knowledge/tests/test_storage.py
+          "$py" -m tools.scripts.testing.audit_pdf_decoder
+          # Read-only preview, no production database writes or private uploads.
+          controller="$HOME/GMS_Remote_Test_Web"
+          "$py" -m tools.scripts.maintenance.reparse_pdf_documents \
+            --db "$controller/data/knowledge/knowledge.sqlite3" \
+            --attachments "$controller/data/knowledge/attachments" \
+            --owner "public knowledge" --space public_knowledge
