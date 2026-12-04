@@ -933,6 +933,41 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_embedded_layout_ready_while_initial_business_requests_are_pending(self):
+        """Fixed headers must not depend on a successful business response."""
+        for workspace, api_path, tab_selector in (
+            ("redmine-agent", "redmine-agent", ".workspace-tabs"),
+            ("gerrit-dashboard", "gerrit-dashboard", ".workspace-tabs"),
+            ("automation", "automation", ".workspace-tabs"),
+            ("devices-console", "devices/console", "#console-view-tabs"),
+            ("cluster", "cluster", ".workspace-tabs"),
+        ):
+            with self.subTest(workspace=workspace):
+                page = self.new_page()
+                pending = []
+                try:
+                    page.route("**/api/" + api_path + "/**", lambda route: pending.append(route))
+                    self.goto_shell(page)
+                    page.evaluate("name => switchPage(name, null)", workspace)
+                    selector = "#" + workspace + "-frame"
+                    page.wait_for_function(
+                        "selector => document.querySelector(selector).closest('.embedded-frame-shell').dataset.frameState === 'ready'",
+                        arg=selector,
+                    )
+                    frame = self.frame_for(page, selector)
+                    expect(frame.locator(tab_selector)).to_be_visible()
+                    frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                    frame.wait_for_function("document.documentElement.dataset.initialDataState === 'loading'")
+                    self.assertTrue(pending, "The business request must remain unresolved")
+                    header = frame.locator(tab_selector)
+                    before = header.bounding_box()
+                    page.wait_for_timeout(300)
+                    after = header.bounding_box()
+                    for key in ("x", "y", "width", "height"):
+                        self.assertAlmostEqual(before[key], after[key], delta=1)
+                finally:
+                    page.close()
+
     def test_cluster_initial_loading_skeleton_stays_in_panel(self):
         """The management loading skeleton must not overflow its viewport."""
         page = self.new_page()
