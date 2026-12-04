@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -21,7 +22,13 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic
 
-from foundation.document_progress import document_progress, emit_document_progress
+from foundation.document_progress import (
+    DocumentDecodeCancelledError,
+    check_document_cancelled,
+    document_progress,
+    emit_document_progress,
+)
+from foundation.processes import _kill_process_group
 
 
 logger = logging.getLogger(__name__)
@@ -232,12 +239,25 @@ def _forward_decoder_progress(path, previous):
         return previous
 
 
+@contextmanager
+def _conversion_slot():
+    while True:
+        check_document_cancelled()
+        if _CONVERSION_LOCK.acquire(timeout=.25):
+            break
+    try:
+        check_document_cancelled()
+        yield
+    finally:
+        _CONVERSION_LOCK.release()
+
+
 def _parse_isolated(root, executable, path, include_structure):
     # Keep document data off stdout/stderr; a separate bounded sidecar carries
     # only phase and page counts. Do not split Docling's whole-document pass.
     emit_document_progress("waiting_decoder")
     try:
-        with _CONVERSION_LOCK, TemporaryDirectory(prefix="gms-pdf-") as directory:
+        with _conversion_slot(), TemporaryDirectory(prefix="gms-pdf-") as directory:
             output = Path(directory) / "result.json"
             progress = output.with_name("progress.json")
             emit_document_progress("preflight")
@@ -246,10 +266,11 @@ def _parse_isolated(root, executable, path, include_structure):
             with subprocess.Popen(
                 [str(executable), "-m", "foundation.document_parser", str(path.resolve()),
                  str(output), "1" if include_structure else "0"],
-                cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
             ) as process:
                 try:
                     while True:
+                        check_document_cancelled()
                         previous = _forward_decoder_progress(progress, previous)
                         remaining = deadline - monotonic()
                         if remaining <= 0:
@@ -261,8 +282,8 @@ def _parse_isolated(root, executable, path, include_structure):
                             continue
                 finally:
                     if process.poll() is None:
-                        process.kill()
-                        process.wait()
+                        _kill_process_group(process)
+                check_document_cancelled()
                 _forward_decoder_progress(progress, previous)
                 if process.returncode or not output.is_file() or output.stat().st_size > 100 * 1024 * 1024:
                     raise PdfRuntimeUnavailableError("独立 PDF 解析进程失败或结果超限，请管理员检查解析环境及日志")
@@ -271,7 +292,7 @@ def _parse_isolated(root, executable, path, include_structure):
                 error_type = PdfRuntimeUnavailableError if result.get("runtime_unavailable") else PdfParseError
                 raise error_type(result["error"])
             return ParsedPdf(result["markdown"], result["structure"])
-    except PdfParseError:
+    except (DocumentDecodeCancelledError, PdfParseError):
         raise
     except subprocess.TimeoutExpired as exc:
         raise PdfRuntimeUnavailableError("独立 PDF 解析超时，请检查文件及解析环境") from exc
@@ -291,10 +312,11 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
         emit_document_progress("preflight")
         count = _page_count(path)
         emit_document_progress("waiting_decoder")
-        with _CONVERSION_LOCK:
+        with _conversion_slot():
             emit_document_progress("converting", total=count)
             timeout = LONG_CONVERSION_TIMEOUT if count > LONG_DOCUMENT_PAGES else STANDARD_CONVERSION_TIMEOUT
             document = _convert(path, timeout=timeout)
+            check_document_cancelled()
             if set(document.pages) != set(range(1, count + 1)):
                 raise PdfParseError("PDF 解析页码不完整")
             from foundation.pdf_native_fidelity import reconcile_native_document
@@ -313,6 +335,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             total = 0
             emit_document_progress("exporting", completed=0, total=count)
             for number in range(1, count + 1):
+                check_document_cancelled()
                 markdown = _markdown(document, number)
                 selected = "native"
                 selected_document = document
@@ -358,7 +381,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             if include_structure and len(json.dumps(structure, ensure_ascii=False).encode("utf-8")) > MAX_STRUCTURE_BYTES:
                 raise PdfParseError("PDF 结构化解析产物超过大小限制")
             return ParsedPdf("\n\n".join(parts), structure if include_structure else {})
-    except PdfParseError:
+    except (DocumentDecodeCancelledError, PdfParseError):
         raise
     except ImportError as exc:
         logger.warning("PDF decoder dependency import failed: %s", exc.name or type(exc).__name__)

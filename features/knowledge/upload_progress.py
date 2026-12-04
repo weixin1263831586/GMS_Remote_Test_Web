@@ -1,10 +1,13 @@
 """Request-scoped document import milestones, independent of storage ownership."""
+import asyncio
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from threading import Lock
+from threading import Event, Lock
 
 from fastapi import HTTPException
+
+from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
 
 
 _lock = Lock()
@@ -65,3 +68,35 @@ def upload_status(actor, upload_id):
     with _lock:
         status = _active.get((actor, upload_id))
         return dict(status) if status else None
+
+
+
+async def decode_upload(request, decode, *args, **kwargs):
+    """Cancel parsing on disconnect after the multipart body has been consumed."""
+    cancelled = Event()
+
+    async def watch_disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            continue
+        cancelled.set()
+
+    with document_cancellation(cancelled):
+        parsing = asyncio.create_task(asyncio.to_thread(decode, *args, **kwargs))
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        return await asyncio.shield(parsing)
+    except DocumentDecodeCancelledError as exc:
+        raise HTTPException(409, "文档解析已取消") from exc
+    except asyncio.CancelledError:
+        cancelled.set()
+        # The worker may finish unwinding after the HTTP task is gone.
+        parsing.add_done_callback(_consume_decode_result)
+        raise
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+def _consume_decode_result(task):
+    if not task.cancelled():
+        task.exception()

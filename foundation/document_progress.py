@@ -8,9 +8,32 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from threading import Event
 
 
 _sink: ContextVar[Callable | None] = ContextVar("document_progress_sink", default=None)
+
+_cancelled: ContextVar[Event | None] = ContextVar("document_decode_cancelled", default=None)
+
+
+class DocumentDecodeCancelledError(Exception):
+    """The caller stopped waiting for a document decode."""
+
+
+@contextmanager
+def document_cancellation(event: Event):
+    token = _cancelled.set(event)
+    try:
+        yield
+    finally:
+        _cancelled.reset(token)
+
+
+def check_document_cancelled() -> None:
+    event = _cancelled.get()
+    if event is not None and event.is_set():
+        raise DocumentDecodeCancelledError
+
 
 PHASES = frozenset({
     "preflight", "waiting_decoder", "converting", "reconciling",

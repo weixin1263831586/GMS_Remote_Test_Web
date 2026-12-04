@@ -46,7 +46,7 @@ from .storage import (
     ImportedDocumentReadOnlyError,
     file_sha256,
 )
-from .upload_progress import report_upload, track_upload, upload_status
+from .upload_progress import decode_upload, report_upload, track_upload, upload_status
 
 
 router = APIRouter(prefix="/api/knowledge")
@@ -712,7 +712,7 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
     try:
         with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
             async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
-                doc = await asyncio.to_thread(_service.replace_doc_from_file, user_id, doc_id,
+                doc = await decode_upload(request, _service.replace_doc_from_file, user_id, doc_id,
                                               file_path=str(path), filename=name, policy_import=policy_import)
             if not doc:
                 return error_response("文档不存在", 404)
@@ -755,7 +755,8 @@ async def upload_doc_file(
     limit = MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE
     with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
         async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
-            doc = await asyncio.to_thread(
+            doc = await decode_upload(
+                request,
                 _service.create_doc_from_file,
                 user_id,
                 space_id=resolved,

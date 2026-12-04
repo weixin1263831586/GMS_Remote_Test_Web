@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from features.kkagent import model_catalog_fingerprint
-from foundation.document_progress import document_progress
+from foundation.document_progress import check_document_cancelled, document_progress
 
 from .intelligent import (
     local_document_model,
@@ -149,6 +149,7 @@ class KnowledgeService:
         if not text:
             return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
                     **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
+        check_document_cancelled()
         report_upload("saving", 85)
         doc = self.store.create_doc(
             user_id,
@@ -175,6 +176,7 @@ class KnowledgeService:
         if not text:
             return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
                     **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
+        check_document_cancelled()
         report_upload("saving", 85)
         return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
                                          text=text, summary=_summary(text),

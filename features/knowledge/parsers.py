@@ -11,7 +11,7 @@ from lxml import etree, html
 
 from features.retrieval import STRUCTURE_LAYOUT, document_structure
 from foundation.document_parser import PdfParseError, PdfRuntimeUnavailableError, parse_pdf
-from foundation.document_progress import emit_document_progress
+from foundation.document_progress import DocumentDecodeCancelledError, emit_document_progress
 
 from .markdown_bundle import read_bundle_document
 from .structure_index import MAX_STRUCTURE_CHARS
@@ -179,6 +179,8 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
             text, source = read_bundle_document(file_path), "markdown_bundle"
         else:
             text = ""
+    except DocumentDecodeCancelledError:
+        raise
     except PdfRuntimeUnavailableError as exc:
         return {"text": "", "source": source, "error": str(exc), "error_status": 503}
     except PdfParseError as exc:
