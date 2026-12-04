@@ -56,8 +56,10 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             status = page.locator("#kb-upload-status")
             label = status.locator(".kb-upload-label")
             percent = status.locator(".kb-upload-percent")
-            expect(label).to_have_text("解析中 1/1: picker.txt")
-            expect(percent).to_have_text("30%")
+            # A phase without measured page progress shows the running elapsed
+            # time; the server's aggregate percent is not a stage percentage.
+            expect(label).to_have_text("准备解析 · 1/1: picker.txt")
+            expect(percent).to_have_text(re.compile(r"^耗时 \d+:\d{2}$"))
             geometry = status.evaluate("""el => {
                 const label = el.querySelector('.kb-upload-label');
                 const value = el.querySelector('.kb-upload-percent');

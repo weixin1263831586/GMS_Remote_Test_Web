@@ -165,17 +165,114 @@
         return {stop, signal: stopSignal};
     };
 
-    window.gmsOpenApiXhr = function (xhr, method, url) {
+    // In-flight XHR registry: uploads and downloads join the document lifetime
+    // the same way fetch does, so an account switch or page teardown aborts
+    // them instead of letting a late response land in the next identity.
+    const documentRequests = new Set();
+    lifetime.signal.addEventListener('abort', () => {
+        for (const request of documentRequests) request.abort();
+        documentRequests.clear();
+    }, {once: true});
+
+    function trackApiXhr(xhr, method, url) {
         const local = sameOriginApi(new URL(url, location.href));
-        if (local) requireActiveDocument();
+        requireActiveDocument();
         xhr.open(method, url);
-        if (local) {
-            xhr.setRequestHeader('X-GMS-Expected-Actor', encodedActor);
-            xhr.addEventListener('readystatechange', () => {
-                if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED
-                        && xhr.getResponseHeader('X-GMS-Identity-Changed') === '1') reloadIdentity();
-            });
-        }
+        documentRequests.add(xhr);
+        xhr.addEventListener('loadend', () => documentRequests.delete(xhr), {once: true});
+        if (!local) return;
+        xhr.setRequestHeader('X-GMS-Expected-Actor', encodedActor);
+        xhr.addEventListener('readystatechange', () => {
+            if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED
+                    && xhr.getResponseHeader('X-GMS-Identity-Changed') === '1') reloadIdentity();
+        });
+    }
+
+    // No transfer progress for this long while the browser is still sending
+    // means the connection is dead (the peer's TCP timeout can be far longer);
+    // aborting early lets the caller retry instead of waiting it out.
+    const UPLOAD_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+
+    // Send a caller-owned XHR and settle it once, so every XHR path ends the
+    // way fetch does. Resolves with the finished ``xhr`` only while the
+    // document and ``signal`` are still active (a late response is dropped,
+    // never handed to the next identity); rejects with AbortError when the
+    // document or the caller cancelled, TimeoutError when ``idleTimeoutMs``
+    // passed without upload progress (0 disables it) or when the response
+    // did not arrive within ``responseTimeoutMs`` of the upload finishing
+    // (off by default: a server phase that is silent by design, such as a
+    // burn, a parse or a merge, must not be cut), or Error for a transport
+    // failure. Upload progress events reach ``onUploadProgress``; response
+    // handling stays with the caller.
+    window.gmsSendXhr = function (xhr, method, url, body, {
+        signal, headers, idleTimeoutMs = UPLOAD_IDLE_TIMEOUT_MS, responseTimeoutMs = 0, onUploadProgress,
+    } = {}) {
+        return new Promise((resolve, reject) => {
+            let timer = null;
+            let phase = '';
+            let timedOut = false;
+            let uploading = body !== undefined && body !== null;
+            const cancel = () => xhr.abort();
+            const cleanup = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', cancel);
+            };
+            const fail = error => {
+                cleanup();
+                reject(error);
+            };
+            const arm = (delay, name) => {
+                clearTimeout(timer);
+                phase = name;
+                if (delay > 0) {
+                    timer = setTimeout(() => {
+                        timedOut = true;
+                        xhr.abort();
+                    }, delay);
+                }
+            };
+            const uploaded = () => {
+                if (!uploading) return;
+                uploading = false;
+                arm(responseTimeoutMs, 'response');
+            };
+            try {
+                trackApiXhr(xhr, method, url);
+                signal?.throwIfAborted();
+                for (const [name, value] of Object.entries(headers || {})) {
+                    if (value !== undefined && value !== null) xhr.setRequestHeader(name, value);
+                }
+                signal?.addEventListener('abort', cancel, {once: true});
+                xhr.upload.addEventListener('progress', event => {
+                    if (uploading) arm(idleTimeoutMs, 'upload');
+                    onUploadProgress?.(event);
+                    if (event.lengthComputable && event.loaded >= event.total) uploaded();
+                });
+                xhr.addEventListener('readystatechange', () => {
+                    if (xhr.readyState >= XMLHttpRequest.HEADERS_RECEIVED) uploaded();
+                });
+                xhr.addEventListener('load', () => {
+                    try {
+                        requireActiveRequest(signal);
+                    } catch (error) {
+                        fail(error);
+                        return;
+                    }
+                    cleanup();
+                    resolve(xhr);
+                });
+                xhr.addEventListener('error', () => fail(new Error('网络错误')));
+                xhr.addEventListener('abort', () => fail(new DOMException(
+                    timedOut ? (phase === 'upload' ? '上传长时间无进展' : '等待响应超时') : '请求已取消',
+                    timedOut ? 'TimeoutError' : 'AbortError',
+                )));
+                if (uploading) arm(idleTimeoutMs, 'upload'); else arm(responseTimeoutMs, 'response');
+                xhr.send(body);
+            } catch (error) {
+                documentRequests.delete(xhr);
+                fail(error);
+            }
+        });
     };
 
     const NativeWebSocket = window.WebSocket;

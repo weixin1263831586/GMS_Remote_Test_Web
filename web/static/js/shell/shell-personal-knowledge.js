@@ -1819,34 +1819,20 @@
         }
 
         function kbUploadTransport(uploadId, onProgress) {
-            return (url, options) => new Promise((resolve, reject) => {
+            return async (url, options) => {
                 const xhr = new XMLHttpRequest();
-                const signal = window.GmsDocumentAbort.signal;
-                const abort = () => xhr.abort();
-                const cleanup = () => signal.removeEventListener('abort', abort);
-                window.GmsApi.requireActiveRequest(signal);
-                window.gmsOpenApiXhr(xhr, options.method, url);
-                xhr.setRequestHeader('X-GMS-Upload-ID', uploadId);
-                xhr.upload.addEventListener('progress', event => {
-                    if (event.lengthComputable && event.total > 0) {
-                        onProgress('uploading', Math.floor(20 * event.loaded / event.total),
-                            {stagePercent: Math.floor(100 * event.loaded / event.total)});
-                    }
+                await window.gmsSendXhr(xhr, options.method, url, options.body, {
+                    headers: {'X-GMS-Upload-ID': uploadId},
+                    onUploadProgress: event => {
+                        if (!event.lengthComputable || event.total <= 0) return;
+                        const stagePercent = Math.floor(100 * event.loaded / event.total);
+                        onProgress('uploading', Math.floor(20 * event.loaded / event.total), {stagePercent});
+                        if (event.loaded >= event.total) onProgress('received', 20);
+                    },
                 });
-                xhr.upload.addEventListener('load', () => onProgress('received', 20));
-                xhr.addEventListener('load', () => {
-                    cleanup();
-                    try {
-                        window.GmsApi.requireActiveRequest(signal);
-                        resolve({status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
-                            json: async () => JSON.parse(xhr.responseText)});
-                    } catch (error) { reject(error); }
-                });
-                xhr.addEventListener('error', () => { cleanup(); reject(new Error('上传连接失败')); });
-                xhr.addEventListener('abort', () => { cleanup(); reject(new DOMException('上传请求已取消', 'AbortError')); });
-                signal.addEventListener('abort', abort, {once: true});
-                try { xhr.send(options.body); } catch (error) { cleanup(); reject(error); }
-            });
+                return {status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
+                    json: async () => JSON.parse(xhr.responseText)};
+            };
         }
 
         async function kbUploadWithProgress(url, form, onProgress) {

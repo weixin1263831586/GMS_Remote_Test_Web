@@ -356,42 +356,21 @@ async function submitFirmwareBurn() {
             appendAoaOptions(formData);
             lockDevicesInUI(devices);
             // 使用XMLHttpRequest提交服务器路径烧写请求
-            uploadResult = await new Promise((resolve, reject) => {
-                const xhr = new XMLHttpRequest();
-
-                xhr.addEventListener('load', () => {
-                    if (xhr.status === 200) {
-                        try {
-                            const result = JSON.parse(xhr.responseText);
-                            resolve(result);
-                        } catch (e) {
-                            reject(new Error('Invalid response'));
-                        }
-                    } else {
-                        let detail = `HTTP ${xhr.status}`;
-                        try {
-                            const body = JSON.parse(xhr.responseText);
-                            detail = body.error || body.message || detail;
-                        } catch (_) { /* 保留 HTTP 状态 */ }
-                        reject(new Error(detail));
-                    }
-                });
-
-                xhr.addEventListener('error', () => {
-                    reject(new Error('Network error'));
-                });
-
-                xhr.addEventListener('abort', () => {
-                    reject(new Error('Upload aborted'));
-                });
-
-                window.gmsOpenApiXhr(xhr, 'POST', `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`);
-                // 烧写请求发出时立即提示已启动。
-                // 否则会被后端烧写完成的通知晚到，导致时序颠倒。
-                notifyOperationResult('固件烧写已启动', '烧写任务已开始', 'info', 'firmware-burn');
-                addLogEntry(`固件烧写任务已启动，设备: ${devices.join(', ')}`, 'success');
-                xhr.send(formData);
-            });
+            const xhr = new XMLHttpRequest();
+            const sending = window.gmsSendXhr(xhr, 'POST', `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`, formData);
+            // 烧写请求发出时立即提示已启动。
+            // 否则会被后端烧写完成的通知晚到，导致时序颠倒。
+            notifyOperationResult('固件烧写已启动', '烧写任务已开始', 'info', 'firmware-burn');
+            addLogEntry(`固件烧写任务已启动，设备: ${devices.join(', ')}`, 'success');
+            await sending;
+            let result;
+            try {
+                result = JSON.parse(xhr.responseText);
+            } catch (e) {
+                if (xhr.status === 200) throw new Error('Invalid response');
+            }
+            if (xhr.status !== 200) throw new Error(result?.error || result?.message || `HTTP ${xhr.status}`);
+            uploadResult = result;
         }
 
         const result = uploadResult;

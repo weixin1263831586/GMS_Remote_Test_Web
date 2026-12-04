@@ -155,33 +155,26 @@ async function uploadGsiVendorBootToTestHost(file) {
 
     const uploadWorkerId = selectedClusterWorker() || workspaceWorkerId();
     addWorkerLog(uploadWorkerId, `正在上传Vendor Boot镜像到测试主机: ${file.name}`, 'info');
-    return new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.upload.addEventListener('progress', (e) => {
+    const xhr = new XMLHttpRequest();
+    await window.gmsSendXhr(xhr, 'POST', '/api/terminal/push', formData, {
+        onUploadProgress: (e) => {
             if (!e.lengthComputable) return;
             const percentage = (e.loaded / e.total) * 100;
             updateUploadProgress(percentage, file.name, e.loaded, e.total);
-        });
-        xhr.addEventListener('load', () => {
-            let result = {};
-            try {
-                result = JSON.parse(xhr.responseText || '{}');
-            } catch (_e) {
-                reject(new Error('Vendor Boot上传响应解析失败'));
-                return;
-            }
-            if (xhr.status === 200 && result.success) {
-                updateUploadProgress(100, file.name, file.size, file.size);
-                addWorkerLog(uploadWorkerId, `Vendor Boot镜像上传完成: ${result.remote_path}`, 'success');
-                resolve(result.remote_path);
-                return;
-            }
-            reject(new Error(result.error || `Vendor Boot上传失败: HTTP ${xhr.status}`));
-        });
-        xhr.addEventListener('error', () => reject(new Error('Vendor Boot上传网络错误')));
-        window.gmsOpenApiXhr(xhr, 'POST', '/api/terminal/push');
-        xhr.send(formData);
+        },
     });
+    let result = {};
+    try {
+        result = JSON.parse(xhr.responseText || '{}');
+    } catch (_e) {
+        throw new Error('Vendor Boot上传响应解析失败');
+    }
+    if (xhr.status === 200 && result.success) {
+        updateUploadProgress(100, file.name, file.size, file.size);
+        addWorkerLog(uploadWorkerId, `Vendor Boot镜像上传完成: ${result.remote_path}`, 'success');
+        return result.remote_path;
+    }
+    throw new Error(result.error || `Vendor Boot上传失败: HTTP ${xhr.status}`);
 }
 
 // 轮询集群命令直至终结状态；completed 返回 result，failed/cancelled 抛错。

@@ -583,7 +583,10 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("stage_only: '1'", firmware)
         self.assertIn("finalizeForm.append('finalize_upload', '1')", firmware)
         self.assertIn("if (uploadResult.staged)", firmware)
-        self.assertIn("return await new Promise((resolve, reject)", chunks)
+        # Chunks travel on the shared XHR transport (document lifetime, actor
+        # header, timeouts); a document/caller cancellation is never retried.
+        self.assertEqual(chunks.count("new XMLHttpRequest()"), chunks.count("await window.gmsSendXhr("))
+        self.assertIn("if (error?.name === 'AbortError')", chunks)
         self.assertIn("const uploadError = error instanceof Error", chunks)
         self.assertIn("formData.append('chunk_size', chunkSize)", chunks)
         self.assertIn("chunk-upload.js?v=20260910-elev-recovery", shell)

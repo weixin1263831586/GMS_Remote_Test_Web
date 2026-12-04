@@ -30,65 +30,63 @@ async function handleUploadFile() {
 
         // Use XMLHttpRequest for upload progress
         const xhr = new XMLHttpRequest();
-
-        xhr.upload.addEventListener('progress', (e) => {
-            if (e.lengthComputable) {
-                const percentage = Math.round((e.loaded / e.total) * 100);
-                const transferred = formatBytes(e.loaded);
-                const total = formatBytes(e.total);
-                const elapsed = (Date.now() - startTime) / 1000;
-                const speed = elapsed > 0 ? formatBytes(e.loaded / elapsed) + '/s' : '';
-
-                progressFill.style.width = percentage + '%';
-                progressInfo.textContent = `上传中... ${percentage.toFixed(1)}% (${transferred}/${total}) ${speed}`;
-            }
-        });
-
-        xhr.addEventListener('load', () => {
-            if (xhr.status === 200) {
-                let response;
-                try {
-                    response = JSON.parse(xhr.responseText);
-                } catch (e) {
-                    addWorkerLog(workerId, '上传失败: 服务端返回非 JSON 响应', 'error');
-                    progressFill.style.width = '0%';
-                    progressInfo.textContent = '';
-                    return;
-                }
-                if (response.success) {
-                    progressFill.style.width = '100%';
-                    progressInfo.textContent = `上传完成 (${formatBytes(file.size)})`;
-                    addWorkerLog(workerId, `文件上传成功: ${response.remote_path || file.name}`, 'success');
-                    showToast('文件上传成功', 'success');
-
-                    setTimeout(() => {
-                        progressFill.style.width = '0%';
-                        progressInfo.textContent = '';
-                        fileInput.value = '';
-                        document.getElementById('drop-zone-text').style.display = 'block';
-                        document.getElementById('drop-zone-filename').style.display = 'none';
-                        document.getElementById('drop-zone-filename').textContent = '';
-                    }, 3000);
-                } else {
-                    addWorkerLog(workerId, '上传失败: ' + (response.error || '未知错误'), 'error');
-                    progressFill.style.width = '0%';
-                    progressInfo.textContent = '';
-                }
-            } else {
-                addWorkerLog(workerId, `上传失败: HTTP ${xhr.status}`, 'error');
-                progressFill.style.width = '0%';
-                progressInfo.textContent = '';
-            }
-        });
-
-        xhr.addEventListener('error', () => {
-            addWorkerLog(workerId, '上传失败: 网络错误', 'error');
+        const resetProgress = () => {
             progressFill.style.width = '0%';
             progressInfo.textContent = '';
-        });
+        };
+        try {
+            await window.gmsSendXhr(xhr, 'POST', '/api/terminal/push', formData, {
+                onUploadProgress: (e) => {
+                    if (e.lengthComputable) {
+                        const percentage = Math.round((e.loaded / e.total) * 100);
+                        const transferred = formatBytes(e.loaded);
+                        const total = formatBytes(e.total);
+                        const elapsed = (Date.now() - startTime) / 1000;
+                        const speed = elapsed > 0 ? formatBytes(e.loaded / elapsed) + '/s' : '';
 
-        window.gmsOpenApiXhr(xhr, 'POST', '/api/terminal/push');
-        xhr.send(formData);
+                        progressFill.style.width = percentage + '%';
+                        progressInfo.textContent = `上传中... ${percentage.toFixed(1)}% (${transferred}/${total}) ${speed}`;
+                    }
+                },
+            });
+        } catch (error) {
+            if (error?.name !== 'AbortError') addWorkerLog(workerId, '上传失败: ' + error.message, 'error');
+            resetProgress();
+            return;
+        }
+
+        let response;
+        try {
+            response = JSON.parse(xhr.responseText);
+        } catch (e) {
+            addWorkerLog(workerId, '上传失败: 服务端返回非 JSON 响应', 'error');
+            resetProgress();
+            return;
+        }
+        if (xhr.status !== 200) {
+            addWorkerLog(workerId, `上传失败: HTTP ${xhr.status}`, 'error');
+            resetProgress();
+            return;
+        }
+        if (!response.success) {
+            addWorkerLog(workerId, '上传失败: ' + (response.error || '未知错误'), 'error');
+            resetProgress();
+            return;
+        }
+
+        progressFill.style.width = '100%';
+        progressInfo.textContent = `上传完成 (${formatBytes(file.size)})`;
+        addWorkerLog(workerId, `文件上传成功: ${response.remote_path || file.name}`, 'success');
+        showToast('文件上传成功', 'success');
+
+        setTimeout(() => {
+            progressFill.style.width = '0%';
+            progressInfo.textContent = '';
+            fileInput.value = '';
+            document.getElementById('drop-zone-text').style.display = 'block';
+            document.getElementById('drop-zone-filename').style.display = 'none';
+            document.getElementById('drop-zone-filename').textContent = '';
+        }, 3000);
     } catch (error) {
         addLogEntry('文件上传失败: ' + error.message, 'error');
         document.getElementById('upload-progress-fill').style.width = '0%';

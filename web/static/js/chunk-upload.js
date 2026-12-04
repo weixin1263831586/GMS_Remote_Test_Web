@@ -30,6 +30,10 @@ function chunkUploadHttpError(status, result) {
     return error;
 }
 
+// 暂存状态查询是纯元数据读取，正常瞬间返回；响应迟迟不到说明连接或
+// 服务端已卡住，中止后由调用方重试，不再无限等待。
+const STATUS_RESPONSE_TIMEOUT_MS = 60 * 1000;
+
 /**
  * 分块上传大文件
  * @param {File} file - 要上传的文件
@@ -89,15 +93,6 @@ async function uploadFileInChunks(file, url, options = {}) {
         });
     }
 
-    function applyHeaders(xhr) {
-        if (!headers) return;
-        Object.entries(headers).forEach(([key, value]) => {
-            if (value !== undefined && value !== null) {
-                xhr.setRequestHeader(key, value);
-            }
-        });
-    }
-
     async function checkUploadedChunks() {
         const formData = new FormData();
         formData.append('check_chunks', '1');
@@ -109,34 +104,26 @@ async function uploadFileInChunks(file, url, options = {}) {
         if (contentFingerprint) formData.append('content_fingerprint', contentFingerprint);
         appendExtraFields(formData);
 
-        return new Promise((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.addEventListener('load', () => {
-                let result = {};
-                try {
-                    result = JSON.parse(xhr.responseText);
-                } catch (_e) {
-                    result = {};
-                }
-                if (xhr.status < 200 || xhr.status >= 300 || result.success === false) {
-                    reject(chunkUploadHttpError(xhr.status, result));
-                    return;
-                }
-                resolve({
-                    ...result,
-                    uploaded_chunks: Array.isArray(result.uploaded_chunks) ? result.uploaded_chunks : [],
-                    chunks_uploaded: result.chunks_uploaded || 0,
-                    total_chunks: result.total_chunks || totalChunks,
-                    progress: result.progress || 0,
-                    uploaded_size: result.uploaded_size || 0,
-                    total_size: result.total_size || fileSize,
-                });
-            });
-            xhr.addEventListener('error', () => reject(new Error('Network error while checking upload status')));
-            window.gmsOpenApiXhr(xhr, 'POST', url);
-            applyHeaders(xhr);
-            xhr.send(formData);
-        });
+        const xhr = new XMLHttpRequest();
+        await window.gmsSendXhr(xhr, 'POST', url, formData, {headers, responseTimeoutMs: STATUS_RESPONSE_TIMEOUT_MS});
+        let result = {};
+        try {
+            result = JSON.parse(xhr.responseText);
+        } catch (_e) {
+            result = {};
+        }
+        if (xhr.status < 200 || xhr.status >= 300 || result.success === false) {
+            throw chunkUploadHttpError(xhr.status, result);
+        }
+        return {
+            ...result,
+            uploaded_chunks: Array.isArray(result.uploaded_chunks) ? result.uploaded_chunks : [],
+            chunks_uploaded: result.chunks_uploaded || 0,
+            total_chunks: result.total_chunks || totalChunks,
+            progress: result.progress || 0,
+            uploaded_size: result.uploaded_size || 0,
+            total_size: result.total_size || fileSize,
+        };
     }
 
     // 上传单个块
@@ -162,61 +149,41 @@ async function uploadFileInChunks(file, url, options = {}) {
 
         try {
             const xhr = new XMLHttpRequest();
-
-            return await new Promise((resolve, reject) => {
-                // 上传进度
-                if (onChunkProgress) {
-                    xhr.upload.addEventListener('progress', (e) => {
-                        if (e.lengthComputable) {
-                            const chunkProgress = (e.loaded / e.total) * 100;
-                            onChunkProgress(chunkIndex, chunkProgress, e.loaded, e.total);
-                        }
-                    });
-                }
-
-                // 上传完成
-                xhr.addEventListener('load', () => {
-                    let errorResult = {};
-                    let parsed = true;
-                    try {
-                        errorResult = JSON.parse(xhr.responseText || '{}');
-                    } catch (_error) {
-                        parsed = false;
+            await window.gmsSendXhr(xhr, 'POST', url, formData, {
+                headers,
+                onUploadProgress: onChunkProgress ? e => {
+                    if (e.lengthComputable) {
+                        onChunkProgress(chunkIndex, (e.loaded / e.total) * 100, e.loaded, e.total);
                     }
-                    if (xhr.status === 200 && parsed && errorResult.success !== false) {
-                        const result = errorResult;
-                        if (result.upload_complete || result.message || (result.data && result.data.uploaded)) {
-                            completionResult = result;
-                        }
-                        uploadedChunks.add(chunkIndex);
-                        if (onProgress) {
-                            const progress = (uploadedChunks.size / totalChunks) * 100;
-                            onProgress(progress, uploadedChunks.size, totalChunks);
-                        }
-                        resolve(result);
-                    } else if (!parsed && xhr.status < 400) {
-                        reject(new Error('Invalid response'));
-                    } else {
-                        reject(chunkUploadHttpError(xhr.status, errorResult));
-                    }
-                });
-
-                // 上传错误
-                xhr.addEventListener('error', () => {
-                    reject(new Error('Network error'));
-                });
-
-                // 上传中止
-                xhr.addEventListener('abort', () => {
-                    reject(new Error('Upload aborted'));
-                });
-
-                // 发送请求
-                window.gmsOpenApiXhr(xhr, 'POST', url);
-                applyHeaders(xhr);
-                xhr.send(formData);
+                } : null,
             });
+            let errorResult = {};
+            let parsed = true;
+            try {
+                errorResult = JSON.parse(xhr.responseText || '{}');
+            } catch (_error) {
+                parsed = false;
+            }
+            if (xhr.status === 200 && parsed && errorResult.success !== false) {
+                const result = errorResult;
+                if (result.upload_complete || result.message || (result.data && result.data.uploaded)) {
+                    completionResult = result;
+                }
+                uploadedChunks.add(chunkIndex);
+                if (onProgress) {
+                    const progress = (uploadedChunks.size / totalChunks) * 100;
+                    onProgress(progress, uploadedChunks.size, totalChunks);
+                }
+                return result;
+            }
+            if (!parsed && xhr.status < 400) throw new Error('Invalid response');
+            throw chunkUploadHttpError(xhr.status, errorResult);
         } catch (error) {
+            // 文档/调用方取消（账号切换、页面销毁）不是分片失败：不重试、不告警。
+            if (error?.name === 'AbortError') {
+                failedChunks.push(chunkIndex);
+                throw error;
+            }
             console.warn(`[ChunkUpload] Chunk ${chunkIndex} failed (attempt ${retry + 1}):`, error);
 
             // 401/403 是会话/权限问题（如管理员提权过期），重试只会白白
@@ -289,7 +256,7 @@ async function uploadFileInChunks(file, url, options = {}) {
             file_size: fileSize
         };
     } catch (error) {
-        console.error('[ChunkUpload] Failed:', error);
+        if (error?.name !== 'AbortError') console.error('[ChunkUpload] Failed:', error);
         const uploadError = error instanceof Error ? error : new Error(error?.error || String(error));
         uploadError.upload_id = uploadId;
         uploadError.uploaded_chunks = Array.from(uploadedChunks);
@@ -345,41 +312,30 @@ async function uploadFileRegular(file, url, options = {}) {
 
     if (onStart) onStart();
 
-    return new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        const formData = new FormData();
-        formData.append('file', file);
-
-        xhr.upload.addEventListener('progress', (e) => {
-            if (e.lengthComputable && onProgress) {
-                const progress = (e.loaded / e.total) * 100;
-                onProgress(progress, e.loaded, e.total);
-            }
-        });
-
-        xhr.addEventListener('load', () => {
-            if (xhr.status === 200) {
-                try {
-                    const result = JSON.parse(xhr.responseText);
-                    if (onComplete) onComplete(result);
-                    resolve(result);
-                } catch (e) {
-                    reject(new Error('Invalid response'));
+    const formData = new FormData();
+    formData.append('file', file);
+    const xhr = new XMLHttpRequest();
+    try {
+        await window.gmsSendXhr(xhr, 'POST', url, formData, {
+            onUploadProgress: (e) => {
+                if (e.lengthComputable && onProgress) {
+                    onProgress((e.loaded / e.total) * 100, e.loaded, e.total);
                 }
-            } else {
-                reject(new Error(`HTTP ${xhr.status}`));
-            }
+            },
         });
-
-        xhr.addEventListener('error', () => {
-            const err = new Error('Network error');
-            if (onError) onError(err);
-            reject(err);
-        });
-
-        window.gmsOpenApiXhr(xhr, 'POST', url);
-        xhr.send(formData);
-    });
+    } catch (error) {
+        if (onError && error?.name !== 'AbortError') onError(error);
+        throw error;
+    }
+    if (xhr.status !== 200) throw new Error(`HTTP ${xhr.status}`);
+    let result;
+    try {
+        result = JSON.parse(xhr.responseText);
+    } catch (e) {
+        throw new Error('Invalid response');
+    }
+    if (onComplete) onComplete(result);
+    return result;
 }
 
 /**

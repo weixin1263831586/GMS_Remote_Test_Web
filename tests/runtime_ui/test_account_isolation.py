@@ -131,9 +131,7 @@ class AccountIsolationTests(RuntimeUiHarness):
 
             self.assertEqual(shell.evaluate("gmsExpectedDocumentActor()"), "user:" + admin_id)
             shell.evaluate("""() => {
-                const xhr = new XMLHttpRequest();
-                gmsOpenApiXhr(xhr, 'POST', '/api/auth/logout?transport_probe=1');
-                xhr.send();
+                gmsSendXhr(new XMLHttpRequest(), 'POST', '/api/auth/logout?transport_probe=1').catch(() => {});
             }""")
             shell.wait_for_function("() => probeCaptured()")
             with shell.expect_response(lambda response: response.url == logout_probe) as uploaded:
@@ -142,6 +140,58 @@ class AccountIsolationTests(RuntimeUiHarness):
             self.assertEqual(shell.request.get(f"{endpoint}/status").json()["user"]["username"], "transport-user")
         finally:
             context.close()
+
+    def test_in_flight_xhr_is_aborted_when_the_document_identity_ends(self):
+        """XHR 上传与 fetch 同属文档生命周期：在途请求随账号切换/页面销毁中止，
+        取消与超时都以 rejected Promise 收口，绝不把迟到响应交给下一个身份。"""
+        page = self.new_page()
+        held = []
+        probes = [f"{self.base_url}/api/auth/status?xhr_lifetime_probe={index}" for index in range(3)]
+        try:
+            def load_session_runtime(route):
+                if route.request.url.split('?', 1)[0].endswith('/static/js/browser-session.js'):
+                    route.continue_()
+                else:
+                    route.abort()
+
+            def hold_probe(route):
+                held.append(route)  # never continued: the request stays in flight
+
+            page.route('**/*.js*', load_session_runtime)
+            page.route('**/api/auth/status?xhr_lifetime_probe=*', hold_probe)
+            page.goto(f'{self.base_url}/cluster', wait_until='domcontentloaded')
+            result = page.evaluate(r"""async urls => {
+                const outcome = promise => Promise.race([
+                    promise.then(() => 'resolved', error => 'rejected:' + error.name),
+                    new Promise(resolve => setTimeout(() => resolve('timeout'), 5000)),
+                ]);
+                const events = [];
+                const documentHeld = new XMLHttpRequest();
+                for (const name of ['abort', 'load', 'error']) {
+                    documentHeld.addEventListener(name, () => events.push(name));
+                }
+                const documentOutcome = outcome(gmsSendXhr(documentHeld, 'GET', urls[0]));
+                const controller = new AbortController();
+                const callerOutcome = outcome(gmsSendXhr(
+                    new XMLHttpRequest(), 'GET', urls[1], undefined, {signal: controller.signal}));
+                const idleOutcome = outcome(gmsSendXhr(
+                    new XMLHttpRequest(), 'GET', urls[2], undefined, {responseTimeoutMs: 200}));
+                await new Promise(resolve => setTimeout(resolve, 400));
+                controller.abort();
+                GmsDocumentAbort.abort();
+                return {
+                    document: await documentOutcome, caller: await callerOutcome, idle: await idleOutcome,
+                    events, documentStatus: documentHeld.status,
+                };
+            }""", probes)
+            self.assertEqual(len(held), 3)
+            self.assertEqual(result['document'], 'rejected:AbortError')
+            self.assertEqual(result['caller'], 'rejected:AbortError')
+            self.assertEqual(result['idle'], 'rejected:TimeoutError')
+            self.assertEqual(result['events'], ['abort'])
+            self.assertEqual(result['documentStatus'], 0)
+        finally:
+            page.close()
 
     def test_three_accounts_same_browser_private_shortcuts_and_revoked_socket(self):
         page = self.new_page()

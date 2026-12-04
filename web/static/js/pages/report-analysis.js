@@ -447,79 +447,45 @@ async function handleReportFile(file) {
     }
 }
 
-function postFormDataWithProgress(url, formData, onProgress, activityToken = null) {
-    return new Promise((resolve, reject) => {
-        const generation = ++reportUploadGeneration;
-        if (currentReportUploadRequest && currentReportUploadRequest.readyState !== 4) {
-            currentReportUploadRequest.abort();
+async function postFormDataWithProgress(url, formData, onProgress, activityToken = null) {
+    const generation = ++reportUploadGeneration;
+    if (currentReportUploadRequest && currentReportUploadRequest.readyState !== 4) {
+        currentReportUploadRequest.abort();
+    }
+
+    const xhr = new XMLHttpRequest();
+    currentReportUploadRequest = xhr;
+    const isCurrent = () => generation === reportUploadGeneration && currentReportUploadRequest === xhr;
+    const abortError = () => Object.assign(new Error('上传已取消'), {name: 'AbortError'});
+    xhr.upload.addEventListener('load', () => {
+        if (isCurrent() && activityToken !== null) {
+            setReportAnalysisActivityPhase(
+                activityToken, '服务端正在解析测试报告',
+                '文件上传完成，正在解压并统计测试结果；大报告可能耗时较长'
+            );
         }
-
-        const xhr = new XMLHttpRequest();
-        currentReportUploadRequest = xhr;
-        let settled = false;
-
-        const isCurrent = () => (
-            generation === reportUploadGeneration && currentReportUploadRequest === xhr
-        );
-        const cleanup = () => {
-            if (currentReportUploadRequest === xhr) currentReportUploadRequest = null;
-        };
-        const abortError = () => {
-            const error = new Error('上传已取消');
-            error.name = 'AbortError';
-            return error;
-        };
-        const settle = (callback, value) => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            callback(value);
-        };
-
-        xhr.upload.addEventListener('progress', (event) => {
-            if (isCurrent() && event.lengthComputable && event.total > 0 && onProgress) {
-                onProgress((event.loaded / event.total) * 100, event.loaded, event.total);
-            }
-        });
-        xhr.upload.addEventListener('load', () => {
-            if (isCurrent() && activityToken !== null) {
-                setReportAnalysisActivityPhase(
-                    activityToken, '服务端正在解析测试报告',
-                    '文件上传完成，正在解压并统计测试结果；大报告可能耗时较长'
-                );
-            }
-        });
-
-        xhr.addEventListener('load', () => {
-            if (!isCurrent()) {
-                settle(reject, abortError());
-                return;
-            }
-
-            let result = null;
-            try {
-                result = JSON.parse(xhr.responseText || '{}');
-            } catch (error) {
-                settle(reject, new Error('服务器返回无效JSON'));
-                return;
-            }
-
-            if (xhr.status >= 200 && xhr.status < 300) {
-                settle(resolve, { result, generation });
-                return;
-            }
-
-            settle(reject, new Error(result.message || result.error || result.detail || `HTTP ${xhr.status}`));
-        });
-
-        xhr.addEventListener('error', () => {
-            settle(reject, isCurrent() ? new Error('网络错误') : abortError());
-        });
-        xhr.addEventListener('abort', () => settle(reject, abortError()));
-
-        window.gmsOpenApiXhr(xhr, 'POST', url);
-        xhr.send(formData);
     });
+    try {
+        await window.gmsSendXhr(xhr, 'POST', url, formData, {
+            onUploadProgress: event => {
+                if (isCurrent() && event.lengthComputable && event.total > 0 && onProgress) {
+                    onProgress((event.loaded / event.total) * 100, event.loaded, event.total);
+                }
+            },
+        });
+        if (!isCurrent()) throw abortError();
+
+        let result = null;
+        try {
+            result = JSON.parse(xhr.responseText || '{}');
+        } catch (error) {
+            throw new Error('服务器返回无效JSON');
+        }
+        if (xhr.status >= 200 && xhr.status < 300) return { result, generation };
+        throw new Error(result.message || result.error || result.detail || `HTTP ${xhr.status}`);
+    } finally {
+        if (currentReportUploadRequest === xhr) currentReportUploadRequest = null;
+    }
 }
 
 async function handleReportFolder(files) {

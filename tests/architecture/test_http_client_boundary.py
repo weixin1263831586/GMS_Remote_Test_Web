@@ -201,24 +201,85 @@ FRONTEND_DIRECT_FETCH_FILES: dict[str, str] = {
 }
 
 
+def _frontend_source_files() -> list[Path]:
+    paths = [path for root in ("web/static/js", "features") for path in (ROOT / root).rglob("*.js")]
+    return [
+        path for path in sorted(paths)
+        if not {"vendor", "lib", "tests"} & set(path.relative_to(ROOT).parts)
+    ]
+
+
+def _without_line_comments(text: str) -> str:
+    """Drop ``//`` comments so a documented example does not count as a call."""
+    return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
+
+
+def _has_direct_fetch(text: str) -> bool:
+    return re.search(r"(?<![\w$.])(?:(?:window|globalThis)\.)?fetch\s*\(", _without_line_comments(text)) is not None
+
+
 def _frontend_direct_fetch_files() -> list[str]:
     hits: list[str] = []
-    paths = [path for root in ("web/static/js", "features") for path in (ROOT / root).rglob("*.js")]
-    for path in sorted(paths):
-        relative = path.relative_to(ROOT).as_posix()
-        if {"vendor", "lib", "tests"} & set(path.relative_to(ROOT).parts):
-            continue
+    for path in _frontend_source_files():
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        # Strip line comments so a documented example does not count as a call.
-        for line in text.splitlines():
-            stripped = line.split("//", 1)[0]
-            if re.search(r"(?<![\w$.])(?:(?:window|globalThis)\.)?fetch\s*\(", stripped):
-                hits.append(relative)
-                break
+        if _has_direct_fetch(text):
+            hits.append(path.relative_to(ROOT).as_posix())
     return hits
+
+
+# Frontend: XMLHttpRequest joins the document lifetime only through
+# gmsSendXhr (browser-session.js), which registers the request for abort on
+# account switch or teardown, carries the expected-actor header and settles
+# the Promise on load, error, abort and timeout. Every file that creates an
+# XHR is listed; each created XHR must be sent through the helper.
+XHR_HELPER = "web/static/js/browser-session.js"
+FRONTEND_XHR_FILES: dict[str, str] = {
+    "web/static/js/chunk-upload.js": "chunked and small uploads with progress",
+    "web/static/js/pages/report-analysis.js": "report upload with progress",
+    "web/static/js/pages/firmware-burn.js": "server-path burn request on the progress-capable transport",
+    "web/static/js/pages/firmware-burn-gsi.js": "vendor image push with progress",
+    "web/static/js/pages/file-browser.js": "terminal push with progress",
+    "web/static/js/shell/shell-personal-knowledge.js": "knowledge upload with server-side progress",
+}
+
+
+def _xhr_violations(relative: str, text: str) -> list[str]:
+    """Return the XHR rule violations of one frontend file."""
+    code = _without_line_comments(text)
+    created = len(re.findall(r"new\s+XMLHttpRequest\s*\(", code))
+    if relative == XHR_HELPER:
+        return []
+    if not created:
+        if relative in FRONTEND_XHR_FILES:
+            return [f"{relative}: registered but creates no XMLHttpRequest; remove the entry"]
+        return []
+    if relative not in FRONTEND_XHR_FILES:
+        return [
+            f"{relative}: creates an XMLHttpRequest outside the registered files; send it through "
+            "gmsSendXhr() from browser-session.js (or register why the helper does not fit)",
+        ]
+    sent = len(re.findall(r"gmsSendXhr\s*\(", code))
+    if sent != created:
+        return [
+            f"{relative}: {created} XMLHttpRequest created but {sent} sent through gmsSendXhr(); "
+            "a raw send() skips the document lifetime, the actor header and the timeout",
+        ]
+    return []
+
+
+def _frontend_xhr_violations() -> list[str]:
+    violations: list[str] = []
+    for path in _frontend_source_files():
+        relative = path.relative_to(ROOT).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        violations.extend(_xhr_violations(relative, text))
+    return violations
 
 
 class FrontendFetchBoundaryTests(unittest.TestCase):
@@ -234,6 +295,48 @@ class FrontendFetchBoundaryTests(unittest.TestCase):
     def test_registered_frontend_files_still_use_raw_fetch(self):
         stale = sorted(FRONTEND_DIRECT_FETCH_FILES.keys() - set(_frontend_direct_fetch_files()))
         self.assertEqual(stale, [], "stale frontend fetch registry entries; remove them")
+
+
+class FrontendXhrBoundaryTests(unittest.TestCase):
+    def test_every_xhr_is_sent_through_the_document_lifetime_helper(self):
+        self.assertEqual(
+            _frontend_xhr_violations(), [],
+            "new XMLHttpRequest outside the registered files, or one sent without gmsSendXhr(); "
+            "a raw send() is not aborted on account switch and never times out",
+        )
+
+    def test_xhr_helper_is_loaded_with_every_page_that_creates_an_xhr(self):
+        """The helper lives in browser-session.js; a page creating an XHR without it fails at runtime."""
+        helper = (ROOT / XHR_HELPER).read_text(encoding="utf-8")
+        self.assertIn("window.gmsSendXhr = function", helper)
+
+
+class BoundaryRuleSelfTests(unittest.TestCase):
+    """Positive and negative examples: each rule must flag violations, not only pass on the current tree."""
+
+    def test_xhr_rule(self):
+        self.assertEqual(
+            _xhr_violations("web/static/js/chunk-upload.js", "const xhr = new XMLHttpRequest();\n"
+                          "await window.gmsSendXhr(xhr, 'POST', url, body);"),
+            [],
+        )
+        self.assertEqual(_xhr_violations("web/static/js/pages/clean.js", "export const value = 1;"), [])
+        self.assertEqual(_xhr_violations("web/static/js/pages/clean.js", "// new XMLHttpRequest()\nconst a = 1;"), [])
+        self.assertEqual(_xhr_violations(XHR_HELPER, "xhr.send(body)"), [])
+        # Unregistered file bypassing the helper.
+        self.assertTrue(_xhr_violations("web/static/js/pages/rogue.js", "const xhr = new XMLHttpRequest(); xhr.send(body);"))
+        # Registered file that creates more XHRs than it sends through the helper.
+        self.assertTrue(_xhr_violations("web/static/js/chunk-upload.js", "const a = new XMLHttpRequest();\n"
+                                      "gmsSendXhr(a, 'POST', url);\nconst b = new XMLHttpRequest(); b.send(body);"))
+        # Stale registry entry.
+        self.assertTrue(_xhr_violations("web/static/js/pages/file-browser.js", "export const value = 1;"))
+
+    def test_direct_fetch_rule(self):
+        self.assertTrue(_has_direct_fetch("const response = await fetch('/api/x');"))
+        self.assertTrue(_has_direct_fetch("window.fetch(url, {method: 'POST'})"))
+        self.assertFalse(_has_direct_fetch("// fetch() example only\nconst response = await apiCall('/api/x');"))
+        self.assertFalse(_has_direct_fetch("state.fetch = load; state.fetch(record);"))
+        self.assertFalse(_has_direct_fetch("const response = await apiCall(url);"))
 
 
 if __name__ == "__main__":
