@@ -109,18 +109,10 @@
         const persistedContext = {...context, device_ids: [...context.device_ids]};
         persistPromise = (async () => {
             try {
-                const response = await fetch('/api/users/workspace-context', {
-                    method: 'PATCH',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify(persistedContext)
+                const payload = await window.GmsApi.requestJson('/api/users/workspace-context', {
+                    method: 'PATCH', cache: 'no-store',
+                    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(persistedContext),
                 });
-                if (!response.ok) {
-                    if (response.status === 401 && typeof window.showAuthGate === 'function') {
-                        window.showAuthGate(false);
-                    }
-                    throw new Error(`HTTP ${response.status}`);
-                }
-                const payload = await response.json();
                 const serverContext = payload?.data?.context;
                 // A response for an older host selection is only an ACK. It
                 // must never roll the browser context back after another
@@ -192,9 +184,7 @@
     async function loadClusterStatus() {
         const status = await clusterStatusReady;
         if (status) return status;
-        const response = await fetch('/api/cluster/status', {cache: 'no-store'});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
+        return window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store'});
     }
 
     async function loadClusterWorkers(forceRefresh = false) {
@@ -203,9 +193,7 @@
                 && Date.now() - Number(cached.loadedAt || 0) < 5000) {
             return cached.workers;
         }
-        const response = await fetch('/api/cluster/workers', {cache: 'no-store'});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = await response.json();
+        const payload = await window.GmsApi.requestJson('/api/cluster/workers', {cache: 'no-store'});
         const workers = Array.isArray(payload.workers) ? payload.workers : [];
         window.clusterWorkersSnapshot = {workers, loadedAt: Date.now()};
         return workers;
@@ -236,12 +224,11 @@
             await new Promise(resolve => window.addEventListener('gms:auth-ready', resolve, {once: true}));
         }
         try {
-            const [response, clusterResponse] = await Promise.all([
-                fetch('/api/users/workspace-context', {cache: 'no-store'}),
-                fetch('/api/cluster/status', {cache: 'no-store'}).catch(() => null)
+            const [payload, clusterStatus] = await Promise.all([
+                window.GmsApi.requestJson('/api/users/workspace-context', {cache: 'no-store'}),
+                window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store'}).catch(() => null),
             ]);
-            if (clusterResponse?.ok) {
-                clusterStatus = await clusterResponse.json();
+            if (clusterStatus) {
                 localWorkerId = String(clusterStatus.local_worker_id || localWorkerId);
                 knownWorkerIds.clear();
                 knownWorkerIds.add(localWorkerId);
@@ -256,14 +243,15 @@
                     };
                 }
             }
-            if (!response.ok && response.status === 401 && typeof window.showAuthGate === 'function') {
-                window.showAuthGate(false);
-            }
-            if (!response.ok) throw new Error(`读取已保存的工作区模式失败 (HTTP ${response.status})`);
-            const payload = await response.json();
             if (!payload?.data?.context) throw new Error('服务端未返回已保存的工作区模式');
             context = normalize(payload.data.context);
         } catch (error) {
+            // The context load is what decides whether a 401 is a lapsed
+            // session: surface the login layer before the mode is reported
+            // unavailable, so the page does not settle on the error label.
+            if (error?.status === 401 && typeof window.showAuthGate === 'function') {
+                window.showAuthGate(false);
+            }
             rejectReady(error);
             const label = document.getElementById('cluster-mode-label');
             if (label) label.textContent = '模式读取失败，请刷新';

@@ -34,8 +34,7 @@ async function loadReportWorkersOnce() {
             ? snapshot.workers
             : null;
         if (!Array.isArray(workers)) {
-            const response = await fetch('/api/cluster/workers', {cache: 'no-store'});
-            const payload = await response.json();
+            const payload = await apiCall('/api/cluster/workers', 'GET', null, {cache: 'no-store', silentToast: true});
             workers = Array.isArray(payload.workers) ? payload.workers : [];
             window.clusterWorkersSnapshot = {workers, loadedAt: Date.now()};
         }
@@ -686,21 +685,9 @@ async function analyzeReport(timestamp, reportId = '') {
                     report_timestamp: timestamp,
                     report_id: reportId || reportRow?.dataset.reportId || ''
                 });
-                const resp = await fetch('/api/reports/analyze', {
-                    method: 'POST',
-                    body: formData,
-                    signal: controller.signal
-                });
+                const data = await apiCall('/api/reports/analyze', 'POST', formData,
+                    {signal: controller.signal, silentToast: true});
                 if (!isReportAnalysisActivityCurrent(activity)) return;
-                const data = await resp.json();
-                if (!isReportAnalysisActivityCurrent(activity)) return;
-                if (!resp.ok || !data.success) {
-                    const reason = data.error || data.message || '报告分析失败';
-                    finishReportAnalysisActivity(activity, reason);
-                    notifyOperationResult('报告分析失败', reason, 'error',
-                        'report-analysis', { timestamp });
-                    return;
-                }
                 displayReportAnalysis(data.data);
                 finishReportAnalysisActivity(activity);
                 notifyOperationResult(

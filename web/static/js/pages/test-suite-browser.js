@@ -234,9 +234,8 @@ async function loadSuiteWorkerSelector(signal = window.GmsPageLifecycle?.signalF
     _suiteWorkerSelectorSignal = signal;
     select.disabled = true;
     _suiteWorkerSelectorPromise = (async () => { try {
-        const response = await fetch('/api/cluster/workers', {cache: 'no-store', signal});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = await response.json();
+        const payload = await apiCall('/api/cluster/workers', 'GET', null,
+            {cache: 'no-store', signal, silentToast: true});
         await (window.GmsWorkspace?.ready || Promise.resolve());
         signal?.throwIfAborted();
         const workspace = window.GmsWorkspace?.get?.() || {};
@@ -324,9 +323,8 @@ async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPage
         }
     }
     const generation = ++_browserSuitesRequestGeneration;
-    const response = await fetch(`/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`, {cache: 'no-store', signal});
-    if (!response.ok) throw new Error('加载 Worker 套件失败');
-    const payload = await response.json();
+    const payload = await apiCall(`/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`, 'GET', null,
+        {cache: 'no-store', signal, silentToast: true});
     signal?.throwIfAborted();
     if (generation !== _browserSuitesRequestGeneration) {
         // Stale response for a previous worker target.

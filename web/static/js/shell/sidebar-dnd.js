@@ -66,18 +66,9 @@ function saveSidebarOrder() {
 
 async function saveSidebarOrderToBackend(order) {
     try {
-        const response = await fetch('/api/sidebar-order', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ order })
-        });
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-        const data = await response.json();
-        if (data.success === false) {
-            throw new Error(data.error || 'Save failed');
-        }
+        // Fire-and-forget: the local order is already applied and stored, so a
+        // backend failure is logged instead of interrupting the user.
+        await apiCall('/api/sidebar-order', 'POST', {order}, {silentToast: true});
     } catch (e) {
         console.error('[Sidebar] Failed to save to backend:', e);
     }

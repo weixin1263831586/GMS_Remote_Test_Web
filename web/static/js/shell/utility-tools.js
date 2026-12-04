@@ -490,8 +490,8 @@ async function ut_promptNewSuiteDownloads(sources, runId) {
     try {
         const params = new URLSearchParams({ limit: '20', run_id: String(runId) });
         (Array.isArray(sources) ? sources : []).forEach(source => params.append('source_key', source));
-        const response = await fetch('/api/gms-update-center/artifacts/new?' + params.toString());
-        const result = await response.json();
+        const result = await apiCall('/api/gms-update-center/artifacts/new?' + params.toString(), 'GET', null,
+            {silentToast: true});
         const items = result && result.data && Array.isArray(result.data.items) ? result.data.items : [];
         if (!items.length) return;
         const first = items[0];
@@ -533,15 +533,7 @@ async function downloadTestSuite() {
     if (barEl) barEl.style.width = '0%';
     if (percentEl) percentEl.textContent = '0%';
     try {
-        const response = await fetch('/api/test/suites/download-url', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url })
-        });
-        const result = await response.json();
-        if (!response.ok || !result.success) {
-            throw new Error(result.error || result.message || '启动下载失败');
-        }
+        const result = await apiCall('/api/test/suites/download-url', 'POST', {url}, {silentToast: true});
         showToast(result.message || '下载任务已启动', 'success');
         if (result.task_id) {
             pollTestSuiteDownload(result.task_id, button);
@@ -564,11 +556,8 @@ async function pollTestSuiteDownload(taskId, button) {
     const barEl = document.getElementById('suite-progress-bar');
     const percentEl = document.getElementById('suite-progress-percent');
     try {
-        const response = await fetch('/api/test/suites/download-status/' + encodeURIComponent(taskId));
-        const result = await response.json();
-        if (!response.ok || !result.success) {
-            throw new Error(result.error || '下载状态查询失败');
-        }
+        const result = await apiCall('/api/test/suites/download-status/' + encodeURIComponent(taskId), 'GET', null,
+            {silentToast: true});
         const task = result.task || {};
         const progress = Math.max(0, Math.min(100, Number(task.progress || 0)));
         if (statusEl) statusEl.textContent = task.message || task.status || '下载中...';
@@ -803,13 +792,7 @@ async function ut_browseFiles() {
 
 async function ut_loadToolDir(subpath) {
     try {
-        const r = await fetch('/api/tools/browse', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: subpath })
-        });
-        const data = await r.json();
-        if (!data.success) { showToast('加载失败: ' + (data.error || ''), 'error'); return; }
+        const data = await apiCall('/api/tools/browse', 'POST', {path: subpath}, {silentToast: true});
         state.fileBrowser.currentPath = data.path || '';
         const pathDisplay = document.getElementById('file-browser-current-path');
         pathDisplay.textContent = '可下载工具清单';

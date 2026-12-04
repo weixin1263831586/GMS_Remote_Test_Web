@@ -176,16 +176,14 @@ async function autoFetchIcon(url) {
         const domain = urlObj.hostname;
 
         try {
-            const response = await fetch(`/api/favicon/fetch?url=${encodeURIComponent(url)}`);
-            if (response.ok) {
-                const result = await response.json();
-                const iconData = result.data || {};
-                if (result.success && iconData.icon_url) {
-                    iconInput.value = iconData.icon_url;
-                    showIconPreview(iconInput.value);
-                    debugLog(`✅ 自动获取图标成功: ${iconData.icon_url} (${iconData.icon_type}, ${iconData.source})`);
-                    return;
-                }
+            const result = await apiCall(`/api/favicon/fetch?url=${encodeURIComponent(url)}`, 'GET', null,
+                {silentToast: true});
+            const iconData = result.data || {};
+            if (result.success && iconData.icon_url) {
+                iconInput.value = iconData.icon_url;
+                showIconPreview(iconInput.value);
+                debugLog(`✅ 自动获取图标成功: ${iconData.icon_url} (${iconData.icon_type}, ${iconData.source})`);
+                return;
             }
         } catch (apiError) {
             console.warn('API获取图标失败，使用本地兜底:', apiError);
