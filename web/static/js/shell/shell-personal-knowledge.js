@@ -1737,6 +1737,7 @@
         function kbSetUploadStatus(message = '', percent = null) {
             const status = document.getElementById('kb-upload-status');
             if (!status) return;
+            ModalManager.setMinimizedTitle('kb-upload-modal', [message, percent === null ? '' : typeof percent === 'number' ? percent + '%' : percent].filter(Boolean).join(' · '));
             if (percent === null) {
                 status.textContent = message;
                 return;
@@ -1785,7 +1786,8 @@
         }
 
         function kbOpenUpload(policy = false, versionDocId = '') {
-            if (kbState.uploadBusy || kbState.treeBusy) return;
+            if (kbState.uploadBusy || ModalManager.isMinimized('kb-upload-modal')) { kbRestoreUpload(); return; }
+            if (kbState.treeBusy) return;
             if (versionDocId ? !kbCanManageDocument() || kbState.currentDocId !== versionDocId
                 : policy ? state.currentUser?.role !== 'admin' || !state.elevated : !kbCanManageSpace()) return;
             kbBindUploadDropZone();
@@ -1805,7 +1807,16 @@
             kbSetUploadStatus();
             ModalManager.open('kb-upload-modal');
         }
-        function kbCloseUpload() { ModalManager.close('kb-upload-modal'); }
+        function kbMinimizeUpload() {
+            const status = document.getElementById('kb-upload-status');
+            const parts = [...status.children].map(node => node.textContent);
+            ModalManager.minimize('kb-upload-modal', parts.join(' · ') || status.textContent || '等待选择文件');
+        }
+        function kbRestoreUpload() { ModalManager.restore('kb-upload-modal'); }
+        function kbCloseUpload() {
+            if (kbState.uploadBusy && ModalManager.isOpen('kb-upload-modal')) { kbMinimizeUpload(); return; }
+            if (!kbState.uploadBusy) ModalManager.close('kb-upload-modal');
+        }
 
         function kbUploadTransport(uploadId, onProgress) {
             return (url, options) => new Promise((resolve, reject) => {
@@ -1887,6 +1898,8 @@
             const parent = kbState.policyImport ? '' : kbState.currentParent;
             const generation = kbState.docGeneration;
             kbState.uploadBusy = true;
+            const closeChip = document.querySelector('#kb-upload-minimized [data-click="kbCloseUpload"]');
+            if (closeChip) closeChip.disabled = true;
             let lastDocId = '';
             let duplicates = 0, historical = 0;
             try {
@@ -1920,20 +1933,26 @@
                     if (doc.import_status === 'duplicate') duplicates++;
                     if (doc.import_status === 'existing_version') historical++;
                 }
-                kbCloseUpload();
+                const background = !ModalManager.isOpen('kb-upload-modal');
+                ModalManager.close('kb-upload-modal');
+                if (background && !duplicates && !historical) showToast('知识库上传已完成', 'success');
                 if (!target && (duplicates || historical)) {
                     showToast(`新增 ${files.length - duplicates - historical} 份，已存在 ${duplicates} 份，历史版本 ${historical} 份，未重复导入`, 'info');
                 }
                 await kbRefreshAll();
-                if (lastDocId && generation === kbState.docGeneration) await kbOpenDoc(lastDocId);
+                if (!background && lastDocId && generation === kbState.docGeneration) await kbOpenDoc(lastDocId);
             } catch (e) {
-                kbSetUploadStatus(e.message || '上传失败');
+                if (!window.GmsDocumentAbort.signal.aborted) {
+                    kbSetUploadStatus(e.message || '上传失败');
+                    if (!ModalManager.isOpen('kb-upload-modal')) showToast(e.message || '上传失败', 'error');
+                }
             } finally {
                 kbState.uploadBusy = false;
+                if (closeChip) closeChip.disabled = false;
             }
         }
 
-        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbDeleteSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbOpenUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
+        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbDeleteSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbOpenUpload, kbMinimizeUpload, kbRestoreUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
 
         async function saveToWiki(payload) {
             const notebookSpaces = {
