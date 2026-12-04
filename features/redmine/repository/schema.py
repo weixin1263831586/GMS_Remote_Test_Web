@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
 from foundation.timestamps import local_clock, register_sqlite_time_functions, utc_iso
 
 from ..users import (
@@ -16,6 +17,18 @@ from ..users import (
 
 
 logger = logging.getLogger(__name__)
+
+REDMINE_SCAN = register_task_kind(TaskKindContract(
+    kind="redmine_scan",
+    transitions={"running": {"done", "failed", "interrupted"}},
+    phases={
+        "running": TaskPhase.RUNNING,
+        "done": TaskPhase.SUCCEEDED,
+        "failed": TaskPhase.FAILED,
+        "interrupted": TaskPhase.FAILED,
+    },
+    terminal=frozenset({"done", "failed", "interrupted"}),
+))
 
 
 class RepositorySchemaMixin:
@@ -377,19 +390,29 @@ class RepositorySchemaMixin:
         columns = ", ".join(f"{key}=?" for key in fields)
         values = [self._json_value(value) if key.endswith("_json") else value for key, value in fields.items()]
         with sqlite_transaction(self.connect()) as conn:
+            if "status" in fields:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute(
+                    "SELECT status FROM redmine_agent_runs WHERE run_id=?", (run_id,),
+                ).fetchone()
+                if current is None or not validate_transition("redmine_scan", current["status"], fields["status"]):
+                    return
             conn.execute(f"UPDATE redmine_agent_runs SET {columns} WHERE run_id=?", [*values, run_id])
 
     def mark_stale_running_runs(self) -> int:
+        eligible = tuple(status for status in REDMINE_SCAN.transitions
+                         if validate_transition("redmine_scan", status, "interrupted"))
+        placeholders = ", ".join("?" for _ in eligible)
         with sqlite_transaction(self.connect()) as conn:
             cursor = conn.execute(
-                """
+                f"""
                 UPDATE redmine_agent_runs
                 SET status='interrupted',
                     finished_at=?,
                     error='Process restarted before this scan finished'
-                WHERE status='running'
+                WHERE status IN ({placeholders})
                 """,
-                (utc_iso(),),
+                (utc_iso(), *eligible),
             )
             return cursor.rowcount
 

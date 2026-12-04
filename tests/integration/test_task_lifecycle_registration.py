@@ -4,8 +4,10 @@ import unittest
 
 import features.apk.service
 import features.automation.models
+import features.build.models
 import features.cluster.state_machine
-import features.gms.radar.repository  # noqa: F401 -- registers the radar contract
+import features.gms.radar.repository
+import features.redmine.repository.schema  # noqa: F401 -- registers the Redmine scan contract
 from foundation.task_lifecycle import (
     TaskPhase,
     can_cancel,
@@ -14,13 +16,14 @@ from foundation.task_lifecycle import (
     is_terminal,
     registered_task_kinds,
     task_kind,
+    validate_transition,
 )
 
 
 class RegisteredContractTests(unittest.TestCase):
     def test_every_business_kind_declares_one_contract(self):
         self.assertTrue(
-            {"apk_analysis", "automation_run", "cluster_job", "radar_scan"} <= set(registered_task_kinds())
+            {"apk_analysis", "automation_run", "build_job", "cluster_job", "radar_scan", "redmine_scan"} <= set(registered_task_kinds())
         )
 
     def test_common_phases_cover_every_kind(self):
@@ -49,3 +52,10 @@ class RegisteredContractTests(unittest.TestCase):
         self.assertTrue(run.allows("testing", "cancelled"))
         self.assertTrue(run.allows("queued", "failed"))
         self.assertFalse(run.allows("completed", "testing"))
+
+
+    def test_build_and_redmine_terminal_rules(self):
+        self.assertTrue(validate_transition("build_job", "queued", "running"))
+        self.assertFalse(validate_transition("build_job", "completed", "running"))
+        self.assertTrue(validate_transition("redmine_scan", "running", "done"))
+        self.assertFalse(validate_transition("redmine_scan", "interrupted", "done"))

@@ -83,3 +83,13 @@ def test_scheduled_retry_budget_survives_restart_and_claim_closes_occurrence(tmp
     assert restarted.create_run('scheduled-id', 'scheduled', '', '', 10, scheduled_day=day)
     assert not restarted.create_run('duplicate', 'scheduled', '', '', 10, scheduled_day=day)
     assert reserve(restarted, 160, '2026-12-04')
+
+
+def test_late_redmine_worker_cannot_overwrite_terminal_scan(tmp_path):
+    repository = RedmineAgentDB(tmp_path / 'redmine.sqlite3', tmp_path / 'docs')
+    assert repository.create_run('scan-1', 'manual', '', '', 10)
+    assert repository.mark_stale_running_runs() == 1
+    repository.update_run('scan-1', status='done', report_path='late-report')
+    stored = repository.list_runs()[0]
+    assert stored['status'] == 'interrupted'
+    assert stored['report_path'] is None
