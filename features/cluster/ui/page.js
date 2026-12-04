@@ -105,7 +105,11 @@ window.GmsEmbeddedWorkspace?.markReady();
 function syncClusterAutoRefresh(event){
  const visible=event?.detail?.visible??window.GmsEmbeddedWorkspace?.isVisible?.()??true;
  if(!visible){clusterRefreshInterval?.stop();clusterRefreshInterval=null;return}
- clusterRefreshInterval??=window.gmsStartPolling(signal=>refresh(false,signal),{interval:10000,immediate:true});
+ clusterRefreshInterval??=window.gmsStartPolling(signal=>{
+  const task=refresh(false,signal);
+  if(!document.documentElement.dataset.initialDataState)return window.GmsEmbeddedWorkspace.trackInitialData(task);
+  return task;
+ },{interval:10000,immediate:true});
 }
 window.addEventListener('gms:embedded-visibility',syncClusterAutoRefresh);
 syncClusterAutoRefresh();
