@@ -826,8 +826,6 @@ function openReportDiagnosisModal(failureIndex = 0) {
         showToast('诊断弹框未加载', 'error');
         return;
     }
-    const minimized = $('report-diagnosis-minimized');
-    if (minimized) minimized.style.display = 'none';
     modal.dataset.failureIndex = String(failureIndex);
     ModalManager.open('report-diagnosis-modal');
 
@@ -843,27 +841,15 @@ function openReportDiagnosisModal(failureIndex = 0) {
 
 function closeReportDiagnosisWorkbench() {
     ModalManager.close('report-diagnosis-modal');
-    const minimized = $('report-diagnosis-minimized');
-    if (minimized) minimized.style.display = 'none';
 }
 
 function minimizeReportDiagnosisWorkbench() {
-    const modal = $('report-diagnosis-modal');
-    if (!modal) return;
-    ModalManager.close('report-diagnosis-modal');
-    const minimized = $('report-diagnosis-minimized');
-    const title = $('report-diagnosis-minimized-title');
-    if (title) {
-        const data = (window.reportDiagnosis || {}).data || {};
-        title.textContent = data.test_name || data.report_name || '诊断工作台';
-    }
-    if (minimized) minimized.style.display = 'flex';
+    const data = (window.reportDiagnosis || {}).data || {};
+    ModalManager.minimize('report-diagnosis-modal', data.test_name || data.report_name || '诊断工作台');
 }
 
 function restoreReportDiagnosisWorkbench() {
-    const minimized = $('report-diagnosis-minimized');
-    if (minimized) minimized.style.display = 'none';
-    ModalManager.open('report-diagnosis-modal');
+    ModalManager.restore('report-diagnosis-modal');
 }
 
 function rerunReportDiagnosis() {
