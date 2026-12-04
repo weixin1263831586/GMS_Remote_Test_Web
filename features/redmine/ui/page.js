@@ -97,7 +97,7 @@ if (redmineAnalysisOnly) {
   // mounted its loading state. Reveal the interactive layout independently
   // of the remote statistics/issue requests, as the cluster workspace does.
   window.GmsEmbeddedWorkspace?.markReady();
-  redmineInitialLoad.catch(function(error) {
+  window.GmsEmbeddedWorkspace.trackInitialData(redmineInitialLoad).catch(function(error) {
     console.warn('[Redmine] Initial data load failed:', error);
   });
 }
