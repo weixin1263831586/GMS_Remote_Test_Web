@@ -242,7 +242,7 @@
   stroke-width: 3;
   filter: drop-shadow(0 0 3px rgb(195 100 255 / 55%));
 }
-:is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head) > :is(.tech-title-group,.modal-close,.report-diagnosis-actions) {
+:is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head) > :is(.tech-title-group,.modal-close) {
   position: relative;
   z-index: 2;
 }
