@@ -513,3 +513,32 @@ def test_pdf_run_continuations_survive_an_unconfirmed_native_hyphen():
     native = "run cts -m Media \\\r\n--module-arg Media:config\x02url:fixture"
     assert reconcile_text(current, native, code=True) == "run cts -m Media \\\n    --module-arg Media:configurl:fixture"
     assert reconcile_text(current, native.replace("run cts", "run gts"), code=True) == current
+
+@pytest.mark.parametrize("suffix", [".txt", ".md", ".html", ".docx", ".zip", ".pdf"])
+def test_all_formats_honor_document_cancellation_before_decode(tmp_path, suffix):
+    from threading import Event
+    from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
+
+    cancelled = Event()
+    cancelled.set()
+    with document_cancellation(cancelled), pytest.raises(DocumentDecodeCancelledError):
+        parse_file(str(tmp_path / ("cancelled" + suffix)))
+
+
+def test_html_checks_cancellation_during_traversal(tmp_path, monkeypatch):
+    from foundation.document_progress import DocumentDecodeCancelledError
+    from features.knowledge import parsers
+
+    path = tmp_path / "document.html"
+    path.write_text("<html><body><p>first</p><p>second</p></body></html>", encoding="utf-8")
+    checks = 0
+
+    def cancel_during_traversal():
+        nonlocal checks
+        checks += 1
+        if checks == 4:
+            raise DocumentDecodeCancelledError
+
+    monkeypatch.setattr(parsers, "check_document_cancelled", cancel_during_traversal)
+    with pytest.raises(DocumentDecodeCancelledError):
+        parse_file(str(path))

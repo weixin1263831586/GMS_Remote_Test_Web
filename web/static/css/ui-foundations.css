@@ -769,3 +769,21 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 .ui-segmented > .btn-xs + .btn-xs { border-left: 1px solid var(--border-color); }
 .ui-segmented .btn-xs:hover:not(:disabled) { background: var(--lighter-bg); box-shadow: none; transform: none; }
 .ui-segmented .btn-xs.active { color: var(--text-on-accent); background: var(--primary-strong); box-shadow: none; }
+
+/* Shared transient notification geometry for the embedded dashboards. */
+.ui-dashboard-local-toast {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 20000;
+    max-width: min(460px, calc(100vw - 32px));
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: #111827;
+    color: #f8fafc;
+    border: 1px solid #334155;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+    font-size: var(--ui-type-size-small);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}

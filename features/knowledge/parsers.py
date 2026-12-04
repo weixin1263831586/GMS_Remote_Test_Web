@@ -11,7 +11,7 @@ from lxml import etree, html
 
 from features.retrieval import STRUCTURE_LAYOUT, document_structure
 from foundation.document_parser import PdfParseError, PdfRuntimeUnavailableError, parse_pdf
-from foundation.document_progress import DocumentDecodeCancelledError, emit_document_progress
+from foundation.document_progress import DocumentDecodeCancelledError, check_document_cancelled, emit_document_progress
 
 from .markdown_bundle import read_bundle_document
 from .structure_index import MAX_STRUCTURE_CHARS
@@ -41,6 +41,7 @@ def _html_text(path):
             node.drop_tree()
 
     def render(node):
+        check_document_cancelled()
         tag = node.tag
         if not isinstance(tag, str):
             return ""
@@ -69,6 +70,7 @@ def _word_paragraph(node, notes=None):
         ".//w:t|.//w:tab|.//w:br|.//w:footnoteReference|.//w:endnoteReference",
         namespaces=_W,
     ):
+        check_document_cancelled()
         local = etree.QName(part).localname
         if local in {"footnoteReference", "endnoteReference"}:
             kind = local.removesuffix("Reference")
@@ -95,6 +97,7 @@ def _word_notes(archive):
             raise ValueError("DOCX note part exceeds size limit")
         root = etree.fromstring(archive.read(member), parser=parser)
         for note in root.xpath(f"./w:{kind}", namespaces=_W):
+            check_document_cancelled()
             identity = note.get("{" + _W["w"] + "}id")
             note_type = note.get("{" + _W["w"] + "}type")
             if identity is None or note_type in {"separator", "continuationSeparator", "continuationNotice"}:
@@ -117,6 +120,7 @@ def _docx_text(path):
         resolve_entities=False, no_network=True, load_dtd=False))
     blocks = []
     for node in root.xpath("./w:body/*", namespaces=_W):
+        check_document_cancelled()
         tag = etree.QName(node).localname
         if tag == "p":
             text = _word_paragraph(node, notes)
@@ -133,6 +137,7 @@ def _docx_text(path):
         elif tag == "tbl":
             rows = []
             for row in node.xpath("./w:tr", namespaces=_W):
+                check_document_cancelled()
                 cells = row.xpath("./w:tc", namespaces=_W)
                 rows.append(_table_row(_word_paragraph(cell, notes) for cell in cells))
             if rows:
@@ -141,6 +146,7 @@ def _docx_text(path):
 
 
 def _parsed_document(text: str, source: str, structure: dict | None = None) -> dict:
+    check_document_cancelled()
     text = text.strip()
     if not text or len(text) > MAX_CHARS:
         return {"text": "", "source": source}
@@ -164,6 +170,7 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
     suffix = (file_path.suffix or Path(filename).suffix).lower()
     source = suffix.lstrip(".") or "file"
     try:
+        check_document_cancelled()
         if suffix != ".pdf":
             emit_document_progress("extracting")
         if suffix in {".html", ".htm"}:

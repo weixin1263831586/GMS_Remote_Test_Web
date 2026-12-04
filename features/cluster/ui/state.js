@@ -46,7 +46,7 @@ let applyingClusterWorkspace=false;
 let refreshPromise=null;
 let clusterInitialRefreshSettled=false;
 let clusterRefreshInterval=null;
-const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const esc=escapeHtml;
 // Distinguish a successful empty response from a first-load API error. Subsequent
 // refresh failures retain the last valid data instead of blanking the inventory.
 const clusterLoadedResources=new Set();

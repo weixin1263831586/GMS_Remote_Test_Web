@@ -110,21 +110,11 @@ function hideModal(id) {
   window.EmbeddedModalController.close(id);
 }
 function notifyUser(title, message, level) {
-  level = level || 'info';
-  try {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({type:'gms-dashboard-notification', title:title, message:message, level:level}, window.location.origin);
-    }
-  } catch (_) {}
-  var old = document.getElementById('gerrit-local-toast');
-  if (old) old.remove();
-  var toast = document.createElement('div');
-  toast.id = 'gerrit-local-toast';
-  toast.textContent = title + (message ? ': ' + message : '');
-  toast.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:20000;max-width:min(460px,calc(100vw - 32px));padding:10px 12px;border-radius:6px;background:#111827;color:#f8fafc;border:1px solid #334155;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:var(--ui-type-size-small);overflow-wrap:anywhere;pointer-events:none;';
-  document.body.appendChild(toast);
-  setTimeout(function(){ if (toast.parentNode) toast.remove(); }, 3600);
+  window.showDashboardToast(title, message, level || 'info', {
+    id: 'gerrit-local-toast', notificationType: 'gms-dashboard-notification',
+  });
 }
+
 async function confirmUserAction(title, message) {
   if (typeof window.parent?.showConfirmDialog === 'function') {
     return window.parent.showConfirmDialog(title, message);
