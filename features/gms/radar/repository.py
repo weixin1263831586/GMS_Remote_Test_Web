@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from foundation.database import ensure_schema, open_sqlite, open_write_sqlite
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
 from foundation.tasks import task_transition_allowed
 from foundation.timestamps import as_utc, parse_utc, utc_iso
 
@@ -25,7 +26,24 @@ RETAINED_RUNS = 200
 RETAINED_DAYS = 62
 MAX_PERIOD_CHANGES = 20000
 
-_SCAN_TRANSITIONS = {'running': {'completed', 'partial', 'failed', 'interrupted'}}
+_SCAN_TRANSITION_TABLE = {'running': {'completed', 'partial', 'failed', 'interrupted'}}
+# Radar scans report page counts, not a percent, so the contract declares no
+# progress field; partial results are their own phase rather than a success.
+RADAR_SCAN = register_task_kind(TaskKindContract(
+    kind='radar_scan',
+    transitions=_SCAN_TRANSITION_TABLE,
+    phases={
+        'running': TaskPhase.RUNNING,
+        'completed': TaskPhase.SUCCEEDED,
+        'partial': TaskPhase.PARTIAL,
+        'failed': TaskPhase.FAILED,
+        'interrupted': TaskPhase.FAILED,
+    },
+    terminal=frozenset({'completed', 'partial', 'failed', 'interrupted'}),
+    resumable=frozenset({'running'}),
+    cancellable=frozenset({'running'}),
+))
+_SCAN_TRANSITIONS = RADAR_SCAN.transitions
 
 SCHEMA = '''
     BEGIN IMMEDIATE;

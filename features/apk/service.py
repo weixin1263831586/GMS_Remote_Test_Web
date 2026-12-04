@@ -12,6 +12,7 @@ from typing import Any
 
 from foundation.errors import TaskCapacityError
 from foundation.responses import ApiResponse
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
 from foundation.tasks import task_transition_allowed
 from foundation.uploads import safe_upload_target_path
 
@@ -33,12 +34,30 @@ JAVA_LOCAL_DEF_RE = re.compile(
 JAVA_CONTROL_WORDS = {'if', 'for', 'while', 'switch', 'catch', 'return', 'throw', 'new', 'case', 'do', 'else', 'try', 'finally'}
 APK_SYMBOL_INDEX_MAX_FILE_SIZE = 2 * 1024 * 1024
 
-_APK_TRANSITIONS = {
-    'uploaded': {'analyzing'},
-    'analyzing': {'analyzing', 'uploaded', 'completed', 'error'},
-    'error': {'analyzing'},
-    'completed': set(),
-}
+# The contract is the single source of truth for this kind's lifecycle:
+# transitions, phases, terminal/recovery handling and the progress field.
+APK_ANALYSIS = register_task_kind(TaskKindContract(
+    kind='apk_analysis',
+    transitions={
+        'uploaded': {'analyzing'},
+        'analyzing': {'analyzing', 'uploaded', 'completed', 'error'},
+        'error': {'analyzing'},
+        'completed': set(),
+    },
+    phases={
+        'uploaded': TaskPhase.QUEUED,
+        'analyzing': TaskPhase.RUNNING,
+        'error': TaskPhase.FAILED,
+        'completed': TaskPhase.SUCCEEDED,
+    },
+    terminal=frozenset({'completed'}),
+    # An "error" task is retryable and an upload can still be analysed after a
+    # restart, so both stay resumable; only a completed analysis is final.
+    resumable=frozenset({'uploaded', 'analyzing', 'error'}),
+    cancellable=frozenset({'uploaded', 'analyzing'}),
+    progress_field='progress',
+))
+_APK_TRANSITIONS = APK_ANALYSIS.transitions
 
 
 def create_apk_task(task_id, apk_path, filename, owner_id: str):
