@@ -30,7 +30,17 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.assertEqual(second.json()["data"]["doc_id"], doc_id)
             self.assertEqual(second.json()["data"]["import_status"], "duplicate")
             page.evaluate("space => kbSelectSpace(space)", imported["space_id"])
-            expect(page.locator('#kb-tree [data-click="kbOpenDoc"]').filter(has_text="Duplicate browser guide")).to_have_count(1)
+            row = page.locator(f'#kb-tree [data-click="kbOpenDoc"][data-a0="{doc_id}"]')
+            expect(row).to_have_count(1)
+            expect(row.locator(".kb-nav-label")).to_have_text("duplicate.md")
+            expect(row.locator(".kb-file-suffix")).to_have_text(".md")
+            expect(row.locator(".kb-nav-label")).to_have_attribute("title", "duplicate.md")
+            row.click()
+            expect(page.locator("[data-kb-title-text]")).to_have_text("duplicate.md")
+            expect(page.locator("#kb-doc-preview h1")).to_have_text("Duplicate browser guide")
+            page.locator("#kb-search-input").fill("Duplicate browser guide")
+            page.locator('#page-notes [data-click="kbSearch"]').click()
+            expect(page.locator("#kb-doc-list .kb-nav-label").filter(has_text="duplicate.md")).to_have_count(1)
         finally:
             page.close()
 
@@ -782,6 +792,8 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                         page.evaluate("switchPage('notes', null)")
                         expect(page.locator("#page-notes .kb-layout")).to_be_visible()
                         page.evaluate("id => kbOpenDoc(id)", doc["doc_id"])
+                        expect(page.locator("[data-kb-title-text]")).to_have_text(source.name)
+                        expect(page.locator("[data-kb-title-text] .kb-file-suffix")).to_have_text(".pdf")
                         expect(page.locator("#kb-doc-preview")).to_contain_text("Android API Level 33")
                         expect(page.locator("#kb-doc-preview")).to_contain_text("PDF 第 1 页")
                         expect(page.locator("#kb-doc-content")).to_be_hidden()
@@ -824,7 +836,8 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                     return {open_ms: performance.now() - start, render_ms: renderMs};
                 } finally { kbApplyDocumentMode = apply; }
             }""", doc["doc_id"])
-            expect(page.locator("#kb-tree")).to_contain_text("Rockchip Android GMS用户配置指南")
+            expect(page.locator("#kb-tree")).to_contain_text("Android_GMS_Developer_Guide_CN.md")
+            expect(page.locator("[data-kb-title-text]")).to_have_text("Android_GMS_Developer_Guide_CN.md")
             expect(page.locator("[data-kb-doc-footer]")).to_have_text("导入文档 · 正文只读")
             preview = page.locator("#kb-doc-preview")
             outline = page.locator("#kb-doc-outline")
