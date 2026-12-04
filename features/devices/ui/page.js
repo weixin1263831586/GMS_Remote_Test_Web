@@ -928,13 +928,13 @@
 
     async function initialize() {
         bindEvents();
-        await loadAuthStatus();
-        try {
+        window.GmsEmbeddedWorkspace.markReady();
+        await window.GmsEmbeddedWorkspace.trackInitialData((async () => {
+            await loadAuthStatus();
             await loadPorts();
             restoreWorkspace();
-        }
-        finally { window.GmsEmbeddedWorkspace?.markReady(); }
-        syncPortAutoRefresh(window.GmsEmbeddedWorkspace?.isVisible() ?? true);
+        })());
+        syncPortAutoRefresh(window.GmsEmbeddedWorkspace.isVisible());
     }
 
     initialize();
