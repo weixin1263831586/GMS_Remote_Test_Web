@@ -39,9 +39,8 @@ from foundation.outbound_aiohttp import pinned_http_session
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# Query marker that makes /gms-assistant/ proxy the upstream index. The
-# local boot shell points its inner frame at it; without the marker the
-# empty path returns the boot shell itself (no recursion).
+# Explicit upstream-index proxy path for direct requests. The local boot
+# shell uses /entry to preserve the configured BrowserRouter pathname.
 _ASSISTANT_UPSTREAM_BOOT_QUERY = "__gms_boot=upstream"
 
 # Hard cap for buffered upstream responses: the proxy reads the whole body
@@ -107,66 +106,15 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 </style>
 </head>
 <body>
-<iframe id="assistant-upstream-frame" src="/gms-assistant/?__GMS_BOOT_MARKER__"
+<iframe id="assistant-upstream-frame" data-src="/gms-assistant/entry"
         title="GMS助手"></iframe>
 <div id="assistant-boot"><div class="boot-card">
   <div class="boot-spinner"></div>
   <div id="assistant-boot-text">正在连接 GMS 助手…</div>
   <button id="assistant-boot-retry" type="button" hidden>重试</button>
 </div></div>
-<script>
-(function () {
-  var BOOT_TIMEOUT_MS = 20000;
-  var frame = document.getElementById('assistant-upstream-frame');
-  var boot = document.getElementById('assistant-boot');
-  var text = document.getElementById('assistant-boot-text');
-  var retry = document.getElementById('assistant-boot-retry');
-  var settled = false;
-  var timer = null;
-
-  function armTimer() {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(fail, BOOT_TIMEOUT_MS);
-  }
-  function settle() {
-    if (settled) return;
-    settled = true;
-    if (timer) clearTimeout(timer);
-    boot.classList.add('done');
-  }
-  function fail() {
-    if (settled) return;
-    settled = true;
-    if (timer) clearTimeout(timer);
-    boot.classList.add('error');
-    text.textContent = 'GMS 助手服务暂不可用（未配置或上游无响应）';
-    retry.hidden = false;
-  }
-  retry.addEventListener('click', function () {
-    settled = false;
-    boot.classList.remove('error');
-    retry.hidden = true;
-    text.textContent = '正在连接 GMS 助手…';
-    frame.src = '/gms-assistant/?__GMS_BOOT_MARKER__&retry=' + Date.now();
-    armTimer();
-  });
-  frame.addEventListener('error', fail);
-  frame.addEventListener('load', function () {
-    // Same-origin peek: the proxy answers hard failures with a small JSON
-    // error body instead of the upstream document — treat that as a boot
-    // failure instead of hiding the overlay over an error page.
-    try {
-      var doc = frame.contentDocument;
-      var bodyText = doc && doc.body ? (doc.body.textContent || '') : '';
-      var payload = null;
-      try { payload = JSON.parse(bodyText); } catch (parseError) { payload = null; }
-      if (payload && payload.boot_error === true) { fail(); return; }
-    } catch (err) { /* cross-origin: trust the load event */ }
-    settle();
-  });
-  armTimer();
-})();
-</script>
+<script src="/static/js/embedded-workspace.js?v=20261204-lifecycle-closure" defer></script>
+<script src="/static/js/pages/gms-assistant-boot.js?v=20261204-lifecycle-closure" defer></script>
 </body>
 </html>
 """
@@ -182,7 +130,7 @@ _EXTERNAL_GOOGLE_FONT_LINK_RE = re.compile(
 
 
 def _gms_assistant_boot_shell() -> str:
-    return _ASSISTANT_BOOT_SHELL.replace("__GMS_BOOT_MARKER__", _ASSISTANT_UPSTREAM_BOOT_QUERY)
+    return _ASSISTANT_BOOT_SHELL
 
 
 def _gms_assistant_entry_url() -> str:

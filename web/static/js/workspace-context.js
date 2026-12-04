@@ -263,11 +263,13 @@
 
     window.addEventListener('message', event => {
         if (event.origin !== window.location.origin || !event.data || typeof event.data !== 'object') return;
-        // Static architecture uses only the layout handshake; it does not
-        // receive or mutate private business workspace context.
-        const architectureFrame = document.getElementById('architecture-iframe');
-        if (architectureFrame && architectureFrame.contentWindow === event.source) {
-            if (event.data.type === 'embedded-surface-ready') window.markLazyFrameReady?.(architectureFrame);
+        // Static architecture and the external Assistant boot shell only
+        // report layout readiness; do not expose private business context.
+        const layoutOnlyFrame = ['architecture-iframe', 'gms-assistant-frame']
+            .map(id => document.getElementById(id))
+            .find(frame => frame && frame.contentWindow === event.source);
+        if (layoutOnlyFrame) {
+            if (event.data.type === 'embedded-surface-ready') window.markLazyFrameReady?.(layoutOnlyFrame);
             return;
         }
         const page = sourcePageForWindow(event.source);

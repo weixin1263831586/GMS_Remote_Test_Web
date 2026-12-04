@@ -81,11 +81,36 @@ class RuntimeGmsAssistantProxyTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             page.locator('[data-page="gms-assistant"]').click()
-            frame = page.frame_locator("#gms-assistant-frame")
+            shell = page.frame_locator("#gms-assistant-frame")
+            frame = shell.frame_locator("#assistant-upstream-frame")
             expect(frame.locator("#root")).to_have_text("GMS 知识助手")
-            document = self.frame_for(page, "#gms-assistant-frame")
+            boot_document = self.frame_for(page, "#gms-assistant-frame")
+            boot_document.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+            document = boot_document.locator("#assistant-upstream-frame").element_handle().content_frame()
             self.assertTrue(document.url.endswith("/public/agents/test-agent/chat"))
             response = page.request.get(document.url)
             self.assertIn("script-src 'self';", response.headers["content-security-policy"])
+        finally:
+            page.close()
+
+    def test_local_layout_revealed_while_upstream_document_is_blocked(self):
+        page = self.new_page(bypass_csp=False)
+        pending = []
+        try:
+            page.route("**/gms-assistant/entry", lambda route: pending.append(route))
+            self.goto_shell(page)
+            page.evaluate("switchPage('gms-assistant')")
+            expect(page.locator("#page-gms-assistant")).to_have_attribute("data-layout-state", "ready")
+            frame = self.frame_for(page, "#gms-assistant-frame")
+            frame.wait_for_function("document.documentElement.dataset.initialDataState === 'loading'")
+            expect(frame.locator("#assistant-boot")).to_be_visible()
+            for _ in range(50):
+                if pending:
+                    break
+                page.wait_for_timeout(100)
+            self.assertTrue(pending, "Upstream navigation must still be blocked")
+            pending[0].fulfill(json={"boot_error": True})
+            frame.wait_for_function("document.documentElement.dataset.initialDataState === 'error'")
+            expect(frame.locator("#assistant-boot-retry")).to_be_visible()
         finally:
             page.close()

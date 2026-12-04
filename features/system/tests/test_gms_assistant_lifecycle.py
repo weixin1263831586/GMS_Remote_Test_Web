@@ -108,10 +108,11 @@ class GmsAssistantBootShellTests(_IsolatedEnvTestCase):
         self.assertIn("assistant-upstream-frame", body)
         self.assertIn("assistant-boot", body)
         self.assertIn("重试", body)
-        self.assertIn("payload.boot_error === true", body)
-        # The boot marker opts the inner frame into proxying.
-        self.assertIn("__gms_boot=upstream", body)
-        self.assertNotIn("__GMS_BOOT_MARKER__", body)
+        self.assertIn('data-src="/gms-assistant/entry"', body)
+        self.assertIn("/static/js/pages/gms-assistant-boot.js", body)
+        self.assertIn("/static/js/embedded-workspace.js", body)
+        self.assertNotIn("<script>", body)
+        self.assertNotIn('src="/gms-assistant/?', body)
 
     def test_bare_assistant_page_without_trailing_slash(self):
         app = _load_app()
