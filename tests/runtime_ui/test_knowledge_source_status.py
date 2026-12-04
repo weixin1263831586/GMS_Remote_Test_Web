@@ -638,6 +638,26 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_pdf_outline_uses_author_bookmarks_not_parser_minor_headings(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const preview = document.createElement('div');
+                preview.innerHTML = '<h2 class="kb-pdf-page-marker">PDF 第 1 页</h2>'
+                    + '<h2>认证测试</h2><h2>5. 各测试套件说明</h2>'
+                    + '<h2>5.1 CTS</h2><h2>操作步骤：</h2>';
+                const matched = kbPdfBookmarkHeadings(preview, [
+                    {title:'认证测试',page:1,level:1},
+                    {title:'各测试套件说明',page:1,level:2},
+                    {title:'CTS',page:1,level:3}
+                ]);
+                return matched.headings.map(node => [node.textContent, matched.levels.get(node)]);
+            }""")
+            self.assertEqual(result, [["认证测试", 1], ["5. 各测试套件说明", 2], ["5.1 CTS", 3]])
+        finally:
+            page.close()
+
     def test_readonly_document_outline_and_markdown_geometry(self):
         page = self.new_page()
         try:
