@@ -63,27 +63,6 @@
         event.preventDefault();
     });
 
-    // 跨 iframe 键盘协作（与 embedded-workspace.js 同一约定）：
-    // 1) 父页 ↑/↓ 切到本页后投递 embedded-focus-active-tab → 聚焦当前
-    //    页签，←/→ 立即可用，无需先用鼠标点击 iframe；
-    // 2) 页签持有焦点时的 ↑/↓ 转发回父页侧栏导航，继续页面间移动；
-    //    子页输入框内的方向键不受影响。
-    const post = (type, detail) => window.parent.postMessage({ type, ...detail }, window.location.origin);
-    window.addEventListener('message', (event) => {
-        if (event.origin !== window.location.origin || event.source !== window.parent) return;
-        if (event.data?.type === 'embedded-focus-active-tab') {
-            document.querySelector('[role="tab"][aria-selected="true"]:not([disabled])')
-                ?.focus({ preventScroll: true });
-        }
-    });
-    document.addEventListener('keydown', (event) => {
-        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-        const target = event.target;
-        if (!(target instanceof Element) || target.getAttribute('role') !== 'tab') return;
-        event.preventDefault();
-        post('embedded-sidebar-arrow', { key: event.key });
-    }, true);
-
     let initial = 'platform';
     try {
         initial = new URLSearchParams(window.location.search).get('arch')
@@ -91,4 +70,5 @@
             || 'platform';
     } catch (_error) {}
     showArch(initial, false);
+    window.GmsEmbeddedWorkspace.markReady();
 })();

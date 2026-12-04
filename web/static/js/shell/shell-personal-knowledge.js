@@ -968,7 +968,7 @@
             if (nodeId) kbToggleFolder(nodeId, true);
             kbSyncNavSelection();
             if (kbState.treeSpace !== kbState.currentSpace) kbLoadTree();
-            if (document.getElementById('kb-search-input')?.value.trim()) kbLoadDocs();
+            if (document.getElementById('kb-search-input')?.value.trim()) kbSearch();
         }
 
         const KB_IMAGE_TYPES = {'image/png':'png', 'image/jpeg':'jpg', 'image/gif':'gif', 'image/webp':'webp'};
@@ -1669,7 +1669,9 @@
             await kbRefreshAll();
         }
 
-        function kbSearch() { kbLoadDocs(); }
+        function kbSearch() { return kbLoadDocs().catch(error => {
+            if (!isApiRequestCancelled(error)) throw error;
+        }); }
 
         function kbSetUploadStatus(message = '', percent = null) {
             const status = document.getElementById('kb-upload-status');

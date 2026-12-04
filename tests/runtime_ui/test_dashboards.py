@@ -933,6 +933,33 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_embedded_view_read_scopes_cancel_on_replacement_and_navigation(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('gerrit-dashboard')")
+            frame = self.frame_for(page, "#gerrit-dashboard-frame")
+            frame.wait_for_function("Boolean(window.GmsEmbeddedWorkspace?.beginViewRequest)")
+            result = frame.evaluate("""() => {
+                const lifecycle = GmsEmbeddedWorkspace;
+                lifecycle.activateView('scope-a');
+                const first = lifecycle.beginViewRequest('scope-a', 'list');
+                const independent = lifecycle.beginViewRequest('scope-a', 'summary');
+                const second = lifecycle.beginViewRequest('scope-a', 'list');
+                const replacement = first.aborted && !second.aborted && !independent.aborted;
+                lifecycle.activateView('scope-b');
+                const retired = second.aborted && independent.aborted;
+                const rejected = lifecycle.beginViewRequest('scope-a').aborted;
+                const current = lifecycle.beginViewRequest('scope-b');
+                window.__lifecycleTestSignal = current;
+                return {replacement, retired, rejected, current: !current.aborted};
+            }""")
+            self.assertEqual(result, {"replacement": True, "retired": True, "rejected": True, "current": True})
+            page.evaluate("switchPage('notes')")
+            frame.wait_for_function("window.__lifecycleTestSignal.aborted")
+        finally:
+            page.close()
+
     def test_embedded_layout_ready_while_initial_business_requests_are_pending(self):
         """Fixed headers must not depend on a successful business response."""
         for workspace, api_path, tab_selector in (

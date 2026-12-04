@@ -69,10 +69,10 @@
     <script src="/static/js/shell/shell-device-uiaction.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-config-viewer.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-override.js?v=20261130-click-feedback" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-page-switching.js?v=20261204-layout-data" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-page-switching.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-knowledge-outline.js?v=20261204-pdf-bookmarks" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-personal-knowledge.js?v=20261204-pdf-v7" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-main.js?v=20261125-init-consolidation" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-personal-knowledge.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-main.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
     <!-- AOA 工作台独立于不可变 shell bundle，便于设备页增量部署；它依赖
          上面的设备 UI 控制/Worker 轮询函数，但不参与 14 段运行时打包。
          回放、调试与录制器先声明函数，主脚本初始化时再使用共享状态。 -->
@@ -92,7 +92,7 @@
     <!-- 加载全局状态 - 通知中心与页面脚本依赖，须先于其执行 -->
     <script src="/static/js/state.js?v=20261203-identity-closure" defer></script>
     <!-- 用户级 Worker/设备/套件/任务上下文，供主页面与各 iframe 共用。 -->
-    <script src="/static/js/workspace-context.js?v=20261104-init-errors" defer></script>
+    <script src="/static/js/workspace-context.js?v=20261204-lifecycle-closure" defer></script>
     <!-- Shell 模块（自 navigation.js 拆分）：日志/轮询/通用 UI 反馈，
          依赖 state.js 与 api.js，必须在 navigation.js 之前加载 -->
     <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
@@ -112,8 +112,8 @@
     <script src="/static/js/shell/websocket-manager.js?v=20261105-aoa-device-refresh" defer></script>
     <script src="/static/js/shell/icon-auto.js?v=20260905-extract" defer></script>
     <script src="/static/js/shell/tools-render.js?v=20261128-component-audit" defer></script>
-    <script src="/static/js/shell/websites.js?v=20261203-account-private" defer></script>
-    <script src="/static/js/shell/server-sync.js?v=20261203-account-private" defer></script>
+    <script src="/static/js/shell/websites.js?v=20261204-lifecycle-closure" defer></script>
+    <script src="/static/js/shell/server-sync.js?v=20261204-lifecycle-closure" defer></script>
     <script src="/static/js/shell/dnd-sort.js?v=20260905-extract" defer></script>
     <script src="/static/js/shell/vpn-proxy-panel.js?v=20261203" defer></script>
     <script src="/static/js/gms-scan-controller.js?v=20261203" defer></script>
@@ -148,15 +148,15 @@
     <script src="/static/js/pages/report-analysis-activity.js?v=20261119-shared-status-v2" defer></script>
     <script src="/static/js/pages/report-failure-workbench.js?v=20261119-hostlog-source" defer></script>
     <script src="/static/js/pages/agent-policy-evidence.js?v=20261202-answer-evidence" defer></script>
-    <script src="/static/js/pages/conversational-agent.js?v=20261203-identity-context" defer></script>
+    <script src="/static/js/pages/conversational-agent.js?v=20261204-lifecycle-closure" defer></script>
     <script src="/static/js/pages/agent-access.js?v=20261202-agent-token-refresh" defer></script>
     <script src="/static/js/pages/sdk-config.js?v=20261130-functional-review" defer></script>
-    <script src="/static/js/pages/api-docs.js?v=20261202-tailscale-status" defer></script>
+    <script src="/static/js/pages/api-docs.js?v=20261204-lifecycle-closure" defer></script>
     <script src="/static/js/pages/apk-analysis.js?v=20261203" defer></script>
-    <script src="/static/js/pages/security-audit.js?v=20261203-identity-closure" defer></script>
-    <script src="/static/js/pages/audit-disk.js?v=20261119-disk-interactions" defer></script>
+    <script src="/static/js/pages/security-audit.js?v=20261204-lifecycle-closure" defer></script>
+    <script src="/static/js/pages/audit-disk.js?v=20261204-lifecycle-closure" defer></script>
     <!-- 加载主导航模块 - 使用 defer 异步加载，不阻塞页面渲染 -->
-    <script src="/static/js/navigation.js?v=20261203-auth-upload-compact" defer crossorigin="anonymous"></script>
+    <script src="/static/js/navigation.js?v=20261204-lifecycle-closure" defer crossorigin="anonymous"></script>
 
     <!-- 立即执行脚本，防止页面闪屏和导航栏跳转 -->
 <script src="/static/js/browser-session.js?v=3"></script>

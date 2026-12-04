@@ -27,15 +27,6 @@
             applySidebarVisibility(getSavedSidebarVisiblePages());
             targetPage = resolveVisiblePage(targetPage);
 
-            // 保存初始页面状态到 localStorage（确保首次访问后刷新能保持）
-            saveCurrentPageState(targetPage);
-
-            // 移除临时内联样式
-            const initStyle = document.getElementById('page-init-style');
-            if (initStyle) {
-        initStyle.remove();
-            }
-
             // 认证状态确认后再读取客户端信息，避免首次初始化页面产生 401。
             runAfterAuthReady(initClientInfo);
 

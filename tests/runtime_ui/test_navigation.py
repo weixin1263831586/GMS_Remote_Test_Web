@@ -451,6 +451,62 @@ class RuntimeNavigationTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_hard_reload_layout_and_knowledge_requests_do_not_wait_for_client_config(self):
+        page = self.new_page()
+        pending_config = []
+        knowledge_requests = []
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('notes')")
+            page.route("**/api/config/client", lambda route: pending_config.append(route))
+            def load_spaces(route):
+                knowledge_requests.append(route.request.url)
+                route.fulfill(json={"success": True, "data": {"spaces": []}})
+            page.route("**/api/knowledge/spaces", load_spaces)
+            cdp = page.context.new_cdp_session(page)
+            with page.expect_event("domcontentloaded"):
+                cdp.send("Page.reload", {"ignoreCache": True})
+            expect(page.locator("#page-notes")).to_have_class(re.compile(r"active"))
+            expect(page.locator("#page-notes")).to_have_attribute("data-layout-state", "ready")
+            for _ in range(100):
+                if pending_config and knowledge_requests:
+                    break
+                page.wait_for_timeout(100)
+            self.assertTrue(pending_config, "Client configuration must still be blocked")
+            self.assertTrue(knowledge_requests, "Knowledge initialization must start before configuration returns")
+            page.wait_for_function("state.authReady === true")
+            for route in pending_config:
+                route.continue_()
+        finally:
+            page.close()
+
+    def test_all_shell_layouts_use_the_same_activation_and_dispose_contract(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const pages = Object.keys(PAGE_TITLES).filter(name =>
+                    !document.getElementById('page-' + name).querySelector('.embedded-frame-shell'));
+                const signals = [];
+                let disposed = 0;
+                for (let cycle = 0; cycle < 100; cycle++) {
+                    const name = pages[cycle % pages.length];
+                    switchPage(name);
+                    const root = document.getElementById('page-' + name);
+                    if (root.dataset.layoutState !== 'ready') throw Error('layout not ready: ' + name);
+                    const signal = GmsPageLifecycle.signalFor(name);
+                    if (signal.aborted) throw Error('active scope aborted');
+                    GmsPageLifecycle.onDispose(name, () => disposed++);
+                    signals.push(signal);
+                }
+                GmsPageLifecycle.cancel();
+                return {pages: pages.length, scopes: new Set(signals).size,
+                        disposed, allCancelled: signals.every(signal => signal.aborted)};
+            }""")
+            self.assertEqual(result, {"pages": 15, "scopes": 100, "disposed": 100, "allCancelled": True})
+        finally:
+            page.close()
+
     def test_sidebar_pages_switch_without_runtime_errors(self):
         page = self.new_page()
         page_errors = []
