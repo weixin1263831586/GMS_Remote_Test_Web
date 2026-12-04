@@ -518,7 +518,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             pages = self.visible_sidebar_pages(page)
             self.assertEqual(len(set(pages)), 22)
             cdp = page.context.new_cdp_session(page)
-            page.add_init_script("""() => {
+            page.add_init_script("""(() => {
                 const record = () => {
                     const root = document.querySelector('.page-content.active[data-layout-state="ready"]');
                     if (!root || window.__layoutMeasurement) return;
@@ -535,7 +535,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                 observer.observe(document, {subtree: true, childList: true,
                     attributes: true, attributeFilter: ['class', 'data-layout-state']});
                 document.addEventListener('DOMContentLoaded', record, {once: true});
-            }""")
+            })();""")
             for name in pages:
                 with self.subTest(page=name):
                     self.show_all_sidebar_pages(page)
