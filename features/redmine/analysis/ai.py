@@ -76,7 +76,7 @@ class IssueModelAnalysis:
 
     def _call_model(self, analyzer: Any, provider_name: str, provider: dict[str, Any], prompt: str) -> dict[str, Any]:
         """Call the AI model and parse the structured seven-field JSON response."""
-        raw = self.call_model_raw(analyzer, provider_name, provider, prompt)
+        raw = self.call_model_raw(provider_name, provider, prompt)
         try:
             match = re.search(r"\{.*\}", raw, re.S)
             result = json.loads(match.group(0) if match else raw)
@@ -94,13 +94,14 @@ class IssueModelAnalysis:
         except Exception:
             return {"success": False, "provider": provider_name, "summary": raw[:1200], "reply_draft": ""}
 
-    def call_model_raw(self, analyzer: Any, provider_name: str, provider: dict[str, Any], prompt: str) -> str:
+    def call_model_raw(self, provider_name: str, provider: dict[str, Any], prompt: str) -> str:
         """Return one prompt's raw model text through the shared model gateway.
 
         Endpoint, credential header, payload and the thinking-control fallback
         come from ``features.kkagent`` so Redmine analysis cannot drift from the
-        gateway other model callers use. ``analyzer`` only carries the caller's
-        logging context; the response text is parsed by the same shared parser.
+        gateway other model callers use; the response text is parsed by the same
+        shared parser. The provider chain is resolved by the caller, which owns
+        failover.
         """
         base_url = provider.get("base_url") or ""
         model = provider.get("model") or ""

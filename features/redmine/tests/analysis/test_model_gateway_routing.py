@@ -31,9 +31,7 @@ class ModelGatewayRoutingTests(unittest.TestCase):
             return response if response is not None else _Response()
 
         with mock.patch.object(ai_module, "post_chat", fake_post):
-            text = self.analysis.call_model_raw(
-                object(), "primary", provider, "prompt"
-            )
+            text = self.analysis.call_model_raw("primary", provider, "prompt")
         return text, captured
 
     def test_anthropic_provider_uses_gateway_endpoint_and_key_header(self):
