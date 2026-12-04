@@ -45,10 +45,37 @@ def restore_code_lines(source):
     source = re.sub(r"(?<=\w)_[ \t]*\n[ \t]*(?=\w)", "_", source)
     source = re.sub(r"(?m)^([├└]─)[ \t]*\n[ \t]*(?=\S)", r"\1 ", source)
     if re.match(r"^\s*(?:\$\s+)?run\s+[A-Za-z0-9_-]+(?:\s|$)", source):
-        # Only restore explicit unquoted continuations before options.
-        source = re.sub(r"(?m)(?<!\\)[ \t]+\\[ \t]+(?=--[A-Za-z])", lambda _: " \\\n    ", source)
-        source = re.sub(r"\\[ \t]+\n", lambda _: "\\\n", source)
+        source = _restore_run_continuations(source)
     return source
+
+
+def _restore_run_continuations(source):
+    """Restore standalone backslash continuations, never quoted/escaped data."""
+    out = []
+    quote = None
+    i = 0
+    while i < len(source):
+        ch = source[i]
+        if ch == "\\" and quote != "'":
+            # A backslash inside a double-quoted module argument is data.
+            if quote is None and i > 0 and source[i-1] in " \t":
+                tail = re.match(r"[ \t]*(?:\n[ \t]*)?(?=--[A-Za-z])", source[i+1:])
+                if tail and tail.end() and (
+                        "\n" in tail[0] or tail[0].strip() == ""):
+                    out.append("\\\n" + (tail[0].split("\n", 1)[1] if "\n" in tail[0] else "    "))
+                    i += 1 + tail.end()
+                    continue
+            out.append(source[i:i+2])
+            i += 2
+            continue
+        if ch in {"'", '"'}:
+            if quote is None:
+                quote = ch
+            elif quote == ch:
+                quote = None
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def reconcile_text(current, source, *, code=False):
@@ -117,7 +144,7 @@ def _horizontal_rules(paths, box):
     l, b, r, t = box
     groups = []
     for x1, y1, x2, y2 in paths:
-        if y2-y1 > 1.5 or y2 < b-3 or y1 > t+3 or x2 <= l or x1 >= r:
+        if y2-y1 > 1.5 or y2 < b-12 or y1 > t+12 or x2 <= l or x1 >= r:
             continue
         y = (y1+y2)/2
         group = next((g for g in groups if abs(g[0]-y) <= 1.5), None)
@@ -197,6 +224,8 @@ def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
                 if _compact(source) != _compact(current):
                     return
                 corrected = reconcile_text(current,source)
+                if not _clean(corrected):
+                    return
                 bbox = cell.bbox
                 origin = getattr(bbox.coord_origin,"value",bbox.coord_origin)
                 bbox = bbox.model_copy(update={"l":left,"r":right,
