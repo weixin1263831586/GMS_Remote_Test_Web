@@ -61,9 +61,24 @@
             window.addEventListener('beforeunload', event => {
                 if (kbState.editing && kbState.dirty) { event.preventDefault(); event.returnValue = ''; }
             });
+            const more = document.querySelector('[data-kb-more-menu]');
             document.querySelector('[data-kb-info-toggle]')?.addEventListener('click', () => {
                 const info = document.getElementById('kb-side-info');
                 if (info) kbSetDetailsExpanded(info.hidden);
+            });
+            more?.addEventListener('click', event => {
+                if (event.target.closest('button, a')) more.open = false;
+            });
+            document.addEventListener('click', event => {
+                if (more?.open && !more.contains(event.target)) more.open = false;
+            });
+            more?.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && more.open) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    more.open = false;
+                    more.querySelector('summary')?.focus();
+                }
             });
             kbBindTreeActions();
             kbInitExternalSources();
@@ -1401,13 +1416,17 @@
             if (info) info.hidden = !expanded;
             if (toggle) {
                 toggle.setAttribute('aria-expanded', String(expanded));
-                toggle.textContent = expanded ? '收起' : '详情';
-                toggle.title = expanded ? '收起文档详情及更多操作' : '展开文档详情及更多操作';
+                toggle.textContent = expanded ? '收起详情' : '文档详情';
             }
         }
 
         function kbSetInfoAvailable(available = true) {
             kbUpdateDocumentStatus();
+            const more = document.querySelector('[data-kb-more-menu]');
+            if (more) {
+                more.open = false;
+                more.hidden = !available;
+            }
             for (const control of document.querySelectorAll('#page-notes [data-kb-info-toggle], #page-notes [data-click="kbShowHistory"]')) {
                 control.hidden = !available;
             }
