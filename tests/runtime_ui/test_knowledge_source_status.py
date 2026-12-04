@@ -799,6 +799,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                         expect(marker).to_have_text("PDF 第 1 页")
                         self.assertEqual(marker.bounding_box()["height"], 0)
                         self.assertNotIn("PDF 第 1 页", page.locator("#kb-doc-outline").inner_text())
+                        self.assertNotIn("## PDF 第 1 页", page.evaluate("() => kbReadableMarkdown(kbState.currentDoc)"))
                         expect(page.locator("#kb-doc-content")).to_be_hidden()
         finally:
             page.close()
