@@ -1,84 +1,42 @@
-"""Architecture rule: outbound HTTP clients are registered and policy-checked.
-
-Every first-party module that builds its own HTTP transport (requests,
-httpx, aiohttp, urllib) is listed below with the policy that keeps it safe:
-which URL validator authorises the target, whether redirects are disabled,
-and the test that pins the behaviour. A new transport outside the registry
-fails this test so connection pooling, proxy, TLS and SSRF policy cannot
-drift per feature.
-
-Transports whose target is a user-configurable URL must route it through
-foundation.outbound (validate_outbound_url / resolve_outbound_target /
-PinnedOutboundResolver) or document why that validator does not apply.
-"""
+"""Track existing HTTP transport constructors at their exact call sites."""
 
 from __future__ import annotations
 
 import ast
 import re
 import unittest
+from collections import Counter
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("features", "foundation", "worker")
 
-# file -> (transport, target authorisation, regression test)
-REGISTERED_TRANSPORTS: dict[str, tuple[str, str, str]] = {
-    "features/redmine/client.py": (
-        "aiohttp.ClientSession + python-redmine requests",
-        "admin-configured Redmine base_url; attachment downloads are same-origin "
-        "checked (see _same_origin in this file)",
-        "features/redmine/tests",
-    ),
-    "features/redmine/evidence/fetch.py": (
-        "requests", "admin-configured Redmine base_url, same-origin attachments", "features/redmine/tests",
-    ),
-    "features/gms/fetching.py": (
-        "requests.Session", "fixed Google update-center URLs (SOURCE url constants)", "features/gms/tests",
-    ),
-    "features/automation/jenkins_client.py": (
-        "requests.Session", "admin-configured Jenkins base_url; verify_ssl honoured", "features/automation/tests",
-    ),
-    "features/automation/executors.py": (
-        "requests", "admin-configured Jenkins base_url via JenkinsClient", "features/automation/tests",
-    ),
-    "features/kkagent/http_client.py": (
-        "requests", "admin-configured model provider base_url; trust_env=False for local endpoints",
-        "features/kkagent/tests",
-    ),
-    "features/ops/notify.py": (
-        "httpx.post", "_validate_webhook_url: https only, http only for localhost, no private exemption",
-        "features/ops/tests/test_notify.py",
-    ),
-    "features/reports/weekly_report_api.py": (
-        "aiohttp.ClientSession", "admin-configured AI provider base_url via features.kkagent", "features/reports/tests",
-    ),
-    "features/sdk/source_codesearch.py": (
-        "aiohttp.ClientSession", "admin-configured CodeSearch service URL", "features/sdk/tests",
-    ),
-    "features/system/icon_fetcher.py": (
-        "urllib / aiohttp", "validate_outbound_url + PinnedOutboundResolver", "features/system/tests",
-    ),
-    "features/system/assets.py": (
-        "urllib.request", "bundled static asset files only; no network target", "features/system/tests",
-    ),
-    "features/system/gms_assistant_proxy.py": (
-        "aiohttp.ClientSession", "loopback assistant service (foundation.gms_assistant_url)", "features/system/tests",
-    ),
-    "features/system/host/desktop.py": (
-        "aiohttp.ClientSession", "noVNC on the Worker host via the audited host bridge", "features/system/tests/test_vnc.py",
-    ),
-    "foundation/partner_android.py": (
-        "requests", "fixed docs.partner.android.com URL (DEFAULT_URL)", "foundation/tests",
-    ),
-    "foundation/outbound_aiohttp.py": (
-        "aiohttp.ClientSession", "platform-approved origin and DNS-pinned addresses; callers disable redirects",
-        "features/reports/tests/test_source_dns.py",
-    ),
-    "worker/client.py": (
-        "urllib.request.urlopen", "Controller URL from WorkerConfig with its own ssl_context", "worker/tests",
-    ),
+# Each row identifies one existing construction site by file, qualified
+# function and constructor. Repeated identical calls also fail the gate.
+REGISTERED_TRANSPORTS = {
+    ("features/redmine/client.py", "RedmineClient._get_session", "aiohttp.ClientSession"):
+        "Configured Redmine service; application credentials and same-origin attachments",
+    ("features/redmine/evidence/fetch.py", "EvidenceFetcher.run", "aiohttp.ClientSession"):
+        "Configured Redmine service; same-origin attachments",
+    ("features/redmine/evidence/fetch.py", "EvidenceFetcher._fetch_issue_json", "aiohttp.ClientSession"):
+        "Configured Redmine service; issue JSON endpoint",
+    ("features/gms/fetching.py", "build_session", "requests.Session"):
+        "Fixed Google update-center URLs",
+    ("features/automation/jenkins_client.py", "JenkinsClient.__init__", "requests.Session"):
+        "Configured Jenkins service; deployment TLS settings",
+    ("features/automation/executors.py", "HttpAutomationExecutor.__init__", "requests.Session"):
+        "Automation HTTP executor; target authorization via its service protocol",
+    ("features/kkagent/http_client.py", "post_chat", "requests.Session"):
+        "Configured model service; explicit direct routing for local endpoints",
+    ("features/system/icon_fetcher.py", "IconFetcher.get_session", "aiohttp.ClientSession"):
+        "Public icons; prevalidated, DNS-pinned addresses",
+    ("features/system/host/desktop.py", "create_novnc_client_session", "aiohttp.ClientSession"):
+        "noVNC on the Worker host via the audited host bridge",
+    ("foundation/partner_android.py", "main", "requests.Session"):
+        "Partner Android downloader; fixed default URL or CLI operator override",
+    ("foundation/outbound_aiohttp.py", "pinned_http_session", "aiohttp.ClientSession"):
+        "Public or authorized origin; DNS-pinned addresses",
 }
 
 _TRANSPORT_CALLS = {
@@ -89,76 +47,85 @@ _TRANSPORT_CALLS = {
 }
 
 
-def _import_aliases(tree: ast.AST) -> tuple[dict[str, set[str]], set[str]]:
-    """Return module aliases per transport and bare names bound to a transport call."""
-    aliases: dict[str, set[str]] = {"requests": set(), "httpx": set(), "aiohttp": set(), "urllib": set()}
-    bare: set[str] = set()
+def _import_aliases(tree: ast.AST) -> tuple[dict[str, str], dict[str, str]]:
+    """Associate imported names with canonical transport modules and calls."""
+    modules = {}
+    bare = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = alias.name.split(".", 1)[0]
-                if root in aliases:
-                    aliases[root].add(alias.asname or root)
-        elif isinstance(node, ast.ImportFrom) and node.module:
+                if root in _TRANSPORT_CALLS:
+                    modules[alias.asname or root] = root
+        elif isinstance(node, ast.ImportFrom) and node.module in {*_TRANSPORT_CALLS, "urllib.request"}:
             root = node.module.split(".", 1)[0]
-            if (root == "urllib" and node.module.startswith("urllib.request")) or node.module == "urllib.request":
-                for alias in node.names:
-                    if alias.name == "urlopen":
-                        bare.add(alias.asname or alias.name)
-            elif root in aliases and "." not in node.module:
-                for alias in node.names:
-                    if root == "urllib" and alias.name == "request":
-                        aliases[root].add(alias.asname or alias.name)
-                    elif alias.name in _TRANSPORT_CALLS[root]:
-                        bare.add(alias.asname or alias.name)
-    return aliases, bare
+            for alias in node.names:
+                if root == "urllib" and node.module == "urllib" and alias.name == "request":
+                    modules[alias.asname or alias.name] = root
+                elif alias.name in _TRANSPORT_CALLS[root]:
+                    bare[alias.asname or alias.name] = f"{root}.{alias.name}"
+    return modules, bare
 
 
-def _transport_calls(tree: ast.AST) -> list[int]:
-    aliases, bare = _import_aliases(tree)
-    lines: list[int] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-            for module, names in aliases.items():
-                if func.value.id in names and func.attr in _TRANSPORT_CALLS[module]:
-                    lines.append(node.lineno)
-        elif (isinstance(func, ast.Attribute) and func.attr == "urlopen"
-              and isinstance(func.value, ast.Attribute) and func.value.attr == "request"
-              and isinstance(func.value.value, ast.Name)
-              and func.value.value.id in aliases["urllib"]):
-            lines.append(node.lineno)
-        elif isinstance(func, ast.Name) and func.id in bare:
-            lines.append(node.lineno)
-    return sorted(set(lines))
+def _transport_calls(tree: ast.AST) -> list[tuple[str, str, int]]:
+    modules, bare = _import_aliases(tree)
+    calls = []
+
+    class Visitor(ast.NodeVisitor):
+        scope: tuple[str, ...] = ()
+
+        def generic_visit(self, node):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                return super().generic_visit(node)
+            self.scope += (node.name,)
+            super().generic_visit(node)
+            self.scope = self.scope[:-1]
+
+        def visit_Call(self, node):
+            func = node.func
+            transport = bare.get(func.id) if isinstance(func, ast.Name) else None
+            if isinstance(func, ast.Attribute):
+                receiver = func.value
+                if isinstance(receiver, ast.Name):
+                    module = modules.get(receiver.id)
+                    if func.attr in _TRANSPORT_CALLS.get(module, ()):
+                        transport = f"{module}.{func.attr}"
+                elif (
+                    func.attr == "urlopen"
+                    and isinstance(receiver, ast.Attribute)
+                    and receiver.attr == "request"
+                    and isinstance(receiver.value, ast.Name)
+                    and modules.get(receiver.value.id) == "urllib"
+                ):
+                    transport = "urllib.urlopen"
+            if transport:
+                calls.append((".".join(self.scope), transport, node.lineno))
+            self.generic_visit(node)
+
+    Visitor().visit(tree)
+    return calls
 
 
 class HttpClientBoundaryTests(unittest.TestCase):
-    def test_registry_entries_exist(self):
-        stale = sorted(path for path in REGISTERED_TRANSPORTS if not (ROOT / path).exists())
-        self.assertEqual(stale, [], "stale HTTP transport registry entries; remove them")
-
-    def test_every_transport_is_registered(self):
+    def test_every_transport_is_registered_at_its_call_site(self):
+        occurrences = Counter()
         violations: list[str] = []
         for scan_dir in SCAN_DIRS:
             for path in sorted((ROOT / scan_dir).rglob("*.py")):
                 relative = path.relative_to(ROOT).as_posix()
                 if "tests" in path.relative_to(ROOT).parts or relative == "foundation/outbound.py":
                     continue
-                try:
-                    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-                except (OSError, SyntaxError) as exc:
-                    violations.append(f"{relative}: unparseable ({exc})")
-                    continue
-                calls = _transport_calls(tree)
-                if calls and relative not in REGISTERED_TRANSPORTS:
-                    violations.append(
-                        f"{relative}:{calls[0]} builds an HTTP transport but is not registered in "
-                        "tests/architecture/test_http_client_boundary.py; route the target through "
-                        "foundation.outbound and register the policy"
-                    )
+                tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                for scope, transport, line in _transport_calls(tree):
+                    key = (relative, scope, transport)
+                    occurrences[key] += 1
+                    if key not in REGISTERED_TRANSPORTS or occurrences[key] > 1:
+                        violations.append(
+                            f"{relative}:{line}: {scope} builds an unregistered {transport}; "
+                            "use the shared outbound transport"
+                        )
+        for key in sorted(REGISTERED_TRANSPORTS.keys() - occurrences.keys()):
+            violations.append(f"Stale HTTP transport registration: {key}")
         self.assertEqual(violations, [], "\n".join(violations))
 
 
@@ -269,7 +236,7 @@ class FrontendFetchBoundaryTests(unittest.TestCase):
     def test_shared_raw_transport_is_exposed(self):
         helper = (ROOT / "web/static/js/browser-session.js").read_text(encoding="utf-8")
         self.assertIn("async function requestRaw(input, init = {})", helper)
-        self.assertIn("window.fetch = requestRaw;", helper)
+        self.assertNotRegex(helper, r"window\.fetch\s*=")
         self.assertIn("        requestRaw,", helper)
 
 
@@ -297,7 +264,7 @@ class BoundaryRuleSelfTests(unittest.TestCase):
             "from urllib import request as req\nreq.urlopen(url)",
             "from urllib.request import urlopen as read\nread(url)",
         ):
-            self.assertEqual(_transport_calls(ast.parse(source)), [2], source)
+            self.assertEqual(_transport_calls(ast.parse(source)), [("", "urllib.urlopen", 2)], source)
         self.assertEqual(_transport_calls(ast.parse("import urllib.parse\nurllib.parse.urlparse(url)")), [])
 
     def test_xhr_rule(self):

@@ -1,5 +1,6 @@
 """Test execution feature package."""
 
+from .job_status import read_test_status
 from .models import (
     SuiteApkAnalyzeRequest,
     TestParseArgsRequest,
@@ -49,6 +50,7 @@ __all__ = [
     "get_available_test_suites",
     "get_default_suites_path",
     "parse_tradefed_list_results",
+    "read_test_status",
     "resolve_suite_reference",
     "resolve_tradefed_target",
     "runtime",

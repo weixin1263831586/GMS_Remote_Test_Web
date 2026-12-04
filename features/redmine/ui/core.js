@@ -54,7 +54,7 @@ let _statsConfigCacheTs = 0;
 async function loadStatsConfig() {
   if (statsConfig.stale_days && Date.now() - _statsConfigCacheTs < 60000) return;
   try {
-    statsConfig = await api('/api/redmine-agent/config/stats');
+    statsConfig = await api('/api/redmine-agent/config/stats', {timeoutMs: 10000});
     _statsConfigCacheTs = Date.now();
   } catch (_) {}
 }

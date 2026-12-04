@@ -467,8 +467,8 @@ def capture_cluster(page) -> None:
     )
     child.evaluate("""
         () => {
-          const originalFetch = window.fetch.bind(window);
-          window.fetch = (input, init) => String(input).includes('/api/cluster/')
+          const originalFetch = window.GmsApi.requestRaw;
+          window.GmsApi.requestRaw = (input, init) => String(input).includes('/api/cluster/')
             ? new Promise(() => {}) : originalFetch(input, init);
           document.querySelector('#refresh').click();
         }

@@ -13,7 +13,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Request
 
-from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.responses import error_response
 from foundation.runtime_contracts import TestStartRequest
 
@@ -199,11 +198,7 @@ async def stop_test(
             "The durable test execution service is unavailable", 503
         )
 
-    active_jobs = [
-        item
-        for item in repository.list_jobs(limit=500, owner_id=owner_id)
-        if item.get("status") in ACTIVE_JOB_STATUSES
-    ]
+    active_jobs = repository.list_active_jobs_for_owner(owner_id)
     if job_id:
         if not any(item.get("id") == job_id for item in active_jobs):
             return error_response("Active test job not found", 404)

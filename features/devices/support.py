@@ -395,7 +395,6 @@ def get_or_create_user_state(client_id: str) -> dict:
             runtime.global_state.user_states[client_id] = {
                 'running': False,
                 'devices': [],
-                'logs': [],
                 'ssh_connected': False,
                 'log_file': None,
                 'test_type': 'cts',

@@ -923,7 +923,7 @@ async function aoaViewToggle(show) {
             aoaSyncLiveButton();
         }
         if (typeof currentPage === 'undefined' || currentPage === 'devices') {
-            if (typeof loadDevicesManagement === 'function') loadDevicesManagement();
+            if (typeof loadDevicesManagement === 'function') await loadDevicesManagement();
         }
     }
 }

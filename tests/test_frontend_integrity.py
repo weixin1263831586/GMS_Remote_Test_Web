@@ -275,8 +275,10 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("runPageInitializers(pageName, signal)", shell)
         self.assertIn("if (isApiRequestCancelled(error, signal))", shell)
         self.assertIn("initializePageSafely(pageName)", shell)
-        # 刷新恢复（boot）与页面切换共用同一初始化入口。
-        self.assertIn("initializePageSafely(targetPage)", shell)
+        # 首次呈现和刷新恢复经由 switchPage 进入同一初始化路径。
+        boot = read_text("web/static/js/shell/shell-main.js")
+        self.assertIn("switchPage(targetPage, null, {initial: true})", boot)
+        self.assertNotIn("initializePageSafely(", boot)
 
     def test_shell_stops_boot_when_navigation_bundle_is_unavailable(self):
         shell = read_shell_bundle()
@@ -655,6 +657,7 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         desktop_initializer = """if (pageName === 'desktop') {
                 if (!await ensureTerminalElevation(false, '打开主机桌面', '主机桌面')) return;
+                signal.throwIfAborted();
                 await ensureDesktopInitialized();"""
         self.assertIn(desktop_initializer, shell)
 
@@ -1345,7 +1348,9 @@ class WorkspaceIdentityRegressions(unittest.TestCase):
         self.assertIn("_logQueue.splice(index, 1)", text)
         self.assertIn("const nodeWorker = String(node.dataset.workerId || '')", text)
         self.assertIn("!scope || !nodeWorker || nodeWorker === scope", text)
-        self.assertIn("isLocalWorkspaceWorker(scope)", text)
+        test_control = read_text("web/static/js/pages/test-control.js")
+        self.assertIn("const workerId = workspaceWorkerId();", test_control)
+        self.assertIn("clearWorkerLogs(workerId);", test_control)
 
     def test_modal_visibility_is_owned_exclusively_by_modal_manager(self):
         """ModalManager 是 .modal 对话框可见性的唯一真源。

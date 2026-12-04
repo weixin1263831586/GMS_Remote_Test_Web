@@ -550,7 +550,7 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
         )
         page.add_init_script(
             """
-            const nativeFetch = window.fetch.bind(window);
+            const nativeFetch = window.fetch;
             window.__testWorkerRequestFinished = false;
             window.__deviceRequestedBeforeWorkersFinished = false;
             window.fetch = (input, options = {}) => {
@@ -663,8 +663,8 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
                 """async workers => {
                     const select = document.getElementById('cluster-worker');
                     const selectedOption = select.selectedOptions[0];
-                    const originalFetch = window.fetch.bind(window);
-                    window.fetch = (input, options = {}) => {
+                    const originalFetch = window.GmsApi.requestRaw;
+                    window.GmsApi.requestRaw = (input, options = {}) => {
                         if (String(input).includes('/api/cluster/workers')) {
                             return new Promise(resolve => setTimeout(() => resolve(
                                 new Response(JSON.stringify(workers), {

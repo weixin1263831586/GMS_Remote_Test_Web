@@ -30,14 +30,14 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
             result = page.evaluate("""async () => {
                 await GmsWorkspace.ready;
                 const workspace = window.GmsWorkspace;
-                const fetchOriginal = window.fetch;
+                const fetchOriginal = window.GmsApi.requestRaw;
                 const previous = workspace.get();
                 const json = data => Promise.resolve(new Response(JSON.stringify(data), {
                     status: 200, headers: {'Content-Type': 'application/json'}
                 }));
                 const disabled = {success: true, enabled: false, local_worker_id: 'ats-worker-controller'};
                 window.GmsWorkspace = {...workspace, loadClusterStatus: async () => disabled};
-                window.fetch = (input, options) => {
+                window.GmsApi.requestRaw = (input, options) => {
                     const path = new URL(String(input), location.origin).pathname;
                     if (path === '/api/cluster/status') return json(disabled);
                     if (path === '/api/cluster/hosts') return json({success: true, hosts: []});
@@ -59,7 +59,7 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
                 } finally {
                     stopDevicesAutoRefresh();
                     window.GmsWorkspace = workspace;
-                    window.fetch = fetchOriginal;
+                    window.GmsApi.requestRaw = fetchOriginal;
                     currentPage = 'test';
                     workspace.update(previous, {persist: false});
                     _clusterModeInitialized = false;
@@ -76,7 +76,7 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
     def test_mode_load_failure_does_not_fall_back_to_single_or_request_inventory(self):
         page = self.new_page()
         page.add_init_script("""(() => {
-            const original = window.fetch.bind(window);
+            const original = window.fetch;
             window.__inventoryRequests = [];
             window.fetch = (input, options) => {
                 const path = new URL(String(input), location.origin).pathname;
@@ -106,7 +106,7 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
                 page = self.new_page()
                 page.add_init_script(
                     """(() => {
-                        const fetchOriginal = window.fetch.bind(window);
+                        const fetchOriginal = window.fetch;
                         window.__inventoryRequests = [];
                         let release;
                         const gate = new Promise(resolve => { release = resolve; });
@@ -169,7 +169,7 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
                     stopDevicesAutoRefresh();
                     if (devicesManagementLoadPromise) await devicesManagementLoadPromise;
                     const originalWorkspace = window.GmsWorkspace;
-                    const originalFetch = window.fetch;
+                    const originalFetch = window.GmsApi.requestRaw;
                     const originalPage = currentPage;
                     let resolveReady;
                     let context = {scope_mode: 'single'};
@@ -180,7 +180,7 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
                         status: 200, headers: {'Content-Type': 'application/json'}
                     }));
                     window.GmsWorkspace = {...originalWorkspace, ready, get: () => context};
-                    window.fetch = (input, options) => {
+                    window.GmsApi.requestRaw = (input, options) => {
                         const path = new URL(String(input), location.origin).pathname;
                         if (path === '/api/devices/management') {
                             managementRequests += 1;
@@ -220,7 +220,7 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
                         };
                     } finally {
                         stopDevicesAutoRefresh();
-                        window.fetch = originalFetch;
+                        window.GmsApi.requestRaw = originalFetch;
                         window.GmsWorkspace = originalWorkspace;
                         currentPage = originalPage;
                     }

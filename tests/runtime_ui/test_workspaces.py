@@ -441,12 +441,12 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             page.wait_for_function("window.GmsWorkspace && window.state")
             result = page.evaluate(
                 """async () => {
-                    const originalFetch = window.fetch.bind(window);
+                    const originalFetch = window.GmsApi.requestRaw;
                     const jsonResponse = value => new Response(JSON.stringify(value), {
                         status: 200,
                         headers: {'Content-Type': 'application/json'}
                     });
-                    window.fetch = (input, options = {}) => {
+                    window.GmsApi.requestRaw = (input, options = {}) => {
                         const url = String(input);
                         if (url.includes('/api/cluster/devices?worker_id=')) {
                             const worker = new URL(url, location.origin).searchParams.get('worker_id');
@@ -592,7 +592,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             """
             window.__desktopHostDirectoryRequested = false;
             window.__desktopHostDirectoryResolved = false;
-            const nativeFetch = window.fetch.bind(window);
+            const nativeFetch = window.fetch;
             window.fetch = (input, options = {}) => {
               const request = nativeFetch(input, options);
               if (!String(input).includes('/api/cluster/hosts')) return request;
@@ -994,7 +994,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                       record();
                       new MutationObserver(record).observe(document.body,{attributes:true,attributeFilter:['class']});
                     });
-                    const nativeFetch=window.fetch.bind(window);
+                    const nativeFetch=window.fetch;
                     window.fetch=(input,options={})=>{
                       const request=nativeFetch(input,options);
                       const url=String(input);
@@ -1193,7 +1193,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 page.add_init_script(
                     """
                     localStorage.setItem('gms_current_page','test-suites');
-                    const nativeFetch=window.fetch.bind(window);
+                    const nativeFetch=window.fetch;
                     window.fetch=(input,options={})=>{
                       const request=nativeFetch(input,options);
                       const url=String(input);

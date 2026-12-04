@@ -172,11 +172,13 @@ def open_outbound(request, target, *, timeout=60, connect_timeout=None, context=
         if normalized_hostname(conn.host) != normalized_hostname(target.hostname) or conn.port != target.port:
             raise UnsafeOutboundURL("Connection differs from the authorized target")
 
-        def connect(_address, connect_timeout=connect_limit, source_address=None):
+        def connect(_address, _socket_timeout=None, source_address=None):
             last_error = None
             for ip in target.addresses:
                 try:
-                    return socket.create_connection((ip, target.port), connect_timeout, source_address)
+                    sock = socket.create_connection((ip, target.port), connect_limit, source_address)
+                    sock.settimeout(timeout)
+                    return sock
                 except OSError as exc:
                     last_error = exc
             raise last_error or UnsafeOutboundURL("Authorized target has no addresses")

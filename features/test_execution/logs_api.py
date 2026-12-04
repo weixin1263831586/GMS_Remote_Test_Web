@@ -45,16 +45,9 @@ def _request_log_scope(request: Request) -> tuple[str, bool]:
 @router.post("/api/test/clean")
 async def clean_test_logs(request: Request):
     """Clean current user test logs."""
-    client_id, _is_admin = _request_log_scope(request)
-    try:
-        user_state = get_or_create_user_state(client_id)
-        user_state["logs"] = []
-        update_user_state_field(client_id, {"logs": []})
-        logger.info(f"[Clean Logs] User {client_id} cleared test logs")
-        return success_response(message="Logs cleared")
-    except Exception as e:
-        logger.exception("Error cleaning logs: %s", e)
-        return error_response("Internal server error", status_code=500)
+    # The console clears its display locally; acknowledge older clients.
+    _request_log_scope(request)
+    return success_response(message="Logs cleared")
 
 
 @router.get("/api/test/logs/get")

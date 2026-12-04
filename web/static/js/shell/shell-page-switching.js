@@ -698,6 +698,16 @@
 
         async function runPageInitializers(pageName, signal) {
             const backgroundTasks = [];
+            function startBackgroundTask(operation) {
+                return Promise.resolve().then(() => {
+                    signal.throwIfAborted();
+                    return operation();
+                }).catch(error => {
+                    if (!isApiRequestCancelled(error, signal)) {
+                        console.error(`[Navigation] Background task failed on ${pageName}:`, error);
+                    }
+                });
+            }
             if (!state.authReady) {
                 await new Promise((resolve, reject) => {
                     const cleanup = () => {
@@ -800,10 +810,10 @@
                 const savedUsersView = sessionStorage.getItem('gms_users_view');
                 if (window.agentAccessPanelIsOpen?.()) {
                     stopUsersAutoRefresh();
-                    agentAccessReload();
+                    void startBackgroundTask(() => agentAccessReload());
                 } else if (window.sdkConfigPanelIsOpen?.()) {
                     stopUsersAutoRefresh();
-                    sdkConfigLoadSources();
+                    void startBackgroundTask(() => sdkConfigLoadSources());
                 } else if ((savedUsersView === 'agent' || savedUsersView === 'sdk')
                         && typeof usersViewSwitch === 'function'
                         && (agentAccessIsAdmin() || state.elevated)) {
@@ -814,7 +824,7 @@
                     // 未提权时 loadUsersList 会等待交互式提权弹框，
                     // 不能阻塞页面初始化的完成语义：定时器立即启动，
                     // 加载（含提权流程）在后台继续，tick 内部有守卫。
-                    loadUsersList();
+                    void startBackgroundTask(() => loadUsersList(false, {signal}));
                     startUsersAutoRefresh();
                 }
             } else {

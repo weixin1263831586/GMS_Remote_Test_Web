@@ -10,8 +10,8 @@ from typing import Any
 
 from typing_extensions import Unpack
 
-from foundation.cluster_port import TransferUpdate
-from foundation.database import open_write_sqlite
+from foundation.cluster_port import ACTIVE_JOB_STATUSES, TransferUpdate
+from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
 from foundation.timestamps import utc_iso as utc_now
 
@@ -556,6 +556,22 @@ class ClusterRepository(
                 ).fetchall()
         return [job for row in rows if (job := self.get_job(row["id"]))]
 
+    def list_active_jobs_for_owner(self, owner_id: str) -> list[dict[str, Any]]:
+        if not owner_id:
+            return []
+        statuses = tuple(sorted(ACTIVE_JOB_STATUSES))
+        placeholders = ",".join("?" for _ in statuses)
+        with sqlite_transaction(self.connect()) as conn:
+            rows = conn.execute(
+                f"""SELECT id FROM cluster_jobs WHERE owner_id=?
+                    AND status IN ({placeholders}) ORDER BY created_at DESC""",
+                (owner_id, *statuses),
+            ).fetchall()
+        return [
+            job for row in rows
+            if (job := self.get_job(row["id"])) and job["status"] in ACTIVE_JOB_STATUSES
+        ]
+
     def add_events(self, job_id: str, attempt_id: str, events: list[dict[str, Any]]) -> int:
         inserted = 0
         with self.connect() as conn:
@@ -579,6 +595,27 @@ class ClusterRepository(
             item["payload"] = json.loads(item.pop("payload_json") or "{}")
             result.append(item)
         return result
+
+    def test_log_snapshot(
+        self, job_id: str, *, offset: int = 0, limit: int = 1000, tail: bool = False,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Return a consistent count and bounded page of displayable job messages."""
+        with sqlite_transaction(self.connect()) as conn:
+            conn.execute("BEGIN")
+            count = conn.execute(
+                "SELECT COUNT(*) FROM cluster_job_events WHERE job_id=? AND TRIM(message) != ''",
+                (job_id,),
+            ).fetchone()[0]
+            if not limit:
+                return count, []
+            if tail:
+                offset = max(0, count - limit)
+            rows = conn.execute(
+                """SELECT created_at, message, source, level FROM cluster_job_events
+                   WHERE job_id=? AND TRIM(message) != '' ORDER BY id LIMIT ? OFFSET ?""",
+                (job_id, limit, min(offset, count)),
+            ).fetchall()
+        return count, [dict(row) for row in rows]
 
     def record_artifact(self, data: dict[str, Any]) -> dict[str, Any]:
         artifact_id = f"artifact-{uuid.uuid4().hex}"

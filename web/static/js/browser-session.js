@@ -68,8 +68,6 @@
         requireActiveRequest(signal);
         return response;
     }
-    // Keep the document-wide guard for library requests as well as explicit API calls.
-    window.fetch = requestRaw;
 
     function responseError(response, result, fallback = 'Request failed') {
         const detail = result?.detail;
@@ -98,7 +96,7 @@
         requireActiveRequest,
         requestRaw,
         responseError,
-        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, transport = requestRaw, ...init} = {}) {
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, transport = window.GmsApi.requestRaw, ...init} = {}) {
             if (timeoutMs !== undefined) {
                 const timeout = AbortSignal.timeout(timeoutMs);
                 init.signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;

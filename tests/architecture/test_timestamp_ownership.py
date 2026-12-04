@@ -155,7 +155,6 @@ def test_migrated_browser_views_use_shared_timestamp_formatter():
         "web/static/js/pages/test-suite-browser-transfer.js",
         "web/static/js/shell/logging.js",
         "web/static/js/shell/shell-aoa.js",
-        "web/static/js/shell/status-polling.js",
         "web/static/js/shell/vpn-proxy-panel.js",
         "web/static/js/shell/weekly-report.js",
     ):

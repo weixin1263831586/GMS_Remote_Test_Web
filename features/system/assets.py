@@ -20,6 +20,8 @@ from features.system.icon_fetcher import IconFetcher
 from foundation.config import DEFAULT_FAVICON_TIMEOUT, MAX_BATCH_SIZE, config_manager
 from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
+from foundation.outbound import UnsafeOutboundURL, resolve_outbound_target, url_hostname
+from foundation.outbound_aiohttp import pinned_http_session
 from foundation.responses import error_response, success_response
 
 from .tools_data_api import router as tools_data_router
@@ -237,30 +239,29 @@ async def search_opengrok(
         return error_response('OpenGrok未配置，请在configs/local/config.json中配置opengrok段', status_code=404)
 
     search_url = _build_opengrok_search_url(base_url, project, query, full)
-    results = []
-    fetch_error = ''
-
     try:
-        timeout = aiohttp.ClientTimeout(total=15)
-        async with aiohttp.ClientSession(timeout=timeout) as session, session.get(search_url) as response:
+        target = await asyncio.to_thread(
+            resolve_outbound_target, search_url, allowed_private_hosts={url_hostname(base_url)},
+        )
+        async with (
+            pinned_http_session(target, timeout=15) as session,
+            session.get(target.url, allow_redirects=False) as response,
+        ):
+            if not 200 <= response.status < 300:
+                raise ApiError.upstream_failure(f'OpenGrok 返回 HTTP {response.status}')
             body = await response.text(errors='replace')
-            if response.status >= 400:
-                fetch_error = f'OpenGrok HTTP {response.status}'
-            else:
-                results = _parse_opengrok_results(base_url, project, body, limit)
-    except Exception as e:
-        fetch_error = str(e)
+    except asyncio.TimeoutError as exc:
+        raise ApiError.dependency_timeout('OpenGrok 请求超时') from exc
+    except UnsafeOutboundURL as exc:
+        raise ApiError.dependency_unavailable('OpenGrok 服务地址不可用') from exc
+    except (aiohttp.ClientError, OSError) as exc:
+        raise ApiError.upstream_failure('无法访问 OpenGrok 服务') from exc
 
-    return JSONResponse(content={
-        'success': True,
-        'query': query,
-        'full': full,
-        'project': project,
-        'search_url': search_url,
-        'results': results,
-        'count': len(results),
-        'warning': fetch_error,
-    })
+    results = _parse_opengrok_results(base_url, project, body, limit)
+    return success_response(
+        message=None, query=query, full=full, project=project, search_url=search_url,
+        results=results, count=len(results), warning='',
+    )
 
 
 @router.get("/api/favicon/fetch")

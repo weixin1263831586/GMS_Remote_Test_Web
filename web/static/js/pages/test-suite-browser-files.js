@@ -404,7 +404,7 @@ if (!window.__suiteBrowserHashListenerInstalled) {
         if (typeof window.switchPage === 'function') {
             window.switchPage('test-suites', null);
         } else {
-            initTestSuiteBrowserPage();
+            void runSuiteBrowserAction(() => initTestSuiteBrowserPage());
         }
     });
 }

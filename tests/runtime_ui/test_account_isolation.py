@@ -34,10 +34,15 @@ class AccountIsolationTests(RuntimeUiHarness):
                     if (!response.ok) throw new Error(`Metrics HTTP ${response.status}`);
                     return Number((await response.text()).match(/^gms_websocket_connections (\d+)$/m)?.[1]);
                 };
-                const socketEvent = (socket, name) => new Promise((resolve, reject) => {
+                const socketEvent = (socket, name, matches = () => true) => new Promise((resolve, reject) => {
                     const timeout = AbortSignal.timeout(5000);
                     timeout.addEventListener('abort', () => reject(new Error(`WebSocket ${name} timeout`)), {once: true});
-                    socket.addEventListener(name, resolve, {once: true, signal: timeout});
+                    function onEvent(event) {
+                        if (!matches(event)) return;
+                        socket.removeEventListener(name, onEvent);
+                        resolve(event);
+                    }
+                    socket.addEventListener(name, onEvent, {signal: timeout});
                 });
                 const url = '/api/system/websocket/' + encodeURIComponent(gmsExpectedDocumentActor().slice(5));
                 const active = [];
@@ -46,9 +51,9 @@ class AccountIsolationTests(RuntimeUiHarness):
                 for (let round = 0; round < 50; round++) {
                     socket = await new Promise(resolve => gmsScheduleSocketReconnect(() => resolve(new WebSocket(url)), 0));
                     await socketEvent(socket, 'open');
+                    const pong = socketEvent(socket, 'message', event => JSON.parse(event.data).type === 'pong');
                     socket.send(JSON.stringify({type: 'ping'}));
-                    const response = await socketEvent(socket, 'message');
-                    if (JSON.parse(response.data).type !== 'pong') throw new Error('Missing pong');
+                    await pong;
                     active.push(await transportCount());
                     const closed = socketEvent(socket, 'close');
                     socket.close(1000);
@@ -121,7 +126,7 @@ class AccountIsolationTests(RuntimeUiHarness):
             self.assertTrue(switched.ok, switched.text())
             new_actor = "user:" + switched.json()["user"]["id"]
 
-            workspace.evaluate("""() => { fetch('/api/auth/status?transport_probe=1').catch(() => {}); }""")
+            workspace.evaluate("""() => { window.GmsApi.requestRaw('/api/auth/status?transport_probe=1').catch(() => {}); }""")
             workspace.wait_for_function("() => probeCaptured()")
             with workspace.expect_response(lambda response: response.url == status_probe) as fetched:
                 pending[status_probe].continue_()

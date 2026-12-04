@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.tasks import renew_lease_until_lost
 from foundation.timestamps import utc_iso
 
 from .analysis_events import event_store_for_repository, mask_secrets
@@ -128,11 +129,11 @@ async def _heartbeat(
     lease_token: str,
     lease_seconds: int,
 ) -> None:
-    interval = max(2.0, lease_seconds / 3)
-    while True:
-        await asyncio.sleep(interval)
-        if not repository.renew_job(job_id, worker_id, lease_token, lease_seconds):
-            raise RuntimeError(f"lost lease for daily brief job {job_id}")
+    await renew_lease_until_lost(
+        lambda: repository.renew_job(job_id, worker_id, lease_token, lease_seconds),
+        interval=max(2.0, lease_seconds / 3),
+    )
+    raise RuntimeError(f"lost lease for daily brief job {job_id}")
 
 
 async def run_claimed_job(
@@ -157,12 +158,13 @@ async def run_claimed_job(
     job_id = str(job["job_id"])
     lease_token = str(job.get("lease_token") or "")
     outcome: str | None = None  # None=未决, "done"=已 finish, "requeued"
+    work = asyncio.create_task(_execute_job(repository, job, service_factory))
+    heartbeat = asyncio.create_task(
+        _heartbeat(repository, job_id, worker_id, lease_token, lease_seconds)
+    )
+    stopping = asyncio.create_task(stop_event.wait())
+    tasks = (work, heartbeat, stopping)
     try:
-        work = asyncio.create_task(_execute_job(repository, job, service_factory))
-        heartbeat = asyncio.create_task(
-            _heartbeat(repository, job_id, worker_id, lease_token, lease_seconds)
-        )
-        stopping = asyncio.create_task(stop_event.wait())
         done, _ = await asyncio.wait(
             {work, heartbeat, stopping}, return_when=asyncio.FIRST_COMPLETED
         )
@@ -202,10 +204,7 @@ async def run_claimed_job(
 
         stopping.cancel()
         heartbeat.cancel()
-        with suppress(asyncio.CancelledError):
-            await stopping
-        with suppress(asyncio.CancelledError):
-            await heartbeat
+        await asyncio.gather(stopping, heartbeat, return_exceptions=True)
         try:
             await work
         except Exception as exc:
@@ -247,6 +246,9 @@ async def run_claimed_job(
         return True
     finally:
         if outcome is None:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             # 异常逃逸(如 asyncio.wait 本身出错):确保任务回到可重试状态。
             # 必须用 requeue_job 而非 finish_job:finish_job 会把 job 置为
             # 终态 failed,claim_next_job 不再领取,错误消息声称的

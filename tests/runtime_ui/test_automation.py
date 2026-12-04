@@ -278,7 +278,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.locator('#history-reports-only-runs').uncheck()
             page.evaluate(
                 """async () => {
-                    const response = await fetch('/api/automation/worker/tick?executor=stub', {method: 'POST'});
+                    const response = await window.GmsApi.requestRaw('/api/automation/worker/tick?executor=stub', {method: 'POST'});
                     if (!response.ok) throw new Error(`stub tick failed: ${response.status}`);
                     await loadRuns();
                 }"""

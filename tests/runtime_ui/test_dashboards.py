@@ -133,8 +133,8 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                     if (location.pathname !== '/gerrit-dashboard'
                         || sessionStorage.getItem(SCOPED_TAB_KEY) !== 'department') return;
                     const gate = new Promise(resolve => { window.releaseGerritConfig = resolve; });
-                    const originalFetch = window.fetch;
-                    window.fetch = async (url, options) => {
+                    const originalFetch = window.GmsApi.requestRaw;
+                    window.GmsApi.requestRaw = async (url, options) => {
                         if (url === '/api/gerrit-dashboard/config') await gate;
                         return originalFetch(url, options);
                     };
@@ -946,7 +946,10 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 page = self.new_page()
                 pending = []
                 try:
-                    page.route("**/api/" + api_path + "/**", lambda route: pending.append(route))
+                    page.route(
+                        "**/api/" + api_path + "/**",
+                        lambda route, _request, pending=pending: pending.append(route),
+                    )
                     self.goto_shell(page)
                     page.evaluate("name => switchPage(name, null)", workspace)
                     selector = "#" + workspace + "-frame"

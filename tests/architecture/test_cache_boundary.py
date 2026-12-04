@@ -10,8 +10,6 @@ contract, so new ones fail this test.
 The shared cache covers the former reasons for staying hand-rolled: a per
 entry TTL (``set(ttl_seconds=)``) and a per-reader TTL (``get(max_age_seconds=)``).
 
-Exceptions are registered per file with the reason that makes the shared
-model a poor fit and the test that pins the behaviour.
 """
 
 from __future__ import annotations
@@ -25,16 +23,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("features", "foundation", "worker")
 # The authoritative implementation stores its own (created_at, value) tuples.
 SKIP_FILES = {"foundation/cache.py"}
-
-# file -> (reason, safety constraint, regression test)
-ALLOWED_HANDROLLED_TTL: dict[str, tuple[str, str, str]] = {
-    "worker/device_actions.py": (
-        "device detail cache doubles as a staggered refresh schedule "
-        "(_details_refresh_at / _details_last_seen_at) with its own eviction",
-        "background enrichment thread is the only writer; readers never block on ADB",
-        "worker/tests/test_native_executors.py",
-    ),
-}
 
 # Timestamp markers that distinguish a TTL cache from a plain lookup table.
 _TTL_KEY_MARKERS = ("cached_at_ts", "expires_at", "cached_at", "ts")
@@ -81,10 +69,6 @@ def _handrolled_ttl_assignments(tree: ast.AST) -> list[int]:
 
 
 class CacheBoundaryTests(unittest.TestCase):
-    def test_whitelist_entries_exist(self):
-        stale = sorted(path for path in ALLOWED_HANDROLLED_TTL if not (ROOT / path).exists())
-        self.assertEqual(stale, [], "stale hand-rolled TTL whitelist entries; remove them")
-
     def test_detector_flags_handrolled_caches_and_spares_plain_tables(self):
         flagged = {
             "mixed": '_CACHE: dict[str, Any] = {}\n_CACHE["k"] = {"cached_at": 1.0, "data": []}\n',
@@ -105,12 +89,12 @@ class CacheBoundaryTests(unittest.TestCase):
         for name, source in plain.items():
             self.assertEqual(_handrolled_ttl_assignments(ast.parse(source)), [], name)
 
-    def test_no_handrolled_ttl_caches_outside_whitelist(self):
+    def test_no_handrolled_ttl_caches(self):
         violations: list[str] = []
         for scan_dir in SCAN_DIRS:
             for path in sorted((ROOT / scan_dir).rglob("*.py")):
                 relative = path.relative_to(ROOT).as_posix()
-                if "tests" in path.relative_to(ROOT).parts or relative in SKIP_FILES or relative in ALLOWED_HANDROLLED_TTL:
+                if "tests" in path.relative_to(ROOT).parts or relative in SKIP_FILES:
                     continue
                 try:
                     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

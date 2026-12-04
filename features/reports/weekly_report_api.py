@@ -31,6 +31,8 @@ from features.test_execution import (
 )
 from foundation.config import config_manager
 from foundation.error_model import record_internal_error
+from foundation.outbound import UnsafeOutboundURL, resolve_outbound_target
+from foundation.outbound_aiohttp import pinned_http_session
 from foundation.responses import error_response, success_response
 from foundation.timestamps import try_parse_utc, utc_iso
 
@@ -253,13 +255,17 @@ async def _collect_android17(start: date, end: date, owner: str | None = None) -
     """抓取腾讯文档 Android17 移植计划，返回指定负责人的上周已完成任务。"""
     owner = owner or android17_default_owner()
     try:
+        target = await asyncio.to_thread(resolve_outbound_target, android17_sheet_url())
         async with (
-            aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session,
-            session.get(android17_sheet_url(), headers={"User-Agent": "Mozilla/5.0"}) as resp,
+            pinned_http_session(target, timeout=20) as session,
+            session.get(target.url, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=False) as resp,
         ):
+            if not 200 <= resp.status < 300:
+                return {"available": False, "error": f"腾讯文档返回 HTTP {resp.status}"}
             html = await resp.text()
-    except Exception as exc:
-        return {"available": False, "error": f"无法访问腾讯文档: {exc}"}
+    except (UnsafeOutboundURL, aiohttp.ClientError, asyncio.TimeoutError, OSError, UnicodeError):
+        message = record_internal_error(logger, "访问腾讯文档", "Weekly report source unavailable")
+        return {"available": False, "error": message}
 
     rows = _parse_tencent_docs_ssr(html)
     if not rows:

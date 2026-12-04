@@ -255,7 +255,10 @@ class DailyBriefWorkerTests(unittest.TestCase):
                 raise
 
         async def scenario():
-            with patch.object(self.service, "_build_analyzer") as build:
+            with (
+                patch.object(self.service, "_build_analyzer") as build,
+                patch("features.redmine.daily_brief.cancellation.CANCEL_POLL_SECONDS", 0.01),
+            ):
                 build.return_value.analyze = analyze
                 task = asyncio.create_task(run_claimed_job(
                     self.repository,

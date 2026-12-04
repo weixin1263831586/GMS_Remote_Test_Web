@@ -13,11 +13,6 @@ function startStatusPolling() {
     // 服务重启/断网时轮询会连续失败；用一次提示告知用户，恢复后清除，
     // 而不是把每次 fetch 失败都当作程序错误打到控制台。
     let networkOutage = false;
-    // WebSocket 是实时日志主通道，但 client_id 不一致或推送丢失时它会静默丢日志。
-    // wsLogStallTicks 检测"服务端日志在涨、本地却没收到"的停滞后回退到增量拉取。
-    // 必须使用全局 state.wsLogStallTicks，WebSocket onmessage 才能正确重置计数。
-    let lastSeenServerLogCount = 0; // 最近一次观测到的服务端日志总数
-
     const schedulePoll = delay => {
         if (stopped) return;
         if (pollTimer) clearTimeout(pollTimer);
@@ -47,8 +42,8 @@ function startStatusPolling() {
                 state.clusterEventSequenceByJob = state.clusterEventSequenceByJob || {};
                 const jobCursor = state.clusterEventSequenceByJob[state.clusterJobId] ?? -1;
                 const [jobResponse, eventResponse] = await Promise.all([
-                    apiCall(`/api/cluster/jobs/${jobId}`, 'GET', null, {background: true, signal: documentSignal}),
-                    apiCall(`/api/cluster/jobs/${jobId}/events?after=${encodeURIComponent(String(jobCursor))}&limit=1000`, 'GET', null, {background: true, signal: documentSignal})
+                    apiCall(`/api/cluster/jobs/${jobId}`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true}),
+                    apiCall(`/api/cluster/jobs/${jobId}/events?after=${encodeURIComponent(String(jobCursor))}&limit=1000`, 'GET', null, {background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true})
                 ]);
                 // Stale-response guard: if the user switched jobs (or stopped
                 // polling) while these requests were in flight, drop them.
@@ -72,6 +67,7 @@ function startStatusPolling() {
                 const eventWorkerId = job.assigned_worker_id || workspaceWorkerId();
                 events.forEach(event => addNormalizedLogEntry({
                     message: event.message,
+                    created_at: event.created_at,
                     type: event.level === 'error' ? 'error' : 'info',
                     source: ['stdout', 'stderr'].includes(event.source) ? 'module' : undefined,
                     worker_id: eventWorkerId,
@@ -118,20 +114,9 @@ function startStatusPolling() {
                 pollInterval = active ? 1000 : 3000;
                 return;
             }
-            const hasRealtimeConnection = state.websocket && state.websocket.readyState === WebSocket.OPEN;
-
-            // WebSocket 是实时主通道：连接正常时绝不拉增量日志，否则会与 WebSocket
-            // 推送的同一批日志重复显示（两者共用 state.lastLogCount，竞态必现重复）。
-            // 但若服务端日志总数持续增长而本地 lastLogCount 不动（WebSocket 推送丢失或
-            // client_id 不一致），则回退到 since 增量兜底，避免"测试在跑却看不到日志"。
-            let shouldFetchLogs = !hasRealtimeConnection;
-            if (hasRealtimeConnection && state.testing && state.wsLogStallTicks >= 2) {
-                shouldFetchLogs = true;
-            }
-            const statusUrl = shouldFetchLogs
-                ? `/api/test/status?since=${encodeURIComponent(String(state.lastLogCount || 0))}`
-                : '/api/test/status?logs=false';
-            const status = await apiCall(statusUrl, 'GET', null, {background: true, signal: documentSignal});
+            const status = await apiCall('/api/test/status?logs=false', 'GET', null, {
+                background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true
+            });
             if (stopped || documentSignal.aborted) return;
             if (networkOutage) {
                 // 轮询恢复：清除断连提示并立刻回到正常间隔。
@@ -159,16 +144,6 @@ function startStatusPolling() {
                     pollRequested = true;
                     return;
                 }
-            }
-
-            // 检测 WebSocket 日志停滞：服务端 log_count 在涨、本地却没有跟进时累计计数。
-            if (typeof status.log_count === 'number' && hasRealtimeConnection && state.testing) {
-                if (status.log_count > (state.lastLogCount || 0)) {
-                    state.wsLogStallTicks += 1;
-                } else {
-                    state.wsLogStallTicks = 0;
-                }
-                lastSeenServerLogCount = status.log_count;
             }
 
             // 检查 USB 监控器状态并提示（仅显示一次）
@@ -206,15 +181,6 @@ function startStatusPolling() {
 
             if (status.vpn_connected !== undefined) {
                 updateVpnStatus(status.vpn_connected);
-            }
-
-            if (status.logs && status.logs.length > 0) {
-                status.logs.forEach(addNormalizedLogEntry);
-                state.lastLogCount = status.log_count || (state.lastLogCount + status.logs.length);
-                // 增量拉取补回日志后重置停滞计数。
-                state.wsLogStallTicks = 0;
-            } else if (typeof status.log_count === 'number' && shouldFetchLogs) {
-                state.lastLogCount = Math.max(state.lastLogCount || 0, status.log_count);
             }
 
             // 动态调整轮询间隔：如果测试正在运行，使用快速轮询；否则退避
@@ -349,7 +315,7 @@ async function checkInitialTestStatus() {
                 {source: 'test-recovery-terminal'}
             );
         }
-        const status = await apiCall('/api/test/status');
+        const status = await apiCall('/api/test/status?logs=false', 'GET', null, {timeoutMs: 10000, silentToast: true});
         const activeJobs = Array.isArray(status.active_jobs) ? status.active_jobs : [];
         if (activeJobs.length) {
             // 只恢复属于当前选中主机的活跃任务，不把用户切到别的 worker。
@@ -377,45 +343,8 @@ async function checkInitialTestStatus() {
         state.testStopping = false;
         updateTestToggleButton(initialWorkerRunning);
         if (initialWorkerRunning) wakeTestStatusPolling();
-        // 重置停滞计数：页面刚加载，WebSocket 可能尚未就绪或尚未投递日志。
-        state.wsLogStallTicks = 0;
-
-        // 页面刷新时加载历史日志（限制最近100条，避免卡顿）
-        if (status.logs && status.logs.length > 0) {
-            const recentLogs = status.logs.slice(-getLogDisplayLimit());
-
-            // 用 DocumentFragment 同步构建再一次性替换，避免先 innerHTML=''
-            // 清空再 rAF 异步回填造成的一帧空白。
-            const buckets = { system: [], module: [] };
-            recentLogs.forEach(rawLog => {
-                const entry = normalizeLogEntry(rawLog);
-                (buckets[entry.source === 'module' ? 'module' : 'system']).push(entry);
-            });
-
-            for (const src of ['system', 'module']) {
-                const container = getLogContainer(src);
-                if (!container) continue;
-                const fragment = document.createDocumentFragment();
-                buckets[src].forEach(({ message, type, source }) => {
-                    const div = document.createElement('div');
-                    div.className = `log-entry log-${type}`;
-                    div.textContent = `[${formatLocalTimestamp(new Date(), {precision: 'time'})}] ${message}`;
-                    fragment.appendChild(div);
-                });
-                container.innerHTML = '';
-                container.appendChild(fragment);
-            }
-
-            const activeOut = getLogContainer(state.currentLogTab || 'system');
-            if (activeOut) activeOut.scrollTop = activeOut.scrollHeight;
-
-            state.lastLogCount = status.log_count || status.logs.length;
-        } else {
-            state.lastLogCount = typeof status.log_count === 'number' ? status.log_count : 0;
-        }
     } catch (error) {
         console.error('Failed to check initial test status:', error);
-        state.lastLogCount = 0;
     }
 }
 

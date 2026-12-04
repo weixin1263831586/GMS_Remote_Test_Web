@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from foundation.command_result import CommandResult
 from foundation.redaction import redact_sensitive_text
@@ -24,51 +24,49 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_OUTPUT_CHARS = 256 * 1024
 
 
-class _BoundedTextBuffer:
-    """Keep a bounded head and tail of one text stream plus the dropped count."""
+_Output = TypeVar("_Output", str, bytes)
 
-    __slots__ = ('_head', '_head_limit', '_tail', '_tail_limit', '_total')
 
-    def __init__(self, limit: int):
-        if limit < 1:
-            raise ValueError('max_output_chars must be positive')
-        head_limit = limit // 2 + limit % 2
+class BoundedOutput(Generic[_Output]):
+    """Retain the head and tail in the units of the input (characters or bytes)."""
+
+    def __init__(self, empty: _Output, *, head: int, tail: int):
+        if min(head, tail) < 0:
+            raise ValueError("output limits must be non-negative")
+        self.head = empty
+        self.tail = empty
+        self._head_limit = head
+        self._tail_limit = tail
         self._total = 0
-        self._head: list[str] = []
-        self._head_limit = head_limit
-        self._tail_limit = limit - head_limit
-        self._tail = ''
 
-    def add(self, chunk: str) -> None:
-        if not chunk:
-            return
+    def add(self, chunk: _Output) -> None:
         self._total += len(chunk)
-        head_len = sum(len(part) for part in self._head)
-        if head_len < self._head_limit:
-            take = chunk[: self._head_limit - head_len]
-            self._head.append(take)
-            chunk = chunk[len(take):]
-        if not chunk:
-            return
-        if self._tail_limit == 0:
-            return
-        combined = self._tail + chunk
-        self._tail = combined[-self._tail_limit:]
+        keep = min(len(chunk), self._head_limit - len(self.head))
+        if keep:
+            self.head += chunk[:keep]
+        if self._tail_limit and keep < len(chunk):
+            remainder = chunk[keep:]
+            self.tail = (self.tail + remainder)[-self._tail_limit:]
 
     @property
     def omitted(self) -> int:
-        head_len = sum(len(part) for part in self._head)
-        return max(0, self._total - head_len - len(self._tail))
+        return self._total - len(self.head) - len(self.tail)
 
     @property
     def truncated(self) -> bool:
         return self.omitted > 0
 
+
+class _BoundedTextBuffer(BoundedOutput[str]):
+    def __init__(self, limit: int):
+        if limit < 1:
+            raise ValueError("max_output_chars must be positive")
+        super().__init__("", head=(limit + 1) // 2, tail=limit // 2)
+
     def text(self) -> str:
-        head = ''.join(self._head)
         if not self.truncated:
-            return head + self._tail
-        return f"{head}\n[output truncated: {self.omitted} characters omitted]\n{self._tail}"
+            return self.head + self.tail
+        return f"{self.head}\n[output truncated: {self.omitted} characters omitted]\n{self.tail}"
 
 
 def _pump_stream(stream, buffer: _BoundedTextBuffer) -> None:

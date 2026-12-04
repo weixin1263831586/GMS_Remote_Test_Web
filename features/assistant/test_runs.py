@@ -42,7 +42,6 @@ from features.assistant.session_registry import (
     save_session_anchor as _save_session_anchor,
 )
 from features.assistant.workspace import _is_local_worker_id, _local_worker_id
-from features.devices import get_or_create_user_state
 from features.users import owner_id_from_request
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.error_model import record_internal_error
@@ -309,11 +308,8 @@ async def _monitor_agent_run(
                     _finish_run_state(session, "done")
                 return
 
-            user_state = get_or_create_user_state(report_owner_id)
-            while user_state.get("running", False):
-                await asyncio.sleep(3)
-                user_state = get_or_create_user_state(report_owner_id)
-
+            # Older assistant runs lack a durable job ID. Only their saved
+            # reports can be associated with this historical run.
             await asyncio.sleep(1)
             report = _latest_report_for_client(
                 report_owner_id, exclude_timestamp=baseline_report_timestamp

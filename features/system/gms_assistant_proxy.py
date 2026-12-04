@@ -11,12 +11,12 @@ Split out of ``api.py`` to keep the system router reviewable
 (see docs/architecture/adr/0002-feature-foundation-boundary.md).
 """
 
+import asyncio
 import logging
 import os
 import re
 from urllib.parse import urlparse
 
-import aiohttp
 from fastapi import APIRouter, Request
 from fastapi.responses import (
     HTMLResponse,
@@ -32,6 +32,8 @@ from foundation.gms_assistant_url import (
     assistant_transport_allowed,
     assistant_url_parts,
 )
+from foundation.outbound import resolve_outbound_target, url_hostname
+from foundation.outbound_aiohttp import pinned_http_session
 
 
 logger = logging.getLogger(__name__)
@@ -444,10 +446,12 @@ code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
         )
 
     try:
-        timeout = aiohttp.ClientTimeout(total=60)
-        async with aiohttp.ClientSession(timeout=timeout) as session, session.request(
+        resolved = await asyncio.to_thread(
+            resolve_outbound_target, upstream_url, allowed_private_hosts={url_hostname(upstream)},
+        )
+        async with pinned_http_session(resolved, timeout=60) as session, session.request(
             request.method,
-            upstream_url,
+            resolved.url,
             headers=request_headers,
             data=body,
             allow_redirects=False,

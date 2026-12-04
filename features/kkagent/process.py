@@ -6,7 +6,12 @@ import asyncio
 import os
 from collections.abc import Callable
 
-from foundation.processes import PROCESS_STOP_GRACE_SECONDS, settle_reader_future, terminate_process_tree
+from foundation.processes import (
+    PROCESS_STOP_GRACE_SECONDS,
+    BoundedOutput,
+    settle_reader_future,
+    terminate_process_tree,
+)
 
 
 # kkagent 子进程不得继承宿主进程的 Agent 身份环境：多 owner 分析时，
@@ -39,34 +44,15 @@ class CappedCapture:
     """流式累积文本输出，内存占用上限约 head+tail 字节。"""
 
     def __init__(self, head: int = CAPTURE_HEAD_BYTES, tail: int = CAPTURE_TAIL_BYTES):
-        self._head = head
-        self._tail = tail
-        self._head_buf = bytearray()
-        self._tail_buf = bytearray()
-        self._truncated = False
+        self._output = BoundedOutput(b"", head=head, tail=tail)
 
     def feed(self, chunk: bytes | str) -> None:
-        data = chunk.encode("utf-8", errors="replace") if isinstance(chunk, str) else chunk
-        if len(self._head_buf) < self._head:
-            take = min(self._head - len(self._head_buf), len(data))
-            self._head_buf.extend(data[:take])
-            data = data[take:]
-        if data:
-            self._tail_buf.extend(data)
-            overflow = len(self._tail_buf) - self._tail
-            if overflow > 0:
-                del self._tail_buf[:overflow]
-                self._truncated = True
+        self._output.add(chunk.encode("utf-8", errors="replace") if isinstance(chunk, str) else chunk)
 
     def text(self) -> str:
-        # 恰好填满 tail 不是截断。丢字节时才打标记；用长度比较会把
-        # 刚好等于 tail 的完整输出也标成 truncated。
-        truncated = self._truncated
-        parts = [bytes(self._head_buf)]
-        if truncated and self._tail_buf:
-            parts.append(b"\n...[truncated]...\n")
-        parts.append(bytes(self._tail_buf))
-        return b"".join(parts).decode("utf-8", errors="replace")
+        output = self._output
+        marker = b"\n...[truncated]...\n" if output.truncated and output.tail else b""
+        return (output.head + marker + output.tail).decode("utf-8", errors="replace")
 
 
 async def read_stream_capped(

@@ -364,7 +364,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
         page.on("pageerror", lambda exc: page_errors.append(str(exc)))
         page.add_init_script(
             """
-            const originalFetchForSlowCluster = window.fetch.bind(window);
+            const originalFetchForSlowCluster = window.fetch;
             window.fetch = (input, init) => {
               const url = String(input && input.url ? input.url : input);
               if (location.pathname === '/cluster' && url.includes('/api/cluster/')) {

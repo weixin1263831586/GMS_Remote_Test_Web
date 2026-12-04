@@ -47,6 +47,7 @@ from foundation.product import (
     APPLICATION_TITLE,
     APPLICATION_VERSION,
 )
+from foundation.responses import error_response
 from foundation.runtime_settings import allowed_origins, runtime_environment
 from foundation.security_audit import classify_request_source, security_audit_logger
 
@@ -360,12 +361,11 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 "/api/users/current",
             }
             if check_actor and expected_actor is not None and unquote(expected_actor) != browser_actor_key(current_user):
-                response = JSONResponse(
-                    content={"success": False, "error": "登录身份已变化，请刷新页面",
-                             "error_code": "account_changed"},
-                    status_code=409,
-                    headers={"X-GMS-Identity-Changed": "1", "Cache-Control": "no-store"},
+                response = error_response(
+                    "登录身份已变化，请刷新页面", status_code=409, error_code="account_changed"
                 )
+                response.headers["X-GMS-Identity-Changed"] = "1"
+                response.headers["Cache-Control"] = "no-store"
             elif (
                 (auth_required and session_required and not current_user)
                 or (credentials_rejected and session_required)
@@ -394,25 +394,13 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                     else:
                         response = RedirectResponse(url='/', status_code=303)
                 else:
-                    response = JSONResponse(
-                        content={
-                            'success': False,
-                            'error': 'Authentication required',
-                            'detail': 'Authentication required',
-                        },
-                        status_code=401,
+                    response = error_response(
+                        'Authentication required', status_code=401, detail='Authentication required'
                     )
             else:
                 csrf_error = csrf_rejection_reason(request)
                 if csrf_error:
-                    response = JSONResponse(
-                        content={
-                            'success': False,
-                            'error': csrf_error,
-                            'detail': csrf_error,
-                        },
-                        status_code=403,
-                    )
+                    response = error_response(csrf_error, status_code=403, detail=csrf_error)
                 else:
                     with correlated_logs(request_id, trace_id):
                         response = await call_next(request)

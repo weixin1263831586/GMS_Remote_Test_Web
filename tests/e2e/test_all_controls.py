@@ -578,9 +578,9 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
             self.wait_for_shell_scripts(page)
             page.evaluate("""() => {
                 _browserSuitesCache = [];
-                const original = window.fetch;
+                const original = window.GmsApi.requestRaw;
                 window.__suiteCancelled = false;
-                window.fetch = (url, options = {}) => {
+                window.GmsApi.requestRaw = (url, options = {}) => {
                     if (String(url) !== '/api/test/suites') return original(url, options);
                     window.__suitePending = true;
                     return new Promise((resolve, reject) => {
@@ -611,11 +611,11 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
             self.wait_for_shell_scripts(page)
             page.evaluate("""async () => {
                 _browserSuitesCache = [];
-                const original = window.fetch;
+                const original = window.GmsApi.requestRaw;
                 window.__networkToasts = [];
                 const toast = window.showToast;
                 window.showToast = (...args) => { window.__networkToasts.push(args); toast(...args); };
-                window.fetch = (url, options) => String(url) === '/api/test/suites'
+                window.GmsApi.requestRaw = (url, options) => String(url) === '/api/test/suites'
                     ? Promise.reject(new TypeError('Failed to fetch (fixture)')) : original(url, options);
                 switchPage('test-suites');
                 await GmsPageLifecycle.ready;
@@ -645,13 +645,13 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
                     self.wait_for_shell_scripts(page)
                     page.evaluate("async () => { switchPage('test-suites'); await GmsPageLifecycle.ready; }")
                     page.evaluate("""() => {
-                        const original = window.fetch;
+                        const original = window.GmsApi.requestRaw;
                         window.__directoryPending = false;
                         window.__directoryCancelled = false;
                         window.__actionToasts = [];
                         const toast = window.showToast;
                         window.showToast = (...args) => { window.__actionToasts.push(args); toast(...args); };
-                        window.fetch = (url, options = {}) => {
+                        window.GmsApi.requestRaw = (url, options = {}) => {
                             if (!String(url).startsWith('/api/test/suites/files?')) return original(url, options);
                             window.__directoryPending = true;
                             return new Promise((resolve, reject) => {
@@ -685,8 +685,8 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
             for cycle in range(2):
                 with self.subTest(cycle=cycle):
                     page.evaluate("""() => {
-                        const original = window.fetch;
-                        window.fetch = (url, options = {}) => {
+                        const original = window.GmsApi.requestRaw;
+                        window.GmsApi.requestRaw = (url, options = {}) => {
                             if (String(url) !== '/api/test/suites' || !window.__pauseNextSuiteFetch) {
                                 return original(url, options);
                             }

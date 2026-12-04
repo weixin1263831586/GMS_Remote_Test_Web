@@ -99,7 +99,7 @@ class HandlerIntegrationTests(unittest.TestCase):
         client = TestClient(self._app(), raise_server_exceptions=False)
         resp = client.get('/boom')
         self.assertEqual(resp.status_code, 500)
-        self.assertNotIn('code', resp.json())
+        self.assertEqual(resp.json()['code'], 'INTERNAL_ERROR')
 
     def test_storage_failures_share_safe_error_envelopes(self):
         client = TestClient(self._app())

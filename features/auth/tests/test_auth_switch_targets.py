@@ -44,6 +44,7 @@ class AuthSwitchTargetTests(AuthApiMixin, unittest.TestCase):
         stale = spaces_for(admin)
         self.assertEqual(stale.status_code, 409)
         self.assertEqual(stale.json()["error_code"], "account_changed")
+        self.assertEqual(stale.json()["code"], "STATE_CONFLICT")
         self.assertEqual(stale.headers["X-GMS-Identity-Changed"], "1")
         stale_logout = self.client.post(
             "/api/auth/logout", headers={"X-GMS-Expected-Actor": f"user:{admin.actor_id}"},

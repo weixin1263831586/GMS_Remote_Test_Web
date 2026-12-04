@@ -32,13 +32,13 @@
             docsRequestGeneration: 0,
         };
 
-        async function kbFetch(url, options, transport) {
+        async function kbFetch(url, {promptElevation = true, ...options} = {}, transport) {
             const needsElevation = url.startsWith('/api/knowledge/external/')
                 || ((url === '/api/knowledge/upload' || url.endsWith('/versions/upload')) && kbState.policyImport);
             try {
                 const result = await window.GmsApi.requestJson(url, {
-                    credentials: 'same-origin', ...(options || {}), transport,
-                    elevation: needsElevation ? '管理外部知识源' : undefined,
+                    credentials: 'same-origin', ...options, transport,
+                    elevation: needsElevation && promptElevation ? '管理外部知识源' : undefined,
                 });
                 return result?.data !== undefined ? result.data : result;
             } catch (error) {
@@ -286,12 +286,14 @@
                     + (known ? '；已解析 ' + done + '/' + total + ' 个文档事件' : '');
                 return {scan, source, locked, scanning, label, title};
             }
-            async function load() {
-                const [data, partnerIndex, partnerScan] = await Promise.all([
-                    kbFetch(api),
-                    kbFetch(partnerApi + '/requirements/coverage', {cache: 'no-store'}).catch(() => null),
-                    kbFetch(partnerApi + '/scan/status', {cache: 'no-store'}).catch(() => null)
+            async function load({signal, promptElevation = true} = {}) {
+                const options = {cache: 'no-store', signal, promptElevation};
+                const data = await kbFetch(api, options);
+                const [partnerIndex, partnerScan] = await Promise.all([
+                    kbFetch(partnerApi + '/requirements/coverage', options).catch(() => null),
+                    kbFetch(partnerApi + '/scan/status', options).catch(() => null)
                 ]);
+                window.GmsApi.requireActiveRequest(signal);
                 const table = document.createElement('table');
                 table.className = 'list-table kb-source-table';
                 const columns = ['知识源名称', '网址', '版本', '索引条目', '状态', '操作'];
@@ -379,7 +381,7 @@
                 const panelCoverage = partnerIndex?.selector_coverage;
                 const latest = partnerIndex?.latest_scan;
                 const indexed = partnerIndex?.index_consistent === true;
-                partnerNeedsPoll = Boolean(partnerLocked) || !scanStatus;
+                partnerNeedsPoll = Boolean(partnerLocked) || (partnerIndex !== null && !scanStatus);
                 const failed = ['failed', 'interrupted', 'partial'].includes(latest?.state)
                     || ['failed', 'interrupted', 'partial'].includes(sourceProgress?.state)
                     || (!scan?.running && !sourceProgress && ['failed', 'interrupted', 'partial'].includes(scan?.state));
@@ -430,9 +432,12 @@
                 partnerPoll = setTimeout(async () => {
                     if (!panel.hidden && page.getClientRects().length && !busy) {
                         busy = true;
+                        const signal = AbortSignal.any([
+                            window.GmsPageLifecycle.signalFor('notes'), AbortSignal.timeout(10000)
+                        ]);
                         try {
                             const response = await kbFetch(partnerApi + '/scan/status',
-                                {cache: 'no-store', signal: AbortSignal.timeout(10000)});
+                                {cache: 'no-store', signal, promptElevation: false});
                             const current = partnerScanState(response?.status);
                             const row = list.querySelector('[data-kb-source="gms_requirements"]');
                             if (current.scanning && row) {
@@ -443,11 +448,14 @@
                             } else {
                                 // Refresh the published coverage and unlock the row
                                 // only after the status endpoint confirms completion.
-                                await load();
+                                await load({signal, promptElevation: false});
                             }
-                        } catch (_) {
+                        } catch (error) {
+                            if (error.status === 401 || error.status === 403) partnerNeedsPoll = false;
                             const cell = list.querySelector('[data-kb-source="gms_requirements"]')?.cells[4];
-                            if (cell) cell.title = cell.textContent + '；状态获取失败，正在重试';
+                            if (cell && !isApiRequestCancelled(error, signal)) {
+                                cell.title = cell.textContent + (partnerNeedsPoll ? '；状态获取失败，正在重试' : '；请重新授权后刷新');
+                            }
                         } finally { busy = false; }
                     }
                     schedulePartnerPoll();
@@ -460,11 +468,18 @@
                 refreshButton.disabled = true;
                 submitButton.disabled = true;
                 panel.setAttribute('aria-busy', 'true');
+                const signal = window.GmsPageLifecycle.signalFor('notes');
                 try {
+                    if (state.authRequired && !state.elevated && state.currentUser?.role !== 'admin') {
+                        if (!await window.requestElevatedAccess('管理外部知识源')) {
+                            throw new Error('已取消管理员验证');
+                        }
+                    }
+                    window.GmsApi.requireActiveRequest(signal);
                     await action();
-                    await load();
+                    await load({signal});
                 } catch (error) {
-                    showToast(error.message, 'warning');
+                    if (!isApiRequestCancelled(error, signal)) showToast(error.message, 'warning');
                 } finally {
                     busy = false;
                     setActionButtonBusy(trigger, false);

@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
 from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
@@ -91,8 +92,11 @@ def _post_flash_boot_kick() -> Callable[[str], bool] | None:
 #   next_refresh_at（错峰，避免 cache stampede 同时过期）；
 # - heartbeat/probe_devices 只读缓存快照，永远不做同步 ADB 往返；
 #   缓存未就绪时对应字段为空，最坏情况是详情晚到一轮 heartbeat。
-_DEVICE_DETAILS_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 _DEVICE_DETAILS_TTL_SECONDS = 60.0
+_DeviceDetailsKey = tuple[str | None, str]
+_DEVICE_DETAILS_CACHE = TTLCache[_DeviceDetailsKey, dict[str, Any]](
+    _DEVICE_DETAILS_TTL_SECONDS, max_entries=1024, retain_expired=True,
+)
 _DEVICE_DETAILS_ENRICH_CONCURRENCY = 4
 # 设备从清单消失后超过该时长即从缓存/刷新计划中淘汰：
 # 不淘汰会让后台线程对大量历史 serial 持续做无效 ADB 探测
@@ -100,11 +104,10 @@ _DEVICE_DETAILS_ENRICH_CONCURRENCY = 4
 _DEVICE_DETAILS_EVICTION_SECONDS = 180.0
 _ENRICH_MIN_INTERVAL_SECONDS = 15.0
 _details_enrich_lock = threading.Lock()
-_details_refresh_at: dict[str, float] = {}
-_details_last_seen_at: dict[str, float] = {}
+_details_refresh_at: dict[_DeviceDetailsKey, float] = {}
+_details_last_seen_at: dict[_DeviceDetailsKey, float] = {}
 _details_enrich_thread: threading.Thread | None = None
 _details_enrich_stop = threading.Event()
-_adb_socket_for_enrich: list[str | None] = [None]
 
 
 def _probe_device_details_uncached(
@@ -169,42 +172,40 @@ def _enrich_details_worker() -> None:
             # adb_suppression）；缓存保持原值，会话结束自动恢复刷新。
             return 2.0
         now = time.monotonic()
-        # 淘汰长期未出现在 probe_devices 清单中的设备。
-        for serial in [
-            serial for serial, last_seen in list(_details_last_seen_at.items())
-            if now - last_seen > _DEVICE_DETAILS_EVICTION_SECONDS
-        ]:
-            _DEVICE_DETAILS_CACHE.pop(serial, None)
-            _details_refresh_at.pop(serial, None)
-            _details_last_seen_at.pop(serial, None)
-        due = [
-            serial
-            for serial, (_, _) in list(_DEVICE_DETAILS_CACHE.items())
-            if _details_refresh_at.get(serial, 0.0) <= now
-        ]
+        # 探测调度跟随当前设备清单，缓存只持有探测结果。
+        with _details_enrich_lock:
+            expired = [
+                key for key, last_seen in _details_last_seen_at.items()
+                if now - last_seen > _DEVICE_DETAILS_EVICTION_SECONDS
+            ]
+            for key in expired:
+                _DEVICE_DETAILS_CACHE.invalidate(key)
+                _details_refresh_at.pop(key, None)
+                del _details_last_seen_at[key]
+            due = [key for key in _details_last_seen_at if _details_refresh_at.get(key, 0) <= now]
         if not due:
             return 2.0
         # 错峰：把 next_refresh_at 展开到 TTL 区间内，避免所有设备
         # 同一时刻集体过期（cache stampede）。探测本身以并发 4 执行。
         stagger = _DEVICE_DETAILS_TTL_SECONDS / max(len(due), 1)
 
-        def _refresh(serial: str, index: int, stagger_step: float = stagger) -> None:
-            details = _probe_device_details_uncached(
-                serial, _adb_socket_for_enrich[0])
-            _DEVICE_DETAILS_CACHE[serial] = (time.monotonic(), details)
-            _details_refresh_at[serial] = (
-                time.monotonic()
-                + min(_DEVICE_DETAILS_TTL_SECONDS,
-                      _ENRICH_MIN_INTERVAL_SECONDS + index * stagger_step)
-            )
+        def _refresh(key: _DeviceDetailsKey, index: int, stagger_step: float = stagger) -> None:
+            socket, serial = key
+            details = _probe_device_details_uncached(serial, socket)
+            with _details_enrich_lock:
+                _DEVICE_DETAILS_CACHE.set(key, details)
+                _details_refresh_at[key] = time.monotonic() + min(
+                    _DEVICE_DETAILS_TTL_SECONDS,
+                    _ENRICH_MIN_INTERVAL_SECONDS + index * stagger_step,
+                )
 
         with ThreadPoolExecutor(
             max_workers=_DEVICE_DETAILS_ENRICH_CONCURRENCY,
             thread_name_prefix="device-details",
         ) as executor:
             futures = [
-                executor.submit(_refresh, serial, index)
-                for index, serial in enumerate(due)
+                executor.submit(_refresh, key, index)
+                for index, key in enumerate(due)
             ]
             # 不设整体死线：设备多时排在其后的 future 等待时间 =
             # (N/并发-1) × 3s，固定 timeout 会让最后一台必然超时并
@@ -224,39 +225,19 @@ def _enrich_details_worker() -> None:
                       logger=logger, name='Device detail enrichment')
 
 
-def ensure_details_enrichment_started(adb_server_socket: str | None = None) -> None:
-    """启动（幂等）后台详情探测线程。"""
+def _cached_device_details(serial: str, adb_server_socket: str | None) -> dict[str, Any]:
+    """Track inventory and return the last background observation for this ADB server."""
     global _details_enrich_thread
+    key = (adb_server_socket, serial)
     with _details_enrich_lock:
-        _adb_socket_for_enrich[0] = adb_server_socket
+        _details_last_seen_at[key] = time.monotonic()
         if _details_enrich_thread is None or not _details_enrich_thread.is_alive():
             _details_enrich_stop.clear()
             _details_enrich_thread = threading.Thread(
                 target=_enrich_details_worker,
                 name="device-details-enrich", daemon=True)
             _details_enrich_thread.start()
-
-
-def seed_device_details(serial: str) -> None:
-    """设备出现时注册/续期：纳入刷新计划并记录 last_seen（供淘汰）。"""
-    _details_last_seen_at[serial] = time.monotonic()
-    if serial not in _DEVICE_DETAILS_CACHE:
-        _DEVICE_DETAILS_CACHE[serial] = (0.0, {})
-        _details_refresh_at[serial] = 0.0
-    ensure_details_enrichment_started(_adb_socket_for_enrich[0])
-
-
-def _probe_device_details(
-    serial: str,
-    adb_server_socket: str | None = None,
-) -> dict[str, str]:
-    """只读缓存快照（探测由后台线程完成，绝不同步阻塞调用方）。"""
-    _adb_socket_for_enrich[0] = adb_server_socket or _adb_socket_for_enrich[0]
-    cached = _DEVICE_DETAILS_CACHE.get(serial)
-    if cached and cached[1]:
-        return cached[1]
-    seed_device_details(serial)
-    return {}
+    return _DEVICE_DETAILS_CACHE.get(key, allow_expired=True) or {}
 
 
 # 已知 USB-UART 桥接芯片厂商（FTDI/Prolific/SiLabs/WCH）。它们的接口类
@@ -395,10 +376,7 @@ def probe_devices(
             # 避免同物理口的 usb_only 探测重复列出）。
             adb_state = "unresponsive"
         if include_details and adb_state == "device":
-            seed_device_details(serial)
-            properties.update(
-                _probe_device_details(serial, adb_server_socket)
-            )
+            properties.update(_cached_device_details(serial, adb_server_socket))
         devices.append({
             "serial": serial,
             "transport": "adb_proxy" if proxy_source else "local_usb",

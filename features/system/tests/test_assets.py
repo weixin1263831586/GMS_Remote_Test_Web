@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from features.system import assets, tools_data_api
 from features.system.icon_fetcher import FaviconResolver, IconFetcher
@@ -77,6 +77,45 @@ class FileListingTests(unittest.TestCase):
             ssh,
             "ls -la -- /home/tester/GMS-Suite 2>/dev/null",
         )
+
+
+class OpenGrokTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_search_uses_pinned_origin_and_keeps_success_payload(self):
+        base = "http://grok.internal:8080/source"
+        target = ResolvedOutboundTarget(
+            base + "/search?project=Android&defs=Service&refs=Service", "grok.internal", 8080, ("10.0.0.3",)
+        )
+        upstream = MagicMock(status=200)
+        upstream.text = AsyncMock(return_value='<a href="/source/xref/Android/Service.java#12">Service</a>')
+        config = {"opengrok": {"base_url": base, "default_project": "Android"}}
+        with (
+            patch.object(assets.config_manager, "load_config", return_value=config),
+            patch.object(assets, "resolve_outbound_target", return_value=target) as resolve,
+            patch.object(assets, "pinned_http_session") as transport,
+        ):
+            session = MagicMock()
+            transport.return_value.__aenter__.return_value = session
+            session.get.return_value.__aenter__.return_value = upstream
+            result = await assets.search_opengrok({"query": "Service"}, None)
+
+        resolve.assert_called_once_with(target.url, allowed_private_hosts={"grok.internal"})
+        session.get.assert_called_once_with(target.url, allow_redirects=False)
+        body = json.loads(result.body)
+        self.assertTrue(body["success"])
+        self.assertEqual(body["results"][0]["path"], "Service.java")
+        self.assertEqual(body["results"][0]["line"], 12)
+
+    async def test_search_connection_error_uses_sanitized_502(self):
+        config = {"opengrok": {"base_url": "https://grok.internal", "default_project": "Android"}}
+        with (
+            patch.object(assets.config_manager, "load_config", return_value=config),
+            patch.object(assets, "resolve_outbound_target", side_effect=OSError("/private/path")),
+        ):
+            result = await assets.search_opengrok({"query": "Service"}, None)
+
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(json.loads(result.body)["code"], "UPSTREAM_FAILURE")
+        self.assertNotIn(b"/private/path", result.body)
 
 
 class FaviconSecurityTests(unittest.TestCase):

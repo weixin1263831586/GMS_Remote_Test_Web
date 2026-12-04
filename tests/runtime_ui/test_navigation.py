@@ -15,6 +15,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             calls = []
             deny = [False]
             submitted = []
+            coverage_calls = []
 
             def sources(route):
                 calls.append(route.request.method)
@@ -34,7 +35,12 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                         'revision': 'revision16', 'synced_at': '', 'error': '',
                     }]}})
 
+            def coverage(route):
+                coverage_calls.append(route.request.url)
+                route.fulfill(json={'success': True, 'data': {}})
+
             page.route('**/api/knowledge/external/web-sources', sources)
+            page.route('**/api/gms-update-center/requirements/coverage', coverage)
             page.evaluate("switchPage('notes', null)")
             page.wait_for_function('kbState.initialized')
             root = page.locator('#page-notes')
@@ -59,6 +65,24 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                 self.assertAlmostEqual(bounds["height"], 28, delta=1)
                 self.assertTrue(bounds["aligned"] and bounds["ordered"] and bounds["contained"], bounds)
             assert_tabs_geometry()
+            page.evaluate("""() => {
+                window.originalElevation = requestElevatedAccess;
+                window.originalUser = state.currentUser;
+                window.originalElevated = state.elevated;
+                state.currentUser = {...state.currentUser, role: 'user'};
+                state.elevated = false;
+                window.requestElevatedAccess = async () => false;
+            }""")
+            external.click()
+            expect(page.locator('#toast')).to_contain_text('已取消管理员验证')
+            self.assertEqual(calls, [])
+            self.assertEqual(coverage_calls, [])
+            personal.click()
+            page.evaluate("""() => {
+                state.currentUser = originalUser;
+                state.elevated = originalElevated;
+                window.requestElevatedAccess = originalElevation;
+            }""")
             external.click()
             assert_tabs_geometry()
             self.assertGreaterEqual(panel.locator('[data-kb-source-form]').bounding_box()['y'],
@@ -112,6 +136,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             expect(form.locator('[name="url"]')).to_have_value('')
             expect(form.locator('[data-kb-submit]')).to_be_enabled()
             self.assertEqual(submitted[-1], {'url': url, 'name': '手写名称'})
+            authorized_coverage_calls = len(coverage_calls)
             deny[0] = True
             page.evaluate('window.requestElevatedAccess = async () => false')
             panel.locator('[data-kb-refresh]').click()
@@ -119,6 +144,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             expect(panel.locator('[data-kb-sources]')).to_contain_text('Android 16 CDD')
             expect(panel).not_to_contain_text('HTTP 403')
             expect(panel.locator('[data-kb-refresh]')).to_be_enabled()
+            self.assertEqual(len(coverage_calls), authorized_coverage_calls)
             deny[0] = False
             panel.locator('[data-kb-refresh]').click()
             expect(panel.locator('[data-kb-refresh]')).to_be_enabled()
@@ -1169,6 +1195,32 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                 return {scopes: new Set(retired).size, aborted: retired.every(signal => signal.aborted)};
             }""")
             self.assertEqual(result, {"scopes": 50, "aborted": True})
+        finally:
+            page.close()
+
+    def test_sidebar_arrow_cancels_background_user_initialization_without_rejection(self):
+        page = self.new_page()
+        page_errors = []
+        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("state.authReady")
+            page.evaluate("""() => {
+                loadUsersList = (_retried, {signal} = {}) => new Promise((resolve, reject) => {
+                    window.userLoadStarted = true;
+                    signal.addEventListener('abort', () => {
+                        window.userLoadCancelled = true;
+                        reject(signal.reason);
+                    }, {once: true});
+                });
+                switchPage('users');
+            }""")
+            page.wait_for_function("window.userLoadStarted")
+            page.evaluate("document.activeElement?.blur()")
+            page.keyboard.press("ArrowDown")
+            page.wait_for_function("window.userLoadCancelled && currentPage !== 'users'")
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")
+            self.assert_no_page_errors(page_errors)
         finally:
             page.close()
 

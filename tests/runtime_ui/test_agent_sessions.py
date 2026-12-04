@@ -245,7 +245,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                 const caller = new AbortController();
                 const check = async (input, init) => {
                     try {
-                        await fetch(input, init);
+                        await window.GmsApi.requestRaw(input, init);
                         return 'resolved';
                     } catch (error) {
                         return error.name;

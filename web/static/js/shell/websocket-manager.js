@@ -93,25 +93,7 @@ function initWebSocket() {
             // 显示可读的 username@ip，而非平台用户安全边界（裸 ID）。
             const displayId = data.display_client_id || clientId;
             addLogEntry(`WebSocket已连接 (${displayId})`, 'success');
-            // WebSocket 成为实时主通道后，把增量游标对齐到服务端当前日志总数，
-            // 避免断连期间的轮询已显示的日志在重连后被再次补发。
-            // F5 刷新时 state.testing 可能尚未置位（checkInitialTestStatus 有延迟），
-            // 因此不依赖 state.testing，只要服务端有日志就对齐游标。
-            apiCall('/api/test/status?logs=false', 'GET', null, {background: true}).then(s => {
-                if (typeof s.log_count === 'number') {
-                    state.lastLogCount = Math.max(state.lastLogCount || 0, s.log_count);
-                }
-                if (
-                    typeof s.running === 'boolean'
-                    && isLocalWorkspaceWorker(workspaceWorkerId())
-                    && !state.clusterJobId
-                ) {
-                    state.testing = s.running;
-                    updateTestToggleButton(s.running);
-                }
-                // 重连后重置停滞计数，避免上一连接的残留计数误触发增量兜底。
-                state.wsLogStallTicks = 0;
-            }).catch(() => {});
+            wakeTestStatusPolling();
         };
 
         websocket.onclose = event => {
@@ -145,14 +127,8 @@ function initWebSocket() {
                 switch (messageType) {
                     case 'log_update':
                         debugLog('[WebSocket] log_update:', data.log);
-                        if (routeFirmwareDownloadProgress(data.log)) {
-                            state.wsLogStallTicks = 0;
-                            break;
-                        }
+                        if (routeFirmwareDownloadProgress(data.log)) break;
                         addNormalizedLogEntry(data);
-                        state.lastLogCount = (state.lastLogCount || 0) + 1;
-                        // WebSocket 正常投递日志，清除停滞计数。
-                        state.wsLogStallTicks = 0;
                         break;
 
                     case 'test_complete':

@@ -487,9 +487,9 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             result = page.evaluate("""async () => {
-                const originalFetch = window.fetch;
+                const originalFetch = window.GmsApi.requestRaw;
                 const requests = [];
-                window.fetch = (url, opts) => {
+                window.GmsApi.requestRaw = (url, opts) => {
                     if (String(url) !== '/api/reports/analyze') {
                         return originalFetch(url, opts);
                     }
@@ -533,7 +533,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                         cancelled: requests[1].signal.aborted
                     };
                 } finally {
-                    window.fetch = originalFetch;
+                    window.GmsApi.requestRaw = originalFetch;
                     resetReportAnalysis();
                 }
             }""")
@@ -558,11 +558,11 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             result = page.evaluate("""async () => {
-                const originalFetch = window.fetch;
+                const originalFetch = window.GmsApi.requestRaw;
                 const oldPath = state.suiteBrowser.selectedSuitePath;
                 const requests = [];
                 state.suiteBrowser.selectedSuitePath = 'fixture-cts-suite';
-                window.fetch = (url, opts) => {
+                window.GmsApi.requestRaw = (url, opts) => {
                     if (String(url) !== '/api/reports/analyze-log-dir') {
                         return originalFetch(url, opts);
                     }
@@ -591,7 +591,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                     };
                     return {immediately, waiting, failed, requests: requests.length};
                 } finally {
-                    window.fetch = originalFetch;
+                    window.GmsApi.requestRaw = originalFetch;
                     state.suiteBrowser.selectedSuitePath = oldPath;
                     resetReportAnalysis();
                 }
@@ -1121,9 +1121,9 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
             page.evaluate("startApkAnalysis()")
             page.evaluate(
                 """Promise.all([
-                    fetch('/api/burn/firmware', {method:'POST'}),
-                    fetch('/api/apk/download/apk-task'),
-                    fetch('/api/apk/task/apk-task', {method:'DELETE'})
+                    window.GmsApi.requestRaw('/api/burn/firmware', {method:'POST'}),
+                    window.GmsApi.requestRaw('/api/apk/download/apk-task'),
+                    window.GmsApi.requestRaw('/api/apk/task/apk-task', {method:'DELETE'})
                 ])"""
             )
 

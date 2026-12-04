@@ -2,59 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from features.auth import require_identity_context
-from features.devices import get_or_create_user_state, get_usb_monitor
-from foundation.cluster_port import ACTIVE_JOB_STATUSES
+from features.devices import get_usb_monitor
+from foundation.error_model import ApiError
 from foundation.responses import error_response
 from foundation.task_lifecycle import is_terminal
 
 from . import runtime
+from .job_status import find_test_log_job, read_test_status
 
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-
-
-MODULE_LOG_PATTERNS = (
-    re.compile(r"\b(?:CTS|VTS|GTS|STS|Tradefed|TradeFed|Compatibility Console|Invocation)\b"),
-    re.compile(r"\b(?:ModuleListener|PrettyTestEventLogger|TestRunner|TestInvocation|ITestInvocationListener)\b"),
-    re.compile(r"\b(?:testRunStarted|testRunEnded|testStarted|testEnded|testFailed|testIgnored|IGNORED|ASSUMPTION_FAILURE)\b"),
-    re.compile(r"\b(?:PASSED|FAILED)\b"),
-    re.compile(r"\[[0-9]+/[0-9]+\]\s+\S+\s+\S+#\S+"),
-)
-
-
-def _active_durable_jobs(owner_id: str) -> list[dict]:
-    """Return browser-safe active jobs for exactly one authenticated owner."""
-    try:
-        from foundation.cluster_port import get_cluster_service
-
-        jobs = get_cluster_service().repository.list_jobs(limit=500, owner_id=owner_id)
-    except (AttributeError, RuntimeError):
-        return []
-    return [
-        {
-            "id": job["id"],
-            "status": job.get("status", ""),
-            "worker_id": job.get("assigned_worker_id", ""),
-            "attempt_id": job.get("current_attempt_id", ""),
-            "suite_key": job.get("suite_key", ""),
-            "devices": [
-                lease.get("device_id", "")
-                for lease in (job.get("leases") or [])
-                if lease.get("status") in {"active", "orphaned"}
-            ],
-            "created_at": job.get("created_at", ""),
-            "updated_at": job.get("updated_at", ""),
-        }
-        for job in jobs
-        if job.get("status") in ACTIVE_JOB_STATUSES
-    ]
 
 
 def _durable_jobs_owner_id(request: Request) -> str:
@@ -72,34 +35,6 @@ def _durable_jobs_owner_id(request: Request) -> str:
     ).owner_id
 
 
-def _infer_log_source(message: str, source: object = None) -> str:
-    if isinstance(source, str) and source in {"system", "module"}:
-        return source
-    return "module" if any(pattern.search(message) for pattern in MODULE_LOG_PATTERNS) else "system"
-
-
-def _normalize_log_entry(entry: object) -> dict:
-    """Normalize a stored log entry to the object shape consumed by the frontend.
-
-    Newer entries are dicts {t, msg, type, source}; older sessions may still hold
-    plain "string" entries - wrap those as system/info so the UI keeps working.
-    """
-    if isinstance(entry, dict):
-        message = entry.get("msg") or entry.get("message") or ""
-        return {
-            "t": entry.get("t", ""),
-            "msg": message,
-            "type": entry.get("type", "info"),
-            "source": _infer_log_source(str(message), entry.get("source")),
-        }
-    text = str(entry)
-    if text.startswith("[") and "]" in text:
-        prefix, _, rest = text.partition("]")
-        message = rest.strip()
-        return {"t": prefix.lstrip("["), "msg": message, "type": "info", "source": _infer_log_source(message)}
-    return {"t": "", "msg": text, "type": "info", "source": _infer_log_source(text)}
-
-
 @router.get("/api/test/status")
 async def get_status(
     request: Request,
@@ -111,126 +46,39 @@ async def get_status(
     if resp:
         return resp
 
-    # USB 事件广播由 bootstrap/lifecycle._dispatch_usb_events 常驻协程统一
-    # 消费（队列单消费者），状态轮询只读，不在这里 drain。
-
+    owner_id = _durable_jobs_owner_id(request)
     try:
-        owner_id = _durable_jobs_owner_id(request)
-        user_state = get_or_create_user_state(owner_id)
-        # 状态、已保存的本地日志与持久化任务均使用资源属主账户
-        # （ADR 0010）；Agent actor id 不是私有数据的归属。
-        active_jobs = _active_durable_jobs(owner_id)
-        # 集群 job 日志由 /api/cluster/jobs/{id}/events 按 job 维度提供；
-        # scope 供前端区分本地与远端 Worker 日志流。
-        requested_worker = str(request.query_params.get("worker_id") or "").strip()
-
-        logger.info("[Status] Owner %s running=%s", owner_id, bool(active_jobs))
-
-        since = request.query_params.get("since")
-        include_logs = request.query_params.get("logs", "true").lower() == "true"
-
-        durable_devices = list(dict.fromkeys(
-            device for job in active_jobs for device in job["devices"] if device
-        ))
-        response = {
-            "running": bool(active_jobs),
-            "devices": durable_devices,
-            "test_outcome": user_state.get("test_outcome", ""),
-            "report_timestamp": user_state.get("report_timestamp", ""),
-            "active_jobs": active_jobs,
-            # 本地日志的 scope 标记：local 表示 Controller 本机单机链路。
-            "log_scope": {"kind": "local", "worker_id": ""},
-        }
-        if requested_worker:
-            # 请求声明了目标 Worker：仅当目标为本机 Worker 时本地日志相关。
-            response["log_scope"] = {
-                "kind": "local",
-                "worker_id": "",
-                "requested_worker_id": requested_worker,
-                "relevant": requested_worker in {"local", ""},
+        params = request.query_params
+        since = params.get("since", "")
+        response = await asyncio.to_thread(
+            read_test_status, owner_id,
+            job_id=str(params.get("job_id") or "").strip(),
+            worker_id=str(params.get("worker_id") or "").strip(),
+            include_logs=params.get("logs", "true").lower() == "true",
+            offset=int(since) if since.isascii() and since.isdecimal() and len(since) <= 19 else 0,
+        )
+        usb_monitor = get_usb_monitor()
+        if usb_monitor:
+            response["usb_monitor"] = {
+                "mode": usb_monitor.mode,
+                "running": usb_monitor.is_running,
+                "pyudev_available": usb_monitor.pyudev_available,
             }
-
-        try:
-            usb_monitor = get_usb_monitor()
-            if usb_monitor:
-                response["usb_monitor"] = {"mode": usb_monitor.mode, "running": usb_monitor.is_running, "pyudev_available": usb_monitor.pyudev_available}
-        except Exception:
-            pass
-
-        logs = user_state.get("logs", [])
-        response["log_count"] = len(logs)
-        if include_logs:
-            normalized = [_normalize_log_entry(entry) for entry in logs]
-            if since is not None and since.isdigit():
-                since_int = int(since)
-                if 0 <= since_int < len(normalized):
-                    response["logs"] = normalized[since_int:]
-                else:
-                    response["logs"] = normalized
-            else:
-                response["logs"] = normalized
-
         return JSONResponse(content=response)
-    except Exception as e:
-        # 意外异常按错误模型返回通用消息:str(e) 可能含路径/命令/凭据。
-        logger.exception("Error getting status: %s", e)
-        return error_response("Internal server error", status_code=500)
-
-
-# ==================== Log Stream ====================
-
-
-def _active_durable_job_for_owner(owner_id: str):
-    """Return the owner's active durable job for log streaming, or None."""
-    try:
-        # foundation.cluster_port is the composition seam: importing
-        # features.cluster from test_execution would create a static
-        # feature-dependency cycle (cluster -> test_execution).
-        from foundation.cluster_port import get_cluster_service
-
-        repository = get_cluster_service().repository
-    except (RuntimeError, AttributeError):
-        return None
-    try:
-        jobs = repository.list_jobs(limit=10, owner_id=owner_id)
+    except ApiError as exc:
+        return exc.to_response()
     except Exception:
-        return None
-    for job in jobs:
-        if job.get("status") in ACTIVE_JOB_STATUSES:
-            return job
-    return None
-
-
-def _resolve_stream_job(request: Request, owner_id: str):
-    """Resolve an explicit owned job or the owner's most recent active job.
-
-    Recently completed explicit jobs remain readable so callers can drain
-    their last events. The stream never falls back to process-local logs.
-    """
-    requested_job = str(request.query_params.get("job_id") or "").strip()
-    try:
-        from foundation.cluster_port import get_cluster_service
-
-        repository = get_cluster_service().repository
-    except (RuntimeError, AttributeError):
-        return None
-    if requested_job:
-        try:
-            job = repository.get_job(requested_job)
-        except Exception:
-            return None
-        if job and str(job.get("owner_id") or "") == owner_id:
-            return job
-        return None
-    return _active_durable_job_for_owner(owner_id)
+        logger.exception("Error getting test status")
+        return error_response("Internal server error", status_code=500)
 
 
 @router.get("/api/test/logs/stream")
 async def stream_test_logs(request: Request):
     """Stream test logs (plain text format)."""
     owner_id = _durable_jobs_owner_id(request)
-    stream_job = _resolve_stream_job(request, owner_id)
-    if stream_job is None and str(request.query_params.get("job_id") or "").strip():
+    job_id = str(request.query_params.get("job_id") or "").strip()
+    stream_job = await asyncio.to_thread(find_test_log_job, owner_id, job_id)
+    if stream_job is None and job_id:
         return error_response("Test job not found", status_code=404)
 
     async def log_stream():
@@ -245,7 +93,7 @@ async def stream_test_logs(request: Request):
             event_sequence = -1
             idle_ticks = 0
             while True:
-                current = repository.get_job(job_id)
+                current = await asyncio.to_thread(repository.get_job, job_id)
                 if current is None or str(current.get("owner_id") or "") != owner_id:
                     return
                 terminal = is_terminal("cluster_job", current.get("status", ""))
@@ -253,7 +101,9 @@ async def stream_test_logs(request: Request):
                 # Drain all pages, including sequence zero, before a terminal
                 # marker. The cursor must advance even for empty messages.
                 while True:
-                    events = repository.list_events(job_id, after=event_sequence, limit=1000)
+                    events = await asyncio.to_thread(
+                        repository.list_events, job_id, after=event_sequence, limit=1000,
+                    )
                     if not events:
                         break
                     next_sequence = max(int(item["sequence"]) for item in events)

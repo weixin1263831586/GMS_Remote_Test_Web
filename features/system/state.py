@@ -46,7 +46,7 @@ class GlobalState:
         self.usbip_devices_source = {}  # {device_id: {'source': device_host, 'timestamp': float}}
         self.terminal_ssh_sessions = {}  # {session_id: {'ssh': ssh, 'channel': channel, 'websocket': websocket}}
         self.terminal_lock = threading.Lock()
-        self.user_states = {}  # {client_id: {running, devices, logs, created_at, last_seen}}
+        self.user_states = {}  # {client_id: {running, devices, created_at, last_seen}}
         self.user_states_lock = threading.Lock()
         self.usbip_states_lock = threading.Lock()
         self.usbip_devices_source_lock = threading.Lock()

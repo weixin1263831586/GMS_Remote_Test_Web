@@ -62,6 +62,24 @@ def run_periodic_sync(
             return
 
 
+async def renew_lease_until_lost(
+    renew: Callable[[], bool],
+    *,
+    interval: float,
+    on_error: Callable[[], None] | None = None,
+) -> None:
+    """Pace a synchronous, fenced renewal until ownership ends or the caller cancels."""
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            if not await asyncio.to_thread(renew):
+                return
+        except Exception:
+            if on_error is None:
+                raise
+            on_error()
+
+
 class SingleFlightTask:
     """Own one asynchronous operation and prevent duplicate concurrent starts."""
 
