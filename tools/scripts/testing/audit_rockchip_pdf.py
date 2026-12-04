@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 
 from foundation.database import connect_readonly
 from foundation.document_parser import parse_pdf
+from foundation.document_progress import document_progress
 
 SOURCE_SHA256 = "77a69c13be143ed9ae1fb2309273eb00ce3c699005c160e7d0ad69b3c6babd57"
 
@@ -82,7 +83,9 @@ def native_coverage(path, sections):
 def audit(path):
     if digest(path) != SOURCE_SHA256:
         raise ValueError("Source digest mismatch")
-    result = parse_pdf(path)
+    events = []
+    with document_progress(events.append):
+        result = parse_pdf(path)
     pages = result.structure["pages"]
     sections = {p["page"]: result.markdown[p["start"]:p["end"]]
                 for p in pages if p["status"] == "text"}
@@ -90,6 +93,9 @@ def audit(path):
     checks = {
         "native_identifier_coverage_complete": coverage["missing_identifiers"] == 0,
         "all_88_pages": result.structure["page_count"] == 88 and len(sections) == 88,
+        "real_page_progress": [event.get("completed") for event in events
+                               if event["phase"] == "exporting"] == list(range(89)),
+        "conversion_not_estimated": {"phase": "converting", "total": 88} in events,
         "heading_page_17": bool(re.search(r"(?m)^#{1,6} +固件基础配置\s*$", sections.get(17, ""))),
         "commands_page_17": bool(re.search(
             r"source build/envsetup\.sh\s*\n\s*lunch rk3588s_t-user\s*\n\s*source device/rockchip/common/scripts/check_gms_env\.sh",
