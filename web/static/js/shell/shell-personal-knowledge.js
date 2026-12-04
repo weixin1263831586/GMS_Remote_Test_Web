@@ -1088,17 +1088,32 @@
             kbUpdateDocumentFooter();
         }
 
+        function kbReadableMarkdown(shown) {
+            const text = String(shown.content_md || shown.raw_content || '');
+            if (!/\.pdf$/i.test(shown.source_file || '')) return text;
+            let fence = null;
+            return text.split('\n').filter(line => {
+                const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+                if (marker) {
+                    if (!fence) fence = marker[1];
+                    else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+                    return true;
+                }
+                return fence || !/^## PDF 第 \d+ 页\s*$/.test(line);
+            }).join('\n').trim();
+        }
+
         async function kbCopyMarkdown() {
             const shown = kbState.historyVersion || kbState.currentDoc;
             if (!shown || kbState.editing) return;
-            await copyTextToClipboard(String(shown.content_md || shown.raw_content || ''));
+            await copyTextToClipboard(kbReadableMarkdown(shown));
             showToast('Markdown 已复制', 'success');
         }
 
         function kbDownloadMarkdown() {
             const shown = kbState.historyVersion || kbState.currentDoc;
             if (!shown || kbState.editing) return;
-            const blob = new Blob([String(shown.content_md || shown.raw_content || '')], {type: 'text/markdown;charset=utf-8'});
+            const blob = new Blob([kbReadableMarkdown(shown)], {type: 'text/markdown;charset=utf-8'});
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
