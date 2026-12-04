@@ -31,20 +31,34 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 self.assertEqual(chooser.value.element.get_attribute("id"), "kb-upload-input")
                 self.assertTrue(chooser.value.is_multiple())
 
+            held = []
+
             def capture_upload(route):
                 uploads.append(route.request.post_data or "")
+                if len(uploads) == 1:
+                    held.append(route)
+                    return
                 route.fulfill(
                     status=400, content_type="application/json",
                     body=json.dumps({"error": f"UI upload fixture {len(uploads)}"}),
                 )
 
             page.route("**/api/knowledge/upload", capture_upload)
+            page.route("**/api/knowledge/upload/progress/*", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"success": True, "data": {"phase": "parsing", "percent": 30}}),
+            ))
             with page.expect_file_chooser() as chooser:
                 zone.locator("svg").click()
             chooser.value.set_files({
                 "name": "picker.txt", "mimeType": "text/plain", "buffer": b"picker",
             })
             status = page.locator("#kb-upload-status")
+            expect(status).to_have_text("解析中 1/1 · 30%: picker.txt")
+            self.assertEqual(len(held), 1)
+            self.assertEqual(len(held[0].request.headers["x-gms-upload-id"]), 32)
+            held[0].fulfill(status=400, content_type="application/json",
+                            body=json.dumps({"error": "UI upload fixture 1"}))
             expect(status).to_have_text("UI upload fixture 1")
             self.assertEqual(len(uploads), 1)
             self.assertIn("picker.txt", uploads[0])
