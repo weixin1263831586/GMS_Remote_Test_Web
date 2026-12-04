@@ -199,10 +199,6 @@ class ProcessHelperTests(unittest.TestCase):
         self.assertFalse(result.timed_out)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class AsyncProcessHelperTests(unittest.IsolatedAsyncioTestCase):
     async def test_async_process_uses_group_and_reaps_on_stop(self):
         process = await start_async_process(sys.executable, "-c", "import time; time.sleep(300)")
@@ -246,3 +242,7 @@ class AsyncProcessHelperTests(unittest.IsolatedAsyncioTestCase):
                     if child.returncode is None:
                         child.kill()
                         await child.wait()
+
+
+if __name__ == "__main__":
+    unittest.main()

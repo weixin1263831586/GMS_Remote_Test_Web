@@ -168,7 +168,6 @@ class HttpClientBoundaryTests(unittest.TestCase):
 # pre-auth flow). New direct fetch() calls outside these files fail the test.
 FRONTEND_DIRECT_FETCH_FILES: dict[str, str] = {
     "web/static/js/api.js": "the shared layer itself and the pre-auth login flow",
-    "web/static/js/browser-session.js": "session bootstrap before apiCall is usable",
     "web/static/js/pages/auth-elevation.js": "elevation prompt triggered by apiCall; must not recurse",
     "web/static/js/pages/device-review-login.js": "device review login runs before the Shell loads api.js",
     "web/static/js/shell/shell-client-identity.js": "client identity detection precedes authentication",
