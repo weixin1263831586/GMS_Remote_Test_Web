@@ -534,7 +534,7 @@
                 flushEmbeddedActiveTabFocus(frame);
                 if (frame.dataset.waitForReady === 'true'
                         && frame.dataset.surfaceReadyReceived !== 'true') {
-                    // 同源微前端在首批数据已原子渲染后主动通知。
+                    // 同源微前端在固定布局和交互入口就绪后主动通知，不等待业务接口。
                     // 超时只是容错，避免子页异常时永久遮挡诊断信息。
                     frame.__surfaceReadyFallbackTimer = setTimeout(
                         () => markLazyFrameReady(frame),
