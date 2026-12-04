@@ -263,6 +263,92 @@ class ModalRedesignTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_device_windows_share_minimize_restore_and_close_lifecycle(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                // No physical device writes: hold read-only requests in browser fixtures.
+                window.__dockReads = {packages: 0, query: 0, ui: 0};
+                loadDeviceConfigPackages = () => { window.__dockReads.packages++; };
+                runDeviceConfigQuery = () => { window.__dockReads.query++; };
+                const originalApi = apiCall;
+                window.__dockUiPending = {};
+                apiCall = (url, ...args) => {
+                    if (url === '/api/devices/ui/screenshot' || url === '/api/devices/ui/layout') {
+                        window.__dockReads.ui++;
+                        return new Promise(resolve => { window.__dockUiPending[url] = resolve; });
+                    }
+                    return originalApi(url, ...args);
+                };
+                openDeviceConfigExplorer('DOCK-A', 'ats-worker-controller');
+                window.__dockConfigContext = dcfgCaptureContext();
+                dcfgOvrPollTimer = setTimeout(() => {}, 60000);
+                window.__dockTimer = dcfgOvrPollTimer;
+            }""")
+            config = page.locator("#device-config-modal")
+            config_chip = page.locator("#device-config-minimized")
+            config.get_by_role("button", name="缩小设备配置").click()
+            expect(config).to_be_hidden()
+            expect(config_chip).to_be_visible()
+            expect(config_chip.locator(".modal-minimized-title")).to_contain_text("DOCK-A")
+            self.assertTrue(page.evaluate("""() => ModalManager.isMinimized('device-config-modal')
+                && dcfgContextIsCurrent(window.__dockConfigContext) && dcfgOvrPollTimer === window.__dockTimer"""))
+            page.evaluate("() => { void openUiControl('DOCK-B'); }")
+            ui = page.locator("#ui-control-modal")
+            ui_chip = page.locator("#ui-control-minimized")
+            page.wait_for_function("Object.keys(window.__dockUiPending).length === 2")
+            page.evaluate("() => { window.__dockUiGeneration = uiControlRefreshId; }")
+            ui.get_by_role("button", name="缩小智能 UI 操控").click()
+            expect(ui).to_be_hidden()
+            expect(ui_chip).to_be_visible()
+            expect(config_chip).to_be_visible()
+            self.assertTrue(page.evaluate("""() => ModalManager.isMinimized('ui-control-modal')
+                && uiControlSerial === 'DOCK-B' && uiControlRefreshId === window.__dockUiGeneration"""))
+            page.evaluate("""() => {
+                window.__dockUiPending['/api/devices/ui/screenshot']({success: true,
+                    image: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'});
+                window.__dockUiPending['/api/devices/ui/layout']({success: true, elements: []});
+            }""")
+            page.wait_for_function("uiControlLayoutState === 'ready'")
+            ui_chip.get_by_role("button", name="智能 UI 操控").click()
+            expect(ui).to_be_visible()
+            expect(ui_chip).to_be_hidden()
+            expect(page.locator("#ui-control-status")).to_contain_text("已加载 0 个元素")
+            self.assertEqual(page.evaluate("window.__dockReads.ui"), 2)
+            page.keyboard.press("Escape")
+            expect(ui).to_be_hidden()
+            self.assertTrue(page.evaluate("""() => uiControlSerial === null
+                && uiControlRefreshId > window.__dockUiGeneration"""))
+            config_chip.get_by_role("button", name="设备配置").click()
+            expect(config).to_be_visible()
+            expect(config_chip).to_be_hidden()
+            self.assertTrue(page.evaluate("""() => dcfgContextIsCurrent(window.__dockConfigContext)
+                && dcfgOvrPollTimer === window.__dockTimer"""))
+            self.assertEqual(page.evaluate("window.__dockReads.packages"), 1)
+            self.assertEqual(page.evaluate("window.__dockReads.query"), 1)
+            config.get_by_role("button", name="缩小设备配置").click()
+            expect(config_chip).to_be_visible()
+            page.evaluate("() => { void openUiControl('DOCK-C'); }")
+            ui.get_by_role("button", name="缩小智能 UI 操控").click()
+            expect(ui_chip).to_be_visible()
+            page.evaluate("ModalManager.closeAll()")
+            expect(config_chip).to_be_hidden()
+            expect(ui_chip).to_be_hidden()
+            self.assertTrue(page.evaluate("""() => !ModalManager.isMinimized('device-config-modal')
+                && !ModalManager.isMinimized('ui-control-modal')
+                && !dcfgContextIsCurrent(window.__dockConfigContext)
+                && dcfgDeviceSerial === null && dcfgOvrPollTimer === null
+                && uiControlSerial === null && uiControlLayoutState === 'idle'"""))
+            page.evaluate("""() => {
+                window.__dockUiPending['/api/devices/ui/screenshot']({success: false});
+                window.__dockUiPending['/api/devices/ui/layout']({success: true, elements: [{text: 'stale'}]});
+            }""")
+            page.wait_for_function("uiControlSerial === null && uiControlElements.length === 0")
+        finally:
+            page.close()
+
     def test_all_minimized_dock_chips_share_fixed_responsive_geometry(self):
         page = self.new_page()
         try:
