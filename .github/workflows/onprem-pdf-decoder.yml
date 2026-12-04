@@ -9,6 +9,7 @@ on:
       - web/static/js/shell/shell-personal-knowledge.js
       - web/static/css/common-page.css
       - tools/scripts/testing/audit_rockchip_pdf.py
+      - docs/architecture/pdf-document-parser.md
       - features/knowledge/**
       - requirements.txt
       - scripts/deployment/install_pdf_runtime.sh
@@ -65,7 +66,7 @@ jobs:
           "$py" -m tools.scripts.testing.audit_pdf_decoder
           # Read-only preview of the exact uploaded source; only check outcomes leave the host.
           controller="$HOME/GMS_Remote_Test_Web"
-          "$py" -m tools.scripts.testing.audit_rockchip_pdf --db "$controller/data/knowledge/knowledge.sqlite3" \
+          "$GMS_PDF_PYTHON" -m tools.scripts.testing.audit_rockchip_pdf --db "$controller/data/knowledge/knowledge.sqlite3" \
             --attachments "$controller/data/knowledge/attachments" | tee "$evidence/rockchip-fidelity.jsonl"
           # Read-only preview, no production database writes or private uploads.
           "$py" -m tools.scripts.maintenance.reparse_pdf_documents \
