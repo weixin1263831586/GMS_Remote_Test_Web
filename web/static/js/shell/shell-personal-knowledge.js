@@ -1130,6 +1130,16 @@
             GmsMarkdown.mount(preview, text, 'document', {
                 resolveResource: kbDocumentResourceResolver(doc, version)
             });
+            if (/\.pdf$/i.test((version || doc)?.source_file || '')) {
+                // Physical page boundaries remain in stored Markdown and evidence
+                // offsets, but must not interrupt reading or become outline chapters.
+                for (const node of preview.querySelectorAll('h2')) {
+                    if (/^PDF 第 \d+ 页$/.test(node.textContent.trim())) {
+                        node.classList.add('kb-pdf-page-marker');
+                        node.setAttribute('aria-hidden', 'true');
+                    }
+                }
+            }
             if (!key) return;
             cache.delete(key);
             const limit = 350000;
@@ -1216,7 +1226,8 @@
 
         function kbRenderOutline(preview, readonly, documentTitle) {
             const outline = document.getElementById('kb-doc-outline');
-            const headings = readonly ? Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6')) : [];
+            const headings = readonly ? Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+                .filter(node => !node.classList.contains('kb-pdf-page-marker')) : [];
             outline.replaceChildren(new Option('文档大纲', ''));
             outline.hidden = !headings.length;
             kbNumberHeadings(headings, documentTitle);
