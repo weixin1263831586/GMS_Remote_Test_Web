@@ -41,7 +41,7 @@ from .service import (
     _same_origin,
     owner_evidence_store,
 )
-from .store import EvidenceStore
+from .store import EVIDENCE_SNAPSHOT, EvidenceStore
 from .text import derive_text_file
 
 
@@ -777,8 +777,8 @@ _ACTIVE_FETCH_SNAPSHOTS: set[tuple[str, str]] = set()
 
 # 抓取过程的中间态：进程意外退出后，处于这些状态的快照不会再有执行者。
 # queued 也纳入对账：快照创建与后台任务启动之间存在窗口，进程在该窗口
-# 退出会留下永远无人认领的 queued 记录。
-INTERMEDIATE_FETCH_STATUSES = ("queued", "fetching", "downloading")
+# 退出会留下永远无人认领的 queued 记录。集合从共享生命周期契约派生。
+INTERMEDIATE_FETCH_STATUSES = tuple(sorted(EVIDENCE_SNAPSHOT.resumable))
 
 
 def reconcile_interrupted_fetches(root: Path | None = None) -> list[dict[str, str]]:

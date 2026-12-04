@@ -7,6 +7,7 @@ import features.automation.models
 import features.build.models
 import features.cluster.state_machine
 import features.gms.radar.repository
+import features.redmine.evidence.store
 import features.redmine.repository.schema
 import features.test_execution.suite_tasks  # noqa: F401 -- registers suite transfers
 from foundation.task_lifecycle import (
@@ -24,7 +25,8 @@ from foundation.task_lifecycle import (
 class RegisteredContractTests(unittest.TestCase):
     def test_every_business_kind_declares_one_contract(self):
         self.assertTrue(
-            {"apk_analysis", "automation_run", "build_job", "cluster_job", "radar_scan", "redmine_scan", "suite_transfer"} <= set(registered_task_kinds())
+            {"apk_analysis", "automation_run", "build_job", "cluster_job", "evidence_snapshot",
+             "radar_scan", "redmine_scan", "suite_transfer"} <= set(registered_task_kinds())
         )
 
     def test_common_phases_cover_every_kind(self):
