@@ -132,7 +132,9 @@ async function loadSecurityAudit(reset = false) {
     try {
         const params = getSecurityAuditFilterParams();
         const requestedFilterKey = getSecurityAuditFilterKey();
-        const result = await apiCall(`/api/security-audit/logs?${params.toString()}`);
+        const signal = window.GmsPageLifecycle.signalFor('security-audit');
+        const result = await apiCall(`/api/security-audit/logs?${params.toString()}`, 'GET', null, {signal});
+        signal?.throwIfAborted();
         if (requestGeneration !== securityAuditState.requestGeneration) return false;
         if (state.authRequired && !state.elevated) return loadSecurityAudit(true);
         const payload = result.data || {};

@@ -28,13 +28,7 @@ async function api(url, options) {
   return result.data || result;
 }
 async function init() {
-  try {
-    config = await api('/api/gerrit-dashboard/config');
-  } finally {
-    gerritConfigLoading = false;
-    const actions = document.querySelector('.workspace-actions');
-    if (actions) actions.inert = false;
-  }
+  config = await api('/api/gerrit-dashboard/config');
   fillSelect('profile', config.dashboard_profiles || []);
   fillSelect('personalProfile', config.personal_profiles || []);
   fillSelect('departmentProfile', config.department_profiles || []);
@@ -50,6 +44,9 @@ async function init() {
   const person = findPersonalProfile(currentPersonalProfileId) || (config.personal_profiles || [])[0] || {};
   const ownerInput = document.getElementById('owner');
   if (ownerInput) ownerInput.value = person.owner || config.default_owner || '';
+  gerritConfigLoading = false;
+  const actions = document.querySelector('.workspace-actions');
+  if (actions) actions.inert = false;
   if (currentTab === 'personal') await loadPersonal(false);
   else if (currentTab === 'department') await loadDepartment(false);
   else {

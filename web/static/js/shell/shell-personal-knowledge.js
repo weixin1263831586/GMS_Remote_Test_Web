@@ -51,7 +51,7 @@
         }
 
         async function initNotesPage() {
-            if (kbState.initialized) return kbState.initPromise;
+            if (kbState.initialized) return kbInitializeData();
             kbState.initialized = true;
             const content = document.getElementById('kb-doc-content');
             const title = document.getElementById('kb-doc-title');
@@ -82,8 +82,17 @@
             });
             kbBindTreeActions();
             kbInitExternalSources();
-            kbState.initPromise = kbRefreshAll();
-            return kbState.initPromise;
+            return kbInitializeData();
+        }
+
+        function kbInitializeData() {
+            if (kbState.initPromise) return kbState.initPromise;
+            const pending = kbRefreshAll();
+            kbState.initPromise = pending;
+            pending.catch(() => {
+                if (kbState.initPromise === pending) kbState.initPromise = null;
+            });
+            return pending;
         }
 
 

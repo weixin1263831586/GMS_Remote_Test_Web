@@ -142,14 +142,3 @@
                 sessionStorage.setItem('gms_cluster_force_dashboard_once', '1');
             } catch (_error) { /* sessionStorage 不可用时无页签可恢复 */ }
         }, true);
-
-        // 提前在 DOMContentLoaded 触发懒加载 iframe，无需等到 window load。
-        // 这样 iframe 的网络请求与剩余资源加载重叠，缩短结构骨架的持续时间。
-        document.addEventListener('DOMContentLoaded', function() {
-            var earlyPage = window.__targetPage || 'test';
-            runAfterAuthReady(function() {
-                if (typeof ensureLazyFrameLoaded === 'function') {
-                    ensureLazyFrameLoaded(earlyPage, false);
-                }
-            });
-        }, {once: true});

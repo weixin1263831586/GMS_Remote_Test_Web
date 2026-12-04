@@ -1,6 +1,6 @@
         // ==================== Shell 引导（boot 保护 + 初始页面恢复）====================
         // 页面加载完成后，如果是终端页面则初始化终端
-        window.addEventListener('load', () => {
+        document.addEventListener('DOMContentLoaded', () => {
             // 核心脚本（state.js/api.js/navigation.js）因网络错误未加载时，内联逻辑会
             // 因缺少全局 state 崩溃（控制台报 "state is not defined"）。
             // 这里给出明确提示而非 ReferenceError，便于定位到本机网络问题。
@@ -52,47 +52,7 @@
         return;
             }
 
-            // 先设置导航栏高亮（在显示页面前）
-            document.querySelectorAll('.sidebar-item').forEach(item => {
-        item.classList.remove('active');
-            });
-            const activeItem = document.querySelector(`[data-page="${targetPage}"]`);
-            if (activeItem) {
-        activeItem.classList.add('active');
-            }
-
-            // 使用正常的类系统显示目标页面
-            document.querySelectorAll('.page-content').forEach(page => {
-        page.classList.remove('active');
-            });
-            const targetPageEl = document.getElementById(`page-${targetPage}`);
-            if (targetPageEl) {
-        targetPageEl.classList.add('active');
-            }
-
-            // 刷新恢复页面时显式加载懒加载 iframe。
-            ensureLazyFrameLoaded(targetPage, true);
-            window.GmsWorkspace?.setActivePage(targetPage);
-
-            currentPage = targetPage;
-            // 必须在 currentPage 赋值之后补发：flushEmbeddedActiveTabFocus
-            // 会校验 currentPage === 目标页，过早调用会丢弃挂起标记。
-            window.focusEmbeddedActiveTab?.(targetPage);
-
-            // 更新页面标题
-            document.title = PAGE_TITLES[targetPage] || 'GMS远程测试';
-            // 页面初始化即上报 page-view：这是安全审计功能的固有服务端写入，
-            // 属于「初始化不得 mutating 请求」规则的已文档化豁免（
-            // tests/architecture/test_agent_scope_boundary.py 对该路由显式
-            // 豁免；runtime UI 冒烟测试只封禁 /api/websites/save 类状态写）。
-            runAfterAuthReady(function() {
-        if (typeof recordSecurityPageView === 'function') {
-            recordSecurityPageView(targetPage);
-        }
-            });
-            // 刷新恢复与页面切换共用同一初始化入口：统一经过
-            // GmsPageLifecycle，设置 data-init-state 并提供取消语义。
-            initializePageSafely(targetPage);
+            switchPage(targetPage, null, {initial: true});
 
         });
 

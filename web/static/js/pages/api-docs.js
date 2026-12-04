@@ -488,7 +488,7 @@ function filterApiDocs() {
  * 加载API文档列表（带缓存优化）
  * @param {boolean} forceRefresh - 强制刷新，绕过缓存
  */
-async function loadApiDocs(forceRefresh = false, signal = window.GmsDocumentAbort?.signal) {
+async function loadApiDocs(forceRefresh = false, signal = window.GmsPageLifecycle?.signalFor('api-docs') ?? window.GmsDocumentAbort?.signal) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', async () => {
             if (await loadApiDocs(forceRefresh, signal)) showToast('系统接口已刷新', 'success');

@@ -240,13 +240,9 @@ async function continueAppInitialization() {
     if (!state.authReady || _appInitStarted) return;
     _appInitStarted = true;
     const initialPage = window.__targetPage || 'test';
-    const needsTestWorkspace = initialPage === 'test';
-    const latencySensitivePage = ['test', 'desktop', 'terminal', 'reports'].includes(initialPage);
-    // 文件浏览和传输功能依赖服务端路径配置。
+    // Configuration is document-scoped data, not an authentication prerequisite.
     const configReady = loadConfig();
-    // 首屏敏感页面只依赖模板中的主机配置，可与完整配置读取并行初始化。
-    if (!latencySensitivePage) await configReady;
-    // 通知页面恢复逻辑认证状态已就绪。
+    // Notify all pages immediately after identity confirmation.
     window.dispatchEvent(new CustomEvent('gms:auth-ready'));
 
     initEventListeners();
@@ -254,9 +250,6 @@ async function continueAppInitialization() {
     renderNotificationList();
 
     const clusterModeReady = initializeClusterMode();
-    if (needsTestWorkspace) {
-        void window.GmsWorkspace.loadInitialTestData(clusterModeReady);
-    }
 
     // 🚀 优先加载客户端信息，确保所有API调用都有正确的clientId
     try {
@@ -289,16 +282,6 @@ async function continueAppInitialization() {
     initWebSocket();
 
     await Promise.all([clusterModeReady, configReady]);
-
-    // ⚙️ 延迟加载非关键数据（避免阻塞关键请求）
-    setTimeout(() => {
-        if (needsTestWorkspace) {
-            loadTestSuites();
-            checkInitialTestStatus().catch(error => {
-                console.warn('[Init] Test status check failed:', error);
-            });
-        }
-    }, 1000);
 
     startStatusPolling();
     scheduleDeferredPagePreload(initialPage);

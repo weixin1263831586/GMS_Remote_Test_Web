@@ -641,16 +641,37 @@
             get status() { return pageInitialization?.status || 'idle'; },
             signalFor(pageName) {
                 return pageInitialization?.page === pageName
-                    ? pageInitialization.controller.signal : window.GmsDocumentAbort?.signal;
+                    ? pageInitialization.signal : window.GmsDocumentAbort?.signal;
             },
-            cancel() { pageInitialization?.controller.abort(); }
+            cancel() {
+                const context = pageInitialization;
+                if (!context || context.controller.signal.aborted) return;
+                context.controller.abort();
+                context.status = 'cancelled';
+                const element = document.getElementById('page-' + context.page);
+                if (element) element.dataset.initState = 'cancelled';
+            },
+            onDispose(pageName, cleanup) {
+                const context = pageInitialization;
+                if (!context || context.page !== pageName || context.controller.signal.aborted) {
+                    cleanup();
+                    return;
+                }
+                context.signal.addEventListener('abort', cleanup, {once: true});
+            }
         };
         window.addEventListener('pagehide', () => window.GmsPageLifecycle.cancel());
 
         function initializePageSafely(pageName) {
+            if (pageInitialization?.page === pageName && pageInitialization.status === 'loading'
+                    && !pageInitialization.signal.aborted) return pageInitialization.promise;
             window.GmsPageLifecycle.cancel();
             const context = {page: pageName, controller: new AbortController(), status: 'loading'};
-            const signal = context.controller.signal;
+            const documentSignal = window.GmsDocumentAbort?.signal;
+            const signal = documentSignal
+                ? AbortSignal.any([context.controller.signal, documentSignal])
+                : context.controller.signal;
+            context.signal = signal;
             pageInitialization = context;
             const element = document.getElementById(`page-${pageName}`);
             if (element) element.dataset.initState = 'loading';
@@ -698,6 +719,7 @@
                 // Resolve infrastructure + persisted workspace scope before
                 // either host workspace is allowed to choose its layout.
                 await initializeClusterMode();
+                signal.throwIfAborted();
             }
             // 页面切换和刷新恢复使用相同初始化入口。
             if (pageName === 'test') {
@@ -707,7 +729,7 @@
                 // 等待 workspace 上下文就绪后再加载设备，避免先闪现本机设备。
                 if (typeof loadDevices === 'function') {
                     backgroundTasks.push((window.GmsWorkspace?.ready || Promise.resolve())
-                        .then(() => loadDevices(false))
+                        .then(() => { signal.throwIfAborted(); return loadDevices(false, {signal}); })
                         .catch(() => {}));
                 }
                 if (typeof loadTestSuites === 'function') backgroundTasks.push(loadTestSuites(false).catch(() => {}));
@@ -715,6 +737,7 @@
             }
             if (pageName === 'terminal') {
                 if (!await ensureTerminalElevation()) return;
+                signal.throwIfAborted();
                 // Load local xterm assets while fetching the host directory so
                 // the first terminal pane can open immediately afterwards. A
                 // local target does not depend on the cluster round trip, so
@@ -736,6 +759,7 @@
                     await terminalAssetsReady;
                     terminalHostsReady.catch(() => {});
                 }
+                signal.throwIfAborted();
                 const pendingCommand = window.gmsReadPrivateStorage('pending_terminal_command', true);
                 const commandSource = window.gmsReadPrivateStorage('command_source', true);
 
@@ -798,21 +822,17 @@
             }
 
             if (pageName === 'security-audit') {
-                if (!securityAuditState.loaded) await loadSecurityAudit(true);
                 const savedAuditView = sessionStorage.getItem('gms_audit_view');
-                if (savedAuditView === 'retention') sessionStorage.removeItem('gms_audit_view');
-                if (typeof switchSecurityAuditView === 'function'
-                        && (['outbox', 'disk'].includes(savedAuditView) && state.elevated)) {
-                    // F5 恢复「历史邮件 / 磁盘审计」视图；未提权时保留日志授权提示。
-                    await switchSecurityAuditView(savedAuditView);
-                }
+                const view = ['outbox', 'disk'].includes(savedAuditView) && state.elevated
+                    ? savedAuditView : 'logs';
+                await switchSecurityAuditView(view);
             }
             if (pageName === 'devices') {
-                await loadDevicesManagement();
-                if (currentPage === 'devices' && !aoaViewIsOpen()
-                        && sessionStorage.getItem('gms_devices_view') === 'aoa'
+                if (!aoaViewIsOpen() && sessionStorage.getItem('gms_devices_view') === 'aoa'
                         && typeof aoaViewToggle === 'function') {
                     await aoaViewToggle(true);
+                } else {
+                    await loadDevicesManagement({signal});
                 }
             } else {
                 stopDevicesAutoRefresh();
@@ -833,11 +853,12 @@
             }
             if (pageName === 'terminal' && terminalInitialized && terminal && window.gmsReadPrivateStorage('pending_terminal_command', true)) {
                 setTimeout(() => {
-                    terminal.focus();
+                    if (!signal.aborted && currentPage === 'terminal') terminal?.focus();
                 }, 100);
             }
             if (pageName === 'desktop') {
                 if (!await ensureTerminalElevation(false, '打开主机桌面', '主机桌面')) return;
+                signal.throwIfAborted();
                 await ensureDesktopInitialized();
             }
             if (pageName === 'websites') {
@@ -907,7 +928,11 @@
 
             // 动态更新页面标题
             document.title = PAGE_TITLES[pageName] || 'GMS远程测试';
-            if (state.authReady && typeof recordSecurityPageView === 'function') {
+            if (options.initial) {
+                runAfterAuthReady(() => {
+                    if (currentPage === pageName && typeof recordSecurityPageView === 'function') recordSecurityPageView(pageName);
+                });
+            } else if (state.authReady && typeof recordSecurityPageView === 'function') {
                 recordSecurityPageView(pageName);
             }
 
