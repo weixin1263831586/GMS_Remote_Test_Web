@@ -703,13 +703,6 @@
     background: var(--light-bg);
 }
 
-.report-diagnosis-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
 .report-diagnosis-body {
     min-height: 0;
     flex: 1;
