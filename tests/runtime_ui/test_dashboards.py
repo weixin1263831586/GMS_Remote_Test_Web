@@ -875,9 +875,6 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             expect(frame.locator("#refreshBtn")).to_be_visible()
             expect(frame.locator(".loading-orbit--stage .loading-orbit-bar")).to_be_visible()
             self.assertTrue(pending_api, "Business requests must still be pending")
-            # Exercise another fixed tab before any initial statistics response.
-            frame.get_by_role("tab", name="部门看板").click()
-            expect(frame.get_by_role("tab", name="部门看板")).to_have_attribute("aria-selected", "true")
             stage_box = frame.query_selector(
                 ".loading-orbit--stage .loading-orbit-bar"
             ).bounding_box()
@@ -930,6 +927,9 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 msg=f"星轨尺寸不一致: {context}",
             )
             self.assertEqual(shell_geometry["textLineHeight"], stage_text_line_height, shell_geometry)
+            # Exercise another fixed tab before any initial statistics response.
+            frame.get_by_role("tab", name="部门看板").click()
+            expect(frame.get_by_role("tab", name="部门看板")).to_have_attribute("aria-selected", "true")
         finally:
             page.close()
 
