@@ -604,3 +604,30 @@ def test_public_library_clear_requires_admin_and_keeps_fixed_entry(personal_clie
     assert client.delete(url, headers=admin).status_code == 200
     assert client.post("/api/knowledge/docs", headers=admin,
                        json={"space_id": public, "title": "New shared", "content_md": "new"}).status_code == 200
+
+
+def test_parser_page_progress_is_scoped_to_upload_actor_and_cleared(personal_client, monkeypatch):
+    from features.knowledge import service
+    from features.knowledge.upload_progress import upload_status
+    from foundation.document_progress import emit_document_progress
+
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    upload_id = "c" * 32
+    seen = []
+
+    def parse(*args, **kwargs):
+        emit_document_progress("converting", total=12)
+        seen.append(upload_status("owner", upload_id))
+        assert upload_status("other", upload_id) is None
+        emit_document_progress("exporting", completed=5, total=12)
+        seen.append(upload_status("owner", upload_id))
+        return {"text": "# Imported", "source": "pdf"}
+
+    monkeypatch.setattr(service, "parse_file", parse)
+    response = client.post("/api/knowledge/upload", headers={"X-GMS-Upload-ID": upload_id},
+                           files={"file": ("guide.pdf", b"test", "application/pdf")})
+    assert response.status_code == 200, response.text
+    assert seen == [{"phase": "converting", "percent": 30, "total": 12},
+                    {"phase": "exporting", "percent": 30, "completed": 5, "total": 12}]
+    assert upload_status("owner", upload_id) is None
