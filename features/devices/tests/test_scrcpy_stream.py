@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from features.devices import scrcpy_stream
 from features.devices.aoa.api import router as aoa_router
 from features.devices.scrcpy_stream import ScrcpySession, server_jar_path
+from foundation.command_result import CommandResult
 from foundation.error_model import register_api_error_handler
 
 
@@ -64,22 +65,19 @@ def fake_adb_env(monkeypatch):
     def fake_adb(serial, *args, timeout=15):
         state.adb_calls.append(" ".join(args))
         joined = " ".join(args)
+        if args[:1] == ("push",):
+            state.push_calls += 1
         if joined.startswith("shell md5sum"):
             jar = server_jar_path().read_bytes()
-            return SimpleNamespace(returncode=0, stdout=f"{hashlib.md5(jar).hexdigest()}  {args[-1]}\n",
+            return CommandResult(code=0, stdout=f"{hashlib.md5(jar).hexdigest()}  {args[-1]}\n",
                                    stderr="")
         if joined.startswith("shell cat /proc/net/unix"):
             match = re.search(r"scid=([0-9a-f]{8})", str(state.popen_cmds))
             name = f"@scrcpy_{match.group(1)}" if match else ""
-            return SimpleNamespace(returncode=0, stdout=f"ffff 00000000 {name}\n", stderr="")
+            return CommandResult(code=0, stdout=f"ffff 00000000 {name}\n", stderr="")
         if joined.startswith("forward tcp:0"):
-            return SimpleNamespace(returncode=0, stdout="43321\n", stderr="")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    def fake_adb_bytes(serial, *args, timeout=20):
-        if args[:1] == ("push",):
-            state.push_calls += 1
-        return SimpleNamespace(returncode=0, stdout="", stderr=b"")
+            return CommandResult(code=0, stdout="43321\n", stderr="")
+        return CommandResult(code=0, stdout="", stderr="")
 
     class FakeProc:
         def __init__(self, cmd, *args, **kwargs):
@@ -103,8 +101,8 @@ def fake_adb_env(monkeypatch):
     state.socket = fake_socket
 
     monkeypatch.setattr(scrcpy_stream, "_adb", fake_adb)
-    monkeypatch.setattr(scrcpy_stream, "_adb_bytes", fake_adb_bytes)
-    monkeypatch.setattr(scrcpy_stream.subprocess, "Popen", FakeProc)
+    monkeypatch.setattr(scrcpy_stream, "start_detached_process", FakeProc)
+    monkeypatch.setattr(scrcpy_stream, "stop_detached_process", lambda process: process.terminate())
     monkeypatch.setattr(scrcpy_stream.socket, "create_connection",
                         lambda addr, timeout=3: fake_socket)
     return state
@@ -147,16 +145,16 @@ def test_start_stream_lifecycle_and_protocol(fake_adb_env):
 
 def test_start_stream_retries_push_failure(fake_adb_env, monkeypatch):
     state = fake_adb_env
-    real = scrcpy_stream._adb_bytes
+    real = scrcpy_stream._adb
 
     def flaky(serial, *args, timeout=20):
         if args[:1] == ("push",) and not state.failed_once:
             # 模拟设备 /data/local/tmp 被清理：首次 push 失败，重试成功。
             state.failed_once = True
-            return SimpleNamespace(returncode=1, stdout=b"", stderr=b"push failed")
+            return CommandResult(code=1, stdout="", stderr="push failed")
         return real(serial, *args, timeout=timeout)
 
-    monkeypatch.setattr(scrcpy_stream, "_adb_bytes", flaky)
+    monkeypatch.setattr(scrcpy_stream, "_adb", flaky)
     info = scrcpy_stream.start_stream("ser-1")
     assert info["codec"] == "h264"
     assert state.failed_once and state.push_calls == 1
@@ -166,7 +164,7 @@ def test_start_stream_reports_upstream_failure(monkeypatch, fake_adb_env):
     from foundation.error_model import ApiError
 
     def dead_adb(serial, *args, timeout=15):
-        return SimpleNamespace(returncode=1, stdout="", stderr="no device")
+        return CommandResult(code=1, stdout="", stderr="no device")
 
     monkeypatch.setattr(scrcpy_stream, "_adb", dead_adb)
     with pytest.raises(ApiError):

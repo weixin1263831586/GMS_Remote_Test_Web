@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from foundation.processes import run_local_command, run_local_stream, start_detached_process
+from foundation.processes import run_local_command, run_local_stream, start_detached_process, stop_detached_process
 
 
 class ProcessHelperTests(unittest.TestCase):
@@ -103,6 +103,17 @@ class ProcessHelperTests(unittest.TestCase):
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
         thread_cls.assert_called_once()
         thread_cls.return_value.start.assert_called_once()
+
+    def test_stop_detached_process_reaps_and_is_idempotent(self):
+        process = start_detached_process([sys.executable, "-c", "import time; time.sleep(300)"])
+        try:
+            stop_detached_process(process)
+            self.assertIsNotNone(process.poll())
+            stop_detached_process(process)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=3)
 
     def test_large_stdout_keeps_head_and_tail_within_the_limit(self):
         result = run_local_command([

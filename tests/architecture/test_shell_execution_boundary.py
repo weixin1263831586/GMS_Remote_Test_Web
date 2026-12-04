@@ -101,6 +101,19 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
             "capture_output=True, timeout=30, check=False)"
         ])
 
+    def test_scrcpy_uses_shared_process_execution(self):
+        path = ROOT / "features/devices/scrcpy_stream.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        direct = [
+            ast.unparse(node) for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+        ]
+        self.assertEqual(direct, [])
+        calls = {node.func.id for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        self.assertTrue({"run_local_command", "start_detached_process", "stop_detached_process", "run_periodic_sync"} <= calls)
+
     def test_shell_true_only_in_audited_boundaries(self):
         violations: list[str] = []
         parse_errors: list[str] = []

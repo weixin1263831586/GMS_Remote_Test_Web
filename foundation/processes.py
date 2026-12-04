@@ -396,3 +396,21 @@ def start_detached_process(
     )
     thread.start()
     return process
+
+def stop_detached_process(process: subprocess.Popen, *, timeout: float = 3.0) -> None:
+    """Terminate and reap a process started by start_detached_process.
+
+    The child owns its process group. Stop the whole group rather than
+    leaving descendants alive; an already exited process is safe to stop
+    again. The reaper thread and Popen.wait share Popen's wait lock.
+    """
+    if process.poll() is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=timeout)

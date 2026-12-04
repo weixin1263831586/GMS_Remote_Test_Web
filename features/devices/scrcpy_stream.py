@@ -37,7 +37,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from foundation.command_result import CommandResult
 from foundation.error_model import ApiError
+from foundation.processes import run_local_command, start_detached_process, stop_detached_process
+from foundation.tasks import run_periodic_sync
 
 
 logger = logging.getLogger(__name__)
@@ -52,7 +55,8 @@ _MAX_SESSIONS = 4
 
 _lock = threading.Lock()
 _sessions: dict[str, ScrcpySession] = {}
-_reaper_started = False
+_reaper_thread: threading.Thread | None = None
+_reaper_stop: threading.Event | None = None
 
 
 class _Subscriber:
@@ -124,37 +128,37 @@ _REPLAY_BUFFER_BYTES = 4 * 1024 * 1024
 
 
 def _ensure_reaper() -> None:
-    global _reaper_started
-    if _reaper_started:
-        return
-    _reaper_started = True
+    global _reaper_thread, _reaper_stop
+    with _lock:
+        if _reaper_thread is not None and _reaper_thread.is_alive():
+            return
+        stop_event = threading.Event()
+        _reaper_stop = stop_event
 
-    def reap() -> None:
-        while True:
-            time.sleep(30)
+        def reap() -> None:
             now = time.time()
             with _lock:
+                if stop_event.is_set():
+                    return
                 stale = [
                     serial for serial, session in _sessions.items()
                     if session.idle_since > 0
                     and now - session.idle_since > _IDLE_TIMEOUT_SECONDS
                 ]
                 for serial in stale:
-                    session = _sessions.pop(serial)
-                    session.stop()
+                    _sessions.pop(serial).stop()
 
-    threading.Thread(target=reap, name="scrcpy-stream-reaper", daemon=True).start()
+        _reaper_thread = threading.Thread(
+            target=run_periodic_sync,
+            kwargs=dict(tick=reap, interval=30, initial_delay=30,
+                        logger=logger, name="scrcpy stream reaper", stop_event=stop_event),
+            name="scrcpy-stream-reaper", daemon=True,
+        )
+        _reaper_thread.start()
 
 
-def _adb(serial: str, *args: str, timeout: int = 15) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["adb", "-s", serial, *args], capture_output=True, text=True,
-        timeout=timeout, check=False)
-
-
-def _adb_bytes(serial: str, *args: str, timeout: int = 20) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["adb", "-s", serial, *args], capture_output=True, timeout=timeout, check=False)
+def _adb(serial: str, *args: str, timeout: int = 15) -> CommandResult:
+    return run_local_command(["adb", "-s", serial, *args], timeout=timeout)
 
 
 def _server_cache_dir() -> Path:
@@ -268,9 +272,9 @@ class ScrcpySession:
         # jar 推送与编码器无关：候选链外层只推一次（设备 /data/local/tmp
         # 存在周期清理，失败重推）。
         for _push_attempt in range(_START_ATTEMPTS):
-            push = _adb_bytes(self.serial, "push", str(jar), _DEVICE_JAR)
+            push = _adb(self.serial, "push", str(jar), _DEVICE_JAR, timeout=20)
             verify = _adb(self.serial, "shell", "md5sum", _DEVICE_JAR)
-            if push.returncode == 0 and _md5(jar_bytes)[:8] in verify.stdout:
+            if push.ok and verify.ok and _md5(jar_bytes)[:8] in verify.stdout:
                 break
             time.sleep(0.6)
         else:
@@ -315,9 +319,9 @@ class ScrcpySession:
             "audio=false control=false send_frame_meta=true "
             "send_dummy_byte=false send_codec_meta=false "
             "send_device_meta=false tunnel_forward=true")
-        self.proc = subprocess.Popen(
+        self.proc = start_detached_process(
             ["adb", "-s", self.serial, "shell", server_cmd],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, name="scrcpy-server")
         # 轮询设备侧抽象套接字就绪（/proc/net/unix），避免过早 forward。
         deadline = time.monotonic() + _SOCKET_CONNECT_TIMEOUT
         ready = False
@@ -332,7 +336,7 @@ class ScrcpySession:
         if not ready:
             raise RuntimeError("scrcpy server socket not ready in time")
         fwd = _adb(self.serial, "forward", "tcp:0", f"localabstract:{socket_name}")
-        if fwd.returncode != 0:
+        if not fwd.ok:
             raise RuntimeError(f"adb forward failed: {fwd.stderr.strip()}")
         self.forward_port = int(fwd.stdout.strip())
         self.video = socket.create_connection(("127.0.0.1", self.forward_port), timeout=3)
@@ -525,12 +529,11 @@ class ScrcpySession:
                 pass
             self.video = None
         if self.proc is not None:
-            self.proc.terminate()
+            process, self.proc = self.proc, None
             try:
-                self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-            self.proc = None
+                stop_detached_process(process)
+            except (OSError, subprocess.SubprocessError):
+                logger.exception("Failed to reap scrcpy process")
         if self.forward_port is not None:
             try:
                 _adb(self.serial, "forward", "--remove", f"tcp:{self.forward_port}")
@@ -591,8 +594,16 @@ def get_stream(serial: str) -> ScrcpySession | None:
 
 
 def stop_all() -> None:
+    global _reaper_thread, _reaper_stop
     with _lock:
+        if _reaper_stop is not None:
+            _reaper_stop.set()
+        reaper = _reaper_thread
+        _reaper_thread = None
+        _reaper_stop = None
         sessions = list(_sessions.values())
         _sessions.clear()
+    if reaper is not None and reaper is not threading.current_thread():
+        reaper.join(timeout=3)
     for session in sessions:
         session.stop()
