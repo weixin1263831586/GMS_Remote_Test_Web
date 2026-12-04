@@ -197,6 +197,10 @@
 #page-notes .kb-tree-row.kb-drop-before::before { top:-2px; }
 #page-notes .kb-tree-row.kb-drop-after::after { bottom:-2px; }
 #page-notes .kb-nav-label { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Keep the real extension visible when a long imported filename is clipped. */
+#page-notes .kb-file-name { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: top; }
+#page-notes .kb-file-stem { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-notes .kb-file-suffix { flex: 0 0 auto; white-space: nowrap; }
 #page-notes .kb-nav-count { flex: 0 0 auto; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #page-notes .kb-nav-button.is-selected { border-color: var(--primary-color); }
 #page-notes .kb-nav-button[data-click="kbOpenDoc"].is-selected {
