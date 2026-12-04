@@ -3,41 +3,21 @@
         let uiControlElements = [];
         let uiControlRefreshId = 0;
         let uiControlLayoutState = 'idle';
-        let uiControlMinimizing = false;
-
-        function setUiControlDock(visible) {
-            const dock = document.getElementById('ui-control-minimized');
-            const title = document.getElementById('ui-control-minimized-title');
-            if (title) title.textContent = uiControlSerial || '';
-            if (dock) dock.style.display = visible ? 'flex' : 'none';
-        }
 
         function resetUiControl() {
-            setUiControlDock(false);
             uiControlSerial = null;
             uiControlElements = [];
             uiControlLayoutState = 'idle';
             uiControlRefreshId += 1;
         }
 
-        function showUiControl() {
-            setUiControlDock(false);
-            ModalManager.open('ui-control-modal');
-            ModalManager.onClose('ui-control-modal', () => {
-                if (!uiControlMinimizing) resetUiControl();
-            });
-        }
-
         function minimizeUiControl() {
             if (!uiControlSerial) return;
-            uiControlMinimizing = true;
-            try { ModalManager.close('ui-control-modal'); }
-            finally { uiControlMinimizing = false; }
-            setUiControlDock(true);
+            ModalManager.minimize('ui-control-modal', uiControlSerial);
         }
 
         function restoreUiControl() {
-            if (uiControlSerial) showUiControl();
+            if (uiControlSerial) ModalManager.restore('ui-control-modal');
         }
 
         function clusterManagedDevice(fullSerial, workerId) {
@@ -138,13 +118,13 @@
             uiControlElements = [];
             const serialEl = document.getElementById('ui-control-serial');
             if (serialEl) serialEl.textContent = `· ${serialNo}`;
-            showUiControl();
-            await refreshUiControl();
+            ModalManager.onClose('ui-control-modal', resetUiControl);
+            ModalManager.open('ui-control-modal');
+            if (ModalManager.isOpen('ui-control-modal')) await refreshUiControl();
         }
 
         function closeUiControl() {
             ModalManager.close('ui-control-modal');
-            resetUiControl();
         }
 
         // 远端 device action 统一等待：Controller 等待窗口超时返回
