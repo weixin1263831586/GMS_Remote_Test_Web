@@ -19,9 +19,9 @@
                     <div class="pane-bar ui-workspace-toolbar kb-directory-heading">
                         <span class="pane-title">目录</span>
                         <span class="ui-meta pane-grow" data-kb-space-readonly title="公共知识库 · 仅管理员可修改" hidden>公共知识库 · 仅管理员可修改</span>
-                        <button class="btn-xs ui-workspace-control" data-click="kbNewFolder" hidden>新目录</button>
-                        <button class="btn-xs btn-primary ui-workspace-control" data-click="kbNewDoc" hidden>新文档</button>
-                        <button class="btn-xs ui-workspace-control" data-click="kbOpenUpload" hidden>上传</button>
+                        <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="kbNewFolder" hidden>新目录</button>
+                        <button class="btn-xs btn-primary ui-workspace-control" data-busy-size="short" data-click="kbNewDoc" hidden>新文档</button>
+                        <button type="button" class="btn-xs ui-icon-button ui-icon-button--dense ui-workspace-control" data-click="kbOpenUpload" aria-label="上传文件" title="上传文件" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg></button>
                         <span class="ui-icon-button ui-icon-button--dense ui-icon-select" title="目录排序：名称升序">
                             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#sort"></use></svg>
                             <select id="kb-tree-sort" aria-label="目录排序" title="目录排序：名称升序">
@@ -45,31 +45,33 @@
                             <span class="pane-title" data-kb-title-text hidden></span>
                             <select id="kb-doc-outline" class="combo-box ui-workspace-control" aria-label="文档大纲" title="跳转到文档章节" hidden></select>
                             <span class="ui-meta" data-kb-doc-status role="status" hidden></span>
-                            <button type="button" class="btn-xs ui-workspace-control" data-kb-info-toggle aria-controls="kb-side-info" aria-expanded="false" title="展开文档详情" hidden>详情</button>
-                            <button type="button" class="btn-xs ui-workspace-control" data-click="kbShowHistory" hidden>版本历史</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbEditMetadata" title="编辑文档标题和标签" hidden>编辑信息</button>
+                            <button type="button" class="btn-xs ui-workspace-control" data-kb-info-toggle aria-controls="kb-side-info" aria-expanded="false" title="展开文档详情及更多操作" hidden>详情</button>
                             <a class="btn-xs ui-workspace-control" data-kb-original-preview hidden target="_blank" rel="noopener noreferrer">查看原文</a>
-                            <a class="btn-xs ui-workspace-control" data-kb-original hidden download>下载原文</a>
                             <button class="btn-xs btn-primary ui-workspace-control" data-click="kbOpenVersionUpload" hidden>更新版本</button>
                             <button class="btn-xs ui-workspace-control" data-click="kbReturnCurrent" hidden>返回当前</button>
                             <button class="btn-xs btn-primary ui-workspace-control" data-click="kbStartEdit" hidden>编辑</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbCopyMarkdown" hidden>复制MD</button>
-                            <button class="btn-xs ui-workspace-control" data-click="kbDownloadMarkdown" hidden>下载MD</button>
                             <button class="btn-xs ui-workspace-control" data-click="kbToggleDraftPreview" hidden>预览</button>
                             <button class="btn-xs btn-primary ui-workspace-control" data-click="kbSaveDoc" hidden>保存</button>
                             <button class="btn-xs ui-workspace-control" data-click="kbCancelEdit" hidden>取消</button>
-                            <button class="btn-xs btn-danger-quiet ui-workspace-control" data-click="kbDeleteCurrent" hidden>删除</button>
+                        </div>
+                        <div id="kb-side-info" hidden>
+                            <div class="ui-workspace-toolbar kb-detail-actions" role="group" aria-label="文档其他操作">
+                                <button type="button" class="btn-xs ui-workspace-control" data-click="kbShowHistory" hidden>版本历史</button>
+                                <button class="btn-xs ui-workspace-control" data-click="kbEditMetadata" title="编辑文档标题和标签" hidden>编辑信息</button>
+                                <a class="btn-xs ui-workspace-control" data-kb-original hidden download>下载原文</a>
+                                <button class="btn-xs ui-workspace-control" data-click="kbCopyMarkdown" hidden>复制MD</button>
+                                <button class="btn-xs ui-workspace-control" data-click="kbDownloadMarkdown" hidden>下载MD</button>
+                                <button class="btn-xs btn-danger-quiet ui-workspace-control" data-click="kbDeleteCurrent" hidden>删除</button>
+                            </div>
+                            <div class="kb-editor-tags pane-bar">
+                                <label for="kb-doc-tags">标签</label>
+                                <input id="kb-doc-tags" class="combo-box pane-grow ui-workspace-control" placeholder="标签，逗号分隔" />
+                            </div>
+                            <div data-kb-doc-info></div>
+                            <div data-kb-doc-history hidden></div>
                         </div>
                         <textarea id="kb-doc-content" placeholder="记录知识、排查过程、配置、命令、结论..." hidden></textarea>
                         <div id="kb-doc-preview" class="ui-workspace-scroll" role="region" aria-label="文档正文阅读预览"><div class="ui-empty-state">选择或新建一篇文档。</div></div>
-                    </div>
-                    <div id="kb-side-info" hidden>
-                        <div class="kb-editor-tags pane-bar">
-                            <label for="kb-doc-tags">标签</label>
-                            <input id="kb-doc-tags" class="combo-box pane-grow ui-workspace-control" placeholder="标签，逗号分隔" />
-                        </div>
-                        <div data-kb-doc-info></div>
-                        <div data-kb-doc-history hidden></div>
                     </div>
                 </div>
                 {% include 'components/workspace-resizer.html' %}
