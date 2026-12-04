@@ -5,6 +5,10 @@ on:
       - audit/unified-websocket-ssh-20261203
     paths:
       - foundation/document_parser.py
+      - foundation/pdf_native_fidelity.py
+      - web/static/js/shell/shell-personal-knowledge.js
+      - web/static/css/common-page.css
+      - tools/scripts/testing/audit_rockchip_pdf.py
       - features/knowledge/**
       - requirements.txt
       - scripts/deployment/install_pdf_runtime.sh
@@ -59,8 +63,11 @@ jobs:
             bash scripts/deployment/install_pdf_runtime.sh
           export GMS_PDF_PYTHON="$scratch/pdf-venv/bin/python"
           "$py" -m tools.scripts.testing.audit_pdf_decoder
-          # Read-only preview, no production database writes or private uploads.
+          # Read-only preview of the exact uploaded source; only check outcomes leave the host.
           controller="$HOME/GMS_Remote_Test_Web"
+          "$py" -m tools.scripts.testing.audit_rockchip_pdf --db "$controller/data/knowledge/knowledge.sqlite3" \
+            --attachments "$controller/data/knowledge/attachments" | tee "$evidence/rockchip-fidelity.jsonl"
+          # Read-only preview, no production database writes or private uploads.
           "$py" -m tools.scripts.maintenance.reparse_pdf_documents \
             --db "$controller/data/knowledge/knowledge.sqlite3" \
             --attachments "$controller/data/knowledge/attachments" \
