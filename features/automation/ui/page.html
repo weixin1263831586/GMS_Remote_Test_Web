@@ -37,9 +37,9 @@
         <button type="button" data-click="loadAll" data-busy-size="short">刷新</button>
         <button type="button" class="primary" data-workflow="create" data-click="switchWorkflowPane" data-a0="create">新建任务</button>
         <button type="button" id="ats-new-plan" class="primary" data-click="newTestPlan" hidden>新建计划</button>
-        <details class="ats-more-menu">
-            <summary class="ats-more-btn">更多</summary>
-            <div class="ats-more-dropdown">
+        <details class="ats-more-menu ui-more-menu">
+            <summary class="ats-more-btn ui-more-trigger">更多</summary>
+            <div class="ats-more-dropdown ui-more-dropdown">
                 <div id="ats-plan-menu" hidden><button type="button" data-click="openPlanImport">导入计划</button><button type="button" id="plan-export-selected" data-click="exportSelectedPlan" disabled>导出所选模板</button><button type="button" id="plan-bulk-pause" data-click="bulkPauseTestPlans" disabled>批量暂停所选</button><button type="button" id="plan-bulk-edit" data-click="openPlanBatchEditor" disabled>批量设置调度</button></div>
                 <button type="button" data-click="switchWorkflowPane" data-a0="build">独立构建任务</button>
                 <button type="button" data-click="pollGerrit">轮询 Gerrit</button>
