@@ -9,6 +9,7 @@ from zipfile import ZipFile
 from lxml import etree, html
 
 from foundation.document_parser import PdfParseError, PdfRuntimeUnavailableError, parse_pdf
+from foundation.document_progress import emit_document_progress
 
 from .markdown_bundle import read_bundle_document
 
@@ -141,6 +142,8 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
     suffix = (file_path.suffix or Path(filename).suffix).lower()
     source = suffix.lstrip(".") or "file"
     try:
+        if suffix != ".pdf":
+            emit_document_progress("extracting")
         if suffix in {".html", ".htm"}:
             text, source = _html_text(file_path), "html"
         elif suffix in TEXT_SUFFIXES:
