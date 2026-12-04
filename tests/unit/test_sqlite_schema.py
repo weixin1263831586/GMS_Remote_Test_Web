@@ -156,3 +156,13 @@ def test_initialized_connections_carry_the_write_policy(tmp_path):
     with closing(open_initialized_sqlite(db, lambda conn: conn.execute('CREATE TABLE t (id TEXT)'))) as conn:
         assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert str(conn.execute('PRAGMA journal_mode').fetchone()[0]).lower() == 'wal'
+
+
+def test_enabling_foreign_keys_does_not_change_journal_mode(tmp_path):
+    database = tmp_path / 'foreign-keys.db'
+    with closing(open_sqlite(database, foreign_keys=True)) as conn:
+        assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+        assert conn.execute('PRAGMA journal_mode').fetchone()[0] == 'delete'
+    with closing(open_sqlite(database, readonly=True, foreign_keys=True)) as conn:
+        assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+        assert conn.execute('PRAGMA journal_mode').fetchone()[0] == 'delete'

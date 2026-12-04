@@ -14,10 +14,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from contextlib import closing
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import open_sqlite
+from foundation.database import open_initialized_sqlite
 from foundation.redaction import redact_sensitive_text
 
 from .api_helpers import ReportDiagnosisRequest, _get_knowledge_base
@@ -40,14 +41,11 @@ def query_mainline_exemptions(request: ReportDiagnosisRequest) -> list[dict]:
     if not _MAINLINE_DB_PATH.exists():
         return []
     from features.gms import (
+        init_gms_update_db,
         query_mainline_exemption_match,
     )
 
-    conn = open_sqlite(_MAINLINE_DB_PATH)
-    try:
-        from features.gms import init_gms_update_db
-        from foundation.database import ensure_schema
-        ensure_schema(conn, _MAINLINE_DB_PATH, init_gms_update_db)
+    with closing(open_initialized_sqlite(_MAINLINE_DB_PATH, init_gms_update_db)) as conn:
         # 匹配器负责校验 test_type。
         # (VTS/unknown → ''), so no separate mapping layer is needed here.
         return query_mainline_exemption_match(
@@ -57,8 +55,6 @@ def query_mainline_exemptions(request: ReportDiagnosisRequest) -> list[dict]:
             issue_type=request.test_type,
             limit=10,
         )
-    finally:
-        conn.close()
 
 
 # Mainline release notes 的安全补丁表以 CVE 号为主键身份；失败文本
@@ -77,17 +73,14 @@ def query_mainline_security_patches(request: ReportDiagnosisRequest) -> list[dic
     if not cve_ids:
         return []
     from features.gms import (
+        init_gms_update_db,
+    )
+    from features.gms import (
         query_mainline_security_patches as query_patches,
     )
 
-    conn = open_sqlite(_MAINLINE_DB_PATH)
-    try:
-        from features.gms import init_gms_update_db
-        from foundation.database import ensure_schema
-        ensure_schema(conn, _MAINLINE_DB_PATH, init_gms_update_db)
+    with closing(open_initialized_sqlite(_MAINLINE_DB_PATH, init_gms_update_db)) as conn:
         return query_patches(conn, cve_ids, limit=20)
-    finally:
-        conn.close()
 
 
 async def search_mainline_security_patches(request: ReportDiagnosisRequest) -> list[dict]:

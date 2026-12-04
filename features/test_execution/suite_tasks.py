@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_sqlite, sqlite_transaction
+from foundation.database import open_write_sqlite, sqlite_transaction
 
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
@@ -36,7 +36,6 @@ class SuiteTaskStore:
 
     def _initialize(self) -> None:
         with self._schema_lock, sqlite_transaction(self._open_connection()) as connection:
-            connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS suite_tasks (
@@ -58,7 +57,7 @@ class SuiteTaskStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_sqlite(self.db_path)
+        return open_write_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         connection = self._open_connection()

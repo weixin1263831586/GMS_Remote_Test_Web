@@ -43,7 +43,7 @@ from typing import Any
 
 from features.retrieval import fuse_rankings
 from foundation.config import settings
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, open_write_sqlite, sqlite_transaction
 from foundation.processes import run_local_command
 
 from .base import (
@@ -597,10 +597,7 @@ class AndroidInternalsProvider:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         started = time.time()
         try:
-            conn = open_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)
-            try:
-                conn.execute(f"PRAGMA busy_timeout = {REINDEX_BUSY_TIMEOUT_MS}")
-                conn.execute("PRAGMA journal_mode = WAL")
+            with sqlite_transaction(open_write_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 self._ensure_schema(conn)
                 stored = conn.execute(
@@ -636,17 +633,12 @@ class AndroidInternalsProvider:
                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                         (key, value),
                     )
-                conn.commit()
-            except sqlite3.OperationalError as exc:
-                conn.rollback()
-                if "locked" in str(exc).lower() or "busy" in str(exc).lower():
-                    raise ExternalKnowledgeError("已有索引重建进行中") from exc
-                raise ExternalKnowledgeError(f"索引重建失败: {exc}") from exc
-            except sqlite3.Error as exc:
-                conn.rollback()
-                raise ExternalKnowledgeError(f"索引重建失败: {exc}") from exc
-            finally:
-                conn.close()
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                raise ExternalKnowledgeError("已有索引重建进行中") from exc
+            raise ExternalKnowledgeError(f"索引重建失败: {exc}") from exc
+        except sqlite3.Error as exc:
+            raise ExternalKnowledgeError(f"索引重建失败: {exc}") from exc
         except OSError as exc:
             raise ExternalKnowledgeError(f"索引文件不可写: {exc}") from exc
         logger.info(
@@ -690,9 +682,7 @@ class AndroidInternalsProvider:
         if not db_path.exists():
             raise ExternalKnowledgeError("索引不存在，请先执行一次 reindex")
         try:
-            conn = open_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)
-            try:
-                conn.execute(f"PRAGMA busy_timeout = {REINDEX_BUSY_TIMEOUT_MS}")
+            with sqlite_transaction(open_write_sqlite(db_path, timeout=REINDEX_BUSY_TIMEOUT_MS / 1000)) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     "INSERT INTO wiki_meta(key, value) VALUES('approved_revision', ?) "
@@ -704,12 +694,8 @@ class AndroidInternalsProvider:
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (datetime.now().isoformat(timespec="seconds"),),
                 )
-                conn.commit()
-            except sqlite3.Error as exc:
-                conn.rollback()
-                raise ExternalKnowledgeError(f"批准 revision 失败: {exc}") from exc
-            finally:
-                conn.close()
+        except sqlite3.Error as exc:
+            raise ExternalKnowledgeError(f"批准 revision 失败: {exc}") from exc
         except OSError as exc:
             raise ExternalKnowledgeError(f"索引文件不可写: {exc}") from exc
         logger.info("android_internals revision approved: %s", revision)

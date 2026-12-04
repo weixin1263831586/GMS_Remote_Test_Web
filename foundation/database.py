@@ -82,22 +82,19 @@ def _readonly_uri(path: Path | str) -> str:
     return f"{Path(path).resolve().as_uri()}?mode=ro"
 
 
-def _apply_write_pragmas(connection: sqlite3.Connection, *, foreign_keys: bool) -> None:
+def _apply_connection_policy(connection: sqlite3.Connection, *, wal: bool, foreign_keys: bool) -> None:
     """Switch the file to WAL once, then enable per-connection FK enforcement.
 
     ``journal_mode`` is a property of the database file that survives the
     connection, so it is only written when the file is not in WAL yet; a PRAGMA
     read is far cheaper than a needless journal-mode write lock.
     """
-    try:
+    if wal:
         mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
         if str(mode or "").lower() != "wal":
             connection.execute("PRAGMA journal_mode=WAL")
-        if foreign_keys:
-            connection.execute("PRAGMA foreign_keys=ON")
-    except BaseException:
-        connection.close()
-        raise
+    if foreign_keys:
+        connection.execute("PRAGMA foreign_keys=ON")
 
 
 def open_sqlite(
@@ -126,8 +123,7 @@ def open_sqlite(
     try:
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
-        if wal or foreign_keys:
-            _apply_write_pragmas(connection, foreign_keys=foreign_keys)
+        _apply_connection_policy(connection, wal=wal, foreign_keys=foreign_keys)
     except BaseException:
         connection.close()
         raise
