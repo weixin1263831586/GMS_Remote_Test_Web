@@ -77,11 +77,36 @@
         document.documentElement.dataset.initialDataState = 'disposed';
     }, {once: false});
 
+    let activeView = '';
+    const viewRequests = new Map();
+    function cancelViewRequests() {
+        for (const controller of viewRequests.values()) controller.abort();
+        viewRequests.clear();
+    }
+    function activateView(view) {
+        if (activeView === view) return;
+        cancelViewRequests();
+        activeView = view;
+    }
+    function beginViewRequest(view, key = view) {
+        const controller = new AbortController();
+        if (disposed || !isVisible() || (activeView && activeView !== view)) {
+            controller.abort();
+            return controller.signal;
+        }
+        viewRequests.get(key)?.abort();
+        viewRequests.set(key, controller);
+        return controller.signal;
+    }
+    window.addEventListener('pagehide', cancelViewRequests);
+    window.GmsDocumentAbort?.signal.addEventListener('abort', cancelViewRequests, {once: true});
+
     function isVisible() {
         return parentSurfaceVisible && !document.hidden;
     }
 
     function dispatchVisibility() {
+        if (!isVisible()) cancelViewRequests();
         window.dispatchEvent(new CustomEvent('gms:embedded-visibility', {
             detail: {visible: isVisible()}
         }));
@@ -127,7 +152,7 @@
     document.addEventListener('visibilitychange', dispatchVisibility);
 
     window.GmsEmbeddedWorkspace = Object.freeze({
-        ready, get: snapshot, update, navigate, markReady, trackInitialData, isVisible
+        ready, get: snapshot, update, navigate, markReady, trackInitialData, activateView, beginViewRequest, isVisible
     });
     send('workspace-context-request');
     window.addEventListener('DOMContentLoaded', () => send('workspace-context-request'), {once: true});

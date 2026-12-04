@@ -1,8 +1,8 @@
-async function loadPendingReviewQueue(owner, refresh) {
+async function loadPendingReviewQueue(owner, refresh, signal) {
   if (!owner) return null;
   try {
     const url = '/api/gerrit-dashboard/review-queue?owner=' + encodeURIComponent(owner) + '&refresh=' + (refresh ? 'true' : 'false');
-    const data = await api(url);
+    const data = await api(url, {signal});
     return {count: (typeof data.count === 'number') ? data.count : 0, items: data.items || []};
   } catch (e) { return null; }
 }
@@ -414,11 +414,10 @@ async function applyGerritWorkspaceContext(next, navigate) {
   if (!navigate || !id || pendingWorkspaceChangeId === id) return;
   pendingWorkspaceChangeId = id;
   try {
-    await gerritInitPromise;
+    await startGerritInitialization();
     const query = document.getElementById('query');
     if (query) query.value = 'change:' + id;
-    switchTab('query');
-    await loadChanges();
+    await switchTab('query');
     const row = document.querySelector('[data-gerrit-change-id="' + CSS.escape(id) + '"]');
     if (row) row.scrollIntoView({behavior:'smooth', block:'center'});
   } finally {

@@ -279,6 +279,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         boot = read_text("web/static/js/shell/shell-main.js")
         self.assertIn("switchPage(targetPage, null, {initial: true})", boot)
         self.assertNotIn("initializePageSafely(", boot)
+        self.assertNotIn("dataset.lazyLoadedAt", shell)
+        self.assertIn("AbortSignal.any([context.controller.signal, documentSignal])", shell)
 
     def test_shell_stops_boot_when_navigation_bundle_is_unavailable(self):
         shell = read_shell_bundle()

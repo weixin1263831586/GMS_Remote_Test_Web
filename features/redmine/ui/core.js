@@ -173,6 +173,7 @@ function syncDailyBriefStickyTop() {
 
 function switchTab(tab, force) {
   var target = document.getElementById('tab-' + tab) ? tab : 'stats';
+  window.GmsEmbeddedWorkspace.activateView(target);
   currentTab = target;
   updateRedmineToolbar();
   if (target === 'daily-brief') syncDailyBriefStickyTop();

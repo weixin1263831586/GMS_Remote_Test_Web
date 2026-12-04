@@ -51,6 +51,7 @@ let renderedIssuesScope = '';
 async function loadIssues(page) {
   if (page) currentPage = page;
   const generation = ++issuesRequestGeneration;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('issues');
   const search = document.getElementById('searchInput').value.trim();
   const status = document.getElementById('statusFilter').value;
   const priority = document.getElementById('priorityFilter').value;
@@ -62,13 +63,13 @@ async function loadIssues(page) {
   const box = document.getElementById('issuesList');
   box.setAttribute('aria-busy', 'true');
   try {
-    const data = await api(url);
-    if (generation !== issuesRequestGeneration) return;
+    const data = await api(url, {signal});
+    if (signal.aborted || generation !== issuesRequestGeneration) return;
     renderIssuesList(data.items || []);
     renderedIssuesScope = url;
     renderPagination(data.total || 0, data.limit, data.offset);
   } catch (e) {
-    if (generation !== issuesRequestGeneration) return;
+    if (signal.aborted || generation !== issuesRequestGeneration) return;
     if (renderedIssuesScope === url && e.status !== 401 && e.status !== 403) {
       notifyUser('工单刷新失败', e.message, 'error');
     } else {

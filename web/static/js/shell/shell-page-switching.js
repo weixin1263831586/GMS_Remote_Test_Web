@@ -382,7 +382,7 @@
             if (text) text.textContent = message;
         }
 
-        function revealLazyFrame(frame, deferUntilPaint = true) {
+        function revealLazyFrame(frame, deferUntilPaint = true, layoutState = 'ready') {
             const shell = frame?.closest('.embedded-frame-shell');
             if (!shell || shell.dataset.frameState !== 'loading') return;
             if (frame.__surfaceReadyFallbackTimer) {
@@ -397,6 +397,8 @@
                 if (shell.dataset.frameState === 'loading') {
                     shell.dataset.frameHasContent = 'true';
                     shell.dataset.frameState = 'ready';
+                    const page = frame.closest('.page-content');
+                    if (page) page.dataset.layoutState = layoutState;
                     shell.dataset.frameProgress = 'hidden';
                 }
             };
@@ -410,6 +412,8 @@
             // 子页主动发出的 ready 表示它的稳定首帧已经完成布局，比 iframe
             // load（可能被图表/CDN/慢接口拖延）更可靠；收到后即可揭示。
             revealLazyFrame(frame, false);
+            const page = frame.closest('.page-content');
+            if (page) page.dataset.layoutState = 'ready';
             flushEmbeddedActiveTabFocus(frame);
         }
         window.markLazyFrameReady = markLazyFrameReady;
@@ -537,7 +541,7 @@
                     // 同源微前端在固定布局和交互入口就绪后主动通知，不等待业务接口。
                     // 超时只是容错，避免子页异常时永久遮挡诊断信息。
                     frame.__surfaceReadyFallbackTimer = setTimeout(
-                        () => markLazyFrameReady(frame),
+                        () => revealLazyFrame(frame, false, 'degraded'),
                         2500
                     );
                     return;
@@ -585,6 +589,8 @@
             }, LAZY_FRAME_PROGRESS_DELAY_MS);
             frame.dataset.documentLoaded = 'false';
             frame.dataset.surfaceReadyReceived = 'false';
+            const page = frame.closest('.page-content');
+            if (page) page.dataset.layoutState = 'loading';
             frame.setAttribute('src', source);
             return true;
         }
@@ -592,7 +598,7 @@
 
         // 页面切换函数：iframe 微前端懒加载
         // 解决 F5 刷新后 iframe 内容丢失的问题
-        function ensureLazyFrameLoaded(pageName, forceReload = false) {
+        function ensureLazyFrameLoaded(pageName) {
             const frameMap = {
                 'gms-assistant': 'gms-assistant-frame',
                 'automation': 'automation-frame',
@@ -614,23 +620,9 @@
                 return;
             }
 
-            const hasSrc = frame.hasAttribute('src');
-
-            // 首次加载：iframe 没有 src，从 data-src 加载
-            if (!hasSrc || frame.closest('.embedded-frame-shell')?.dataset.frameState === 'auth-required') {
-                if (setLazyFrameSource(frame, dataSrc)) frame.dataset.lazyLoadedAt = String(Date.now());
-                return;
-            }
-
-            // F5 刷新后：iframe 有 src 但内容可能空白。
-            // 只有 forceReload=true 时才强制重新加载（避免页面切换时不必要的重载）。
-            // 如果 iframe 在 10 秒内刚被加载过（例如 DOMContentLoaded 提前触发），
-            // 跳过重复重载，避免用户看到二次结构骨架。
-            if (forceReload) {
-                const loadedAt = Number(frame.dataset.lazyLoadedAt || 0);
-                if (loadedAt && Date.now() - loadedAt < 10000) return;
-                const currentSrc = frame.getAttribute('src');
-                if (currentSrc) setLazyFrameSource(frame, currentSrc);
+            const frameState = frame.closest('.embedded-frame-shell')?.dataset.frameState;
+            if (!frame.hasAttribute('src') || ['auth-required', 'error'].includes(frameState)) {
+                setLazyFrameSource(frame, frame.getAttribute('src') || dataSrc);
             }
         }
 

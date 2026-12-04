@@ -199,19 +199,6 @@
         return workers;
     }
 
-    async function loadInitialTestData(clusterModeReady) {
-        try {
-            await Promise.all([clusterModeReady, ready]);
-        } catch (error) {
-            debugLog('工作区初始化失败，设备请求保持阻止:', error);
-            return [];
-        }
-        return Promise.allSettled([
-            window.loadClusterWorkers(),
-            window.loadDevices(false),
-        ]);
-    }
-
     async function initialize() {
         if (initializePromise) return initializePromise;
         initializePromise = initializeFromServer();
@@ -303,7 +290,7 @@
         ready, get: snapshot, update, navigate, postToFrame,
         get initialized() { return initialized; },
         initialize, setActivePage, loadClusterStatus,
-        loadClusterWorkers, loadInitialTestData,
+        loadClusterWorkers,
         localWorkerId: () => localWorkerId,
         // 供 Cluster Status 加载方在拿到真实 local_worker_id 后回填；
         // 传入空值时保留当前值（初始默认仅作为 Cluster Status 加载前的
