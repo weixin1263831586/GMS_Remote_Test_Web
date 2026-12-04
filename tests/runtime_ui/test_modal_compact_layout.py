@@ -45,7 +45,24 @@ class CompactModalLayoutTests(RuntimeUiHarness):
                     self.assertLessEqual(idle['height'], 381)
                     for message in ('上传解析中 11/15: Rockchip_Developer_Guide_Android14_GKI_CN.md',
                                     '上传解析中 12/15: ' + 'long_file_name_' * 15 + '.md'):
-                        status.evaluate('(el, text) => el.textContent = text', message)
+                        status.evaluate("""(el, text) => {
+                            const label = document.createElement('span');
+                            label.className = 'kb-upload-label';
+                            label.textContent = text;
+                            const percent = document.createElement('span');
+                            percent.className = 'kb-upload-percent';
+                            percent.textContent = '85%';
+                            el.replaceChildren(label, percent);
+                        }""", message)
+                        percent = status.locator('.kb-upload-percent')
+                        expect(percent).to_have_text('85%')
+                        self.assertTrue(status.evaluate("""el => {
+                            const label = el.querySelector('.kb-upload-label');
+                            const percent = el.querySelector('.kb-upload-percent');
+                            return label.getBoundingClientRect().right <= percent.getBoundingClientRect().left
+                                && percent.getBoundingClientRect().right <= el.getBoundingClientRect().right
+                                && getComputedStyle(label).textOverflow === 'ellipsis';
+                        }"""))
                         expect(status).to_be_visible()
                         self.assertAlmostEqual(panel.bounding_box()['height'], idle['height'], delta=1)
                         status.scroll_into_view_if_needed()
@@ -53,7 +70,8 @@ class CompactModalLayoutTests(RuntimeUiHarness):
                                              panel.bounding_box()['y'] + panel.bounding_box()['height'] + 1)
                         self.assertTrue(body.evaluate('el => el.scrollWidth <= el.clientWidth + 1'))
                     if viewport['width'] >= 1200:
-                        status.evaluate("(el) => el.textContent = '上传解析中 11/15: Rockchip_Developer_Guide_Android14_GKI_CN.md'")
+                        status.locator('.kb-upload-label').evaluate(
+                            "(el) => el.textContent = '上传解析中 11/15: Rockchip_Developer_Guide_Android14_GKI_CN.md'")
                         body.evaluate("el => el.scrollTop = 0")
                         bottom_gap = panel.bounding_box()['y'] + panel.bounding_box()['height'] - (
                             status.bounding_box()['y'] + status.bounding_box()['height'])
