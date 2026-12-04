@@ -52,6 +52,7 @@ def test_nonhuman_cannot_read_or_mutate_personal_documents(personal_client, auth
         ("PUT", f"/api/knowledge/docs/{doc['doc_id']}", {"content_md": "changed"}),
         ("DELETE", f"/api/knowledge/nodes/{doc['node_id']}", None),
         ("POST", "/api/knowledge/spaces", {"name": "new"}),
+        ("DELETE", f"/api/knowledge/spaces/{doc['space_id']}", None),
     ]
     for method, path, body in requests:
         response = client.request(method, path, headers={"X-Auth": auth, "X-Scopes": scopes}, json=body)
@@ -468,3 +469,53 @@ def test_pdf_picture_resources_follow_exact_version_and_owner(personal_client, m
     assert update.json()["data"]["original_attachment_id"] == doc["original_attachment_id"]
     assert client.get(original, params={"resource": name}).status_code == 404
     assert client.get(original, params={"resource": name, "pdf_version": version}).content == png
+
+
+def test_delete_private_space_cascades_and_preserves_other_corpora(personal_client, monkeypatch):
+    client, store, doc = personal_client
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    space = doc["space_id"]
+    keep = store.create_space("owner", "Keep")["space_id"]
+    other = store.create_space("other", "Other")["space_id"]
+    store.ensure_default_spaces(PUBLIC_KNOWLEDGE_OWNER)
+    root = store.create_folder("owner", space, "Nested")
+    nested = store.create_doc("owner", space_id=space, parent_id=root["node_id"],
+                              title="Nested doc", content_md="unique-delete-token")
+    kept_doc = store.create_doc("owner", space_id=keep, title="Keep", content_md="keep")
+    shared_doc = store.create_doc(PUBLIC_KNOWLEDGE_OWNER, space_id=PUBLIC_KNOWLEDGE_SPACE,
+                                  title="Shared", content_md="shared")
+    doc_url = f"/api/knowledge/docs/{nested['doc_id']}"
+    upload = client.post(doc_url + "/attachments", files={"file": ("notes.txt", b"attachment")})
+    assert upload.status_code == 200, upload.text
+    aid = upload.json()["data"]["attachment_id"]
+    attachment = store.get_attachment("owner", nested["doc_id"], aid)
+    from pathlib import Path
+    attachment_path = Path(attachment["path"])
+    assert attachment_path.exists()
+    version = client.get(doc_url + "/versions").json()["data"]["versions"][0]["version_id"]
+    url = f"/api/knowledge/spaces/{space}"
+    for role in ("user", "admin"):
+        assert client.delete(url, headers={"X-Owner": "other", "X-Role": role}).status_code == 404
+        assert client.delete("/api/knowledge/spaces/public_knowledge",
+                             headers={"X-Role": role}).status_code == 403
+    assert client.delete("/api/knowledge/spaces/gms").status_code == 404
+    assert client.delete(url).status_code == 200
+    assert client.delete(url).status_code == 404
+    assert not store.list_tree("owner", space)
+    assert not store.get_doc("owner", doc["doc_id"])
+    assert not store.get_doc("owner", nested["doc_id"])
+    assert not store.search("owner", "unique-delete-token")
+    assert not attachment_path.exists()
+    assert client.get(doc_url + f"/versions/{version}").status_code == 404
+    assert client.get(doc_url + f"/attachments/{aid}/download").status_code == 404
+    assert [row["space_id"] for row in store.list_spaces("owner")] == [keep]
+    assert store.get_doc("owner", kept_doc["doc_id"])
+    assert store.get_doc(PUBLIC_KNOWLEDGE_OWNER, shared_doc["doc_id"])
+    assert store.list_spaces("other")[0]["space_id"] == other
+    assert client.delete(f"/api/knowledge/spaces/{keep}").status_code == 200
+    assert store.list_spaces("owner") == []
+    assert [row["space_id"] for row in client.get("/api/knowledge/spaces").json()["data"]["spaces"]] == [PUBLIC_KNOWLEDGE_SPACE]
+    with pytest.raises(ValueError, match="知识库不存在"):
+        store.create_folder("owner", space, "Stale write")
