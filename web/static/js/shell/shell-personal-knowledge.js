@@ -1015,7 +1015,7 @@
                 empty.textContent = '选择或新建一篇文档。';
                 preview.append(empty);
             }
-            kbRenderOutline(preview, reading, shown.title);
+            kbRenderOutline(preview, reading, shown.title, shown.pdf_bookmarks);
             root.querySelector('[data-kb-readonly]').hidden = !readonly;
             root.querySelector('[data-click="kbSaveDoc"]').hidden = !editing;
             root.querySelector('[data-click="kbStartEdit"]').hidden = !reading || readonly;
@@ -1250,14 +1250,53 @@
             }
         }
 
-        function kbRenderOutline(preview, readonly, documentTitle) {
+        function kbPdfBookmarkHeadings(preview, bookmarks) {
+            if (!Array.isArray(bookmarks) || !bookmarks.length) return null;
+            const normalize = text => String(text || '').normalize('NFKC')
+                .replace(/^\s*\d+(?:[.．]\d+)*(?:[.．、]\s*|\s+)/u, '')
+                .replace(/[\s\p{P}]+/gu, '').toLowerCase();
+            const byPage = new Map();
+            let page = 0;
+            for (const node of preview.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+                if (node.classList.contains('kb-pdf-page-marker')) {
+                    page = Number(node.textContent.match(/\d+/)?.[0] || 0);
+                    continue;
+                }
+                if (!byPage.has(page)) byPage.set(page, []);
+                byPage.get(page).push(node);
+            }
+            const matched = [];
+            const used = new Set();
+            for (const mark of bookmarks) {
+                const key = normalize(mark.title);
+                if (!key) continue;
+                const matches = (byPage.get(mark.page) || []).filter(node =>
+                    !used.has(node) && normalize(node.textContent) === key);
+                if (matches.length !== 1) continue;
+                const node = matches[0];
+                used.add(node);
+                matched.push({node, level: Math.min(32, Math.max(1, Number(mark.level) || 1))});
+            }
+            // Use author bookmarks only when the imported headings can be
+            // matched reliably. Keep reading-order navigation for unbookmarked PDFs.
+            if (!matched.length || matched.length / bookmarks.length < 0.7) return null;
+            const levels = new Map(matched.map(entry => [entry.node, entry.level]));
+            const headings = Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+                .filter(node => levels.has(node));
+            return {headings, levels};
+        }
+
+        function kbRenderOutline(preview, readonly, documentTitle, bookmarks) {
             const outline = document.getElementById('kb-doc-outline');
-            const headings = readonly ? Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+            const allHeadings = readonly ? Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6'))
                 .filter(node => !node.classList.contains('kb-pdf-page-marker')) : [];
+            const author = readonly ? kbPdfBookmarkHeadings(preview, bookmarks) : null;
+            const headings = author ? author.headings : allHeadings;
+            const levelOf = node => author ? author.levels.get(node) : Number(node.tagName[1]);
             outline.replaceChildren(new Option('文档大纲', ''));
             outline.hidden = !headings.length;
-            kbNumberHeadings(headings, documentTitle);
-            const base = headings.reduce((level, node) => Math.min(level, Number(node.tagName[1])), 6);
+            if (!author) kbNumberHeadings(headings, documentTitle);
+            const base = headings.reduce((level, node) => Math.min(level, levelOf(node)), 32);
             const anchors = new Map();
             const explicit = new Map();
             for (const node of preview.querySelectorAll('[data-markdown-anchor-target]')) {
@@ -1275,12 +1314,25 @@
                     counts.set(slug, occurrence + 1);
                     anchors.set(key, index);
                 }
-                const indent = '　'.repeat(Number(node.tagName[1]) - base);
+                const indent = '　'.repeat(Math.max(0, levelOf(node) - base));
                 const title = node.textContent.trim().replace(/\s+/g, ' ');
-                const number = node.dataset.kbSectionNumber;
+                const number = author ? '' : node.dataset.kbSectionNumber;
                 options.append(new Option(indent + (number ? number + '  ' : '') + title, String(index)));
             });
             outline.append(options);
+            // Explicit Markdown anchors must still work for local subsections
+            // that the PDF author did not include in the bookmark tree.
+            const localAnchors = new Map();
+            const localCounts = new Map();
+            for (const node of allHeadings) {
+                const slug = kbHeadingSlug(node.textContent);
+                if (!slug) continue;
+                let occurrence = localCounts.get(slug) || 0;
+                let key = occurrence ? slug + '-' + occurrence : slug;
+                while (localAnchors.has(key)) key = slug + '-' + ++occurrence;
+                localCounts.set(slug, occurrence + 1);
+                localAnchors.set(key, node);
+            }
             function navigate(index) {
                 const target = headings[index];
                 if (!target || !preview.contains(target)) return;
@@ -1301,8 +1353,12 @@
                     const target = explicit.get(anchor);
                     if (target && preview.contains(target)) kbScrollPreviewHeading(preview, target);
                     else showToast('文档锚点重复，无法准确定位。', 'warning');
-                } else if (anchors.has(anchor)) navigate(anchors.get(anchor));
-                else showToast('当前文档中未找到该章节。', 'warning');
+                } else if (localAnchors.has(anchor)) {
+                    const target = localAnchors.get(anchor);
+                    const index = headings.indexOf(target);
+                    if (index >= 0) navigate(index);
+                    else kbScrollPreviewHeading(preview, target);
+                } else showToast('当前文档中未找到该章节。', 'warning');
             };
             // Read at most log2(N) heading rectangles per frame, even for long documents.
             let frame = 0;
