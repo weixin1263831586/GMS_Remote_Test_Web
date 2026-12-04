@@ -19,6 +19,9 @@ from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
+from time import monotonic
+
+from foundation.document_progress import document_progress, emit_document_progress
 
 
 logger = logging.getLogger(__name__)
@@ -175,19 +178,54 @@ def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
     return _parse_local(path, include_structure=include_structure)
 
 
+def _forward_decoder_progress(path, previous):
+    """Read only a bounded, atomic event from our private subprocess directory."""
+    try:
+        if not path.is_file() or path.stat().st_size > 4096:
+            return previous
+        event = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(event, dict) or event == previous:
+            return previous
+        emit_document_progress(event.get("phase"), completed=event.get("completed"), total=event.get("total"))
+        return event
+    except (OSError, ValueError, TypeError):
+        return previous
+
+
 def _parse_isolated(root, executable, path, include_structure):
-    # No shell, no document content in the process log, and no network API.
+    # Keep document data off stdout/stderr; a separate bounded sidecar carries
+    # only phase and page counts. Do not split Docling's whole-document pass.
+    emit_document_progress("waiting_decoder")
     try:
         with _CONVERSION_LOCK, TemporaryDirectory(prefix="gms-pdf-") as directory:
             output = Path(directory) / "result.json"
-            run = subprocess.run(
+            progress = output.with_name("progress.json")
+            emit_document_progress("preflight")
+            deadline = monotonic() + 3600
+            previous = None
+            with subprocess.Popen(
                 [str(executable), "-m", "foundation.document_parser", str(path.resolve()),
                  str(output), "1" if include_structure else "0"],
                 cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=3600, check=False,
-            )
-            if run.returncode or not output.is_file() or output.stat().st_size > 100 * 1024 * 1024:
-                raise PdfRuntimeUnavailableError("独立 PDF 解析进程失败或结果超限，请管理员检查解析环境及日志")
+            ) as process:
+                try:
+                    while True:
+                        previous = _forward_decoder_progress(progress, previous)
+                        remaining = deadline - monotonic()
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(process.args, 3600)
+                        try:
+                            process.wait(timeout=min(.5, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+                _forward_decoder_progress(progress, previous)
+                if process.returncode or not output.is_file() or output.stat().st_size > 100 * 1024 * 1024:
+                    raise PdfRuntimeUnavailableError("独立 PDF 解析进程失败或结果超限，请管理员检查解析环境及日志")
             result = json.loads(output.read_text(encoding="utf-8"))
             if result.get("error"):
                 error_type = PdfRuntimeUnavailableError if result.get("runtime_unavailable") else PdfParseError
@@ -195,6 +233,8 @@ def _parse_isolated(root, executable, path, include_structure):
             return ParsedPdf(result["markdown"], result["structure"])
     except PdfParseError:
         raise
+    except subprocess.TimeoutExpired as exc:
+        raise PdfRuntimeUnavailableError("独立 PDF 解析超时，请检查文件及解析环境") from exc
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         logger.warning("Isolated PDF decoder failed: %s", type(exc).__name__)
         raise PdfRuntimeUnavailableError("独立 PDF 解析进程异常，请管理员检查本地解析环境") from exc
@@ -208,14 +248,20 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
     """
     path = Path(path)
     try:
+        emit_document_progress("preflight")
         count = _page_count(path)
+        emit_document_progress("waiting_decoder")
         with _CONVERSION_LOCK:
+            emit_document_progress("converting", total=count)
             document = _convert(path)
             if set(document.pages) != set(range(1, count + 1)):
                 raise PdfParseError("PDF 解析页码不完整")
             from foundation.pdf_native_fidelity import reconcile_native_document
 
+            emit_document_progress("reconciling", completed=0, total=count)
             reconcile_native_document(path, document)
+            emit_document_progress("reconciling", completed=count, total=count)
+            emit_document_progress("serializing")
             parts = []
             page_map = []
             # Native Docling JSON retains layout, provenance, table cells and
@@ -224,12 +270,14 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             overrides = {}
             assets = {}
             total = 0
+            emit_document_progress("exporting", completed=0, total=count)
             for number in range(1, count + 1):
                 markdown = _markdown(document, number)
                 selected = "native"
                 selected_document = document
                 broken = has_broken_text(markdown)
                 if broken or not _has_text(markdown):
+                    emit_document_progress("ocr_retry", completed=number - 1, total=count)
                     recovered = _convert(path, full_page=True, page_range=(number, number))
                     if set(recovered.pages) != {number}:
                         raise PdfParseError(f"PDF 第 {number} 页 OCR 页码不匹配")
@@ -249,6 +297,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                         raise PdfParseError(f"PDF 第 {number} 页图文导出后存在乱码")
                 if not has_text and not re.search(r"!\[[^\]]*\]\(pdf-images/", markdown):
                     page_map.append({"page": number, "selected": selected, "status": "no_text"})
+                    emit_document_progress("exporting", completed=number, total=count)
                     continue
                 part = f"## PDF 第 {number} 页\n\n{markdown}"
                 start = total
@@ -258,6 +307,8 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                 if total > MAX_PDF_CHARS:
                     raise PdfParseError("PDF 解析文本超过大小限制")
                 parts.append(part)
+                emit_document_progress("exporting", completed=number, total=count)
+            emit_document_progress("serializing")
             if not any(page["status"] == "text" for page in page_map):
                 raise PdfParseError("PDF OCR 后仍无可检索文本")
             structure = {"parser_revision": PDF_PARSER_REVISION, "page_count": count,
@@ -281,8 +332,17 @@ def _decoder_main():
     if len(sys.argv) != 4 or sys.version_info < (3, 11):
         return 2
     path, output, include = sys.argv[1:]
+    progress = Path(output).with_name("progress.json")
+
+    def publish(event):
+        # Atomic replacement prevents the parent from observing partial JSON.
+        temporary = progress.with_suffix(".tmp")
+        temporary.write_text(json.dumps(event), encoding="utf-8")
+        temporary.replace(progress)
+
     try:
-        result = _parse_local(path, include_structure=include == "1")
+        with document_progress(publish):
+            result = _parse_local(path, include_structure=include == "1")
         payload = {"markdown": result.markdown, "structure": result.structure}
     except PdfParseError as exc:
         payload = {"error": str(exc), "runtime_unavailable": isinstance(exc, PdfRuntimeUnavailableError)}
