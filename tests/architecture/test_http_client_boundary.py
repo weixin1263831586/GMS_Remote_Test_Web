@@ -168,29 +168,8 @@ class HttpClientBoundaryTests(unittest.TestCase):
         self.assertEqual(violations, [], "\n".join(violations))
 
 
-# Frontend: api.js (apiCall) owns credentials, CSRF, 401/403 handling, toast
-# and cancellation. Pages that still call fetch() directly are listed so the
-# count only goes down; each entry names why the shared layer did not fit at
-# the time of registration (streaming, raw Response, deliberately silent,
-# pre-auth flow). New direct fetch() calls outside these files fail the test.
-FRONTEND_DIRECT_FETCH_FILES: dict[str, str] = {
-    "web/static/js/api.js": "the shared layer itself and the pre-auth login flow",
-    "web/static/js/pages/auth-elevation.js": "elevation prompt triggered by apiCall; must not recurse",
-    "web/static/js/pages/device-review-login.js": "device review login runs before the Shell loads api.js",
-    "web/static/js/shell/shell-client-identity.js": "client identity detection precedes authentication",
-    "web/static/js/shell/shell-device-override.js": "config-explorer read-only probes stay silent",
-    "web/static/js/shell/aoa-live-screen.js": "live screen stream; raw Response",
-    "web/static/js/shell/shell-device-management.js": "device probes use Promise.allSettled and stay silent",
-    "web/static/js/pages/firmware-burn-usbip.js": "USB/IP host probe precedes the workspace",
-    "web/static/js/pages/report-analysis.js": "analysis runs with its own progress surface",
-    "web/static/js/pages/test-suite-browser-files.js": "log-dir analysis upload with its own progress surface",
-    "web/static/js/pages/api-docs.js": "API docs page tests endpoints; must show raw errors",
-}
-
-# Exact call sites that need the raw response.
-FRONTEND_RAW_FETCH_CALLS = {
-    "web/static/js/pages/test-reports.js": 'fetch(`/api/reports/download?${identity}&download=true`)',
-}
+# All first-party HTTP calls use the shared browser-session transport.
+# Raw responses use GmsApi.requestRaw; JSON callers can also use apiCall or GmsApi.requestJson.
 
 
 def _frontend_source_files() -> list[Path]:
@@ -218,9 +197,6 @@ def _frontend_direct_fetch_files() -> list[str]:
         except OSError:
             continue
         relative = path.relative_to(ROOT).as_posix()
-        allowed = FRONTEND_RAW_FETCH_CALLS.get(relative)
-        if allowed:
-            text = _without_line_comments(text).replace(allowed, "", 1)
         if _has_direct_fetch(text):
             hits.append(relative)
     return hits
@@ -288,23 +264,19 @@ class FrontendFetchBoundaryTests(unittest.TestCase):
             self.assertNotRegex(redmine, r'\bfunction\s+' + name + r'\s*\(')
         self.assertLess(page.index('/static/js/utils.js'), page.index('/redmine-agent/assets/core.js'))
 
-    def test_frontend_direct_fetch_files_are_registered(self):
-        direct = set(_frontend_direct_fetch_files())
-        unregistered = sorted(direct - FRONTEND_DIRECT_FETCH_FILES.keys())
+    def test_frontend_has_no_direct_fetch_calls(self):
         self.assertEqual(
-            unregistered, [],
-            "new direct fetch() outside the registered files; use apiCall() from api.js "
-            "(or register why the shared layer does not fit):\n" + "\n".join(unregistered),
+            _frontend_direct_fetch_files(),
+            [],
+            "Use GmsApi.requestRaw, GmsApi.requestJson or apiCall; "
+            "no file-level exceptions are permitted",
         )
 
-    def test_registered_frontend_files_still_use_raw_fetch(self):
-        stale = sorted(FRONTEND_DIRECT_FETCH_FILES.keys() - set(_frontend_direct_fetch_files()))
-        self.assertEqual(stale, [], "stale frontend fetch registry entries; remove them")
-
-    def test_registered_raw_response_calls_still_exist(self):
-        for filename, call in FRONTEND_RAW_FETCH_CALLS.items():
-            source = _without_line_comments((ROOT / filename).read_text(encoding="utf-8"))
-            self.assertEqual(source.count(call), 1, filename)
+    def test_shared_raw_transport_is_exposed(self):
+        helper = (ROOT / "web/static/js/browser-session.js").read_text(encoding="utf-8")
+        self.assertIn("async function requestRaw(input, init = {})", helper)
+        self.assertIn("window.fetch = requestRaw;", helper)
+        self.assertIn("        requestRaw,", helper)
 
 
 class FrontendXhrBoundaryTests(unittest.TestCase):

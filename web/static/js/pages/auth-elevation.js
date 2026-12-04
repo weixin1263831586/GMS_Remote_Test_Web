@@ -203,7 +203,7 @@ async function submitElevateForm() {
     }
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '验证中...'; }
     try {
-        const response = await fetch('/api/auth/elevate', {
+        const response = await window.GmsApi.requestRaw('/api/auth/elevate', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
@@ -260,7 +260,7 @@ function handleUsernameDetectKeyPress(event) {
 }
 
 async function postJson(url, payload) {
-    const response = await fetch(url, {
+    const response = await window.GmsApi.requestRaw(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

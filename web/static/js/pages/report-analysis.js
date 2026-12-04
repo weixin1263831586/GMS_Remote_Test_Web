@@ -238,7 +238,7 @@ async function handleRedmineAttachment(url, context = {}) {
             if (issueMatch && !attachmentMatch) {
                 setReportAnalysisActivityPhase(activity,
                     '正在获取 Redmine 附件信息', '正在查找问题单关联的测试报告');
-                const extractResponse = await fetch('/api/reports/extract-redmine-attachment', {
+                const extractResponse = await window.GmsApi.requestRaw('/api/reports/extract-redmine-attachment', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ issue_url: url }),
@@ -257,7 +257,7 @@ async function handleRedmineAttachment(url, context = {}) {
 
         setReportAnalysisActivityPhase(activity, '服务器正在下载并解析报告',
             '下载、解压与测试结果统计在服务端执行；大报告可能耗时较长');
-        const response = await fetch('/api/reports/analyze-url', {
+        const response = await window.GmsApi.requestRaw('/api/reports/analyze-url', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(isRedmineUrl
@@ -372,7 +372,7 @@ async function submitRedmineAuth(url) {
     const controller = new AbortController();
     currentRedmineRequest = controller;
     try {
-        const response = await fetch('/api/reports/analyze-url', {
+        const response = await window.GmsApi.requestRaw('/api/reports/analyze-url', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

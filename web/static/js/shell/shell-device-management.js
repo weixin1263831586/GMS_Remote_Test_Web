@@ -105,15 +105,15 @@
             try {
                 const includeCluster = requestedScope === 'cluster';
                 const [resp, clusterResp, hostsResp, statusResp] = await Promise.all([
-                    fetch('/api/devices/management', { cache: 'no-store', signal }),
+                    window.GmsApi.requestRaw('/api/devices/management', { cache: 'no-store', signal }),
                     includeCluster
-                        ? fetch('/api/cluster/devices', { cache: 'no-store', signal }).catch(() => null)
+                        ? window.GmsApi.requestRaw('/api/cluster/devices', { cache: 'no-store', signal }).catch(() => null)
                         : Promise.resolve(null),
                     includeCluster
-                        ? fetch('/api/cluster/hosts', { cache: 'no-store', signal }).catch(() => null)
+                        ? window.GmsApi.requestRaw('/api/cluster/hosts', { cache: 'no-store', signal }).catch(() => null)
                         : Promise.resolve(null),
                     includeCluster
-                        ? fetch('/api/cluster/status', { cache: 'no-store', signal }).catch(() => null)
+                        ? window.GmsApi.requestRaw('/api/cluster/status', { cache: 'no-store', signal }).catch(() => null)
                         : Promise.resolve(null)
                 ]);
                 const data = resp.ok ? await resp.json() : {};

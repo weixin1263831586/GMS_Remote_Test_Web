@@ -396,7 +396,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('packages_with_path', {}, context)
-                    : await fetch('/api/config-explorer/packages-with-path?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestRaw('/api/config-explorer/packages-with-path?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
                 if (!dcfgContextIsCurrent(context)) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedRows) showToast('应用列表刷新失败: ' + (j.error || '加载失败'), 'error');
@@ -482,7 +482,7 @@
                         'POST'
                     );
                 } else {
-                    j = await fetch('/api/config-explorer/decompile', {
+                    j = await window.GmsApi.requestRaw('/api/config-explorer/decompile', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ device_id: context.serial, path: path })
@@ -553,7 +553,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('features', {}, context)
-                    : await fetch('/api/config-explorer/features?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestRaw('/api/config-explorer/features?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
                 if (!dcfgContextIsCurrent(context)) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedRows) showToast('特性列表刷新失败: ' + (j.error || '加载失败'), 'error');
@@ -615,7 +615,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('props', {}, context)
-                    : await fetch('/api/config-explorer/props?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestRaw('/api/config-explorer/props?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
                 if (!dcfgContextIsCurrent(context)) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedRows) showToast('属性列表刷新失败: ' + (j.error || '加载失败'), 'error');
@@ -663,7 +663,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('packages_all', {}, context)
-                    : await fetch('/api/config-explorer/packages/all?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestRaw('/api/config-explorer/packages/all?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
                 if (!dcfgContextIsCurrent(context)) return;
                 const pkgs = (context.remote ? j.packages : j.data?.packages) || [];
                 // 常带 config 的包置顶，方便快速选择
@@ -720,7 +720,7 @@
                         with_effective: withEffective,
                         effective_limit: 0
                     }, context)
-                    : await fetch('/api/config-explorer?' + params).then(r => r.json());
+                    : await window.GmsApi.requestRaw('/api/config-explorer?' + params).then(r => r.json());
                 if (!dcfgContextIsCurrent(context) || queryId !== dcfgQueryRequestId) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedResults) {

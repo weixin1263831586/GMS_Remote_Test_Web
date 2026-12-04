@@ -584,7 +584,7 @@ async function downloadReportAsZip(timestamp, reportId = '', reportName = '') {
         const identity = reportId
             ? `report_id=${encodeURIComponent(reportId)}`
             : `report_timestamp=${encodeURIComponent(timestamp)}`;
-        const response = await fetch(`/api/reports/download?${identity}&download=true`);
+        const response = await window.GmsApi.requestRaw(`/api/reports/download?${identity}&download=true`);
 
         if (!response.ok) {
             let errorMsg = `HTTP ${response.status}`;

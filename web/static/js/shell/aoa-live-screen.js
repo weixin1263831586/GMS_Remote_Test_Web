@@ -62,7 +62,7 @@
     function releaseServerStream(target) {
         if (!target) return;
         const generation = state.generation;
-        fetch(
+        window.GmsApi.requestRaw(
             `/api/devices/aoa/record/stream/${encodeURIComponent(target.serial)}/stop`,
             {method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({worker_id: target.workerId, generation})}
@@ -325,7 +325,7 @@
         setStatus('正在建立实时投屏…');
         let hello;
         try {
-            const response = await fetch(
+            const response = await window.GmsApi.requestRaw(
                 `/api/devices/aoa/record/stream/${encodeURIComponent(serial)}/start`,
                 {method: 'POST', headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({worker_id: workerId})});

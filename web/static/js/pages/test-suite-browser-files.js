@@ -174,7 +174,7 @@ async function analyzeSuiteLogDir(relPath) {
                 const formData = new FormData();
                 formData.append('suite_path', suitePath);
                 formData.append('path', relPath || '');
-                const resp = await fetch('/api/reports/analyze-log-dir', {
+                const resp = await window.GmsApi.requestRaw('/api/reports/analyze-log-dir', {
                     method: 'POST',
                     body: formData,
                     signal: controller.signal

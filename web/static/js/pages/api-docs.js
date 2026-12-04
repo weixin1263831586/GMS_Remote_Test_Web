@@ -264,7 +264,7 @@ async function confirmAndSendRedmineReply(modalId) {
         }
     }
 
-    fetch('/api/redmine/reply', {
+    window.GmsApi.requestRaw('/api/redmine/reply', {
         method: 'POST',
         body: formData
     })
@@ -402,7 +402,7 @@ async function sendReportAnalysisEmail() {
 
     const subject = `测试报告分析 - ${reportName}（通过率 ${s.pass_rate || 'N/A'}）`;
     try {
-        const resp = await fetch('/api/email/send', {
+        const resp = await window.GmsApi.requestRaw('/api/email/send', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -511,7 +511,7 @@ async function loadApiDocs(forceRefresh = false, signal = window.GmsDocumentAbor
             return;
         }
 
-        const resp = await fetch('/api/system/docs', {signal});
+        const resp = await window.GmsApi.requestRaw('/api/system/docs', {signal});
 
         if (!resp.ok) {
             throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
@@ -986,7 +986,7 @@ function copyPaircodeInstallCommand() {
  */
 async function downloadSkillsZip() {
     try {
-        const response = await fetch('/api/system/skills');
+        const response = await window.GmsApi.requestRaw('/api/system/skills');
         if (!response.ok) {
             const error = await response.json();
             throw new Error(error.error || '下载失败');

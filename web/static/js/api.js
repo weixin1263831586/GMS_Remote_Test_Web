@@ -79,7 +79,7 @@ async function _apiCallOnce(url, method, data, opts) {
 
         options.credentials = 'same-origin';
         if (opts.cache) options.cache = opts.cache;
-        const response = await fetch(url, options);
+        const response = await window.GmsApi.requestRaw(url, options);
         const contentType = response.headers.get('content-type') || '';
         let result = null;
 
@@ -192,7 +192,7 @@ async function _apiCallOnce(url, method, data, opts) {
 }
 
 async function fetchAuthStatus() {
-    const response = await fetch('/api/auth/status', { credentials: 'same-origin' });
+    const response = await window.GmsApi.requestRaw('/api/auth/status', { credentials: 'same-origin' });
     if (!response.ok) {
         throw new Error('认证状态检查失败');
     }
@@ -345,7 +345,7 @@ async function prefillAuthUsernameFromClient() {
         return;
     }
     try {
-        const response = await fetch('/api/users/current', { credentials: 'same-origin' });
+        const response = await window.GmsApi.requestRaw('/api/users/current', { credentials: 'same-origin' });
         if (!response.ok) return;
         const client = await response.json();
         // A delayed login prefill must not overwrite setup or typed input.
@@ -446,7 +446,7 @@ async function checkClientSshAtGate() {
     const generation = ++clientSshCheckGeneration;
     let result = null;
     try {
-        const response = await fetch('/api/auth/client-ssh-status', { credentials: 'same-origin' });
+        const response = await window.GmsApi.requestRaw('/api/auth/client-ssh-status', { credentials: 'same-origin' });
         if (response.ok) result = await response.json();
     } catch (error) {
         debugLog('[Auth] client SSH probe failed:', error);
@@ -513,7 +513,7 @@ async function submitAuthForm() {
         if (setupRequired && bootstrapToken) {
             headers['X-GMS-Bootstrap-Token'] = bootstrapToken;
         }
-        const response = await fetch(setupRequired ? '/api/auth/setup' : '/api/auth/login', {
+        const response = await window.GmsApi.requestRaw(setupRequired ? '/api/auth/setup' : '/api/auth/login', {
             method: 'POST',
             credentials: 'same-origin',
             headers,
@@ -543,7 +543,7 @@ async function submitAuthForm() {
 }
 
 async function logoutCurrentUser() {
-    const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    const response = await window.GmsApi.requestRaw('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     if (!response.ok) throw new Error('退出登录失败');
     gmsPublishIdentityChange();
 }
@@ -585,7 +585,7 @@ async function resolveClientAccountIdentity() {
     const displayed = clientAccountIdentity();
     if (isClientAccountIdentity(displayed)) return displayed;
     try {
-        const response = await fetch('/api/users/current', {credentials: 'same-origin'});
+        const response = await window.GmsApi.requestRaw('/api/users/current', {credentials: 'same-origin'});
         if (!response.ok) return '';
         const client = await response.json();
         const ip = String(client.ip || '').trim();

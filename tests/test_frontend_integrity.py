@@ -913,7 +913,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("workspace-scope-single", main_text)
         self.assertIn("body.workspace-scope-pending [data-multi-host-control]", main_text)
         self.assertIn(
-            "includeCluster\n                        ? fetch('/api/cluster/status'",
+            "includeCluster\n                        ? window.GmsApi.requestRaw('/api/cluster/status'",
             main_text,
         )
         self.assertIn(

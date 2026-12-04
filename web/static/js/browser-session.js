@@ -53,7 +53,7 @@
     }
 
     const nativeFetch = window.fetch.bind(window);
-    window.fetch = async function (input, init = {}) {
+    async function requestRaw(input, init = {}) {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         if (!sameOriginApi(url)) return nativeFetch(input, init);
         requireActiveDocument();
@@ -67,7 +67,9 @@
         if (response.headers.get('X-GMS-Identity-Changed') === '1') reloadIdentity();
         requireActiveRequest(signal);
         return response;
-    };
+    }
+    // Keep the document-wide guard for library requests as well as explicit API calls.
+    window.fetch = requestRaw;
 
     function responseError(response, result, fallback = 'Request failed') {
         const detail = result?.detail;
@@ -94,8 +96,9 @@
 
     window.GmsApi = {
         requireActiveRequest,
+        requestRaw,
         responseError,
-        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, transport = window.fetch, ...init} = {}) {
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, transport = requestRaw, ...init} = {}) {
             if (timeoutMs !== undefined) {
                 const timeout = AbortSignal.timeout(timeoutMs);
                 init.signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
