@@ -838,11 +838,6 @@ body.apk-resizing {
     border-bottom: 1px solid var(--border-color);
     color: var(--text-secondary);
 }
-#kb-side-info .kb-detail-actions {
-    flex-wrap: wrap;
-    padding: 0;
-    margin-bottom: var(--ui-spacing-sm);
-}
 #kb-side-info[hidden],
 #page-notes :is([data-kb-info-toggle], [data-click="kbShowHistory"], [data-kb-doc-history])[hidden] { display: none; }
 #kb-side-info .kb-editor-tags {
