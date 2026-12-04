@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Collection, Mapping
+from datetime import datetime, time, timedelta
+from enum import Enum
 from typing import Any
+
+from foundation.timestamps import as_utc, next_wall_occurrence
 
 
 def task_transition_allowed(
@@ -33,6 +38,35 @@ async def run_periodic(
             logger.exception('%s failed', name)
             next_interval = error_delay
         await asyncio.sleep(interval if next_interval is None else next_interval)
+
+
+def run_periodic_sync(
+    tick: Callable[[], float | None],
+    *,
+    interval: float,
+    logger: logging.Logger,
+    name: str,
+    stop_event: threading.Event,
+    initial_delay: float = 0,
+    error_delay: float | None = None,
+) -> None:
+    """Thread counterpart of :func:`run_periodic` for loops that must not use asyncio.
+
+    One tick at a time, stop-aware pacing between ticks and the same error
+    isolation: a failing tick is logged and rescheduled after ``error_delay``
+    instead of silently ending the thread. A tick may return its own next
+    interval (``None`` keeps ``interval``).
+    """
+    if stop_event.wait(initial_delay):
+        return
+    while not stop_event.is_set():
+        try:
+            next_interval = tick()
+        except Exception:
+            logger.exception('%s failed', name)
+            next_interval = error_delay
+        if stop_event.wait(interval if next_interval is None else next_interval):
+            return
 
 
 class SingleFlightTask:
@@ -89,3 +123,137 @@ class SingleFlightTask:
             async with self._lock:
                 if self._task is task:
                     self._task = None
+
+
+def _aware(value: datetime) -> datetime:
+    """Reject naive clocks: a wall-clock schedule is meaningless without a zone."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Schedule requires a timezone-aware clock")
+    return as_utc(value)
+
+
+class MissedRunPolicy(str, Enum):
+    """What a fixed-time trigger does with a tick after its scheduled instant."""
+
+    SKIP = "skip"
+    # The first tick at or after the scheduled instant starts the run, so a
+    # service that was down at that time runs when it comes back. An
+    # occurrence older than ``catch_up_window`` is not owed: a restart the
+    # next day does not repeat a run that was already finished.
+    CATCH_UP = "catch_up"
+
+
+class WallClockTrigger:
+    """Fixed local-time trigger shared by background schedulers.
+
+    The trigger owns the "which occurrence is pending" bookkeeping and leaves
+    the run to the caller: :meth:`due` returns the pending occurrence when a
+    tick should start it, :meth:`started` advances to the next occurrence and
+    :meth:`failed` keeps the occurrence pending for a bounded, paced retry.
+    Weekdays, the DST gap and repeated hours resolve through
+    :func:`foundation.timestamps.next_wall_occurrence`, the same rule the
+    persisted ``next_run_at`` schedules use.
+    """
+
+    _LOOKBACK = timedelta(days=8)
+
+    def __init__(
+        self, *, clock: time, zone, weekdays: Collection[int] | None = None,
+        gap_policy: str = "skip", policy: MissedRunPolicy = MissedRunPolicy.CATCH_UP,
+        max_attempts: int = 3, retry_delay: float = 60,
+        catch_up_window: timedelta = timedelta(hours=12),
+    ):
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be positive")
+        if retry_delay < 0:
+            raise ValueError("retry_delay must be non-negative")
+        if catch_up_window <= timedelta(0):
+            raise ValueError("catch_up_window must be positive")
+        self.max_attempts = max_attempts
+        self.retry_delay = retry_delay
+        self.catch_up_window = catch_up_window
+        self._pending: datetime | None = None
+        self._attempts = 0
+        self._retry_after: datetime | None = None
+        self.configure(clock=clock, zone=zone, weekdays=weekdays, gap_policy=gap_policy, policy=policy)
+
+    def configure(
+        self, *, clock: time, zone, weekdays: Collection[int] | None = None,
+        gap_policy: str = "skip", policy: MissedRunPolicy = MissedRunPolicy.CATCH_UP,
+    ) -> None:
+        """Apply schedule settings; unchanged settings keep the pending occurrence.
+
+        A changed schedule recomputes the pending occurrence on the next tick
+        with the first-tick rules (catch-up window and retry budget included),
+        because an occurrence computed under the old settings has no meaning.
+        """
+        signature = (
+            (clock.hour, clock.minute, clock.second), str(zone),
+            tuple(sorted(weekdays)) if weekdays is not None else None, gap_policy, policy,
+        )
+        if getattr(self, "_signature", None) == signature:
+            return
+        self._signature = signature
+        self._pending = None
+        self._attempts = 0
+        self._retry_after = None
+        self.policy = policy
+        self._clock = time(clock.hour, clock.minute, clock.second)
+        self._zone = zone
+        self._weekdays = weekdays
+        self._gap_policy = gap_policy
+
+    def _occurrence_after(self, instant: datetime) -> datetime:
+        return next_wall_occurrence(
+            instant, zone=self._zone, clock=self._clock,
+            weekdays=self._weekdays, gap_policy=self._gap_policy,
+        )
+
+    def _latest_occurrence(self, now: datetime) -> datetime:
+        """The most recent scheduled occurrence at or before ``now``."""
+        candidate = self._occurrence_after(now - self._LOOKBACK)
+        following = self._occurrence_after(candidate)
+        while following <= now:
+            candidate, following = following, self._occurrence_after(following)
+        return candidate
+
+    def due(self, now: datetime) -> datetime | None:
+        """Return the pending occurrence to start on this tick, or None."""
+        now = _aware(now)
+        if self._pending is None:
+            latest = self._latest_occurrence(now)
+            if self.policy is not MissedRunPolicy.CATCH_UP or now - latest > self.catch_up_window:
+                # Nothing owed: wait for the next occurrence.
+                self._pending = self._occurrence_after(latest)
+            else:
+                self._pending = latest
+        pending = self._pending
+        if pending > now:
+            return None
+        if self.policy is MissedRunPolicy.SKIP and now >= pending + timedelta(minutes=1):
+            self._advance_from(pending)
+            return None
+        if self._retry_after is not None and now < self._retry_after:
+            return None
+        if self._attempts >= self.max_attempts:
+            # Give up on this occurrence; a much later tick may find the next
+            # one due as well.
+            self._advance_from(pending)
+            return self.due(now)
+        return pending
+
+    def _advance_from(self, occurrence: datetime) -> None:
+        self._attempts = 0
+        self._retry_after = None
+        self._pending = self._occurrence_after(occurrence)
+
+    def started(self) -> None:
+        """Close the pending occurrence; the next one is scheduled from it."""
+        closed = self._pending
+        if closed is not None:
+            self._advance_from(closed)
+
+    def failed(self, now: datetime) -> None:
+        """Keep the occurrence pending; the next attempt waits for ``retry_delay``."""
+        self._attempts += 1
+        self._retry_after = _aware(now) + timedelta(seconds=self.retry_delay)
