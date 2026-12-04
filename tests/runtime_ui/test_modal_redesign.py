@@ -268,13 +268,15 @@ class ModalRedesignTests(RuntimeUiHarness):
                         return {card:rect(chip), restore:rect(chip.firstElementChild),
                                 close:rect(chip.lastElementChild), status:rect(status),
                                 ellipsis:getComputedStyle(status).textOverflow,
+                                padding:['Top','Right','Bottom','Left'].map(side => parseFloat(getComputedStyle(chip)['padding'+side])),
+                                border:['Top','Right','Bottom','Left'].map(side => parseFloat(getComputedStyle(chip)['border'+side+'Width'])),
                                 overflow:chip.scrollWidth - chip.clientWidth};
                     })""")
                     first = samples[0]
                     for i, sample in enumerate(samples):
                         card = sample["card"]
-                        self.assertAlmostEqual(card["width"], min(380, width - 36), delta=1)
-                        self.assertAlmostEqual(card["height"], 50, delta=1)
+                        self.assertAlmostEqual(card["width"], min(350, width - 36), delta=1)
+                        self.assertAlmostEqual(card["height"], 42, delta=1)
                         self.assertGreaterEqual(card["x"], 0)
                         self.assertLessEqual(card["right"], width)
                         self.assertLessEqual(card["bottom"], height)
@@ -283,6 +285,13 @@ class ModalRedesignTests(RuntimeUiHarness):
                             self.assertAlmostEqual(sample[key]["width"], expected, delta=1)
                             self.assertAlmostEqual(sample[key]["height"], 28, delta=1)
                             self.assertAlmostEqual(sample[key]["x"], first[key]["x"], delta=1)
+                        self.assertEqual(sample["padding"], [6, 6, 6, 6])
+                        top, right, bottom, left = sample["border"]
+                        for button in (sample["restore"], sample["close"]):
+                            self.assertAlmostEqual(button["y"] - card["y"] - top, 6, delta=1)
+                            self.assertAlmostEqual(card["bottom"] - button["bottom"] - bottom, 6, delta=1)
+                        self.assertAlmostEqual(sample["restore"]["x"] - card["x"] - left, 6, delta=1)
+                        self.assertAlmostEqual(card["right"] - sample["close"]["right"] - right, 6, delta=1)
                         self.assertLessEqual(sample["restore"]["right"], sample["status"]["x"])
                         self.assertLessEqual(sample["status"]["right"], sample["close"]["x"])
                         self.assertEqual(sample["ellipsis"], "ellipsis")
