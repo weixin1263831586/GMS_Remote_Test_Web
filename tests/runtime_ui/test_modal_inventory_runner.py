@@ -377,7 +377,8 @@ class ModalInventoryRunnerTests(RuntimeUiHarness):
                     first, second = [fields.nth(i).bounding_box() for i in range(2)]
                     self.assertAlmostEqual(first["y"], second["y"], delta=2, msg=key)
                     self.assertAlmostEqual(first["width"], second["width"], delta=2, msg=key)
-            if modal_id in ("device-config-modal", "ui-control-modal", "test-results-modal", "kb-upload-modal"):
+            if modal_id in ("device-config-modal", "ui-control-modal", "test-results-modal",
+                            "kb-upload-modal", "report-diagnosis-modal"):
                 controls = content.locator(".modal-window-header-actions > button")
                 self.assertEqual(controls.count(), 2, key)
                 for i in range(2):
