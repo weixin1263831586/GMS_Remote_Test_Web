@@ -388,11 +388,13 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             dropdown = more.locator(".ui-more-dropdown")
             menu_box = dropdown.bounding_box()
             trigger_box = trigger.bounding_box()
-            self.assertAlmostEqual(menu_box["width"], 92, delta=1)
+            self.assertAlmostEqual(menu_box["width"], 82, delta=1)
             self.assertAlmostEqual(menu_box["x"] + menu_box["width"],
                                    trigger_box["x"] + trigger_box["width"], delta=1)
             for item in dropdown.locator("button:visible, a:visible").all():
                 self.assertAlmostEqual(item.bounding_box()["height"], 28, delta=1)
+                self.assertAlmostEqual(item.bounding_box()["width"], 72, delta=1)
+                self.assertEqual(item.evaluate("el => getComputedStyle(el).textAlign"), "center")
                 self.assertTrue(item.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
             expect(more.locator('[data-click="kbShowHistory"]')).to_be_visible()
             expect(info).to_be_hidden()
