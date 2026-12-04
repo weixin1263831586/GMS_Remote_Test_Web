@@ -180,12 +180,16 @@
 #page-notes .kb-source-table :is(th, td):nth-child(-n+2) { text-align: left; }
 #page-notes .kb-source-table td:last-child { text-align: right; }
 #page-notes .kb-source-actions > button { flex-shrink: 0; }
-#page-notes :is(.kb-layout, [data-kb-reset], .kb-layout .ui-workspace-footer > [hidden])[hidden] { display: none; }
+#page-notes :is(.kb-layout, [data-kb-reset], .kb-directory-heading > [hidden])[hidden] { display: none; }
 
 /* 知识空间目录和搜索结果共用单行导航。 */
 #page-notes .kb-nav-button { display: flex; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; margin-bottom: var(--ui-spacing-xs); justify-content: flex-start; text-align: left; }
 #page-notes .kb-nav-node { padding-left: min(var(--kb-indent, 6px), 48px); }
-#page-notes .kb-directory-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--ui-spacing-sm); box-sizing:border-box; flex:0 0 32px; padding:1px var(--ui-spacing-sm); }
+#page-notes .kb-directory-heading { gap:var(--ui-spacing-xs); }
+#page-notes .kb-directory-heading > .pane-title { flex:1 0 auto; white-space:nowrap; }
+#page-notes .kb-directory-heading > [data-click],
+#page-notes .kb-directory-heading > .ui-icon-select { flex:0 0 auto; white-space:nowrap; }
+#page-notes .kb-directory-heading > [data-kb-space-readonly] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #page-notes .kb-tree-row { display:flex; align-items:center; gap:var(--ui-spacing-xs); margin-inline-start:var(--kb-indent); margin-block-end:var(--ui-spacing-xs); position:relative; }
 #page-notes .kb-tree-row .kb-nav-node { flex:1 1 0; min-width:0; margin:0; padding-inline-start:6px; }
 #page-notes .kb-folder-toggle, #page-notes .kb-folder-delete { flex:0 0 auto; }
