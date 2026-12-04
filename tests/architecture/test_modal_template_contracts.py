@@ -204,6 +204,7 @@ def test_workspace_window_controls_share_geometry_and_restore_hooks():
         ("test-results.html", "minimizeTestResultsModal"),
         ("device-config.html", "minimizeDeviceConfigExplorer"),
         ("ui-control.html", "minimizeUiControl"),
+        ("kb-upload.html", "kbMinimizeUpload"),
     ):
         source = (DIALOGS / filename).read_text(encoding="utf-8")
         assert "modal-window-header-actions" in source
@@ -212,6 +213,7 @@ def test_workspace_window_controls_share_geometry_and_restore_hooks():
     shell = read_shell_template()
     assert 'class="modal-minimized-dock"' in shell
     assert 'data-click="restoreUiControl"' in shell
+    assert 'data-click="kbRestoreUpload"' in shell
 
 
 def test_async_dialogs_declare_stable_height_before_open():
@@ -315,6 +317,6 @@ def test_modal_form_and_minimized_dock_have_shared_css_owner():
                      ".modal-hint-text", ".modal-fieldset"):
         assert selector + " {" in base, selector
         assert selector + " {" not in common, selector
-    assert shell.count('class="modal-minimized-chip"') == 4
-    assert shell.count('class="modal-minimized-title"') == 4
+    assert shell.count('class="modal-minimized-chip"') == 5
+    assert shell.count('class="modal-minimized-title"') == 5
     assert 'class="dcfg-minimized"' not in shell
