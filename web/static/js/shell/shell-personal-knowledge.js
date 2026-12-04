@@ -1752,7 +1752,7 @@
             }
             label.textContent = message;
             label.title = message;
-            value.textContent = `${percent}%`;
+            value.textContent = typeof percent === 'number' ? `${percent}%` : percent;
         }
 
         function kbBindUploadDropZone() {
@@ -1840,17 +1840,28 @@
         async function kbUploadWithProgress(url, form, onProgress) {
             const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
                 byte => byte.toString(16).padStart(2, '0')).join('');
-            let percent = 0;
-            const update = (phase, value) => {
-                if (Number.isFinite(value) && value >= percent) {
-                    percent = Math.min(100, value);
-                    onProgress(phase, percent);
+            let milestone = 0;
+            let latest = {phase: 'uploading', percent: 0};
+            const started = performance.now();
+            const render = () => {
+                const elapsed = Math.max(0, Math.floor((performance.now() - started) / 1000));
+                onProgress(latest, elapsed);
+            };
+            const update = (phase, value, details = {}) => {
+                if (Number.isFinite(value) && value >= milestone) {
+                    milestone = Math.min(100, value);
+                    latest = {...details, phase, percent: milestone};
+                    render();
                 }
             };
             update('uploading', 0);
             const polling = window.gmsStartPolling(async signal => {
-                const progress = await kbFetch('/api/knowledge/upload/progress/' + uploadId, {signal});
-                if (progress?.phase !== 'inactive') update(progress.phase, progress.percent);
+                try {
+                    const progress = await kbFetch('/api/knowledge/upload/progress/' + uploadId, {signal});
+                    if (progress?.phase !== 'inactive') update(progress.phase, progress.percent, progress);
+                } finally {
+                    if (!signal.aborted) render();
+                }
             }, {interval: 1000, immediate: true});
             try {
                 const doc = await kbFetch(url, {method:'POST', body:form}, false, kbUploadTransport(uploadId, update));
@@ -1886,11 +1897,23 @@
                     form.append('parent_id', parent);
                     if (kbState.policyImport) form.append('tags', 'external-policy-ai-approved');
                     const url = target ? '/api/knowledge/docs/' + encodeURIComponent(target) + '/versions/upload' : '/api/knowledge/upload';
-                    const labels = {uploading: '上传中', received: '等待解析', parsing: '解析中',
+                    const labels = {uploading: '上传中', received: '等待解析', parsing: '准备解析',
+                        preflight: '检查 PDF', waiting_decoder: '等待解析资源', converting: 'Docling / OCR 解析',
+                        reconciling: '校对原文', exporting: '导出图文', ocr_retry: '补充 OCR',
+                        serializing: '整理解析产物', extracting: '提取文档正文',
                         saving: '保存及索引', finalizing: '正在完成', complete: '已完成'};
-                    const doc = await kbUploadWithProgress(url, form, (phase, percent) => {
-                        const overall = Math.floor((i * 100 + percent) / files.length);
-                        kbSetUploadStatus(`${labels[phase] || '处理中'} ${i + 1}/${files.length}: ${files[i].name}`, overall);
+                    const doc = await kbUploadWithProgress(url, form, (progress, elapsed) => {
+                        const {phase, percent, completed, total} = progress;
+                        const measured = Number.isInteger(completed) && Number.isInteger(total)
+                            && total > 0 && completed >= 0 && completed <= total;
+                        const pages = measured ? (phase === 'ocr_retry'
+                            ? ` · 第 ${completed + 1}/${total} 页` : ` · ${completed}/${total} 页`)
+                            : Number.isInteger(total) && total > 0 ? ` · 共 ${total} 页` : '';
+                        const time = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
+                        const value = phase === 'uploading' ? Math.min(100, Math.floor(percent * 5)) + '%'
+                            : phase === 'complete' ? '100%'
+                            : measured && phase !== 'ocr_retry' ? Math.floor(completed * 100 / total) + '%' : '耗时 ' + time;
+                        kbSetUploadStatus(`${labels[phase] || '处理中'}${pages} · ${i + 1}/${files.length}: ${files[i].name}`, value);
                     });
                     lastDocId = doc.doc_id;
                     if (doc.import_status === 'duplicate') duplicates++;
