@@ -80,3 +80,42 @@ def test_internal_device_action_port_maps_validation_to_422():
     dispatch.assert_not_called()
     assert caught.value.to_response().status_code == 422
     assert "wait_adb_seconds" in caught.value.message
+
+
+def test_shared_error_response_carries_the_code_for_its_status():
+    """Every failure envelope names its class; clients branch on code, not text."""
+    from foundation.responses import ApiResponse, error_code_for_status, error_response
+
+    expected = {
+        400: "MALFORMED_REQUEST", 401: "UNAUTHENTICATED", 403: "FORBIDDEN",
+        404: "NOT_FOUND", 409: "STATE_CONFLICT", 413: "PAYLOAD_TOO_LARGE",
+        422: "INVALID_SEMANTICS", 429: "RATE_LIMITED", 500: "INTERNAL_ERROR",
+        502: "UPSTREAM_FAILURE", 503: "DEPENDENCY_UNAVAILABLE", 504: "DEPENDENCY_TIMEOUT",
+    }
+    for status, code in expected.items():
+        assert error_code_for_status(status) == code
+        assert _payload(error_response("x", status_code=status))["code"] == code
+        assert _payload(ApiResponse.error("x", status_code=status))["code"] == code
+    # The default is the internal class, matching the decorator's fallback.
+    assert _payload(error_response("x"))["code"] == "INTERNAL_ERROR"
+
+
+def test_shared_error_response_keeps_caller_supplied_code_and_detail():
+    from foundation.responses import error_response
+
+    payload = _payload(error_response(
+        "Device is claimed", status_code=409, detail={"holder": "w1"}, code="STATE_CONFLICT",
+    ))
+
+    assert payload == {
+        "success": False, "error": "Device is claimed", "code": "STATE_CONFLICT",
+        "detail": {"holder": "w1"},
+    }
+
+
+def test_handle_api_errors_fallback_matches_shared_internal_envelope():
+    @handle_api_errors
+    def explode():
+        raise RuntimeError("secret")
+
+    assert _payload(explode())["code"] == "INTERNAL_ERROR"
