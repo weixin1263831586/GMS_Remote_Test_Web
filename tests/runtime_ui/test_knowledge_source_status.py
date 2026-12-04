@@ -786,6 +786,45 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_upload_shows_real_stage_progress_and_elapsed_without_fake_percentage(self):
+        page = self.new_page()
+        pending = []
+        progress = {"phase": "converting", "percent": 30, "total": 80}
+        try:
+            self.goto_shell(page)
+            response = page.request.post(self.base_url + "/api/knowledge/spaces",
+                                         data={"name": "Parser progress browser test"})
+            self.assertTrue(response.ok, response.text())
+            space = response.json()["data"]["space_id"]
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); await kbRefreshAll(); }")
+            page.evaluate("id => kbSelectSpace(id)", space)
+            page.route("**/api/knowledge/upload", lambda route: pending.append(route))
+            page.route("**/api/knowledge/upload/progress/*",
+                       lambda route: route.fulfill(json={"success": True, "data": progress}))
+            page.evaluate("() => kbOpenUpload()")
+            page.locator("#kb-upload-input").set_input_files({
+                "name": "guide.pdf", "mimeType": "application/pdf", "buffer": b"test PDF",
+            })
+            label = page.locator("#kb-upload-status .kb-upload-label")
+            value = page.locator("#kb-upload-status .kb-upload-percent")
+            expect(label).to_contain_text("Docling / OCR 解析")
+            expect(label).to_contain_text("共 80 页")
+            expect(value).to_have_text(re.compile(r"^耗时 \d+:\d{2}$"))
+            first = value.inner_text()
+            expect(value).not_to_have_text(first, timeout=5000)
+            progress.update(phase="exporting", completed=32, total=80)
+            expect(label).to_contain_text("32/80 页", timeout=5000)
+            expect(value).to_have_text("阶段 40%")
+            progress.update(phase="ocr_retry", completed=32)
+            expect(label).to_contain_text("第 33/80 页", timeout=5000)
+            expect(value).to_have_text(re.compile(r"^耗时 \d+:\d{2}$"))
+            self.assertEqual(len(pending), 1)
+            pending.pop().fulfill(status=400, json={"success": False, "error": "PDF 解析失败"})
+            expect(page.locator("#kb-upload-status")).to_have_text("PDF 解析失败")
+            expect(value).to_have_count(0)
+        finally:
+            page.close()
+
     def test_real_pdf_upload_and_markdown_reader(self):
         if os.environ.get("GMS_PDF_LIVE_TEST") != "1":
             self.skipTest("Actual local PDF decoder is supplied by its dedicated Runner")
