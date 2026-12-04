@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from foundation.log_setup import request_correlation
 from worker.app import WorkerAgent, manage_local_vnc, restart_local_vnc
 from worker.client import ControllerClient
 from worker.config import WorkerConfig
@@ -222,14 +223,20 @@ def test_background_slow_command_reports_completion(tmp_path):
     agent.client = MagicMock()
     command = {
         "id": "cmd-dev",
+        "trace_id": "web-trace",
         "command_type": "device_action",
         "payload": {"action": "reboot", "devices": []},
     }
     result = {"rebooted": ["serial-1"]}
 
-    with patch("worker.app.execute_device_action", return_value=result):
+    def execute(*args, **kwargs):
+        assert request_correlation.get() == ("cmd-dev", "web-trace")
+        return result
+
+    with patch("worker.app.execute_device_action", side_effect=execute):
         agent.run_slow_command(command)
 
+    assert request_correlation.get() is None
     saved = agent.runtime.previous_command("cmd-dev")
     assert saved["status"] == "completed"
     agent.client.ack.assert_called_once_with("cmd-dev", "completed", result, "")

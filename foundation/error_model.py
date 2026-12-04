@@ -26,7 +26,6 @@
 from __future__ import annotations
 
 import sqlite3
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import uuid4
@@ -35,8 +34,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-
-request_correlation: ContextVar[tuple[str, str] | None] = ContextVar('request_correlation', default=None)
+from foundation.log_setup import request_correlation
 
 
 # 错误码表：code → HTTP status。唯一真源，路由不得自造映射。

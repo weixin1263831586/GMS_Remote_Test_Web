@@ -10,6 +10,7 @@ from datetime import timedelta
 from typing import Any, TypedDict
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation.log_setup import request_correlation
 from foundation.timestamps import utc_iso, utc_now
 
 from ..state_machine import InvalidJobTransitionError
@@ -264,10 +265,12 @@ class ClusterCommandRepositoryMixin:
             job = conn.execute(
                 "SELECT trace_id FROM cluster_jobs WHERE id=?", (job_id,)
             ).fetchone() if job_id else None
+            correlation = request_correlation.get()
             trace_id = str(
                 data.get("trace_id")
                 or (job["trace_id"] if job else "")
                 or (data.get("payload") or {}).get("automation_run_id")
+                or (correlation[1] if correlation else "")
                 or f"trace-{uuid.uuid4().hex}"
             )
             conn.execute("""

@@ -18,6 +18,7 @@ from features.cluster.config import ClusterConfig
 from features.cluster.models import WorkerHeartbeat
 from features.cluster.repository import ClusterRepository
 from features.cluster.service import ClusterService
+from foundation.log_setup import correlated_logs
 
 
 class ClusterRepositoryTests(unittest.TestCase):
@@ -374,12 +375,14 @@ class ClusterRepositoryTests(unittest.TestCase):
 
     def test_commands_are_delivered_once_and_acknowledged(self):
         self.register()
-        command = self.repo.create_command({
-            "worker_id": "worker-246", "command_type": "refresh_devices",
-            "payload": {},
-        })
+        with correlated_logs("web-request", "web-trace"):
+            command = self.repo.create_command({
+                "worker_id": "worker-246", "command_type": "refresh_devices",
+                "payload": {},
+            })
         delivered = self.repo.poll_commands("worker-246")
         self.assertEqual([item["id"] for item in delivered], [command["id"]])
+        self.assertEqual(delivered[0]["trace_id"], "web-trace")
         self.assertEqual(self.repo.poll_commands("worker-246"), [])
         ack = self.repo.ack_command("worker-246", command["id"], {
             "status": "completed", "result": {"count": 3}, "error": "",

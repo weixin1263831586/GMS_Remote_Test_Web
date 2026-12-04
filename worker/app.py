@@ -15,10 +15,12 @@ import subprocess
 import threading
 import time
 import uuid
+from contextvars import copy_context
+from functools import wraps
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from foundation.log_setup import resolve_log_level
+from foundation.log_setup import configure_stderr_logging, correlated_logs
 from foundation.networking import parse_vpn_connection_names, probe_tcp_quality
 from foundation.novnc import novnc_http_ready
 from foundation.process_inventory import (
@@ -63,11 +65,18 @@ from .suite_actions import (
 )
 
 
-_log_level = resolve_log_level(os.environ.get("GMS_LOG_LEVEL"))
-logging.basicConfig(level=_log_level, format="%(asctime)s %(levelname)s %(message)s")
-logging.getLogger().setLevel(_log_level)
+configure_stderr_logging()
 logger = logging.getLogger("gms-worker")
 AGENT_VERSION = "0.5.2"
+
+
+def _trace_worker_command(handler):
+    @wraps(handler)
+    def traced(self, command):
+        with correlated_logs(str(command["id"]), str(command.get("trace_id") or "")):
+            return handler(self, command)
+
+    return traced
 
 
 VNC_PORT = 5900
@@ -446,6 +455,7 @@ class WorkerAgent:
         )
         return roots
 
+    @_trace_worker_command
     def handle(self, command):
         previous = self.runtime.previous_command(command["id"])
         if previous:
@@ -574,8 +584,8 @@ class WorkerAgent:
                 self.runtime.save_command(command["id"], "running", result)
                 self._ack_command(command["id"], "running", result)
                 threading.Thread(
-                    target=self.monitor_job,
-                    args=(command["id"], result["worker_job_id"]),
+                    target=copy_context().run,
+                    args=(self.monitor_job, command["id"], result["worker_job_id"]),
                     name=f"JobMonitor-{result['worker_job_id']}", daemon=True,
                 ).start()
                 return
@@ -662,6 +672,7 @@ class WorkerAgent:
                 self.runtime.release_fencing(command)
             self._ack_command(command["id"], "failed", error=str(exc))
 
+    @_trace_worker_command
     def run_slow_command(self, command: dict):
         """后台执行设备操作、VPN 和 VNC 命令。
 
@@ -739,6 +750,7 @@ class WorkerAgent:
                 self.runtime.release_fencing(command)
             self._ack_command(command["id"], status, result, error=str(exc))
 
+    @_trace_worker_command
     def run_adb_proxy_command(self, command: dict):
         """后台执行 adb_proxy 命令（target_connect 最长 120s）。
 
@@ -914,6 +926,7 @@ class WorkerAgent:
             if row:
                 self.runtime.release_attempt_fencing(str(row["attempt_id"] or ""))
 
+    @_trace_worker_command
     def run_suite_action(self, command: dict):
         try:
             def report_progress(progress: dict):
@@ -934,6 +947,7 @@ class WorkerAgent:
             self.runtime.save_command(command["id"], "failed", error=error)
             self._ack_command(command["id"], "failed", error=error)
 
+    @_trace_worker_command
     def run_usbip_action(self, command: dict):
         try:
             payload = command.get("payload", {})
@@ -1076,6 +1090,7 @@ class WorkerAgent:
             self.usbip_operation_lock.release()
         return {"recovered": recovered, "errors": errors}
 
+    @_trace_worker_command
     def run_suite_export(self, command: dict):
         path = None
         temporary = False
@@ -1098,6 +1113,7 @@ class WorkerAgent:
             if temporary and path is not None:
                 path.unlink(missing_ok=True)
 
+    @_trace_worker_command
     def run_file_transfer(self, command: dict):
         """Upload one Worker-local file to a Controller transfer (cross-Worker GSI pull)."""
         try:
@@ -1142,6 +1158,7 @@ class WorkerAgent:
             except Exception:
                 logger.exception("failed to acknowledge file transfer failure")
 
+    @_trace_worker_command
     def run_report_import(self, command: dict):
         directory = None
         owns_directory = False
@@ -1193,6 +1210,7 @@ class WorkerAgent:
             if directory is not None and owns_directory:
                 shutil.rmtree(directory, ignore_errors=True)
 
+    @_trace_worker_command
     def run_device_export(self, command: dict):
         path = None
         try:
@@ -1221,6 +1239,7 @@ class WorkerAgent:
             if path is not None:
                 path.unlink(missing_ok=True)
 
+    @_trace_worker_command
     def run_firmware_flash(self, command: dict):
         directory = None
         uploader = None
@@ -1610,6 +1629,10 @@ class WorkerAgent:
                 time.sleep(5)
 
     def monitor_recovered_job(self, job: dict):
+        with correlated_logs(str(job.get("command_id") or ""), str(job.get("trace_id") or "")):
+            self._monitor_recovered_job(job)
+
+    def _monitor_recovered_job(self, job: dict):
         row = {"job_id": job["job_id"], "attempt_id": job["attempt_id"],
                "work_dir": job["work_dir"], "trace_id": job.get("trace_id", ""),
                "operation_id": job.get("operation_id", "")}

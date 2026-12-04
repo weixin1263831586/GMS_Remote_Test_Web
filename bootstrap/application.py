@@ -40,7 +40,8 @@ from features.system.security_audit_utils import (
     summarize_audit_response,
 )
 from features.users import audit_request_identity
-from foundation.error_model import register_api_error_handler, request_correlation
+from foundation.error_model import register_api_error_handler
+from foundation.log_setup import correlated_logs
 from foundation.product import (
     APPLICATION_DESCRIPTION,
     APPLICATION_TITLE,
@@ -413,11 +414,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                         status_code=403,
                     )
                 else:
-                    correlation_token = request_correlation.set((request_id, trace_id))
-                    try:
+                    with correlated_logs(request_id, trace_id):
                         response = await call_next(request)
-                    finally:
-                        request_correlation.reset(correlation_token)
         except Exception as exc:
             error_text = str(exc)
             raise
