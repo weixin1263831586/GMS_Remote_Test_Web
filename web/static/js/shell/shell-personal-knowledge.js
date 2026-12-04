@@ -1297,23 +1297,13 @@
             outline.hidden = !headings.length;
             if (!author) kbNumberHeadings(headings, documentTitle);
             const base = headings.reduce((level, node) => Math.min(level, levelOf(node)), 32);
-            const anchors = new Map();
             const explicit = new Map();
             for (const node of preview.querySelectorAll('[data-markdown-anchor-target]')) {
                 const key = node.dataset.markdownAnchorTarget.normalize('NFC').toLowerCase();
                 if (key) explicit.set(key, explicit.has(key) ? null : node);
             }
-            const counts = new Map();
             const options = document.createDocumentFragment();
             headings.forEach((node, index) => {
-                const slug = kbHeadingSlug(node.textContent);
-                if (slug) {
-                    let occurrence = counts.get(slug) || 0;
-                    let key = occurrence ? slug + '-' + occurrence : slug;
-                    while (anchors.has(key)) key = slug + '-' + ++occurrence;
-                    counts.set(slug, occurrence + 1);
-                    anchors.set(key, index);
-                }
                 const indent = '　'.repeat(Math.max(0, levelOf(node) - base));
                 const title = node.textContent.trim().replace(/\s+/g, ' ');
                 const number = author ? '' : node.dataset.kbSectionNumber;
