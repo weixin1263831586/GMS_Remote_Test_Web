@@ -52,7 +52,9 @@ def test_callback_throttles_intermediate_writes_but_flushes_completion(download_
     store, orchestrator = download_run
     store.claim_run("ats_download", orchestrator.claim_owner)
     clock = iter([0, 0.1, 2.1, 2.2])
-    monkeypatch.setattr("features.automation.artifacts.time.monotonic", lambda: next(clock))
+    # Replace only this module’s clock; patching time.monotonic itself also
+    # changes the shared SQLite deadline and every other clock in the process.
+    monkeypatch.setattr("features.automation.artifacts.time", SimpleNamespace(monotonic=lambda: next(clock)))
     report = artifact_progress_callback(store, "ats_download", orchestrator.claim_owner)
     report(counters(0))
     report(counters(10))

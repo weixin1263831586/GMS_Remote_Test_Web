@@ -99,8 +99,11 @@ def _ensure_wal(connection: sqlite3.Connection, timeout: float) -> None:
     Retry only that transient condition; never retry a transaction or DDL.
     """
     deadline = time.monotonic() + timeout
+    last_error: sqlite3.OperationalError | None = None
     try:
-        while True:
+        # Always attempt once, including for a zero timeout. Subsequent attempts
+        # must stay within the same operation deadline, not a periodic loop.
+        while last_error is None or time.monotonic() < deadline:
             remaining = max(0.0, deadline - time.monotonic())
             connection.execute(f"PRAGMA busy_timeout={int(remaining * 1000)}")
             try:
@@ -112,7 +115,10 @@ def _ensure_wal(connection: sqlite3.Connection, timeout: float) -> None:
                 remaining = deadline - time.monotonic()
                 if not _is_journal_lock_error(error) or remaining <= 0:
                     raise
+                last_error = error
                 time.sleep(min(0.05, remaining))
+        assert last_error is not None
+        raise last_error
     finally:
         connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
 

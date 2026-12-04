@@ -1,6 +1,7 @@
 /* Semantic defaults for Shell, standalone pages and embedded workspaces.
    Layout constraints must not reduce standard control text. */
 html[data-ui-type-root] button:not(.modal-close) { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root] .ui-more-trigger { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root] :is(input, select, textarea) { font-size: var(--ui-type-size-small); }
 .ui-dashboard[data-ui-type-root] button.select-add-btn { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root] table :is(th, td) { font-size: var(--ui-type-size-small); }

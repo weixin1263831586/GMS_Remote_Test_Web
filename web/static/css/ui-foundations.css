@@ -171,7 +171,6 @@ button > .ui-icon:last-child:first-child { margin-right: 0; }
     cursor: pointer;
     list-style: none;
     white-space: nowrap;
-    font-size: var(--ui-type-size-small);
 }
 .ui-more-trigger::-webkit-details-marker { display: none; }
 .ui-more-trigger:hover, .ui-more-menu[open] > .ui-more-trigger {
