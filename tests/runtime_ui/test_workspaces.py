@@ -54,12 +54,30 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 "name": "picker.txt", "mimeType": "text/plain", "buffer": b"picker",
             })
             status = page.locator("#kb-upload-status")
-            expect(status).to_have_text("解析中 1/1 · 30%: picker.txt")
+            label = status.locator(".kb-upload-label")
+            percent = status.locator(".kb-upload-percent")
+            expect(label).to_have_text("解析中 1/1: picker.txt")
+            expect(percent).to_have_text("30%")
+            geometry = status.evaluate("""el => {
+                const label = el.querySelector('.kb-upload-label');
+                const value = el.querySelector('.kb-upload-percent');
+                const style = getComputedStyle(el);
+                return {
+                    gap: value.getBoundingClientRect().left - label.getBoundingClientRect().right,
+                    right: el.getBoundingClientRect().right - value.getBoundingClientRect().right,
+                    inset: parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth),
+                    align: getComputedStyle(value).textAlign,
+                };
+            }""")
+            self.assertGreaterEqual(geometry["gap"], 0)
+            self.assertAlmostEqual(geometry["right"], geometry["inset"], delta=1)
+            self.assertEqual(geometry["align"], "right")
             self.assertEqual(len(held), 1)
             self.assertEqual(len(held[0].request.headers["x-gms-upload-id"]), 32)
             held[0].fulfill(status=400, content_type="application/json",
                             body=json.dumps({"error": "UI upload fixture 1"}))
             expect(status).to_have_text("UI upload fixture 1")
+            expect(percent).to_have_count(0)
             self.assertEqual(len(uploads), 1)
             self.assertIn("picker.txt", uploads[0])
 
