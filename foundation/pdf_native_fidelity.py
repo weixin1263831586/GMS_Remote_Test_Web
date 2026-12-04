@@ -64,7 +64,6 @@ def reconcile_text(current, source, *, code=False):
         return current
     source = source.replace("\r\n", "\n").replace("\r", "\n").strip()
     if code:
-        # Tree drawing prefix can be on a separate physical line.
         return restore_code_lines(source)
     return _unwrap_native(source)
 
@@ -151,7 +150,7 @@ def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
     for cell in cells:
         row, col = cell.start_row_offset_idx, cell.start_col_offset_idx
         bounds = _box_bounds(cell.bbox, height)
-        if (not _inside(bounds,width,height) or cell.row_span != 1 or cell.col_span != 1
+        if ((cell.text.strip() and not _inside(bounds,width,height)) or cell.row_span != 1 or cell.col_span != 1
                 or (row,col) in grid or not (0 <= row < nrows and 0 <= col < ncols)):
             return
         grid[row,col] = (cell,bounds)
@@ -179,11 +178,16 @@ def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
             parts = [grid[row,col] for row in rows]
             cell = parts[0][0]
             if len(parts) > 1:
-                if any(p[0].column_header != cell.column_header or p[0].row_header != cell.row_header for p in parts):
-                    return
                 nonempty = [p for p in parts if p[0].text.strip()]
+                if nonempty:
+                    cell = nonempty[0][0]
+                if any(p[0].column_header != cell.column_header or p[0].row_header != cell.row_header for p in nonempty):
+                    return
+                if not nonempty:
+                    new_cells.append(cell.model_copy(update={"start_row_offset_idx":idx,"end_row_offset_idx":idx+1}))
+                    continue
                 # Blank inferred cells need not have a meaningful bbox.
-                regions = nonempty or parts
+                regions = nonempty
                 left = min(p[1][0] for p in regions)
                 right = max(p[1][2] for p in regions)
                 bottom = min(p[1][1] for p in regions)
@@ -192,7 +196,7 @@ def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
                 source = textpage.get_text_bounded(left,bottom,right,top)
                 if _compact(source) != _compact(current):
                     return
-                corrected = reconcile_text(current,source) if current else ""
+                corrected = reconcile_text(current,source)
                 bbox = cell.bbox
                 origin = getattr(bbox.coord_origin,"value",bbox.coord_origin)
                 bbox = bbox.model_copy(update={"l":left,"r":right,
