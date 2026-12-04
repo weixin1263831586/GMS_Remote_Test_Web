@@ -4,10 +4,11 @@ import asyncio
 import os
 import posixpath
 import tempfile
-from contextlib import suppress
 from pathlib import Path
 
 from fastapi import UploadFile
+
+from foundation.private_config import atomic_binary_output
 
 
 def extract_report_name_from_upload(files: list[UploadFile]) -> str:
@@ -114,30 +115,15 @@ def copy_fileobj_to_path(
     max_size: int | None = None,
     chunk_size: int = 1024 * 1024,
 ) -> int:
+    if chunk_size <= 0:
+        raise ValueError('chunk_size must be positive')
     bytes_written = 0
-    parent_dir = os.path.dirname(destination)
-    if parent_dir:
-        os.makedirs(parent_dir, exist_ok=True)
-    temporary = None
-    try:
-        # Publish only complete uploads. A size/read failure must not truncate
-        # or remove an existing file, and symlink destinations are replaced.
-        with tempfile.NamedTemporaryFile(mode='wb', dir=parent_dir or '.',
-                prefix='.gms-upload-', delete=False) as target:
-            temporary = target.name
-            while chunk := source.read(chunk_size):
-                bytes_written += len(chunk)
-                if max_size is not None and bytes_written > max_size:
-                    raise ValueError(
-                        f'文件过大，最大支持 {max_size // (1024 * 1024)}MB'
-                    )
-                target.write(chunk)
-        os.replace(temporary, destination)
-    except BaseException:
-        if temporary is not None:
-            with suppress(FileNotFoundError):
-                os.remove(temporary)
-        raise
+    with atomic_binary_output(Path(destination), sync_file=False) as target:
+        while chunk := source.read(chunk_size):
+            bytes_written += len(chunk)
+            if max_size is not None and bytes_written > max_size:
+                raise ValueError(f'文件过大，最大支持 {max_size // (1024 * 1024)}MB')
+            target.write(chunk)
     return bytes_written
 
 
@@ -168,23 +154,10 @@ def merge_files_to_path(
     if chunk_size <= 0:
         raise ValueError('chunk_size must be positive')
     bytes_written = 0
-    parent_dir = os.path.dirname(os.path.abspath(destination))
-    os.makedirs(parent_dir, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode='wb', dir=parent_dir, prefix='.gms-merge-', delete=False
-        ) as output:
-            temporary = output.name
-            for source_path in source_paths:
-                with open(source_path, 'rb') as source:
-                    while chunk := source.read(chunk_size):
-                        output.write(chunk)
-                        bytes_written += len(chunk)
-        os.replace(temporary, destination)
-    except BaseException:
-        if temporary is not None:
-            with suppress(FileNotFoundError):
-                os.remove(temporary)
-        raise
+    with atomic_binary_output(Path(destination), sync_file=False) as output:
+        for source_path in source_paths:
+            with open(source_path, 'rb') as source:
+                while chunk := source.read(chunk_size):
+                    output.write(chunk)
+                    bytes_written += len(chunk)
     return bytes_written

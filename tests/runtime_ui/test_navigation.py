@@ -795,7 +795,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             )
             self.assertEqual(page.evaluate("tab"), "artifacts")
             self.assertEqual(
-                page.evaluate("sessionStorage.getItem('gms_update_center_tab')"),
+                page.evaluate("window.gmsReadPrivateStorage('gms_update_center_tab', true)"),
                 "artifacts",
             )
             self.assertIn("tab=artifacts", page.url)
@@ -1136,16 +1136,6 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.add_init_script(
                 """
                 localStorage.setItem('gms_current_page', 'users');
-                window.__usersAutoRefreshIntervals = [];
-                const originalSetInterval = window.setInterval.bind(window);
-                window.setInterval = (handler, delay, ...args) => {
-                  const id = originalSetInterval(handler, delay, ...args);
-                  const source = Function.prototype.toString.call(handler);
-                  if (delay === 10000 && source.includes('loadUsersList')) {
-                    window.__usersAutoRefreshIntervals.push(delay);
-                  }
-                  return id;
-                };
                 """
             )
             page.goto(self.base_url, wait_until="load")
@@ -1154,9 +1144,31 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.wait_for_function("typeof window.switchPage === 'function'")
             expect(page.locator("#page-users")).to_have_class(re.compile(r"active"))
             page.wait_for_function(
-                "window.__usersAutoRefreshIntervals && window.__usersAutoRefreshIntervals.length > 0"
+                "usersPolling && !usersPolling.signal.aborted"
             )
             self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+    def test_repeated_user_page_navigation_releases_prior_polling_scope(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.route("**/api/users/list", lambda route: route.fulfill(json={"users": []}))
+            result = page.evaluate("""async () => {
+                const retired = [];
+                for (let cycle = 0; cycle < 50; cycle++) {
+                    switchPage('users');
+                    await GmsPageLifecycle.ready;
+                    if (!usersPolling || usersPolling.signal.aborted) throw new Error('missing user polling');
+                    retired.push(usersPolling.signal);
+                    switchPage('websites');
+                    await GmsPageLifecycle.ready;
+                    if (!retired.at(-1).aborted) throw new Error('polling outlived its page');
+                }
+                return {scopes: new Set(retired).size, aborted: retired.every(signal => signal.aborted)};
+            }""")
+            self.assertEqual(result, {"scopes": 50, "aborted": True})
         finally:
             page.close()
 

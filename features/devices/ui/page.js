@@ -28,13 +28,13 @@
             request.headers['Content-Type'] = 'application/json';
             request.body = JSON.stringify(request.body);
         }
-        const response = await fetch(path, request);
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload.success === false) {
-            const detail = payload.error || payload.detail?.message || payload.detail || response.statusText;
-            throw new Error(friendlyError(typeof detail === 'string' ? detail : JSON.stringify(detail)));
+        try {
+            const payload = await window.GmsApi.requestJson(path, request);
+            return payload.data || payload;
+        } catch (error) {
+            error.message = friendlyError(error.message);
+            throw error;
         }
-        return payload.data || payload;
     }
 
     function friendlyError(message) {
@@ -249,20 +249,20 @@
         persistWorkspace();
     }
 
-    async function loadPorts(silent = false) {
+    async function loadPorts(silent = false, signal) {
         if (silent && state.portsRequestsInFlight > 0) return;
         const generation = ++state.portsRequestGeneration;
         state.portsRequestsInFlight += 1;
         if (!silent) $('refresh-status').textContent = '扫描中…';
         try {
-            const data = await api('/api/devices/console/ports');
+            const data = await api('/api/devices/console/ports', {signal});
             if (generation !== state.portsRequestGeneration) return;
             state.ports = data.ports || [];
             renderPorts();
             syncSessionHeadings();
             $('refresh-status').textContent = `串口更新于 ${formatLocalTimestamp(new Date(), {precision: 'time'})}`;
         } catch (error) {
-            if (generation !== state.portsRequestGeneration) return;
+            if (signal?.aborted || error.name === 'AbortError' || generation !== state.portsRequestGeneration) return;
             $('refresh-status').textContent = '刷新失败';
             if (!silent) notice(error.message, 'error');
         } finally {
@@ -271,12 +271,12 @@
     }
 
     function syncPortAutoRefresh(visible) {
-        if (state.refreshTimer) {
-            clearInterval(state.refreshTimer);
+        if (!visible) {
+            state.refreshTimer?.stop();
             state.refreshTimer = null;
+        } else if (!state.refreshTimer) {
+            state.refreshTimer = window.gmsStartPolling(signal => loadPorts(true, signal), {interval: 3000});
         }
-        if (!visible) return;
-        state.refreshTimer = setInterval(() => void loadPorts(true), 3000);
     }
 
     async function loadBindingDeviceOptions(selectedDevice, editingKey, token) {
@@ -914,10 +914,6 @@
         window.addEventListener('gms:embedded-visibility', event => {
             syncPortAutoRefresh(event.detail?.visible !== false);
         });
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) syncPortAutoRefresh(false);
-            else if (!window.GmsEmbeddedWorkspace) syncPortAutoRefresh(true);
-        });
         window.addEventListener('beforeunload', () => {
             syncPortAutoRefresh(false);
             state.sessions.forEach(session => {
@@ -938,7 +934,7 @@
             restoreWorkspace();
         }
         finally { window.GmsEmbeddedWorkspace?.markReady(); }
-        syncPortAutoRefresh(!document.hidden);
+        syncPortAutoRefresh(window.GmsEmbeddedWorkspace?.isVisible() ?? true);
     }
 
     initialize();

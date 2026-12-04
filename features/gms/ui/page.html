@@ -78,6 +78,7 @@
     #critical-legacy-toggle[aria-pressed="true"] { color: var(--primary-light); border-color: var(--primary-color); }
     #critical-legacy-toggle:disabled { opacity: .55; cursor: default; }
     .toast { position:fixed; left:50%; bottom:46px; transform:translateX(-50%); max-width:min(720px, calc(100vw - 32px)); background:var(--lighter-bg); color:#fff; border:1px solid var(--border); border-radius:var(--ui-radius-control); padding:9px 12px; box-shadow:0 8px 24px rgba(0,0,0,.35);  z-index:9999; display:none; }
+    .toast.show { display:block; }
     .toast.error { background:#3b1118; border-color:#7f1d1d; }
       .tabs [data-tab].scan-active { position: relative; }
     .tabs [data-tab].scan-active::after { content: ""; position: absolute; right: 2px; top: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--primary-light); }
@@ -148,7 +149,7 @@
       <span id="pageinfo" class="muted"></span>
       <button data-busy-size="short" data-click="page" data-a0="1">下一页</button>
     </div>
-    <div id="toast" class="toast" role="status"></div>
+    <div id="toast" class="toast" role="status" data-duration-ms="3600"></div>
   </main>
   <dialog id="critical-detail-dialog" class="modal-backdrop" aria-labelledby="critical-detail-title">
     <div class="modal-content modal-xl tech-dialog">
@@ -163,7 +164,8 @@
     </div>
   </dialog>
   <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
-  <script src="/static/js/gms-scan-controller.js?v=20261201-elevation"></script>
-  <script src="/gms-update-center/page.js?v=20261202-modal-final"></script>
+  <script src="/static/js/gms-scan-controller.js?v=20261203"></script>
+  <script src="/static/js/toast.js"></script>
+  <script src="/gms-update-center/page.js?v=20261203"></script>
 </body>
 </html>

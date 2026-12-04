@@ -13,6 +13,7 @@ from features.devices.usbip.manager import (
     parse_fastboot_devices,
     parse_usbipd_android_busids,
 )
+from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 
 
@@ -156,8 +157,7 @@ abc                                   Android ADB Interface
             usbip_states_lock=threading.RLock(),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
         )
         manager = Usbip()
         reconnect._transport_only_hosts.add("hcq@172.16.14.66")
@@ -211,8 +211,7 @@ abc                                   Android ADB Interface
             usbip_states_lock=threading.RLock(),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
         )
         with patch.object(reconnect.runtime.get_runtime(), "config_manager", Config()), \
                 patch.object(reconnect.runtime.get_runtime(), "global_state", state), \
@@ -249,8 +248,7 @@ abc                                   Android ADB Interface
             usbip_states_lock=threading.RLock(),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
         )
         manager = Usbip()
         with patch.object(reconnect.runtime.get_runtime(), "config_manager", Config()), \
@@ -341,8 +339,7 @@ abc                                   Android ADB Interface
             usbip_states_lock=threading.RLock(),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
         )
         with patch.object(reconnect.runtime.get_runtime(), "config_manager", Config()), \
                 patch.object(reconnect.runtime.get_runtime(), "global_state", state), \
@@ -432,8 +429,7 @@ abc                                   Android ADB Interface
             usbip_states_lock=threading.RLock(),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
         )
         manager = Usbip()
         existing = {

@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCAN_DIRS = ("features", "foundation", "worker", "scripts", "bootstrap")
+SCAN_DIRS = ("features", "foundation", "worker", "scripts", "bootstrap", "tools/scripts", "agent/gms-remote-test/runtime")
 
 # file -> (reason, safety constraint, regression test)
 ALLOWED_DIRECT_CONNECT: dict[str, tuple[str, str, str]] = {
@@ -29,7 +29,7 @@ ALLOWED_DIRECT_CONNECT: dict[str, tuple[str, str, str]] = {
     "scripts/backup/gms_backup.py": (
         "online backup of arbitrary user database files via Connection.backup()",
         "opens source read-only through a mode=ro URI and a fresh target; never touches schema",
-        "tests/contract/test_backup_script.py",
+        "tests/reliability/test_backup_tool.py",
     ),
     "foundation/partner_android.py": (
         "reads the user's *browser* cookie store, not a platform database",

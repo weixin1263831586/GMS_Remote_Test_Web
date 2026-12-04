@@ -66,36 +66,11 @@ function renderStageBar(status, currentStage) {
         return `<span class="stage-cell ${cls}" title="${esc(label)}（${esc(stage)}）"></span>`;
     }).join('')}</div>`;
 }
-async function api(path, options, retried = false) {
-    const resp = await fetch(path, options);
-    const text = await resp.text();
-    let data;
-    try {
-        data = text ? JSON.parse(text) : {};
-    } catch (_error) {
-        data = {success: false, error: text || `HTTP ${resp.status}`};
-    }
-    const detail = data && data.detail;
-    if (
-        resp.status === 403
-        && !retried
-        && detail
-        && typeof detail === 'object'
-        && detail.elevation_required
-        && typeof window.parent?.requestElevatedAccess === 'function'
-    ) {
-        const granted = await window.parent.requestElevatedAccess(
-            '执行 GMS ATS 管理操作'
-        );
-        if (granted) return api(path, options, true);
-    }
-    if (!resp.ok || !data.success) {
-        const message = typeof detail === 'object'
-            ? (detail.message || JSON.stringify(detail))
-            : (detail || data.error || data.message);
-        throw new Error(message || `请求失败 (HTTP ${resp.status})`);
-    }
-    return data.data;
+async function api(path, options) {
+    const result = await window.GmsApi.requestJson(path, {
+        ...options, requireSuccess: true, elevation: '执行 GMS ATS 管理操作'
+    });
+    return result.data;
 }
 
 async function loadProfiles() {

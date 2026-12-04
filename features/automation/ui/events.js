@@ -1,12 +1,12 @@
 // Automation page events chunk; loaded by page.html in dependency order.
 
-async function loadEvents(runId) {
+async function loadEvents(runId, {signal} = {}) {
     const originPane = activeWorkflowPane;
     selectedRunId = runId;
     const run = atsRuns.find(r => r.id === runId)
-        || await api(`/api/automation/runs/${encodeURIComponent(runId)}`);
+        || await api(`/api/automation/runs/${encodeURIComponent(runId)}`, {signal});
     if (selectedRunId !== runId) return;
-    window.GmsEmbeddedWorkspace?.update({
+    if (!signal) window.GmsEmbeddedWorkspace?.update({
         automation_run_id: runId,
         worker_id: run ? (run.worker_id || selectedWorkerId()) : selectedWorkerId(),
         cluster_job_id: run?.cluster_job_id || '',
@@ -38,18 +38,20 @@ async function loadEvents(runId) {
     const card = [...qs("automation-runs").querySelectorAll(".task-row")].find(row => row.dataset.runKey === runId);
     if (card) card.classList.add('active');
     const [data, trace] = await Promise.all([
-        api(`/api/automation/runs/${encodeURIComponent(runId)}/timeline`),
-        api(`/api/automation/runs/${encodeURIComponent(runId)}/trace`).catch(() => null),
+        api(`/api/automation/runs/${encodeURIComponent(runId)}/timeline`, {signal}),
+        api(`/api/automation/runs/${encodeURIComponent(runId)}/trace`, {signal}).catch(() => null),
     ]);
-    if (selectedRunId !== runId) return;
+    if (selectedRunId !== runId || signal?.aborted) return;
     atsTimelineEvents = data.items || [];
     selectedRunTrace = trace;
-    await renderRunLogLinks(trace);
+    await renderRunLogLinks(trace, signal);
     try {
-        const progress = await api(`/api/automation/runs/${encodeURIComponent(runId)}/progress`);
+        const progress = await api(`/api/automation/runs/${encodeURIComponent(runId)}/progress`, {signal});
         if (selectedRunId === runId) renderLiveProgress(progress);
-    } catch (_) { qs('automation-live-progress').textContent = '模块进度暂不可用，可查看原始日志。'; }
-    if (selectedRunId !== runId) return;
+    } catch (_) {
+        if (!signal?.aborted && selectedRunId === runId) qs('automation-live-progress').textContent = '模块进度暂不可用，可查看原始日志。';
+    }
+    if (selectedRunId !== runId || signal?.aborted) return;
     renderEventLog();
     if (activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events');
 }
@@ -118,7 +120,7 @@ function renderEventLog() {
     target.dataset.loaded = '1';
 }
 
-async function renderRunLogLinks(trace) {
+async function renderRunLogLinks(trace, signal) {
     const target = qs('run-log-links');
     if (!target) return;
     const links = [];
@@ -127,17 +129,16 @@ async function renderRunLogLinks(trace) {
     }
     if (trace?.cluster_job_id) {
         try {
-            const response = await fetch(`/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts`, {cache: 'no-store'});
-            const payload = await response.json();
-            if (response.ok && payload.success !== false) {
-                (payload.artifacts || []).filter(item => ['stdout.log', 'stderr.log'].includes(item.filename)).forEach(item => {
-                    const url = `/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts/${encodeURIComponent(item.id)}/download`;
-                    links.push(`<a class="log-artifact-link" href="${url}">${esc(item.filename)}</a>`);
-                });
-            }
+            const payload = await window.GmsApi.requestJson(
+                `/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts`, {cache: 'no-store', signal}
+            );
+            (payload.artifacts || []).filter(item => ['stdout.log', 'stderr.log'].includes(item.filename)).forEach(item => {
+                const url = `/api/cluster/jobs/${encodeURIComponent(trace.cluster_job_id)}/artifacts/${encodeURIComponent(item.id)}/download`;
+                links.push(`<a class="log-artifact-link" href="${url}">${esc(item.filename)}</a>`);
+            });
         } catch (_) { /* 日志产物入口是增强信息，不阻断时间线 */ }
     }
-    target.innerHTML = links.length ? links.join('') : '时间 · 级别 · 来源 · 阶段 · 消息';
+    if (!signal?.aborted) target.innerHTML = links.length ? links.join('') : '时间 · 级别 · 来源 · 阶段 · 消息';
 }
 
 function copyEventLog() {

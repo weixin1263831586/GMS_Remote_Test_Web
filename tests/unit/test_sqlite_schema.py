@@ -2,7 +2,46 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
-from foundation.database import ensure_schema, invalidate_schema
+import pytest
+
+from foundation.database import connect_readonly, ensure_schema, invalidate_schema, open_sqlite, sqlite_transaction
+from foundation.error_model import sqlite_dependency_error
+
+
+def test_transaction_rolls_back_and_closes_connection_after_failure(tmp_path):
+    db = tmp_path / 'state.db'
+    connection = open_sqlite(db)
+    connection.execute('CREATE TABLE entries (id TEXT)')
+    with pytest.raises(RuntimeError, match='write failed'), sqlite_transaction(connection) as writer:
+        writer.execute("INSERT INTO entries VALUES ('unfinished')")
+        raise RuntimeError('write failed')
+    with pytest.raises(sqlite3.ProgrammingError, match='closed database'):
+        connection.execute('SELECT * FROM entries')
+    with closing(open_sqlite(db, readonly=True)) as reader:
+        assert reader.execute('SELECT count(*) FROM entries').fetchone()[0] == 0
+
+
+def test_sqlite_quota_failure_rolls_back_the_entire_write(tmp_path):
+    db = tmp_path / 'quota.db'
+    with closing(open_sqlite(db)) as conn:
+        conn.execute('CREATE TABLE files (payload BLOB)')
+    with pytest.raises(sqlite3.OperationalError) as error, sqlite_transaction(open_sqlite(db)) as conn:
+        page_count = conn.execute('PRAGMA page_count').fetchone()[0]
+        conn.execute(f'PRAGMA max_page_count = {page_count}')
+        conn.execute('INSERT INTO files VALUES (?)', (b'first',))
+        conn.execute('INSERT INTO files VALUES (zeroblob(1048576))')
+    assert sqlite_dependency_error(error.value).message == 'Database storage is full'
+    with connect_readonly(db) as conn:
+        assert conn.execute('SELECT count(*) FROM files').fetchone()[0] == 0
+
+
+def test_readonly_connection_denies_writes_with_shared_error(tmp_path):
+    db = tmp_path / 'readonly.db'
+    with closing(open_sqlite(db)) as conn:
+        conn.execute('CREATE TABLE entries (id TEXT)')
+    with pytest.raises(sqlite3.OperationalError) as error, connect_readonly(db) as conn:
+        conn.execute("INSERT INTO entries VALUES ('denied')")
+    assert sqlite_dependency_error(error.value).status_code == 503
 
 
 def test_readers_initialize_once_without_acquiring_write_lock_again(tmp_path):

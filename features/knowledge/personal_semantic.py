@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 
 from features.retrieval import (
     PASSAGE_LAYOUT,
@@ -48,6 +49,10 @@ def _chunk_token(doc_id, revision, start, end):
     return f"{doc_id}:{revision}:{start}:{end}:{PASSAGE_LAYOUT}"
 
 
+def _embedding_input(title, heading, text):
+    return "\n".join((title, heading, text))
+
+
 class PersonalSemantic:
     """The authenticated owner is supplied by the existing personal knowledge boundary."""
 
@@ -74,10 +79,15 @@ class PersonalSemantic:
             from .structure_index import current_structure
 
             structure = current_structure(self.store, self.owner, doc, revision, full, persist=build_structure)
+            title = redact_sensitive_text(str(doc.get("title") or ""))
+            occurrences = Counter()
             for passage in (span for span in structure if span.kind == "passage"):
                 if len(manifest) >= MAX_CHUNKS:
                     return manifest, False
-                token = _chunk_token(doc["doc_id"], revision, passage.start, passage.end)
+                text = _embedding_input(title, passage.heading, full[passage.start:passage.end])
+                fingerprint = hashlib.sha256(text.encode()).hexdigest()
+                occurrences[fingerprint] += 1
+                token = f"{doc['doc_id']}:{PASSAGE_LAYOUT}:{fingerprint}:{occurrences[fingerprint]}"
                 manifest[token] = (doc["doc_id"], revision, passage.start, passage.end, passage.heading)
         return manifest, complete
 
@@ -105,12 +115,14 @@ class PersonalSemantic:
             for token in self.index.pending_tokens(self.namespace, self.embedder.identity, manifest):
                 doc_id, revision, start, end, heading = manifest[token]
                 if doc_id not in cache:
-                    cache[doc_id] = self.store.get_doc(self.owner, doc_id)
-                doc = cache[doc_id]
-                if doc and not exclude(doc) and _revision(doc) == revision:
-                    # Redact before slicing; credentials may cross chunk boundaries.
-                    text = redact_sensitive_text(str(doc.get("title") or "")) + "\n"
-                    documents[token] = text + heading + "\n" + _redacted_body(doc)[start:end]
+                    doc = self.store.get_doc(self.owner, doc_id)
+                    cache[doc_id] = None if not doc or exclude(doc) else (
+                        _revision(doc), redact_sensitive_text(str(doc.get("title") or "")), _redacted_body(doc)
+                    )
+                current = cache[doc_id]
+                if current is not None and current[0] == revision:
+                    _, title, body = current
+                    documents[token] = _embedding_input(title, heading, body[start:end])
                 if len(documents) >= max(1, min(batch_size, 128)):
                     break
             self.index.upsert(self.namespace, self.embedder.identity, documents, self.embedder)
@@ -152,7 +164,7 @@ class PersonalSemantic:
                             "snippet": snippet, "heading_path": heading,
                             "matched_terms": matched, "exact_match": exact,
                             "tags": doc.get("tags") or [], "updated_at": doc.get("updated_at") or "",
-                            "source_revision": revision, "reference": token,
+                            "source_revision": revision, "reference": _chunk_token(doc_id, revision, start, end),
                             "start_char": start, "end_char": start + len(snippet),
                             "offset_basis": "redacted_document",
                             "retrieval_channels": ["semantic"]})

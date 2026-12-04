@@ -8,7 +8,8 @@ Controller 与 Worker 推荐环境：
 
 - 受测 Controller / Worker 宿主为 Ubuntu 22.04；其他环境的限制见[支持矩阵](../platform-support-matrix.md)
 - Python 3.10+
-- PDF 解析额外需要 Python 3.11+ 与 venv（Ubuntu 22.04：`python3.11`、`python3.11-venv`）。缺少时 `install.sh` 会安装失败；已部署环境可用 `./restart_services.sh --install-pdf-runtime` 补装，未补装时知识空间 PDF 上传返回 503
+- PDF 解析需要正式版 Python 3.11+（预发布版本不可用），不要求系统预装：主解释器无法导入解析依赖时，`install.sh` 自动创建独立环境 `.venv-pdf`，使用系统正式版 Python 3.11+，缺少时下载项目独立的 Python 3.11。引导需要系统 `python3-venv`（apt 系统自动安装），以及可访问 PyPI、Astral Python 发行源和 OCR 模型源的网络；不能下载独立 Python 的主机预先安装正式版 Python 3.11+，并通过 `GMS_PDF_BASE_PYTHON` 指定其路径，详见[公共 PDF 文档解析](../architecture/pdf-document-parser.md#python-运行环境与安全边界)
+- 解析环境安装或实测失败时 `install.sh` 中止安装；已部署环境用 `./restart_services.sh --install-pdf-runtime` 补装（停止服务前安装并实测，失败则保留现有服务），未补装时知识空间 PDF 上传返回 503
 - systemd
 - OpenSSH Client / Server
 - ADB / Fastboot
@@ -110,6 +111,7 @@ HTTPS 端口: 5001
 - 安装系统依赖
 - 创建 Python venv
 - 安装 Python requirements
+- 主解释器无法导入 PDF 解析依赖时，创建独立解析环境 `.venv-pdf` 并实测原生与 OCR 解析
 - 创建运行目录
 - 创建 HTTPS 证书
 - 创建 Secret Key

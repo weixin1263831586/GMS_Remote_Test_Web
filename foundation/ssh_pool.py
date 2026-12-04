@@ -12,6 +12,7 @@ from pathlib import Path
 
 from foundation.ssh_security import known_hosts_path
 
+
 _PROCESS_KEY = secrets.token_bytes(32)
 
 

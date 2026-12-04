@@ -4,7 +4,6 @@ import re
 import tempfile
 from urllib.parse import urlparse
 
-import aiohttp
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -26,7 +25,7 @@ from foundation.outbound import (
     same_http_origin,
     url_hostname,
 )
-from foundation.outbound_aiohttp import PinnedOutboundResolver
+from foundation.outbound_aiohttp import pinned_http_session
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response
 from foundation.uploads import safe_upload_target_path
@@ -260,15 +259,8 @@ async def analyze_report_from_url(request: Request):
                         )
 
             async with (
-                aiohttp.ClientSession(connector=aiohttp.TCPConnector(
-                    resolver=PinnedOutboundResolver(target), use_dns_cache=False,
-                )) as session,
-                session.get(
-                    url,
-                    timeout=aiohttp.ClientTimeout(total=120),
-                    headers=headers,
-                    allow_redirects=False,
-                ) as response,
+                pinned_http_session(target, timeout=120, headers=headers) as session,
+                session.get(url, allow_redirects=False) as response,
             ):
                     if response.status == 401 or response.status == 403:
                         if is_redmine:

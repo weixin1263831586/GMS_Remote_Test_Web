@@ -100,13 +100,10 @@ if (redmineAnalysisOnly) {
 
 // Auto-refresh status. Hidden iframe pages do not need to keep polling.
 var redmineStatusRefreshInterval = null;
-var redmineStatusRefreshPromise = null;
 var redminePreviousVisible = null;
-function refreshRedmineAgentStatus() {
-  if (redmineStatusRefreshPromise) return redmineStatusRefreshPromise;
-  redmineStatusRefreshPromise = (async function() {
-   try {
-    const status = await api('/api/redmine-agent/status');
+async function refreshRedmineAgentStatus(signal) {
+  try {
+    const status = await api('/api/redmine-agent/status', {signal});
     var btn = document.getElementById('scanBtn');
     if (status.running) {
       document.title = '⏳ RedmineAgent (运行中...)';
@@ -115,9 +112,7 @@ function refreshRedmineAgentStatus() {
       if (btn && btn.disabled) btn.disabled = false;
       updateRedmineToolbar();
     }
-   } catch (_) {}
-  })().finally(function() { redmineStatusRefreshPromise = null; });
-  return redmineStatusRefreshPromise;
+  } catch (_) {}
 }
 function syncRedmineStatusRefresh(event) {
   var visible = event && event.detail && event.detail.visible;
@@ -128,16 +123,14 @@ function syncRedmineStatusRefresh(event) {
   }
   var becameVisible = visible && redminePreviousVisible === false;
   redminePreviousVisible = visible;
-  if (redmineStatusRefreshInterval) {
-    clearInterval(redmineStatusRefreshInterval);
-    redmineStatusRefreshInterval = null;
-  }
   if (!visible) {
+    redmineStatusRefreshInterval?.stop();
+    redmineStatusRefreshInterval = null;
     clearTimeout(dailyBriefAutoPollTimer);
     dailyBriefAutoPollTimer = null;
     return;
   }
-  refreshRedmineAgentStatus();
+  redmineStatusRefreshInterval ??= window.gmsStartPolling(refreshRedmineAgentStatus, {interval: 10000, immediate: true});
   // The embedded iframe stays mounted across navigation. Refresh the
   // Daily Brief and standalone Agent analysis history on re-entry.
   if (becameVisible && currentTab === 'daily-brief') {
@@ -145,7 +138,6 @@ function syncRedmineStatusRefresh(event) {
       console.warn('[Redmine] Daily Brief re-entry refresh failed:', error);
     });
   }
-  redmineStatusRefreshInterval = setInterval(refreshRedmineAgentStatus, 10000);
 }
 if (!redmineAnalysisOnly) {
   window.addEventListener('gms:embedded-visibility', syncRedmineStatusRefresh);

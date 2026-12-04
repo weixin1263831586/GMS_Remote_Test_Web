@@ -1,5 +1,6 @@
 """foundation/error_model.py 的全局错误模型回归测试。"""
 
+import sqlite3
 import unittest
 from unittest.mock import Mock
 
@@ -18,7 +19,9 @@ class ApiErrorCodeTableTests(unittest.TestCase):
         self.assertEqual(API_ERROR_CODES['FORBIDDEN'], 403)
         self.assertEqual(API_ERROR_CODES['NOT_FOUND'], 404)
         self.assertEqual(API_ERROR_CODES['STATE_CONFLICT'], 409)
+        self.assertEqual(ApiError.payload_too_large('too large').status_code, 413)
         self.assertEqual(API_ERROR_CODES['INVALID_SEMANTICS'], 422)
+        self.assertEqual(ApiError.rate_limited('retry later').status_code, 429)
         self.assertEqual(API_ERROR_CODES['INTERNAL_ERROR'], 500)
         self.assertEqual(API_ERROR_CODES['UPSTREAM_FAILURE'], 502)
         self.assertEqual(API_ERROR_CODES['DEPENDENCY_UNAVAILABLE'], 503)
@@ -62,6 +65,15 @@ class HandlerIntegrationTests(unittest.TestCase):
         async def boom():
             raise RuntimeError('unexpected')
 
+        @app.get('/busy')
+        async def busy():
+            raise sqlite3.OperationalError('database table is locked: private_table')
+
+        @app.get('/full')
+        @handle_api_errors
+        def full():
+            raise sqlite3.OperationalError('database or disk is full')
+
         @app.get('/http-exc')
         @handle_api_errors
         async def http_exc():
@@ -88,6 +100,14 @@ class HandlerIntegrationTests(unittest.TestCase):
         resp = client.get('/boom')
         self.assertEqual(resp.status_code, 500)
         self.assertNotIn('code', resp.json())
+
+    def test_storage_failures_share_safe_error_envelopes(self):
+        client = TestClient(self._app())
+        for path, message in (('/busy', 'Database is busy'), ('/full', 'Database storage is full')):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()['code'], 'DEPENDENCY_UNAVAILABLE')
+            self.assertEqual(response.json()['error'], message)
 
     def test_http_exception_passthrough(self):
         client = TestClient(self._app(), raise_server_exceptions=False)

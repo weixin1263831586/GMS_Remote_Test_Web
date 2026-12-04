@@ -10,6 +10,7 @@ from starlette.requests import Request
 
 from features.auth import CurrentUser
 from features.devices.runtime import configure_runtime
+from foundation.cache import TTLCache
 
 
 global_state = SimpleNamespace(
@@ -17,8 +18,7 @@ global_state = SimpleNamespace(
     usbip_devices_source_lock=threading.RLock(),
     usbip_states={},
     usbip_states_lock=threading.RLock(),
-    device_cache={"devices": [], "timestamp": 0},
-    device_cache_lock=threading.RLock(),
+    device_cache=TTLCache(3, max_entries=1, retain_expired=True),
     user_states={},
     user_states_lock=threading.RLock(),
 )

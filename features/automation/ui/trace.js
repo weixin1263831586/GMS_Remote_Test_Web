@@ -5,8 +5,8 @@ function traceField(label, value) {
     return `<div class="trace-key">${esc(label)}</div><div class="trace-val">${esc(value)}</div>`;
 }
 
-async function loadDashboard() {
-    const data = await api('/api/automation/dashboard');
+async function loadDashboard({signal} = {}) {
+    const data = await api('/api/automation/dashboard', {signal});
     const stats = qs('dashboard-stats');
     if (!stats) return;
     const byStatus = data.run_by_status || {};

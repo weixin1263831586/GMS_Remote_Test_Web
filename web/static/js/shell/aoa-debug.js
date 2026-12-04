@@ -1,7 +1,7 @@
 // 用户逐条输入，共用一个有租约和期限的 USB/HID 会话。
 'use strict';
 
-const aoaDebugState = {id: '', commandId: '', worker: '', device: '', timer: 0, pending: null, ending: false, lastEndedId: ''};
+const aoaDebugState = {id: '', commandId: '', worker: '', device: '', polling: null, pending: null, ending: false, lastEndedId: ''};
 
 function aoaDebugSyncTarget() {
     if (!aoaDebugState.id) return false;
@@ -35,18 +35,18 @@ function aoaDebugButtonState() {
 }
 
 function aoaDebugReset() {
-    clearInterval(aoaDebugState.timer);
-    Object.assign(aoaDebugState, {id: '', commandId: '', worker: '', device: '', timer: 0, pending: null});
+    aoaDebugState.polling?.stop();
+    Object.assign(aoaDebugState, {id: '', commandId: '', worker: '', device: '', polling: null, pending: null});
     aoaSyncDeviceSources(aoaPanelState.devices);
 }
 
 function aoaDebugWatch() {
-    if (aoaDebugState.timer) return;
-    aoaDebugState.timer = setInterval(async () => {
+    if (aoaDebugState.polling) return;
+    aoaDebugState.polling = window.gmsStartPolling(async signal => {
         const id = aoaDebugState.commandId;
         if (!id || aoaDebugState.ending) return;
         try {
-            const status = await aoaApi(`/api/cluster/commands/${encodeURIComponent(id)}`, {timeoutMs: 5000});
+            const status = await aoaApi(`/api/cluster/commands/${encodeURIComponent(id)}`, {timeoutMs: 5000, signal});
             const command = status.command || {};
             if (id !== aoaDebugState.commandId || !['completed', 'cancelled', 'failed'].includes(command.status)) return;
             if (aoaPanelState.running) return; // 当前单条轮询负责其执行结果。
@@ -56,7 +56,7 @@ function aoaDebugWatch() {
             aoaSetStatus(clean ? '调试空闲超时，HID 连接已结束'
                 : `调试连接已结束，请检查 USB 状态：${command.error || '清理异常'}`, clean ? '' : 'warning');
         } catch (error) { /* 网络恢复后继续跟随原会话，不重新发送输入。 */ }
-    }, 2000);
+    }, {interval: 2000});
 }
 
 async function aoaDebugExecute(command, worker, device, onProgress) {

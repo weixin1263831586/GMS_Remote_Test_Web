@@ -1,9 +1,18 @@
 """Structure-preserving upload parsing for retrieval."""
 
+import sys
 from zipfile import ZipFile
+
+import pytest
 
 from features.knowledge.parsers import parse_file
 from features.retrieval import split_document
+
+
+@pytest.fixture(autouse=True)
+def local_parser_fixtures(monkeypatch):
+    """Keep converter mocks in this process even on hosts with an installed decoder."""
+    monkeypatch.setenv("GMS_PDF_PYTHON", sys.executable)
 
 
 def test_html_heading_table_inline_text_and_active_content(tmp_path):

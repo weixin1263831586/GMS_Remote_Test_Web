@@ -3,10 +3,12 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import select
 import signal
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 
 from foundation.command_result import CommandResult
 from foundation.redaction import redact_sensitive_text
@@ -20,43 +22,46 @@ def command_reports_running(output: str | None) -> bool:
     return any(line.strip() == 'RUNNING' for line in (output or '').splitlines())
 
 
-def _kill_process_group(process: subprocess.Popen) -> None:
-    """Kill a Popen started with start_new_session=True, whole group included."""
+def _signal_process_group(process: subprocess.Popen) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     except Exception as exc:
         logger.warning("Failed to kill command process group: %s", exc)
+
+
+def _kill_process_group(process: subprocess.Popen) -> None:
+    """Kill and reap a process started with its own session."""
+    _signal_process_group(process)
     with contextlib.suppress(Exception):
         process.communicate(timeout=1)
 
 
-class _CommandCancelledError(Exception):
-    """Internal: raised when a caller-provided cancel event fires."""
-
-
 def _communicate_cancellable(
-    process: subprocess.Popen, timeout: int, cancel_event: threading.Event,
-) -> tuple[str, str]:
-    """communicate() variant that aborts within ~1s of the cancel event firing.
+    process: subprocess.Popen, timeout: int, cancel_event: threading.Event, input_text: str | None,
+) -> CommandResult:
+    """Feed stdin and drain both pipes while watching the cancellation signal."""
+    finished = threading.Event()
+    cancelled = threading.Event()
 
-    Polls in short intervals so a shutdown can stop a long scan subprocess
-    (radar scans run up to timeout=3600s) instead of waiting it out. Raises
-    subprocess.TimeoutExpired once the overall timeout elapses, mirroring the
-    plain communicate(timeout=...) contract.
-    """
-    deadline = time.monotonic() + timeout
-    while True:
-        if cancel_event.is_set():
-            raise _CommandCancelledError
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(process.args, timeout)
-        try:
-            return process.communicate(timeout=min(1.0, remaining))
-        except subprocess.TimeoutExpired:
-            continue
+    def watch_cancel():
+        while not finished.wait(0.1):
+            if cancel_event.is_set():
+                cancelled.set()
+                _signal_process_group(process)
+                return
+
+    watcher = threading.Thread(target=watch_cancel, daemon=True)
+    watcher.start()
+    try:
+        stdout, stderr = process.communicate(input=input_text, timeout=timeout)
+    finally:
+        finished.set()
+        watcher.join()
+    if cancelled.is_set():
+        return CommandResult(stderr="Command cancelled", code=-1)
+    return CommandResult(stdout=stdout, stderr=stderr, code=process.returncode)
 
 
 def run_local_command(
@@ -64,6 +69,7 @@ def run_local_command(
     env: dict[str, str] | None = None, cwd: str | None = None,
     cancel_event: threading.Event | None = None,
     pass_fds: tuple[int, ...] = (),
+    input_text: str | None = None,
 ) -> CommandResult:
     """Run a local command from an argv list (no shell interpretation).
 
@@ -84,6 +90,7 @@ def run_local_command(
     try:
         process = subprocess.Popen(
             argv,
+            stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -93,13 +100,9 @@ def run_local_command(
             **({'pass_fds': pass_fds} if pass_fds else {}),
         )
         if cancel_event is None:
-            stdout, stderr = process.communicate(timeout=timeout)
+            stdout, stderr = process.communicate(input=input_text, timeout=timeout)
         else:
-            try:
-                stdout, stderr = _communicate_cancellable(process, timeout, cancel_event)
-            except _CommandCancelledError:
-                _kill_process_group(process)
-                return CommandResult(stdout="", stderr="Command cancelled", code=-1)
+            return _communicate_cancellable(process, timeout, cancel_event, input_text)
         return CommandResult(
             stdout=stdout, stderr=stderr, code=process.returncode,
         )
@@ -108,6 +111,8 @@ def run_local_command(
             _kill_process_group(process)
         return CommandResult(stdout="", stderr="Command timed out", code=-1, timed_out=True)
     except Exception as exc:
+        if process is not None:
+            _kill_process_group(process)
         return CommandResult(stdout="", stderr=redact_sensitive_text(exc), code=-1)
 
 
@@ -146,19 +151,82 @@ def run_local_shell_command(command: str, timeout: int = 30) -> CommandResult:
         return CommandResult(stdout="", stderr=redact_sensitive_text(exc), code=-1)
 
 
+def run_local_stream(
+    argv: list[str], *, timeout: int, on_line: Callable[[str], None],
+    tail_bytes: int = 64 * 1024,
+) -> CommandResult:
+    """Stream merged command output and retain a bounded tail for the result."""
+    if tail_bytes < 1:
+        raise ValueError('tail_bytes must be positive')
+    process = None
+    tail = b''
+    pending = b''
+
+    def deliver(raw: bytes) -> None:
+        try:
+            on_line(raw.decode('utf-8', errors='replace').rstrip('\r'))
+        except Exception:
+            logger.debug('Command output listener failed')
+
+    try:
+        process = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        deadline = time.monotonic() + timeout
+        fd = process.stdout.fileno()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            readable, _, _ = select.select([fd], [], [], remaining)
+            if not readable:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            chunk = os.read(fd, 64 * 1024)
+            if not chunk:
+                break
+            tail = (tail + chunk)[-tail_bytes:]
+            *lines, pending = (pending + chunk).split(b'\n')
+            for line in lines:
+                deliver(line)
+            if len(pending) >= 64 * 1024:
+                deliver(pending)
+                pending = b''
+        if pending:
+            deliver(pending)
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        return CommandResult(stdout=tail.decode('utf-8', errors='replace'), code=code)
+    except subprocess.TimeoutExpired:
+        if process is not None:
+            _kill_process_group(process)
+        return CommandResult(stdout=tail.decode('utf-8', errors='replace'),
+                             stderr='Command timed out', code=-1, timed_out=True)
+    except Exception as exc:
+        if process is not None:
+            _kill_process_group(process)
+        return CommandResult(stdout=tail.decode('utf-8', errors='replace'),
+                             stderr=redact_sensitive_text(exc), code=-1)
+    finally:
+        if process is not None and process.stdout is not None:
+            process.stdout.close()
+
+
 def start_detached_process(
     args: list[str],
     *,
     stdout=None,
     stderr=None,
     name: str | None = None,
+    stdin=None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.Popen:
     """Start a long-lived local process and reap it when it exits."""
     process = subprocess.Popen(
         args,
+        stdin=stdin,
         stdout=stdout,
         stderr=stderr,
         start_new_session=True,
+        env=env,
     )
 
     def _reap() -> None:

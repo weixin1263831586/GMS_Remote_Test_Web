@@ -103,9 +103,8 @@ def start_remote_vnc(
             temp_passwd_path = vnc_password_temp_path()
             try:
                 passwd_content = f"{vnc_password}\n{vnc_password}\n"
-                with sftp_session(ssh) as sftp:
-                    with sftp.file(temp_passwd_path, 'w') as f:
-                        f.write(passwd_content)
+                with sftp_session(ssh) as sftp, sftp.file(temp_passwd_path, 'w') as f:
+                    f.write(passwd_content)
                 quoted_temp_passwd_path = shlex.quote(temp_passwd_path)
                 create_passwd_cmd = (
                     f"x11vnc -display {VNC_DISPLAY} "

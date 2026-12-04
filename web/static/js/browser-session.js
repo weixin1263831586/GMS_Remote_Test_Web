@@ -43,6 +43,11 @@
         if (lifetime.signal.aborted) throw new DOMException('登录页面已失效', 'AbortError');
     }
 
+    function requireActiveRequest(signal) {
+        requireActiveDocument();
+        signal?.throwIfAborted();
+    }
+
     function sameOriginApi(url) {
         return url.origin === location.origin && url.pathname.startsWith('/api/');
     }
@@ -60,8 +65,104 @@
             ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal;
         const response = await nativeFetch(input, {...init, headers, signal});
         if (response.headers.get('X-GMS-Identity-Changed') === '1') reloadIdentity();
-        requireActiveDocument();
+        requireActiveRequest(signal);
         return response;
+    };
+
+    function responseError(response, result, fallback = 'Request failed') {
+        const detail = result?.detail;
+        const structured = detail && typeof detail === 'object' && !Array.isArray(detail)
+            ? detail : result;
+        const message = (typeof detail === 'string' || Array.isArray(detail)
+            ? detail : detail?.message || detail?.detail)
+            || result?.error || result?.message || fallback;
+        const text = Array.isArray(message)
+            ? message.map(item => item?.msg || JSON.stringify(item)).join('; ')
+            : (typeof message === 'string' ? message : message?.message || JSON.stringify(message));
+        const error = new Error(text);
+        error.status = response.status;
+        error.code = structured?.code || structured?.error_code || '';
+        error.retryable = structured?.retryable === true;
+        error.remediation = structured?.next_actions || structured?.remediation || '';
+        error.details = structured?.details || structured?.error_details || structured?.network_quality
+            || (structured !== result ? structured : {});
+        error.elevationRequired = response.status === 403 && detail?.elevation_required === true;
+        error.requestId = response.headers.get('X-Request-ID') || '';
+        error.traceId = response.headers.get('X-Trace-ID') || '';
+        return error;
+    }
+
+    window.GmsApi = {
+        requireActiveRequest,
+        responseError,
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, ...init} = {}) {
+            if (timeoutMs !== undefined) {
+                const timeout = AbortSignal.timeout(timeoutMs);
+                init.signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+            }
+            const response = await window.fetch(url, init);
+            let result;
+            try {
+                result = await response.json();
+            } catch (error) {
+                requireActiveRequest(init.signal);
+                if (!(error instanceof SyntaxError)) throw error;
+                throw responseError(response, null, response.ok ? '响应 JSON 解析失败' : 'HTTP ' + response.status);
+            }
+            requireActiveRequest(init.signal);
+            if (!response.ok || result?.success === false || (requireSuccess && result?.success !== true)) {
+                const error = responseError(response, result, 'HTTP ' + response.status);
+                const elevationOwner = parent || window;
+                if (error.elevationRequired && elevation && typeof elevationOwner.requestElevatedAccess === 'function') {
+                    const granted = await elevationOwner.requestElevatedAccess(elevation);
+                    requireActiveRequest(init.signal);
+                    if (granted) return window.GmsApi.requestJson(url, {...init, requireSuccess});
+                }
+                if (response.status === 401 && !result?.need_password) {
+                    error.message = '登录状态已失效，请刷新后重新登录';
+                }
+                throw error;
+            }
+            return result;
+        }
+    };
+
+    window.gmsStartPolling = function (tick, {interval, signal, immediate = false} = {}) {
+        const controller = new AbortController();
+        let timer = null;
+        let running = false;
+        const clearTimer = () => {
+            clearTimeout(timer);
+            timer = null;
+        };
+        const stop = () => controller.abort();
+        const stopSignal = controller.signal;
+        const schedule = delay => {
+            clearTimer();
+            if (!stopSignal.aborted && !document.hidden && !running) {
+                timer = setTimeout(run, delay);
+            }
+        };
+        async function run() {
+            timer = null;
+            if (stopSignal.aborted || document.hidden) return;
+            running = true;
+            try {
+                await tick(stopSignal);
+            } catch (error) {
+                if (!stopSignal.aborted && error?.name !== 'AbortError') console.error('Polling failed:', error);
+            } finally {
+                running = false;
+                schedule(interval);
+            }
+        }
+        if (signal?.aborted || lifetime.signal.aborted) stop();
+        stopSignal.addEventListener('abort', clearTimer, {once: true});
+        lifetime.signal.addEventListener('abort', stop, {once: true, signal: stopSignal});
+        signal?.addEventListener('abort', stop, {once: true, signal: stopSignal});
+        document.addEventListener('visibilitychange', () => schedule(0), {signal: stopSignal});
+        schedule(immediate ? 0 : interval);
+        return {stop, signal: stopSignal};
     };
 
     window.gmsOpenApiXhr = function (xhr, method, url) {

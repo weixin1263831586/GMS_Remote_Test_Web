@@ -19,8 +19,8 @@ from features.devices import (
     schedule_usbip_reconnect,
     usbip_source_host_for_device,
 )
-from foundation.websocket_registry import has_notification_target
 from foundation.error_model import ApiError
+from foundation.websocket_registry import has_notification_target
 
 from . import runtime
 

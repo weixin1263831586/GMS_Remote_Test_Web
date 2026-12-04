@@ -1,7 +1,7 @@
 // vpn-proxy management: read-only system status/stats + elevated admin control.
 // Uses ModalManager and apiCall; never talks to the privileged stats port from
 // the browser and never executes a client installer automatically.
-let vpnProxyPollTimer = null;
+let vpnProxyPolling = null;
 let vpnProxyBusy = false;
 let vpnProxyRequestGeneration = 0;
 let vpnProxyOperationError = '';
@@ -145,18 +145,21 @@ function vpnProxyRender(data) {
     if (stop) stop.disabled = vpnProxyBusy || services.proxy !== 'active';
 }
 
-async function refreshVpnProxyPanel() {
+async function refreshVpnProxyPanel(signal = null) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', () => refreshVpnProxyPanel());
     }
     const generation = ++vpnProxyRequestGeneration;
     try {
-        const payload = await apiCall('/api/tools/vpn-proxy/status');
+        const payload = await apiCall('/api/tools/vpn-proxy/status', 'GET', null, {
+            signal, background: Boolean(signal), silentToast: Boolean(signal)
+        });
         if (generation !== vpnProxyRequestGeneration || !ModalManager.isOpen('vpn-proxy-modal')) return;
         if (!payload.success) throw new Error(payload.error || '读取失败');
         vpnProxyText('vpn-proxy-error', vpnProxyOperationError);
         vpnProxyRender(payload.data || {});
     } catch (error) {
+        if (isApiRequestCancelled(error, signal)) return;
         if (generation !== vpnProxyRequestGeneration || !ModalManager.isOpen('vpn-proxy-modal')) return;
         // Clear the previous successful snapshot: stale service/client data
         // must never remain presented as live data after a poll error.
@@ -185,15 +188,17 @@ function openVpnProxyPanel() {
     ModalManager.open('vpn-proxy-modal');
     ModalManager.onClose('vpn-proxy-modal', () => {
         vpnProxyRequestGeneration++;
-        if (vpnProxyPollTimer !== null) {
-            clearInterval(vpnProxyPollTimer);
-            vpnProxyPollTimer = null;
+        if (vpnProxyPolling !== null) {
+            vpnProxyPolling.stop();
+            vpnProxyPolling = null;
         }
     });
-    refreshVpnProxyPanel();
-    if (vpnProxyPollTimer === null) vpnProxyPollTimer = setInterval(() => {
-        if (ModalManager.isOpen('vpn-proxy-modal') && !vpnProxyBusy) refreshVpnProxyPanel();
-    }, 5000);
+    if (vpnProxyPolling === null) {
+        vpnProxyPolling = window.gmsStartPolling(signal => {
+            if (ModalManager.isOpen('vpn-proxy-modal') && !vpnProxyBusy) return refreshVpnProxyPanel(signal);
+        }, {interval: 5000});
+    }
+    refreshVpnProxyPanel(vpnProxyPolling.signal);
 }
 
 function closeVpnProxyPanel() { ModalManager.close('vpn-proxy-modal'); }

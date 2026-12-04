@@ -101,7 +101,6 @@ from foundation.config import (
     APK_MAX_SOURCE_FILE_SIZE,
     APK_MAX_TASKS,
     APK_UPLOAD_DIR,
-    DEVICE_CACHE_TTL,
     FIRMWARE_TRANSFER_TIMEOUT,
     JADX_PATH,
     JADX_TIMEOUT,
@@ -247,7 +246,6 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
             client_manager=client_manager,
             run_local_shell_command=run_local_shell_command,
             project_root=PROJECT_ROOT,
-            device_cache_ttl=DEVICE_CACHE_TTL,
         )
         device_config_explorer.configure_config_explorer_dependencies(
             generate_help_or_continue=generate_help_or_continue,

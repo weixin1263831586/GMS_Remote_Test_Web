@@ -25,7 +25,7 @@ import tarfile
 import tempfile
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
@@ -162,10 +162,10 @@ def _is_sqlite(path: Path) -> bool:
 
 def _copy_sqlite(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    source_uri = f'file:{source.resolve()}?mode=ro'
+    source_uri = source.resolve().as_uri() + '?mode=ro'
     with (
-        sqlite3.connect(source_uri, uri=True, timeout=30) as source_db,
-        sqlite3.connect(target) as target_db,
+        closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as source_db,
+        closing(sqlite3.connect(target)) as target_db,
     ):
         source_db.backup(target_db)
     shutil.copystat(source, target, follow_symlinks=False)

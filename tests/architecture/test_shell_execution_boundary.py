@@ -85,6 +85,22 @@ class _ShellTrueVisitor(ast.NodeVisitor):
 
 
 class ShellExecutionBoundaryTests(unittest.TestCase):
+    def test_worker_device_commands_share_the_process_executor(self):
+        path = ROOT / "worker/device_actions.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        calls = [
+            ast.unparse(node)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+        ]
+        # PNG bytes need a binary capture adapter. Its API returns those bytes
+        # as a data URL (worker/tests/test_device_actions.py).
+        self.assertEqual(calls, [
+            "subprocess.run(['adb', '-s', serials[0], 'exec-out', 'screencap', '-p'], "
+            "capture_output=True, timeout=30, check=False)"
+        ])
+
     def test_shell_true_only_in_audited_boundaries(self):
         violations: list[str] = []
         parse_errors: list[str] = []

@@ -18,10 +18,11 @@ class WorkerAvailabilityEventTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.repo = ClusterRepository(Path(self.temp.name) / "cluster.sqlite3")
         self.events = []
-        event_bus.subscribe(
+        unsubscribe = event_bus.subscribe(
             EVENT_WORKER_AVAILABILITY_CHANGED,
             lambda _event_type, payload: self.events.append(dict(payload)),
         )
+        self.addCleanup(unsubscribe)
 
     def tearDown(self):
         self.temp.cleanup()

@@ -3,18 +3,89 @@
 RuntimeUiHarness starts the real Controller in an isolated data directory
 and runs Chromium on the lab Runner. No hardware operation is performed.
 """
+import os
+import secrets
+from unittest.mock import patch
+
 from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class AccountIsolationTests(RuntimeUiHarness):
+    @classmethod
+    def setUpClass(cls):
+        cls.metrics_token = secrets.token_urlsafe(32)
+        with patch.dict(os.environ, {'GMS_METRICS_TOKEN': cls.metrics_token}):
+            super().setUpClass()
+
+    def test_fifty_socket_reconnects_release_previous_transports(self):
+        page = self.new_page()
+        try:
+            def load_session_runtime(route):
+                if route.request.url.split('?', 1)[0].endswith('/static/js/browser-session.js'):
+                    route.continue_()
+                else:
+                    route.abort()
+
+            page.route('**/*.js*', load_session_runtime)
+            page.goto(f'{self.base_url}/cluster', wait_until='domcontentloaded')
+            result = page.evaluate(r'''async metricsToken => {
+                const transportCount = async () => {
+                    const response = await fetch('/metrics', {headers: {Authorization: `Bearer ${metricsToken}`}});
+                    if (!response.ok) throw new Error(`Metrics HTTP ${response.status}`);
+                    return Number((await response.text()).match(/^gms_websocket_connections (\d+)$/m)?.[1]);
+                };
+                const socketEvent = (socket, name) => new Promise((resolve, reject) => {
+                    const timeout = AbortSignal.timeout(5000);
+                    timeout.addEventListener('abort', () => reject(new Error(`WebSocket ${name} timeout`)), {once: true});
+                    socket.addEventListener(name, resolve, {once: true, signal: timeout});
+                });
+                const url = '/api/system/websocket/' + encodeURIComponent(gmsExpectedDocumentActor().slice(5));
+                const active = [];
+                const codes = [];
+                let socket;
+                for (let round = 0; round < 50; round++) {
+                    socket = await new Promise(resolve => gmsScheduleSocketReconnect(() => resolve(new WebSocket(url)), 0));
+                    await socketEvent(socket, 'open');
+                    socket.send(JSON.stringify({type: 'ping'}));
+                    const response = await socketEvent(socket, 'message');
+                    if (JSON.parse(response.data).type !== 'pong') throw new Error('Missing pong');
+                    active.push(await transportCount());
+                    const closed = socketEvent(socket, 'close');
+                    socket.close(1000);
+                    codes.push((await closed).code);
+                }
+                let staleReconnect = false;
+                gmsScheduleSocketReconnect(() => { staleReconnect = true; }, 10);
+                GmsDocumentAbort.abort();
+                await new Promise(resolve => setTimeout(resolve, 30));
+                return {active, codes, staleReconnect, after: await transportCount()};
+            }''', self.metrics_token)
+            self.assertEqual(result['active'], [1] * 50)
+            self.assertEqual(result['codes'], [1000] * 50)
+            self.assertFalse(result['staleReconnect'])
+            self.assertEqual(result['after'], 0)
+        finally:
+            page.close()
+
     def test_standalone_workspace_fetch_and_shell_upload_keep_original_actor(self):
         authenticated = self.new_page()
         context = self.browser.new_context(bypass_csp=True)
+        context.set_default_timeout(8000)
         context.add_cookies(authenticated.context.cookies())
         authenticated.close()
         shell = context.new_page()
         workspace = context.new_page()
         try:
+            # Load each authenticated document's transport without startup
+            # scripts, which can observe account changes before the probe.
+            def only_session_script(route):
+                if route.request.url.split('?', 1)[0].endswith('/static/js/browser-session.js'):
+                    route.continue_()
+                else:
+                    route.abort()
+
+            for page in (shell, workspace):
+                page.route("**/*.js*", only_session_script)
             endpoint = f"{self.base_url}/api/auth"
             created = shell.request.post(f"{endpoint}/users", data={
                 "username": "transport-user", "password": "Transport-fixture-2026!", "role": "user",
@@ -23,7 +94,6 @@ class AccountIsolationTests(RuntimeUiHarness):
             admin_id = shell.request.get(f"{endpoint}/status").json()["user"]["id"]
 
             shell.goto(self.base_url, wait_until="domcontentloaded")
-            shell.wait_for_function("state.authReady")
             workspace.goto(f"{self.base_url}/cluster", wait_until="domcontentloaded")
             for page in (shell, workspace):
                 self.assertEqual(page.evaluate("gmsExpectedDocumentActor()"), "user:" + admin_id)
@@ -31,13 +101,17 @@ class AccountIsolationTests(RuntimeUiHarness):
 
             # Keep the old documents in place until the transport under test
             # sends its request. A background poll can otherwise reload first.
-            for page, suffix in ((shell, "logout"), (workspace, "status")):
-                def keep_probe(route, request, *, expected=f"{endpoint}/{suffix}"):
+            pending = {}
+            status_probe = f"{endpoint}/status?transport_probe=1"
+            logout_probe = f"{endpoint}/logout?transport_probe=1"
+            for page, url in ((shell, logout_probe), (workspace, status_probe)):
+                def keep_probe(route, request, *, expected=url):
                     if request.url == expected:
-                        route.continue_()
+                        pending[expected] = route
                     else:
                         route.abort("aborted")
                 page.route("**/api/**", keep_probe)
+                page.expose_function("probeCaptured", lambda expected=url: expected in pending)
 
             # A request-context login changes the shared cookie without invoking
             # the browser's storage event. Keep the old documents for the check.
@@ -47,18 +121,23 @@ class AccountIsolationTests(RuntimeUiHarness):
             self.assertTrue(switched.ok, switched.text())
             new_actor = "user:" + switched.json()["user"]["id"]
 
-            with workspace.expect_response(lambda response: response.url == f"{endpoint}/status") as fetched:
-                workspace.evaluate("""() => { fetch('/api/auth/status').catch(() => {}); }""")
+            workspace.evaluate("""() => { fetch('/api/auth/status?transport_probe=1').catch(() => {}); }""")
+            workspace.wait_for_function("() => probeCaptured()")
+            with workspace.expect_response(lambda response: response.url == status_probe) as fetched:
+                pending[status_probe].continue_()
             self.assertEqual(fetched.value.status, 409)
             workspace.wait_for_function("actor => window.gmsExpectedDocumentActor?.() === actor", arg=new_actor)
             self.assertIsNone(workspace.evaluate("gmsPrivateSessionStorage.getItem('workspace-selection')"))
 
-            with shell.expect_response(lambda response: response.url == f"{endpoint}/logout") as uploaded:
-                shell.evaluate("""() => {
-                    const xhr = new XMLHttpRequest();
-                    gmsOpenApiXhr(xhr, 'POST', '/api/auth/logout');
-                    xhr.send();
-                }""")
+            self.assertEqual(shell.evaluate("gmsExpectedDocumentActor()"), "user:" + admin_id)
+            shell.evaluate("""() => {
+                const xhr = new XMLHttpRequest();
+                gmsOpenApiXhr(xhr, 'POST', '/api/auth/logout?transport_probe=1');
+                xhr.send();
+            }""")
+            shell.wait_for_function("() => probeCaptured()")
+            with shell.expect_response(lambda response: response.url == logout_probe) as uploaded:
+                pending[logout_probe].continue_()
             self.assertEqual(uploaded.value.status, 409)
             self.assertEqual(shell.request.get(f"{endpoint}/status").json()["user"]["username"], "transport-user")
         finally:
@@ -155,7 +234,9 @@ class AccountIsolationTests(RuntimeUiHarness):
             self.assertEqual(page.request.get(f"{self.base_url}/api/knowledge/docs/{private_docs['ui-admin']}").status, 404)
             self.assertEqual(page.request.put(f"{self.base_url}/api/knowledge/docs/{shared_doc}",
                                              data={"title": "not authorized"}).status, 403)
-            for username in ("isolation-alice", "isolation-bob", "ui-admin"):
+            switch_order = ("isolation-bob", "ui-admin", "isolation-alice")
+            for switch in range(20):
+                username = switch_order[switch % len(switch_order)]
                 login(username)
                 spaces = page.request.get(f"{self.base_url}/api/knowledge/spaces")
                 self.assertTrue(spaces.ok, spaces.text())

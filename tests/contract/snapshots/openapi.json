@@ -18580,6 +18580,16 @@
               "title": "Resource",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "pdf_version",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Pdf Version",
+              "type": "string"
+            }
           }
         ],
         "responses": {

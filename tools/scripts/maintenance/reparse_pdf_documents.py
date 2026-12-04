@@ -8,18 +8,17 @@ import argparse
 import json
 import re
 import shutil
-import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from features.knowledge.storage import POLICY_IMPORT_SOURCE, POLICY_IMPORT_TAG, file_sha256
+from foundation.database import connect_readonly
 from foundation.document_parser import MAX_PDF_BYTES, PDF_PARSER_REVISION, has_broken_text, parse_pdf
 
 
 def candidates(db, owner, space):
     # Read-only preview must not initialize or migrate the production database.
-    with sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True) as conn:
-        conn.row_factory = sqlite3.Row
+    with connect_readonly(db) as conn:
         return [dict(row) for row in conn.execute("""
             SELECT d.doc_id,d.user_id,d.space_id,d.source_file,d.original_sha256,
                    d.content_md,a.path

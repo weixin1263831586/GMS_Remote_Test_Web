@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from foundation.tasks import task_transition_allowed
+
 
 _ALLOWED_TRANSITIONS = {
     "assigned": {"dispatching", "stopping", "completed", "failed", "cancelled", "worker_lost"},
@@ -23,8 +25,7 @@ class InvalidJobTransitionError(ValueError):
 def validate_job_transition(from_status: str, to_status: str) -> None:
     if from_status == to_status:
         return
-    allowed = _ALLOWED_TRANSITIONS.get(from_status)
-    if allowed is None or to_status not in allowed:
+    if not task_transition_allowed(from_status, to_status, _ALLOWED_TRANSITIONS):
         raise InvalidJobTransitionError(
             f"invalid cluster job transition: {from_status or '<empty>'} -> {to_status}"
         )

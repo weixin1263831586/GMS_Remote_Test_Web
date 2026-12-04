@@ -4,7 +4,7 @@
     <meta name="gms-document-actor" content="{{ document_actor | default('anonymous') }}">
     <title>{{ initial_title | default('测试界面 - GMS远程测试') }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-    <link rel="preload" as="script" href="/static/js/browser-session.js?v=1">
+    <link rel="preload" as="script" href="/static/js/browser-session.js?v=2">
     <link rel="preload" as="script" href="/static/js/shell/shell-early-boot.js" fetchpriority="high">
     <link rel="stylesheet" href="/static/css/common.css?v=20261203-auth-upload-compact" data-shell-styles>
     <link rel="stylesheet" href="/static/css/markdown.css?v=20261203-code-metadata" data-shell-styles>
@@ -63,9 +63,9 @@
     <script src="/static/js/shell/shell-host-management.js?v=20260930-shell-split" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-workspace.js?v=20261203-identity-context" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-terminal-workspace.js?v=20261203-identity-context" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-user-management.js?v=20261203-account-private" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-device-management.js?v=20261130-click-feedback" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-device-groups.js?v=20261203-identity-closure" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-user-management.js?v=20261203" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-device-management.js?v=20261203" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-device-groups.js?v=20261203" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-uiaction.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-config-viewer.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-override.js?v=20261130-click-feedback" defer data-shell-runtime></script>
@@ -97,7 +97,8 @@
     <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
     <script src="/static/js/shell/logging.js?v=20261203-identity-closure" defer></script>
     <script src="/static/js/shell/status-polling.js?v=20261203-identity-context" defer></script>
-    <script src="/static/js/shell/ui-feedback.js?v=20261202-modal-final" defer></script>
+    <script src="/static/js/toast.js" defer></script>
+    <script src="/static/js/shell/ui-feedback.js?v=20261203" defer></script>
     <!-- 加载通用弹框管理 - 页面脚本依赖，须先于其执行 -->
     <script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final" defer></script>
   <script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final" defer></script>
@@ -106,15 +107,15 @@
     <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=20261202-ui-audit">
     <script src="/static/js/update-radar-settings.js?v=20261202-modal-residue-final" defer></script>
     <!-- 加载API调用工具 - 通知中心与页面脚本依赖，须先于其执行 -->
-    <script src="/static/js/api.js?v=20261203-browser-session" defer></script>
+    <script src="/static/js/api.js?v=20261203" defer></script>
     <script src="/static/js/shell/websocket-manager.js?v=20261105-aoa-device-refresh" defer></script>
     <script src="/static/js/shell/icon-auto.js?v=20260905-extract" defer></script>
     <script src="/static/js/shell/tools-render.js?v=20261128-component-audit" defer></script>
     <script src="/static/js/shell/websites.js?v=20261203-account-private" defer></script>
     <script src="/static/js/shell/server-sync.js?v=20261203-account-private" defer></script>
     <script src="/static/js/shell/dnd-sort.js?v=20260905-extract" defer></script>
-    <script src="/static/js/shell/vpn-proxy-panel.js?v=20261202-local-time" defer></script>
-    <script src="/static/js/gms-scan-controller.js?v=20261201-elevation" defer></script>
+    <script src="/static/js/shell/vpn-proxy-panel.js?v=20261203" defer></script>
+    <script src="/static/js/gms-scan-controller.js?v=20261203" defer></script>
     <script src="/static/js/shell/utility-tools.js?v=20261203-account-private" defer></script>
     <script src="/static/js/shell/weekly-report.js?v=20261202-summary-time" defer></script>
     <script src="/static/js/shell/arrow-nav.js?v=20260917-navigation-focus-anchor" defer></script>
@@ -141,7 +142,7 @@
     <script src="/static/js/pages/file-browser.js?v=20261202-local-time" defer></script>
     <script src="/static/js/pages/test-control.js?v=20261203-identity-context" defer></script>
     <script src="/static/js/shell/system-settings.js?v=20261128-button-convergence" defer></script>
-    <script src="/static/js/pages/test-reports.js?v=20261201-compact-table-cells" defer></script>
+    <script src="/static/js/pages/test-reports.js?v=20261203" defer></script>
     <script src="/static/js/pages/report-analysis.js?v=20261202-runtime-audit" defer></script>
     <script src="/static/js/pages/report-analysis-activity.js?v=20261119-shared-status-v2" defer></script>
     <script src="/static/js/pages/report-failure-workbench.js?v=20261119-hostlog-source" defer></script>
@@ -150,14 +151,14 @@
     <script src="/static/js/pages/agent-access.js?v=20261202-agent-token-refresh" defer></script>
     <script src="/static/js/pages/sdk-config.js?v=20261130-functional-review" defer></script>
     <script src="/static/js/pages/api-docs.js?v=20261202-tailscale-status" defer></script>
-    <script src="/static/js/pages/apk-analysis.js?v=20261128-table-header-theme" defer></script>
+    <script src="/static/js/pages/apk-analysis.js?v=20261203" defer></script>
     <script src="/static/js/pages/security-audit.js?v=20261203-identity-closure" defer></script>
     <script src="/static/js/pages/audit-disk.js?v=20261119-disk-interactions" defer></script>
     <!-- 加载主导航模块 - 使用 defer 异步加载，不阻塞页面渲染 -->
     <script src="/static/js/navigation.js?v=20261203-auth-upload-compact" defer crossorigin="anonymous"></script>
 
     <!-- 立即执行脚本，防止页面闪屏和导航栏跳转 -->
-<script src="/static/js/browser-session.js?v=1"></script>
+<script src="/static/js/browser-session.js?v=2"></script>
 <script src="/static/js/shell/shell-early-boot.js" fetchpriority="high"></script>
     <style>
         .sidebar-brand { cursor: pointer; user-select: none; }

@@ -11,6 +11,8 @@ from foundation.config import settings
 from foundation.error_model import ApiError
 from foundation.process_sync import hold_sync_lock, release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
+from foundation.tasks import run_periodic
+from foundation.timestamps import parse_utc
 
 from . import scanning
 from .models import utc_now
@@ -139,19 +141,19 @@ class RadarService:
                 return None
             self.notify(report_id)
         config = self.store.settings()
-        if config['enabled'] and config['next_run_at'] and config['next_run_at'] <= now.isoformat():
+        if config['enabled'] and config['next_run_at'] and parse_utc(config['next_run_at']) <= now:
             return self.start_scan('schedule', now=now)
         return None
 
     async def watch(self):
-        while not self.closing.is_set():
+        async def tick() -> None:
             try:
                 await asyncio.to_thread(self.tick)
             except ApiError as exc:
                 logger.debug('Radar scheduling skipped: %s', getattr(exc, 'message', None) or exc)
-            except Exception:
-                logger.exception('Radar scheduling failed')
-            await asyncio.sleep(30)
+
+        await run_periodic(tick, interval=30, logger=logger, name='Radar scheduling',
+                           stopped=self.closing.is_set)
 
 
 @lru_cache(maxsize=1)

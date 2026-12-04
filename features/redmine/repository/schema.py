@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, sqlite_transaction
 from foundation.timestamps import register_sqlite_time_functions, utc_iso
 
 from ..users import (
@@ -304,7 +304,7 @@ class RepositorySchemaMixin:
             VectorIndex(path).clear(namespace)
 
     def _reset_records(self) -> None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             conn.executescript(
                 """
                 DELETE FROM redmine_agent_issue_status_history;
@@ -323,27 +323,47 @@ class RepositorySchemaMixin:
 
     # Runs
 
-    def create_run(self, run_id: str, mode: str, window_start: str, window_end: str, max_issues: int) -> None:
-        with self.connect() as conn:
+    def create_run(self, run_id: str, mode: str, window_start: str, window_end: str, max_issues: int) -> bool:
+        started_at = utc_iso()
+        with sqlite_transaction(self.connect()) as conn:
+            if mode == "scheduled":
+                # The write transaction keeps the local-date claim atomic with
+                # insertion. A restart can observe a completed or interrupted run.
+                conn.execute("BEGIN IMMEDIATE")
+                cursor = conn.execute(
+                    """
+                    INSERT INTO redmine_agent_runs
+                    (run_id, status, mode, window_start, window_end, max_issues, started_at)
+                    SELECT ?, 'running', ?, ?, ?, ?, ?
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM redmine_agent_runs
+                        WHERE mode='scheduled'
+                          AND date(started_at, 'localtime') = date(?, 'localtime')
+                    )
+                    """,
+                    (run_id, mode, window_start, window_end, max_issues, started_at, started_at),
+                )
+                return cursor.rowcount == 1
             conn.execute(
                 """
                 INSERT OR REPLACE INTO redmine_agent_runs
                 (run_id, status, mode, window_start, window_end, max_issues, started_at)
                 VALUES (?, 'running', ?, ?, ?, ?, ?)
                 """,
-                (run_id, mode, window_start, window_end, max_issues, utc_iso()),
+                (run_id, mode, window_start, window_end, max_issues, started_at),
             )
+            return True
 
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
         columns = ", ".join(f"{key}=?" for key in fields)
         values = [self._json_value(value) if key.endswith("_json") else value for key, value in fields.items()]
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             conn.execute(f"UPDATE redmine_agent_runs SET {columns} WHERE run_id=?", [*values, run_id])
 
     def mark_stale_running_runs(self) -> int:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             cursor = conn.execute(
                 """
                 UPDATE redmine_agent_runs
@@ -357,7 +377,7 @@ class RepositorySchemaMixin:
             return cursor.rowcount
 
     def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_agent_runs ORDER BY instant_key(started_at) DESC LIMIT ?",
                 (max(1, min(limit, 100)),),
@@ -365,19 +385,19 @@ class RepositorySchemaMixin:
         return [self._decode_row(row) for row in rows]
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             row = conn.execute("SELECT * FROM redmine_agent_runs WHERE run_id=?", (run_id,)).fetchone()
         return self._decode_row(row) if row else None
 
     def get_latest_run(self) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM redmine_agent_runs WHERE status='done' ORDER BY instant_key(finished_at) DESC LIMIT 1"
             ).fetchone()
         return self._decode_row(row) if row else None
 
     def list_run_issues(self, run_id: str) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_agent_issues WHERE run_id=? ORDER BY priority_name, issue_id DESC",
                 (run_id,),

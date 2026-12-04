@@ -1,16 +1,17 @@
         // ==================== 设备管理功能 ====================
-        let devicesRefreshInterval = null;
+        let devicesPolling = null;
         let devicesEventRefreshTimer = null;
         let devicesManagementLoadPromise = null;
         let devicesManagementLoadScope = '';
+        let devicesManagementLoadSignal = null;
         let devicesManagementRefreshQueued = false;
         let devicesManagementClusterMode = false;
         let allDevices = [];  // 存储所有设备数据用于排序
         let currentSort = { field: null, direction: 'asc' };
 
         function stopDevicesAutoRefresh() {
-            if (devicesRefreshInterval) clearInterval(devicesRefreshInterval);
-            devicesRefreshInterval = null;
+            devicesPolling?.stop();
+            devicesPolling = null;
             clearTimeout(devicesEventRefreshTimer);
             devicesEventRefreshTimer = null;
         }
@@ -18,7 +19,7 @@
         // 后台标签页期间 WS 设备变化事件会被丢弃（hidden 时刷新直接返回）。
         // 回到前台时补一次刷新，避免插拔线后切回页面仍看到旧清单。
         document.addEventListener('visibilitychange', () => {
-            if (!document.hidden && currentPage === 'devices') {
+            if (!document.hidden && currentPage === 'devices' && (!devicesPolling || devicesPolling.signal.aborted)) {
                 scheduleDevicesManagementRefresh();
             }
         });
@@ -50,7 +51,7 @@
                     try {
                         if (await loadDevicesManagement(options)) showToast('设备列表已刷新', 'success');
                     } catch (error) {
-                        showToast(`设备列表刷新失败：${error.message}`, 'error');
+                        if (!isApiRequestCancelled(error)) showToast(`设备列表刷新失败：${error.message}`, 'error');
                     }
                 });
             }
@@ -62,9 +63,11 @@
                 showDevicesManagementLoadError(error);
                 throw error;
             }
+            const signal = options.signal ?? window.GmsPageLifecycle.signalFor('devices');
+            window.GmsApi.requireActiveRequest(signal);
             const requestedScope = requestedDevicesManagementScope();
             if (devicesManagementLoadPromise) {
-                if (devicesManagementLoadScope === requestedScope) {
+                if (devicesManagementLoadScope === requestedScope && !devicesManagementLoadSignal.aborted) {
                     // USB 插拔可能恰逢一次加载在途：在途结果基于旧清单，若
                     // 只复用它，本次变化要等 10s 周期才可见。去重命中时排定
                     // 一次"收尾补刷"（trailing，避免多个调用方叠加成连环刷新；
@@ -75,40 +78,42 @@
                     devicesManagementRefreshQueued = true;
                     return devicesManagementLoadPromise.finally(() => {
                         devicesManagementRefreshQueued = false;
-                        return loadDevicesManagement({trailing: true});
+                        if (!signal.aborted) return loadDevicesManagement({...options, trailing: true});
                     });
                 }
                 // A mode switch happened while the old scope was loading.
                 // Wait for it to settle, then start a fresh scoped request.
                 try { await devicesManagementLoadPromise; } catch (_) {}
-                return loadDevicesManagement();
+                return loadDevicesManagement(options);
             }
-            const pending = loadDevicesManagementOnce(requestedScope);
+            const pending = loadDevicesManagementOnce(requestedScope, signal);
             devicesManagementLoadPromise = pending;
             devicesManagementLoadScope = requestedScope;
+            devicesManagementLoadSignal = signal;
             try {
                 return await pending;
             } finally {
                 if (devicesManagementLoadPromise === pending) {
                     devicesManagementLoadPromise = null;
                     devicesManagementLoadScope = '';
+                    devicesManagementLoadSignal = null;
                 }
             }
         }
 
-        async function loadDevicesManagementOnce(requestedScope) {
+        async function loadDevicesManagementOnce(requestedScope, signal) {
             try {
                 const includeCluster = requestedScope === 'cluster';
                 const [resp, clusterResp, hostsResp, statusResp] = await Promise.all([
-                    fetch('/api/devices/management', { cache: 'no-store' }),
+                    fetch('/api/devices/management', { cache: 'no-store', signal }),
                     includeCluster
-                        ? fetch('/api/cluster/devices', { cache: 'no-store' }).catch(() => null)
+                        ? fetch('/api/cluster/devices', { cache: 'no-store', signal }).catch(() => null)
                         : Promise.resolve(null),
                     includeCluster
-                        ? fetch('/api/cluster/hosts', { cache: 'no-store' }).catch(() => null)
+                        ? fetch('/api/cluster/hosts', { cache: 'no-store', signal }).catch(() => null)
                         : Promise.resolve(null),
                     includeCluster
-                        ? fetch('/api/cluster/status', { cache: 'no-store' }).catch(() => null)
+                        ? fetch('/api/cluster/status', { cache: 'no-store', signal }).catch(() => null)
                         : Promise.resolve(null)
                 ]);
                 const data = resp.ok ? await resp.json() : {};
@@ -137,6 +142,7 @@
                     )
                 );
                 const hostsData = hostsResp && hostsResp.ok ? await hostsResp.json() : {};
+                window.GmsApi.requireActiveRequest(signal);
                 if (includeCluster && Array.isArray(hostsData.hosts)) {
                     // Reuse the directory fetched for device rendering when an
                     // action immediately opens a desktop/terminal. This avoids
@@ -236,7 +242,9 @@
                 // replacement request for the new mode.
                 // 每次刷新都同步最新分组定义（后端持续自动补全会改动 auto 分组，
                 // 不同步会导致新接入设备虽在 allDevices 中却不进组/不显示）
-                await mgmtLoadGroups();
+                window.GmsApi.requireActiveRequest(signal);
+                await mgmtLoadGroups(signal);
+                window.GmsApi.requireActiveRequest(signal);
                 // Group loading is another asynchronous boundary. Publish the
                 // inventory only after re-checking scope so a completed cluster
                 // request can never flash remote devices in single mode.
@@ -253,16 +261,15 @@
                     setupMgmtGroupDelegation();
                 }
 
-                // 启动自动刷新（每10秒）
-                if (currentPage === 'devices' && !devicesRefreshInterval) {
-                    devicesRefreshInterval = setInterval(() => {
-                        if (currentPage === 'devices' && !document.hidden) {
-                            loadDevicesManagement().catch(error => debugLog('[Devices] Auto refresh failed:', error));
-                        }
-                    }, 10000);
+                if (currentPage === 'devices' && (!devicesPolling || devicesPolling.signal.aborted)) {
+                    devicesPolling = window.gmsStartPolling(
+                        pollSignal => loadDevicesManagement({trailing: true, signal: pollSignal}),
+                        {interval: 10000, signal: window.GmsPageLifecycle.signalFor('devices')}
+                    );
                 }
                 return true;
             } catch (e) {
+                if (isApiRequestCancelled(e, signal)) throw e;
                 console.error('[Devices] Error loading devices:', e);
                 if (requestedDevicesManagementScope() === requestedScope && currentPage === 'devices') {
                     showDevicesManagementLoadError(e);

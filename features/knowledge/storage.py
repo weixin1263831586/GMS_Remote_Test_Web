@@ -15,7 +15,7 @@ from typing import Any
 
 from features.retrieval import PASSAGE_SIZE, passage_match, split_document
 from foundation.config import settings
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, sqlite_transaction
 from foundation.redaction import redact_sensitive_text
 from foundation.timestamps import register_sqlite_time_functions, utc_iso
 
@@ -158,7 +158,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             self._ensured_users.clear()
 
     def init_db(self) -> None:
-        with self._open_connection() as conn:
+        with sqlite_transaction(self._open_connection()) as conn:
             initialize_knowledge_schema(conn)
 
     def document_owners(self) -> set[str]:
@@ -169,11 +169,11 @@ class KnowledgeStore(KnowledgeVersionMixin):
         """Initialize only the public corpus and retire empty legacy presets."""
         if user_id in self._ensured_users:
             # Detect deletion of the runtime database before trusting the cache.
-            with self._connect():
+            with sqlite_transaction(self._connect()):
                 pass
             if user_id in self._ensured_users:
                 return
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             if user_id == PUBLIC_KNOWLEDGE_OWNER:
                 now = utc_iso()
                 conn.execute(
@@ -202,7 +202,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         """Resolve an existing private space; create one only for an actual implicit write."""
         self.ensure_default_spaces(user_id)
         hashed_id = _user_default_space_id(user_id, base_id)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 """SELECT space_id FROM knowledge_spaces
                    WHERE user_id=? AND space_id IN (?, ?)
@@ -235,7 +235,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
 
     def list_spaces(self, user_id: str) -> list[dict[str, Any]]:
         self.ensure_default_spaces(user_id)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 """SELECT s.*,
                           (SELECT COUNT(*) FROM knowledge_docs d WHERE d.user_id=s.user_id AND d.space_id=s.space_id) AS doc_count
@@ -257,7 +257,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             "created_at": now,
             "updated_at": now,
         }
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute(
                 """INSERT INTO knowledge_spaces
                    (space_id, user_id, name, icon, sort_order, created_at, updated_at)
@@ -270,7 +270,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
 
     def list_tree(self, user_id: str, space_id: str) -> list[dict[str, Any]]:
         self.ensure_default_spaces(user_id)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 """SELECT n.*,
                           d.doc_id,
@@ -287,7 +287,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         return [dict(r) for r in rows]
 
     def create_folder(self, user_id: str, space_id: str, title: str, parent_id: str = "") -> dict[str, Any]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             return self._insert_node(conn, user_id, space_id, "folder", title, parent_id)
 
@@ -426,12 +426,12 @@ class KnowledgeStore(KnowledgeVersionMixin):
         return record
 
     def has_node(self, user_id: str, node_id: str) -> bool:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             return conn.execute("SELECT 1 FROM knowledge_nodes WHERE user_id=? AND node_id=? AND archived=0",
                                 (user_id, node_id)).fetchone() is not None
 
     def get_doc(self, user_id: str, doc_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 """SELECT d.*, n.title, n.parent_id, n.type, n.archived
                    FROM knowledge_docs d
@@ -644,14 +644,14 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 or (expected_markdown is not None and doc["content_md"] != expected_markdown)):
             return None
         digest = hashlib.sha256(doc["content_md"].encode("utf-8")).hexdigest()
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute("""SELECT payload FROM knowledge_pdf_artifacts
                 WHERE user_id=? AND doc_id=? AND original_sha256=? AND markdown_sha256=?""",
                 (user_id, doc_id, doc["original_sha256"], digest)).fetchone()
         return json.loads(row[0]) if row else None
 
     def get_attachment(self, user_id, doc_id, attachment_id):
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute("""SELECT a.* FROM knowledge_attachments a JOIN knowledge_docs d ON d.doc_id=a.doc_id
                                   JOIN knowledge_nodes n ON n.node_id=d.node_id
                                   WHERE a.user_id=? AND d.user_id=? AND a.doc_id=? AND a.attachment_id=? AND n.archived=0""",
@@ -669,7 +669,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
     def move_node(self, user_id: str, node_id: str, parent_id: str = "", sort_order: int | None = None,
                   *, relative_to: str = "", position: str = "") -> bool:
         parent_id = parent_id or ""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             # 防环检查和父节点更新必须串行化；否则两个并发移动都可能在
             # 对方提交前通过检查，最终形成 A -> B -> A。
             conn.execute("BEGIN IMMEDIATE")
@@ -725,7 +725,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             return cur.rowcount > 0
 
     def delete_node(self, user_id: str, node_id: str) -> bool:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 """WITH RECURSIVE descendants(node_id, type) AS (
@@ -786,7 +786,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             params.append(tag)
         sql += " ORDER BY instant_key(d.updated_at) DESC, d.doc_id LIMIT ?"
         params.append(max(1, min(limit, 32)))
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             return [row[0] for row in conn.execute(sql, params)]
 
     def list_docs(
@@ -819,7 +819,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             params.append(tag)
         sql += " ORDER BY instant_key(d.updated_at) DESC LIMIT ?"
         params.append(limit)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(sql, params).fetchall()
             docs = [dict(r) for r in rows]
             tags_by_doc = self._tags_for_docs(conn, [doc["doc_id"] for doc in docs])
@@ -848,7 +848,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             params.append(tag)
         sql += " ORDER BY rank, instant_key(d.updated_at) DESC LIMIT ?"
         params.append(limit)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(sql, params).fetchall()
             docs = [dict(r) for r in rows]
             tags_by_doc = self._tags_for_docs(conn, [doc["doc_id"] for doc in docs])
@@ -872,7 +872,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         field = "lower(n.title || ' ' || coalesce(d.raw_content,'') || ' ' || coalesce(d.content_md,''))"
         sql += " AND (" + " OR ".join(f"instr({field}, ?) > 0" for _ in terms) + ")"
         sql += " ORDER BY instant_key(d.updated_at) DESC, d.doc_id LIMIT ?"
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             ids = [row[0] for row in conn.execute(sql, [*params, *terms, limit])]
         return [doc for key in ids if (doc := self.get_doc(user_id, key))]
 
@@ -934,7 +934,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
         return [row[3] for row in ranked[:limit]]
 
     def list_tags(self, user_id: str) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 """SELECT t.name AS tag, COUNT(dt.doc_id) AS count
                    FROM knowledge_tags t

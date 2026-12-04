@@ -9,6 +9,7 @@ from typing import Any
 
 from features.redmine.config import config_manager
 from features.redmine.service import RedmineService
+from foundation.tasks import run_periodic
 from foundation.timestamps import local_clock
 
 
@@ -30,33 +31,27 @@ def _load_scheduler_config() -> dict[str, Any]:
 
 
 async def _loop(service: RedmineService) -> None:
-    global _last_run_day
-    while True:
-        try:
-            sc = _load_scheduler_config()
-            now = local_clock()
-            day = now.strftime("%Y-%m-%d")
-            if now.hour == sc["scan_hour"] and now.minute == sc["scan_minute"] and _last_run_day != day:
-                _last_run_day = day
-                logger.info(
-                    "[RedmineAgentScheduler] starting scheduled scan (hour=%d, minute=%d, window=%dh, max=%d)",
-                    sc["scan_hour"], sc["scan_minute"], sc["scan_hours_window"], sc["scan_max_issues"],
-                )
-                try:
-                    result = await service.start_run(
-                        hours=sc["scan_hours_window"],
-                        max_issues=sc["scan_max_issues"],
-                        mode="scheduled",
-                    )
-                    logger.info("[RedmineAgentScheduler] scan start result: %s", result)
-                except Exception as exc:
-                    logger.error("[RedmineAgentScheduler] scan failed to start: %s", exc, exc_info=True)
-            await asyncio.sleep(30)
-        except asyncio.CancelledError:
-            break
-        except Exception as exc:
-            logger.error("[RedmineAgentScheduler] loop error: %s", exc, exc_info=True)
-            await asyncio.sleep(60)
+    async def tick() -> None:
+        global _last_run_day
+        sc = _load_scheduler_config()
+        now = local_clock()
+        day = now.date().isoformat()
+        if (now.hour, now.minute) != (sc["scan_hour"], sc["scan_minute"]) or _last_run_day == day:
+            return
+        _last_run_day = day
+        logger.info(
+            "[RedmineAgentScheduler] starting scheduled scan (hour=%d, minute=%d, window=%dh, max=%d)",
+            sc["scan_hour"], sc["scan_minute"], sc["scan_hours_window"], sc["scan_max_issues"],
+        )
+        result = await service.start_run(
+            hours=sc["scan_hours_window"],
+            max_issues=sc["scan_max_issues"],
+            mode="scheduled",
+        )
+        logger.info("[RedmineAgentScheduler] scan start result: %s", result)
+
+    await run_periodic(tick, interval=30, error_delay=60, logger=logger,
+                       name='Redmine scheduler tick')
 
 
 def start_redmine_agent_scheduler(

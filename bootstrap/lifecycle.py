@@ -31,6 +31,7 @@ from features.system.state import global_state
 from foundation.config import CLEANUP_INTERVAL_SECONDS
 from foundation.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
 from foundation.process_sync import controller_process_lock
+from foundation.tasks import run_periodic
 from foundation.timestamps import utc_iso
 
 
@@ -122,13 +123,11 @@ def _sync_knowledge_sources() -> None:
 
 
 async def _periodic_knowledge_sync() -> None:
-    await asyncio.sleep(15)
-    while True:
-        try:
-            await asyncio.to_thread(_sync_knowledge_sources)
-        except Exception:
-            logger.exception('Periodic knowledge synchronization failed')
-        await asyncio.sleep(300)
+    async def tick() -> None:
+        await asyncio.to_thread(_sync_knowledge_sources)
+
+    await run_periodic(tick, interval=300, initial_delay=15, logger=logger,
+                       name='Periodic knowledge synchronization')
 
 
 async def _dispatch_usb_events(app) -> None:

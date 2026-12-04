@@ -5,11 +5,12 @@ import subprocess
 import tarfile
 import urllib.request
 import zipfile
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import pytest
 
+from foundation.command_result import CommandResult
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURLError
 from worker import device_actions as _device_actions_module
 from worker.android_inspection import _aapt2_path
@@ -28,24 +29,36 @@ def test_aapt2_path_accepts_configured_worker_binary(tmp_path):
 
 def test_device_action_strips_worker_namespace_and_uses_argv():
     probe = [{"serial": "ABC", "state": "available"}]
-    completed = subprocess.CompletedProcess([], 0, stdout="rebooting\n", stderr="")
+    completed = CommandResult(stdout="rebooting\n", stderr="")
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run", return_value=completed
+        "worker.device_actions.run_local_command", return_value=completed
     ) as run:
         result = execute_device_action("reboot_bootloader", ["worker-246:ABC"])
     assert result["summary"] == {"total": 1, "success": 1, "failed": 0}
     assert run.call_args.args[0] == ["adb", "-s", "ABC", "reboot", "bootloader"]
-    assert run.call_args.kwargs["check"] is False
+    assert run.call_args.kwargs == {"timeout": 30}
+
+
+def test_remount_runs_both_steps_on_selected_serial():
+    with patch("worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]), patch(
+        "worker.device_actions.run_local_command", return_value=CommandResult()
+    ) as run:
+        result = execute_device_action("remount", ["worker-246:ABC"])
+    assert [call.args[0] for call in run.call_args_list] == [
+        ["adb", "-s", "ABC", "root"],
+        ["adb", "-s", "ABC", "remount"],
+    ]
+    assert result["summary"]["success"] == 1
 
 
 def test_wake_screen_targets_only_selected_devices_and_reports_failures():
     probe = [{"serial": serial, "state": "available"} for serial in ("ABC", "DEF", "OTHER")]
     responses = [
-        subprocess.CompletedProcess([], 0, stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr=""),
-        subprocess.CompletedProcess([], 1, stdout="", stderr="device offline"),
+        CommandResult(stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr=""),
+        CommandResult(code=1, stdout="", stderr="device offline"),
     ]
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run", side_effect=responses
+        "worker.device_actions.run_local_command", side_effect=responses
     ) as run:
         result = execute_device_action("wake_screen", ["worker-246:ABC", "worker-246:DEF"])
     from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND
@@ -61,12 +74,12 @@ def test_wake_screen_targets_only_selected_devices_and_reports_failures():
 def test_wake_screen_isolates_missing_device_timeout_and_locked_screen():
     probe = [{"serial": serial, "state": "available"} for serial in ("A", "B", "C")]
     responses = [
-        subprocess.TimeoutExpired("adb", 25),
-        subprocess.CompletedProcess([], 0, stdout="GMS_SCREEN=on\nGMS_KEYGUARD=locked", stderr=""),
-        subprocess.CompletedProcess([], 0, stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr=""),
+        CommandResult(code=-1, stderr="Command timed out", timed_out=True),
+        CommandResult(stdout="GMS_SCREEN=on\nGMS_KEYGUARD=locked", stderr=""),
+        CommandResult(stdout="GMS_SCREEN=on\nGMS_KEYGUARD=unlocked", stderr=""),
     ]
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run", side_effect=responses
+        "worker.device_actions.run_local_command", side_effect=responses
     ):
         result = execute_device_action("wake_screen", ["MISSING", "A", "B", "C"])
     assert result["summary"] == {"total": 4, "success": 1, "failed": 3}
@@ -82,23 +95,21 @@ def test_factory_reset_formats_userdata_in_fastbootd_and_verifies_reboot():
         if argv[0] == "fastboot" and argv[-1] == "is-userspace":
             # 第二次轮询起报告已进入 fastbootd。
             run_side_effect.userspace = True
-            return subprocess.CompletedProcess(
-                [], 0, stdout="is-userspace: yes\n")
+            return CommandResult(stdout="is-userspace: yes\n")
         if argv == ["fastboot", "devices"]:
-            return subprocess.CompletedProcess(
-                [], 0, stdout="ABC\tfastboot\n" if run_side_effect.in_fastboot else "")
+            return CommandResult(stdout="ABC\tfastboot\n" if run_side_effect.in_fastboot else "")
         if argv[-1] == "reboot":
             # 第一次 reboot 被吞（RK bootloader 实测行为），第二次才生效。
             run_side_effect.reboots = getattr(run_side_effect, "reboots", 0) + 1
             if run_side_effect.reboots >= 2:
                 run_side_effect.in_fastboot = False
-            return subprocess.CompletedProcess([], 0)
-        return subprocess.CompletedProcess([], 0, stdout="OKAY\n")
+            return CommandResult()
+        return CommandResult(stdout="OKAY\n")
 
     run_side_effect.in_fastboot = True
     run_side_effect.userspace = False
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run", side_effect=run_side_effect
+        "worker.device_actions.run_local_command", side_effect=run_side_effect
     ) as run, patch("worker.device_actions.time.sleep"):
         result = execute_device_action("factory_reset", ["worker-246:ABC"])
     assert result["summary"] == {"total": 1, "success": 1, "failed": 0}
@@ -117,15 +128,15 @@ def test_factory_reset_fails_when_fastbootd_not_reachable():
 
     def run_side_effect(argv, **kwargs):
         if argv == ["fastboot", "devices"]:
-            return subprocess.CompletedProcess([], 0, stdout="ABC\tfastboot\n")
+            return CommandResult(stdout="ABC\tfastboot\n")
         # getvar is-userspace 永远不报 yes → 判定无法可靠擦除。
-        return subprocess.CompletedProcess([], 0, stdout="is-userspace: no\n", stderr="")
+        return CommandResult(stdout="is-userspace: no\n", stderr="")
 
     # 等待窗口缩到 1s：sleep 已被置空，deadline 仍基于真实 monotonic，
     # 否则该测试会空转真实 90s。
     with patch.object(_device_actions_module, "FACTORY_RESET_FASTBOOTD_WAIT_SECONDS", 1), \
         patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run", side_effect=run_side_effect
+        "worker.device_actions.run_local_command", side_effect=run_side_effect
     ), patch("worker.device_actions.time.sleep"):
         result = execute_device_action("factory_reset", ["worker-246:ABC"])
     assert result["results"][0]["success"] is False
@@ -182,9 +193,9 @@ def test_usbip_action_rejects_shell_metacharacters_before_native_execution():
 
 def test_wifi_credentials_are_quoted_and_passed_through_stdin():
     probe = [{"serial": "ABC", "state": "available"}]
-    completed = subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+    completed = CommandResult(stdout="ok", stderr="")
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run", return_value=completed
+        "worker.device_actions.run_local_command", return_value=completed
     ) as run:
         result = execute_device_action("wifi", ["worker-246:ABC"], {
             "ssid": "lab wifi; touch /tmp/no", "password": "p a$s",
@@ -195,14 +206,14 @@ def test_wifi_credentials_are_quoted_and_passed_through_stdin():
     assert run.call_args_list[1].args[0] == [
         "adb", "-s", "ABC", "shell",
     ]
-    assert run.call_args_list[1].kwargs["input"] == "cmd wifi connect-network 'lab wifi; touch /tmp/no' wpa2 'p a$s'\n"
+    assert run.call_args_list[1].kwargs["input_text"] == "cmd wifi connect-network 'lab wifi; touch /tmp/no' wpa2 'p a$s'\n"
     assert all(call.kwargs.get("shell") is not True for call in run.call_args_list)
 
 
 def test_wifi_action_rejects_control_characters_before_device_shell():
     probe = [{"serial": "ABC", "state": "available"}]
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run"
+        "worker.device_actions.run_local_command"
     ) as run:
         try:
             execute_device_action("wifi", ["worker-246:ABC"], {
@@ -221,12 +232,12 @@ def test_scrcpy_action_is_scoped_to_serial_and_starts_detached_process():
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
         "worker.device_actions.shutil.which", return_value="/usr/bin/scrcpy"
     ), patch("worker.device_actions.Path.iterdir", return_value=[]), patch(
-        "worker.device_actions.subprocess.Popen", return_value=process
+        "worker.device_actions.start_detached_process", return_value=process
     ) as popen:
         result = execute_device_action("scrcpy_start", ["worker-246:ABC"], {"display": ":1"})
     argv = popen.call_args.args[0]
     assert argv[:3] == ["/usr/bin/scrcpy", "-s", "ABC"]
-    assert popen.call_args.kwargs["start_new_session"] is True
+    assert popen.call_args.kwargs["stdin"] == subprocess.DEVNULL
     assert popen.call_args.kwargs["env"]["DISPLAY"] == ":1"
     assert result["results"][0]["pid"] == 1234
 
@@ -726,14 +737,14 @@ def test_firmware_flash_requires_worker_staging_and_exactly_one_loader(tmp_path)
     config = WorkerConfig(worker_id="w", controller_url="https://controller", token="t",
                           data_root=data_root, suite_roots=[tmp_path / "suites"])
     responses = [
-        subprocess.CompletedProcess([], 0, stdout="", stderr=""),
-        subprocess.CompletedProcess([], 0, stdout="List of rockusb connected(1)\n", stderr=""),
-        subprocess.CompletedProcess([], 0, stdout="Download Firmware Success", stderr=""),
+        CommandResult(stdout="", stderr=""),
+        CommandResult(stdout="List of rockusb connected(1)\n", stderr=""),
+        CommandResult(stdout="Download Firmware Success", stderr=""),
     ]
     with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
         "worker.device_actions.probe_devices", return_value=[{"serial": "ABC"}]
     ), patch("worker.device_actions.time.sleep"), patch(
-        "worker.device_actions.subprocess.run", side_effect=responses
+        "worker.device_actions.run_local_command", side_effect=responses
     ) as run:
         result = flash_firmware(config, image, ["worker-246:ABC"])
     assert result["success"] is True
@@ -751,17 +762,17 @@ def test_firmware_flash_accepts_device_already_in_fastboot(tmp_path):
     config = WorkerConfig(worker_id="w", controller_url="https://controller", token="t",
                           data_root=data_root, suite_roots=[tmp_path / "suites"])
     responses = [
-        subprocess.CompletedProcess([], 0, stdout="", stderr=""),
-        subprocess.CompletedProcess([], 0, stdout="List of devices attached\nABC\tdevice\n", stderr=""),
-        subprocess.CompletedProcess([], 0, stdout="", stderr=""),
-        subprocess.CompletedProcess([], 0, stdout="List of rockusb connected(1)\n", stderr=""),
-        subprocess.CompletedProcess([], 0, stdout="Download Firmware Success", stderr=""),
+        CommandResult(stdout="", stderr=""),
+        CommandResult(stdout="List of devices attached\nABC\tdevice\n", stderr=""),
+        CommandResult(stdout="", stderr=""),
+        CommandResult(stdout="List of rockusb connected(1)\n", stderr=""),
+        CommandResult(stdout="Download Firmware Success", stderr=""),
     ]
     with patch.dict("os.environ", {"GMS_WORKER_UPGRADE_TOOL": str(tool)}), patch(
         "worker.device_actions.probe_devices",
         return_value=[{"serial": "ABC", "state": "fastboot"}],
     ), patch("worker.device_actions.time.sleep"), patch(
-        "worker.device_actions.subprocess.run", side_effect=responses
+        "worker.device_actions.run_local_command", side_effect=responses
     ) as run:
         result = flash_firmware(config, image, ["worker-246:ABC"])
 
@@ -772,45 +783,6 @@ def test_firmware_flash_accepts_device_already_in_fastboot(tmp_path):
         ["adb", "-s", "ABC", "reboot", "loader"],
     ]
     assert result["success"] is True
-
-
-def test_run_with_output_stream_reports_lines_without_trailing_newline():
-    """select 就绪后用 os.read 取字节；不完整行不再阻塞 readline。
-
-    回归：text 流 readline() 在"有数据但无换行符"时会阻塞等待剩余
-    输出，击穿 select 的 1s 轮询窗口，超时杀进程失效。
-    """
-    import os as _os
-
-    from worker import device_actions
-
-    received: list[str] = []
-
-    class FakeStream:
-        def __init__(self, fd):
-            self._fd = fd
-
-        def fileno(self):
-            return self._fd
-
-    r, w = _os.pipe()
-    process = Mock()
-    process.stdout = FakeStream(r)
-    # 写入无换行的输出后关闭写端，触发 EOF 路径
-    _os.write(w, b"progress 50%")
-    _os.close(w)
-    process.poll.return_value = 0
-    process.returncode = 0
-    try:
-        with patch("worker.device_actions.subprocess.Popen",
-                   return_value=process):
-            result = device_actions._run_with_output_stream(
-                ["fake"], timeout=5,
-                on_output=lambda line, _: received.append(line))
-    finally:
-        _os.close(r)
-    assert received == ["progress 50%"]
-    assert result["returncode"] == 0
 
 
 def _getaddrinfo_response(address):
@@ -920,8 +892,8 @@ def test_suite_download_part_file_carries_unique_suffix(tmp_path):
 def test_adb_reconnect_rebuilds_half_dead_transport():
     from worker.device_actions import _adb_reconnect
 
-    with patch("worker.device_actions.subprocess.run",
-               return_value=Mock(returncode=0)) as run:
+    with patch("worker.device_actions.run_local_command",
+               return_value=CommandResult()) as run:
         assert _adb_reconnect("ABC") is True
     assert run.call_args.args[0] == ["adb", "-s", "ABC", "reconnect"]
 
@@ -929,10 +901,10 @@ def test_adb_reconnect_rebuilds_half_dead_transport():
 def test_adb_reconnect_survives_missing_or_hung_adb():
     from worker.device_actions import _adb_reconnect
 
-    with patch("worker.device_actions.subprocess.run", side_effect=OSError("no adb")):
+    with patch("foundation.processes.subprocess.Popen", side_effect=OSError("no adb")):
         assert _adb_reconnect("ABC") is False
-    with patch("worker.device_actions.subprocess.run",
-               side_effect=subprocess.TimeoutExpired(cmd="adb", timeout=5)):
+    with patch("worker.device_actions.run_local_command",
+               return_value=CommandResult(code=-1, stderr="Command timed out", timed_out=True)):
         assert _adb_reconnect("ABC") is False
 
 

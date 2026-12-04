@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from foundation.processes import run_local_command, start_detached_process
+from foundation.processes import run_local_command, run_local_stream, start_detached_process
 
 
 class ProcessHelperTests(unittest.TestCase):
@@ -59,6 +59,35 @@ class ProcessHelperTests(unittest.TestCase):
                                    cancel_event=threading.Event())
         self.assertTrue(result.ok)
         self.assertIn("done", result.stdout)
+
+    def test_cancellable_command_delivers_full_stdin_to_a_slow_reader(self):
+        payload = "value\n" * 50_000
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys, time; time.sleep(1.1); print(len(sys.stdin.read()))",
+        ], input_text=payload, timeout=5, cancel_event=threading.Event())
+        self.assertTrue(result.ok, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(len(payload)))
+
+    def test_stream_reports_unterminated_line_and_bounds_retained_output(self):
+        lines = []
+        result = run_local_stream(
+            [sys.executable, "-c", "print('x' * 512); print('progress 50%', end='')"],
+            timeout=5, on_line=lines.append, tail_bytes=32,
+        )
+        self.assertTrue(result.ok, result.stderr)
+        self.assertEqual(lines, ["x" * 512, "progress 50%"])
+        self.assertEqual(len(result.stdout), 32)
+        self.assertTrue(result.stdout.endswith("progress 50%"))
+
+    def test_stream_times_out_with_pending_line(self):
+        result = run_local_stream(
+            [sys.executable, "-c", "import time; print('progress', end='', flush=True); time.sleep(30)"],
+            timeout=1, on_line=lambda _: None,
+        )
+        self.assertFalse(result.ok)
+        self.assertTrue(result.timed_out)
+        self.assertEqual(result.stdout, "progress")
 
     def test_start_detached_process_starts_reaper_thread(self):
         process = Mock()

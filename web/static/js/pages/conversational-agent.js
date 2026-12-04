@@ -1044,24 +1044,15 @@ function exportAgentSessionTranscript() {
     showToast('会话记录已导出', 'success');
 }
 
-async function fetchAgentSession() {
+async function fetchAgentSession(pageSignal = window.GmsPageLifecycle?.signalFor('agent')) {
     if (!agentSessionId || agentMutationPending || agentPollFlight) return;
     const token = {epoch: agentRequestEpoch, sessionId: agentSessionId, controller: new AbortController()};
     agentPollFlight = token;
-    const requestedSession = token.sessionId;
-    const timeout = setTimeout(() => token.controller.abort(), 15000);
+    const signal = pageSignal ? AbortSignal.any([pageSignal, token.controller.signal]) : token.controller.signal;
     try {
-        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(requestedSession)}`, {
-            signal: token.controller.signal
+        const result = await window.GmsApi.requestJson(`/api/agent/sessions/${encodeURIComponent(token.sessionId)}`, {
+            signal, timeoutMs: 15000
         });
-        if (!isCurrentAgentRequest(token)) return;
-        if (!response.ok) {
-            // 会话真的不存在才丢掉本地 id。502/503/504 是轮询抖动，
-            // 清掉会话会把仍在服务端运行的分析变成空白对话。
-            if (response.status === 404) newAgentSession();
-            return;
-        }
-        const result = await response.json();
         if (!isCurrentAgentRequest(token)) return;
         if (result.data?.expired) {
             newAgentSession();
@@ -1074,9 +1065,10 @@ async function fetchAgentSession() {
             if (planningFinished) readLatestAgentPolicy(session);
         }
     } catch (error) {
-        if (error.name !== 'AbortError') debugLog('[Agent] session fetch failed:', error);
+        if (signal.aborted || !isCurrentAgentRequest(token)) return;
+        if (error.status === 404) newAgentSession();
+        else debugLog('[Agent] session fetch failed:', error);
     } finally {
-        clearTimeout(timeout);
         if (agentPollFlight === token) agentPollFlight = null;
     }
 }
@@ -1088,15 +1080,17 @@ function readLatestAgentPolicy(session) {
 }
 
 function startAgentPolling() {
-    if (agentPollTimer) return;
-    agentPollTimer = setInterval(fetchAgentSession, 3000);
+    if (agentPollTimer || currentPage !== 'agent') return;
+    agentPollTimer = window.gmsStartPolling(fetchAgentSession, {
+        interval: 3000, signal: window.GmsPageLifecycle?.signalFor('agent')
+    });
 }
 
 function stopAgentPolling() {
-    if (agentPollTimer) {
-        clearInterval(agentPollTimer);
-        agentPollTimer = null;
-    }
+    agentPollTimer?.stop();
+    agentPollTimer = null;
+    agentPollFlight?.controller.abort();
+    agentPollFlight = null;
 }
 
 async function sendAgentMessage(execute = false, overrideMessage = '') {

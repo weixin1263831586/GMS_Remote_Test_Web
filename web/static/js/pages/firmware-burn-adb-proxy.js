@@ -15,24 +15,24 @@ async function openAdbProxyModal() {
     message.textContent = '正在读取设备来源和接入主机...';
     submit.disabled = true;
     ModalManager.open('adb-proxy-modal');
-    startAdbProxyDeviceRefresh();
+    const {signal} = startAdbProxyDeviceRefresh();
     try {
-        adbProxyStatus = await apiCall('/api/adb-forward/status', 'GET');
+        adbProxyStatus = await apiCall('/api/adb-forward/status', 'GET', null, {signal});
         state.adbForwardRunning = Boolean(adbProxyStatus.connected);
         renderAdbProxyAssignments();
         renderAdbProxyHosts();
         updateAdbProxyButton();
     } catch (error) {
+        if (signal.aborted || error.name === 'AbortError') return;
         if (!hadRenderedAssignments) assignments.textContent = '接入状态读取失败';
         message.textContent = `加载ADB接入信息失败：${error.message}`;
         addLogEntry('加载ADB接入信息失败: ' + error.message, 'error');
     } finally {
-        assignments.setAttribute('aria-busy', 'false');
+        if (!signal.aborted) assignments.setAttribute('aria-busy', 'false');
     }
 }
 
 function closeAdbProxyModal() {
-    stopAdbProxyDeviceRefresh();
     ModalManager.close('adb-proxy-modal');
 }
 
@@ -51,43 +51,34 @@ function adbProxySelectionSnapshot() {
 }
 
 function stopAdbProxyDeviceRefresh() {
-    if (adbProxyDeviceRefreshTimer) clearInterval(adbProxyDeviceRefreshTimer);
-    adbProxyDeviceRefreshTimer = null;
-    adbProxyDeviceRefreshRunning = false;
+    adbProxyDevicePolling?.stop();
+    adbProxyDevicePolling = null;
 }
 
 function startAdbProxyDeviceRefresh() {
     stopAdbProxyDeviceRefresh();
-    const refresh = async () => {
-        if (
-            !ModalManager.isOpen('adb-proxy-modal')
-            || adbProxyDeviceRefreshRunning
-            || adbProxyOperationRunning
-        ) return;
-        adbProxyDeviceRefreshRunning = true;
+    adbProxyDevicePolling = window.gmsStartPolling(async signal => {
+        if (adbProxyOperationRunning || document.getElementById('adb-proxy-assignments')?.getAttribute('aria-busy') === 'true') return;
         const selection = adbProxySelectionSnapshot();
         try {
-            adbProxyStatus = await apiCall(
+            const status = await apiCall(
                 '/api/adb-forward/status',
                 'GET',
                 null,
-                {background: true, silentToast: true}
+                {background: true, silentToast: true, signal}
             );
+            if (adbProxyOperationRunning || signal.aborted) return;
+            adbProxyStatus = status;
             state.adbForwardRunning = Boolean(adbProxyStatus.connected);
             renderAdbProxyAssignments();
             renderAdbProxyHosts(selection);
             updateAdbProxyButton();
         } catch (error) {
-            debugLog('[ADB Proxy] automatic source refresh failed:', error.message);
-        } finally {
-            adbProxyDeviceRefreshRunning = false;
+            if (!signal.aborted) debugLog('[ADB Proxy] automatic source refresh failed:', error.message);
         }
-    };
-    adbProxyDeviceRefreshTimer = setInterval(
-        () => void refresh(),
-        DEVICE_ROUTING_REFRESH_INTERVAL_MS
-    );
+    }, {interval: DEVICE_ROUTING_REFRESH_INTERVAL_MS});
     ModalManager.onClose('adb-proxy-modal', stopAdbProxyDeviceRefresh);
+    return adbProxyDevicePolling;
 }
 
 function adbProxyHostLabel(host) {

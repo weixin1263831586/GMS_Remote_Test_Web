@@ -2,7 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from foundation.websocket_registry import WebSocketRegistry, send_to_owner, send_public
+from foundation.websocket_registry import WebSocketRegistry, send_public, send_to_owner
 
 
 def test_registry_owner_and_transport_lifetimes():

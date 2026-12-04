@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from foundation.tasks import task_transition_allowed
 from foundation.timestamps import utc_iso_precise as utc_now_iso
 
 
@@ -80,9 +81,9 @@ def validate_run_transition(from_status: str, to_status: str) -> None:
         return
     if from_status in TERMINAL_STATUSES:
         raise ValueError(f"terminal automation run cannot transition: {from_status} -> {to_status}")
-    allowed = set(_RUN_FORWARD_TRANSITIONS.get(from_status, set()))
-    allowed.update({RUN_STATUS_CANCELLED, RUN_STATUS_FAILED})
-    if to_status not in allowed:
+    if to_status not in {RUN_STATUS_CANCELLED, RUN_STATUS_FAILED} and not task_transition_allowed(
+        from_status, to_status, _RUN_FORWARD_TRANSITIONS
+    ):
         raise ValueError(f"invalid automation run transition: {from_status} -> {to_status}")
 
 

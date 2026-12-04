@@ -83,42 +83,20 @@ function aoaSessionModeChanged() {
         : '连续回放：整段保持 USB/HID 连接');
 }
 
-function aoaMessage(error) {
-    const detail = error?.detail || error?.error || error;
-    if (typeof detail === 'string') return detail;
-    const text = detail?.message || detail?.detail || '';
-    if (text) return String(text);
-    // 兜底返回空串：调用方回落到 "HTTP <status>"，避免渲染成无意义的 "{}"。
-    return '';
-}
-
 async function aoaApi(path, options = {}) {
-    const {timeoutMs = 0, ...fetchOptions} = options;
-    const request = {...fetchOptions, headers: {...(fetchOptions.headers || {})}};
+    const request = {...options, headers: {...(options.headers || {})}};
     if (request.body && typeof request.body !== 'string') {
         request.headers['Content-Type'] = 'application/json';
         request.body = JSON.stringify(request.body);
     }
-    const controller = timeoutMs ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    if (controller) request.signal = controller.signal;
     try {
-        const response = await fetch(path, request);
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload.success === false) {
-            const error = new Error(aoaMessage(payload) || `HTTP ${response.status}`);
-            error.status = response.status;
-            // 结构化失败标记（如 calibration_app_missing）随错误对象透传，
-            // 调用方据此给出可执行的引导而不是裸错误文案。
-            const detail = payload.detail || payload.error || {};
-            for (const key of ['calibration_app_missing', 'reconcile_required']) {
-                if (detail && typeof detail === 'object' && detail[key]) error[key] = true;
-            }
-            throw error;
-        }
+        const payload = await window.GmsApi.requestJson(path, request);
         return payload.data || payload;
-    } finally {
-        if (timer !== null) clearTimeout(timer);
+    } catch (error) {
+        for (const key of ['calibration_app_missing', 'reconcile_required']) {
+            if (error.details?.[key]) error[key] = true;
+        }
+        throw error;
     }
 }
 

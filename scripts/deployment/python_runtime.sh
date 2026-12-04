@@ -119,6 +119,10 @@ PY
     return 1
 }
 
+gms_probe_pdf_python() {
+    "$@" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) and sys.version_info.releaselevel == "final" and hasattr(sys, "get_int_max_str_digits") else 3)'
+}
+
 # Read-only PDF decoder preflight mirroring foundation/document_parser.py:
 # GMS_PDF_PYTHON, then <project>/.venv-pdf/bin/python, else the Web service
 # interpreter itself, which must be Python 3.11+ with Docling. Prints
@@ -130,7 +134,7 @@ gms_pdf_runtime_status() {
         as_user=(sudo -H -u "$service_user" --)
     fi
     configured="${GMS_PDF_PYTHON:-}"
-    [[ "$configured" == /*/bin/python ]] || configured=""
+    [[ -z "$configured" || "$configured" == /* ]] || { printf 'missing\n'; return 0; }
     decoder="${configured:-${project}/.venv-pdf/bin/python}"
     if [[ -z "$configured" && ! -e "$decoder" ]]; then
         # A compiled gms-runtime embeds the parser; its decoder wiring is not in place.
@@ -138,13 +142,13 @@ gms_pdf_runtime_status() {
         decoder="$service_python"
     fi
     "${as_user[@]}" test -x "$decoder" || { printf 'missing\n'; return 0; }
-    "${as_user[@]}" "$decoder" -c 'import sys; sys.exit(3 if sys.version_info < (3, 11) else 0)' 2>/dev/null || rc=$?
+    gms_probe_pdf_python "${as_user[@]}" "$decoder" 2>/dev/null || rc=$?
     case "$rc" in
         0) ;;
         3) printf 'missing\n'; return 0 ;;
         *) printf 'unknown\n'; return 0 ;;
     esac
-    if "${as_user[@]}" "$decoder" -c 'import docling.document_converter, rapidocr, onnxruntime' 2>/dev/null; then
+    if "${as_user[@]}" "$decoder" -c 'import docling.document_converter, rapidocr, onnxruntime; from transformers import AutoImageProcessor' 2>/dev/null; then
         printf 'ready\n'
     else
         printf 'missing\n'

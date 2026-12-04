@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, sqlite_transaction
 
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ class ApkTaskStore:
         self._initialize()
 
     def _initialize(self) -> None:
-        with self._schema_lock, self._open_connection() as conn:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
@@ -80,7 +80,7 @@ class ApkTaskStore:
         owner_id = str(payload.get("owner_id") or "").strip()
         if not owner_id:
             raise ValueError("APK task owner_id is required")
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute(
                 """INSERT INTO apk_analysis_tasks
                        (task_id, owner_id, status, timestamp, payload_json)
@@ -104,7 +104,7 @@ class ApkTaskStore:
             )
 
     def get(self, task_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 "SELECT payload_json FROM apk_analysis_tasks WHERE task_id=?",
                 (task_id,),
@@ -112,7 +112,7 @@ class ApkTaskStore:
         return json.loads(str(row["payload_json"])) if row else None
 
     def list(self) -> dict[str, dict[str, Any]]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 """SELECT task_id, payload_json FROM apk_analysis_tasks
                    ORDER BY timestamp DESC"""
@@ -123,7 +123,7 @@ class ApkTaskStore:
         }
 
     def delete(self, task_id: str) -> bool:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             cursor = conn.execute(
                 "DELETE FROM apk_analysis_tasks WHERE task_id=?",
                 (task_id,),
@@ -131,7 +131,7 @@ class ApkTaskStore:
         return cursor.rowcount == 1
 
     def known_task_ids(self) -> set[str]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT task_id FROM apk_analysis_tasks"
             ).fetchall()

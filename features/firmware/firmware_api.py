@@ -23,7 +23,6 @@ from features.devices import (
 )
 from features.test_execution import get_default_suites_path
 from features.users import get_client_username_from_request
-from foundation.websocket_registry import has_notification_target
 from foundation.cluster_port import (
     release_local_firmware_recovery,
     validate_local_firmware_recovery,
@@ -32,6 +31,7 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.files import sha256_file, sha256_stream
 from foundation.responses import error_response, success_response
 from foundation.uploads import upload_temp_root
+from foundation.websocket_registry import has_notification_target
 
 from . import chunk_uploads, runtime
 from .api_helpers import (

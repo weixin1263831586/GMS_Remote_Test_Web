@@ -45,7 +45,7 @@ Web「系统架构」除平台总览外提供七个专项拓扑。设备连接�
 
 基础机制专题：
 
-- [统一身份与资源归属](identity-topology.mmd)：`features/auth/access.py` 的 IdentityContext 区分 user_id、actor_id、owner_id、host_id；`features/users/clients.py` 提供公共解析接口。Host 仅按需解析用于主机路由，机器主体使用显式账号归属。Shell、工作区和设备审批页共享浏览器会话层，旧页面的同源请求按文档 Actor 校验。公共知识使用独立属主，后台任务保留原始归属和授权。
+- [统一身份与资源归属](identity-topology.mmd)：`features/auth/access.py` 的 IdentityContext 区分 user_id、actor_id、owner_id、host_id；`features/users/clients.py` 提供公共解析接口。Host 仅按需解析用于主机路由，机器主体使用显式账号归属。Shell、工作区和设备审批页共享浏览器会话层，旧页面的同源请求按文档 Actor 校验。报告、设备、用户管理和 VPN 状态刷新使用共享轮询，按页面、弹框或账号会话释放。公共知识使用独立属主，后台任务保留原始归属和授权。
 - [知识空间与私人助理](knowledge-assistant-topology.mmd)：Knowledge 负责文档、版本及权限；Retrieval 负责结构化索引、混合检索和证据召回；Assistant 经知识路由核验原文引用并输出回答。公共知识库管理员可维护、登录用户可读，私有知识按 Owner 隔离；授权规范仍受来源、版本及模型授权约束。此图描述当前机制，不代表全仓库隔离和实机验收已经完成。
 
 USB/IP 数据面中设备**物理连接在 Source 主机**，Worker 使用 `vhci_hcd` 虚拟 USB 总线访问设备；[USB/IP 拓扑](usbip-topology.mmd) 不应画成设备重新物理连接 Worker。本地 USB 烧写与 Windows Source-side Flash 是两条不同的路径，见 [固件烧写拓扑](firmware-topology.mmd) 和 ADR 0005；Linux Source 的整包固件烧写尚未实现，拒绝而不是跨 USB/IP 勉强继续。
@@ -92,6 +92,7 @@ Worker 与 Controller 之间通过带 Token 的 HTTP(S) API 进行注册、Heart
 - `features.knowledge` 提供公共联邦检索：Android Internals Wiki、CDD 与 Web 文档经 Provider 索引、RRF 排序及来源状态返回；命中为 `background`，不构成已验证根因。Wiki 的源码锚点可引导匹配版本的 SDK / CodeSearch 验证。
 - Redmine 从证据快照解析标识符和 Android 版本，召回官方引用及 Web 规范。账号授权导入的 PDF / HTML 仅在工单分析启动或继续模型调用前校验账号、文档版本和实际模型目录后使用。Partner 扫描使用共享来源身份，其认证政策不进入模型；有权使用的规范可通过账号文件导入。规范引用可以说明要求和适用条件，根因仍须结合工单证据。
 - 外部网页索引每个来源保留最近八个修订（包括当前修订），版本对比使用当前修订，精确引用可查询仍在保留期内的条款。
+- 私有文档按 Owner、模型和片段内容复用向量。编辑导致偏移变化时，查询按照当前文档重新定位证据，证据引用绑定当前版本。旧引用在文档版本更新后返回失效。
 - 分析 Worker 使用只读证据工具、证据门禁与逐段结论复核；缺失证据须显式说明。设备验证是独立受控动作，报告或修复建议不意味着自动执行、提交 Gerrit 或回写工单。诊断状态与报告是权威结果，Web / Agent 通过读模型与 run_id 消费。
 
 ## 代码组织

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import socket
+from contextlib import asynccontextmanager
 
+import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
 from .outbound import ResolvedOutboundTarget, UnsafeOutboundURL, normalized_hostname
@@ -31,3 +33,20 @@ class PinnedOutboundResolver(AbstractResolver):
 
     async def close(self) -> None:
         return None
+
+
+@asynccontextmanager
+async def pinned_http_session(target: ResolvedOutboundTarget, *, timeout: float, ssl=True,
+                              auth=None, headers=None):
+    """Own a scoped connection pool for a previously authorized, resolved origin."""
+    connector = aiohttp.TCPConnector(
+        ssl=ssl, resolver=PinnedOutboundResolver(target), use_dns_cache=False,
+    )
+    try:
+        async with aiohttp.ClientSession(
+            connector=connector, connector_owner=False, trust_env=False,
+            timeout=aiohttp.ClientTimeout(total=timeout), auth=auth, headers=headers,
+        ) as session:
+            yield session
+    finally:
+        await connector.close()

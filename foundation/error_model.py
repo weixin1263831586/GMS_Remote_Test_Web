@@ -25,6 +25,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import uuid4
@@ -34,6 +36,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 
+request_correlation: ContextVar[tuple[str, str] | None] = ContextVar('request_correlation', default=None)
+
+
 # 错误码表：code → HTTP status。唯一真源，路由不得自造映射。
 API_ERROR_CODES: dict[str, int] = {
     'MALFORMED_REQUEST': 400,
@@ -41,7 +46,9 @@ API_ERROR_CODES: dict[str, int] = {
     'FORBIDDEN': 403,
     'NOT_FOUND': 404,
     'STATE_CONFLICT': 409,
+    'PAYLOAD_TOO_LARGE': 413,
     'INVALID_SEMANTICS': 422,
+    'RATE_LIMITED': 429,
     'INTERNAL_ERROR': 500,
     'UPSTREAM_FAILURE': 502,
     'DEPENDENCY_UNAVAILABLE': 503,
@@ -110,8 +117,16 @@ class ApiError(Exception):
         return cls(code='STATE_CONFLICT', message=message, **kwargs)
 
     @classmethod
+    def payload_too_large(cls, message: str, **kwargs: Any) -> ApiError:
+        return cls(code='PAYLOAD_TOO_LARGE', message=message, **kwargs)
+
+    @classmethod
     def invalid_semantics(cls, message: str, **kwargs: Any) -> ApiError:
         return cls(code='INVALID_SEMANTICS', message=message, **kwargs)
+
+    @classmethod
+    def rate_limited(cls, message: str, **kwargs: Any) -> ApiError:
+        return cls(code='RATE_LIMITED', message=message, **kwargs)
 
     @classmethod
     def internal(cls, message: str, **kwargs: Any) -> ApiError:
@@ -147,12 +162,41 @@ def format_validation_errors(errors: list[dict[str, Any]]) -> str:
     return '; '.join(parts) if parts else 'invalid request'
 
 
+def sqlite_dependency_error(exc: Exception) -> ApiError | None:
+    """Map known SQLite availability failures without exposing paths or SQL."""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return None
+    name = getattr(exc, 'sqlite_errorname', '')
+    # Python 3.10 exposes the standard SQLite messages without error names.
+    message = str(exc)
+    if name.startswith(('SQLITE_BUSY', 'SQLITE_LOCKED')) or message.startswith((
+        'database is locked', 'database table is locked', 'database schema is locked',
+    )):
+        return ApiError.dependency_unavailable(
+            'Database is busy', next_actions=({'action': 'retry later'},),
+        )
+    if name.startswith('SQLITE_FULL') or message == 'database or disk is full':
+        return ApiError.dependency_unavailable('Database storage is full')
+    if name.startswith(('SQLITE_CANTOPEN', 'SQLITE_READONLY', 'SQLITE_IOERR')) or message in {
+        'unable to open database file', 'attempt to write a readonly database', 'disk I/O error',
+    }:
+        return ApiError.dependency_unavailable('Database storage is unavailable')
+    return None
+
+
 def register_api_error_handler(app: FastAPI) -> None:
     """把 ApiError 兜底处理器挂到应用上（create_app 统一调用一次）。"""
 
     @app.exception_handler(ApiError)
     async def _api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
         return exc.to_response()
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def _sqlite_error_handler(request: Request, exc: sqlite3.OperationalError) -> JSONResponse:
+        api_error = sqlite_dependency_error(exc)
+        if api_error is None:
+            raise exc
+        return api_error.to_response()
 
     @app.exception_handler(RequestValidationError)
     async def _request_validation_handler(
@@ -173,9 +217,11 @@ def internal_error_message(action: str) -> str:
         message = record_internal_error(logger, "烧写固件", "Firmware burn error")
         return ApiError.internal(message).to_response()
     """
+    correlation = request_correlation.get()
+    request_id = correlation[0] if correlation else uuid4().hex[:12]
     return (
         f'{action}失败：服务内部错误'
-        f'（request_id={uuid4().hex[:12]}，已记录日志）'
+        f'（request_id={request_id}，已记录日志）'
     )
 
 
@@ -212,5 +258,8 @@ def record_internal_error(
     suffix = ""
     if context:
         suffix = " " + " ".join(f"{key}={value}" for key, value in context.items())
+    correlation = request_correlation.get()
+    if correlation:
+        suffix += f" trace_id={correlation[1]}"
     logger.error("%s%s: %s", log_context, suffix, message, exc_info=True)
     return message

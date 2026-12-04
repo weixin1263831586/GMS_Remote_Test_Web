@@ -15,6 +15,7 @@ PinnedOutboundResolver) or document why that validator does not apply.
 from __future__ import annotations
 
 import ast
+import re
 import unittest
 from pathlib import Path
 
@@ -36,11 +37,6 @@ REGISTERED_TRANSPORTS: dict[str, tuple[str, str, str]] = {
     "features/redmine/analysis/ai.py": (
         "requests", "admin-configured AI provider base_url via features.kkagent", "features/redmine/tests",
     ),
-    "features/gerrit/service.py": (
-        "aiohttp.ClientSession",
-        "admin-configured Gerrit base_url through validate_outbound_url; allow_redirects=False",
-        "features/gerrit/tests",
-    ),
     "features/gms/fetching.py": (
         "requests.Session", "fixed Google update-center URLs (SOURCE url constants)", "features/gms/tests",
     ),
@@ -60,10 +56,6 @@ REGISTERED_TRANSPORTS: dict[str, tuple[str, str, str]] = {
     "features/ops/notify.py": (
         "httpx.post", "_validate_webhook_url: https only, http only for localhost, no private exemption",
         "features/ops/tests/test_notify.py",
-    ),
-    "features/reports/source_api.py": (
-        "aiohttp.ClientSession",
-        "validate_outbound_url + PinnedOutboundResolver, allow_redirects disabled", "features/reports/tests",
     ),
     "features/reports/weekly_report_api.py": (
         "aiohttp.ClientSession", "admin-configured AI provider base_url via features.kkagent", "features/reports/tests",
@@ -85,6 +77,10 @@ REGISTERED_TRANSPORTS: dict[str, tuple[str, str, str]] = {
     ),
     "foundation/partner_android.py": (
         "requests", "fixed docs.partner.android.com URL (DEFAULT_URL)", "foundation/tests",
+    ),
+    "foundation/outbound_aiohttp.py": (
+        "aiohttp.ClientSession", "platform-approved origin and DNS-pinned addresses; callers disable redirects",
+        "features/reports/tests/test_source_dns.py",
     ),
     "worker/client.py": (
         "urllib.request.urlopen", "Controller URL from WorkerConfig with its own ssl_context", "worker/tests",
@@ -182,21 +178,16 @@ FRONTEND_DIRECT_FETCH_FILES: dict[str, str] = {
     "web/static/js/shell/utility-tools.js": "suite download-url/status polls stay silent",
     "web/static/js/shell/server-sync.js": "sync is deliberately silent (console only)",
     "web/static/js/shell/weekly-report.js": "member list is optional; failures are silent by design",
-    "web/static/js/shell/shell-user-management.js": "probes elevation before requesting; owns usersAccessDenied",
     "web/static/js/shell/shell-device-override.js": "config-explorer read-only probes stay silent",
     "web/static/js/shell/shell-personal-knowledge.js": "iframe workspace posts with its own error surface",
-    "web/static/js/shell/shell-aoa.js": "AOA device bridge uses per-request auth headers",
     "web/static/js/shell/aoa-live-screen.js": "live screen stream; raw Response",
-    "web/static/js/shell/vpn-proxy-panel.js": "proxy panel polls stay silent",
     "web/static/js/shell/sidebar-dnd.js": "sidebar order save is fire-and-forget",
     "web/static/js/shell/shell-page-switching.js": "sidebar order load precedes the workspace",
     "web/static/js/shell/shell-host-management.js": "host probes are background and silent",
     "web/static/js/shell/shell-device-management.js": "device probes use Promise.allSettled and stay silent",
-    "web/static/js/shell/workspace-devices.js": "device/workspace probes stay silent",
     "web/static/js/shell/icon-auto.js": "favicon proxy fetch; result is an image URL",
     "web/static/js/workspace-context.js": "workspace context loads before the workspace is interactive",
     "web/static/js/navigation.js": "navigation config/current-user load before the Shell is interactive",
-    "web/static/js/gms-scan-controller.js": "scan controller is shared by standalone workspaces without api.js",
     "web/static/js/update-radar-settings.js": "radar settings dialog has its own inline error display",
     "web/static/js/pages/security-audit.js": "page-view telemetry is fire-and-forget",
     "web/static/js/pages/device-debug-review.js": "standalone review page without the Shell",
@@ -212,9 +203,10 @@ FRONTEND_DIRECT_FETCH_FILES: dict[str, str] = {
 
 def _frontend_direct_fetch_files() -> list[str]:
     hits: list[str] = []
-    for path in sorted((ROOT / "web/static/js").rglob("*.js")):
+    paths = [path for root in ("web/static/js", "features") for path in (ROOT / root).rglob("*.js")]
+    for path in sorted(paths):
         relative = path.relative_to(ROOT).as_posix()
-        if "/vendor/" in relative or "/lib/" in relative:
+        if {"vendor", "lib", "tests"} & set(path.relative_to(ROOT).parts):
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -223,7 +215,7 @@ def _frontend_direct_fetch_files() -> list[str]:
         # Strip line comments so a documented example does not count as a call.
         for line in text.splitlines():
             stripped = line.split("//", 1)[0]
-            if "fetch(" in stripped and "apiCall(" not in stripped and ".fetch(" not in stripped:
+            if re.search(r"(?<![\w$.])(?:(?:window|globalThis)\.)?fetch\s*\(", stripped):
                 hits.append(relative)
                 break
     return hits
@@ -239,8 +231,8 @@ class FrontendFetchBoundaryTests(unittest.TestCase):
             "(or register why the shared layer does not fit):\n" + "\n".join(unregistered),
         )
 
-    def test_registered_frontend_files_still_exist(self):
-        stale = sorted(path for path in FRONTEND_DIRECT_FETCH_FILES if not (ROOT / path).exists())
+    def test_registered_frontend_files_still_use_raw_fetch(self):
+        stale = sorted(FRONTEND_DIRECT_FETCH_FILES.keys() - set(_frontend_direct_fetch_files()))
         self.assertEqual(stale, [], "stale frontend fetch registry entries; remove them")
 
 

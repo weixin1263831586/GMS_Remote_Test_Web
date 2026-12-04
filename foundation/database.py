@@ -7,28 +7,25 @@ import sqlite3
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def sqlite_transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Commit on success, roll back on error, and close the owned connection."""
+    with closing(connection), connection:
+        yield connection
 
 
 @contextmanager
 def connect_sqlite(path: Path | str, *, timeout: float = 30) -> Iterator[sqlite3.Connection]:
     database_path = Path(path)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(database_path, timeout=timeout)
-    try:
-        connection.row_factory = sqlite3.Row
+    with sqlite_transaction(open_sqlite(database_path, timeout=timeout)) as connection:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
-        try:
-            yield connection
-            connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
-    finally:
-        connection.close()
+        yield connection
 
 
 _lock = threading.Lock()
@@ -71,7 +68,7 @@ def ensure_schema(
         try:
             initialize(conn)
             conn.commit()
-        except Exception:
+        except BaseException:
             conn.rollback()
             _initialized.pop(path, None)
             raise
@@ -99,8 +96,12 @@ def open_sqlite(path: Path | str, *, timeout: float = 30, readonly: bool = False
         connection = sqlite3.connect(_readonly_uri(path), uri=True, timeout=timeout)
     else:
         connection = sqlite3.connect(path, timeout=timeout)
-    connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+    except BaseException:
+        connection.close()
+        raise
     return connection
 
 
@@ -129,8 +130,7 @@ def open_initialized_sqlite(
     Preserve the caller's transaction and journal settings; connect_sqlite is
     the separate managed WAL/foreign-key context for callers that need it.
     """
-    connection = sqlite3.connect(path, timeout=timeout)
-    connection.row_factory = sqlite3.Row
+    connection = open_sqlite(path, timeout=timeout)
     try:
         ensure_schema(connection, path, initialize)
     except BaseException:

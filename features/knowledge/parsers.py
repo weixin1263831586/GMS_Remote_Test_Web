@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from lxml import etree, html
 
-from foundation.document_parser import PdfParseError, PdfRuntimeUnavailable, parse_pdf
+from foundation.document_parser import PdfParseError, PdfRuntimeUnavailableError, parse_pdf
 
 from .markdown_bundle import read_bundle_document
 
@@ -154,7 +154,7 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
             text, source = read_bundle_document(file_path), "markdown_bundle"
         else:
             text = ""
-    except PdfRuntimeUnavailable as exc:
+    except PdfRuntimeUnavailableError as exc:
         return {"text": "", "source": source, "error": str(exc), "error_status": 503}
     except PdfParseError as exc:
         return {"text": "", "source": source, "error": str(exc)}

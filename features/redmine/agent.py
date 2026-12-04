@@ -385,8 +385,10 @@ class RedmineAgent:
         window_start_dt = (as_utc(window_end_dt) - timedelta(hours=max(1, int(hours or 24)))).astimezone()
         created_from = window_start_dt.strftime("%Y-%m-%d")
         created_to = window_end_dt.strftime("%Y-%m-%d")
-        self.db.create_run(run_id, mode, utc_iso(window_start_dt, naive_timezone=None),
-                           utc_iso(window_end_dt, naive_timezone=None), max_issues)
+        created = self.db.create_run(run_id, mode, utc_iso(window_start_dt, naive_timezone=None),
+                                     utc_iso(window_end_dt, naive_timezone=None), max_issues)
+        if mode == "scheduled" and created is False:
+            return {"success": True, "status": "already_scheduled"}
 
         client: RedmineClient | None = None
         try:

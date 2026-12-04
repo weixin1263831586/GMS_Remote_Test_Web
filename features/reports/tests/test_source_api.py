@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
+
 from features.auth import CurrentUser
 
 
@@ -92,7 +94,7 @@ class ReportSourceApiTests(unittest.IsolatedAsyncioTestCase):
                             patch.object(source_api, "_load_redmine_credentials", AsyncMock(return_value=None if outcome == 401 else {"username": "test", "password": "test"})), \
                             patch.object(source_api, "_analyze_report_file", analyze), \
                             patch.object(source_api, "MAX_REPORT_URL_DOWNLOAD_BYTES", 3 if outcome == "stream-413" else download_limit), \
-                            patch.object(source_api.aiohttp, "ClientSession", FakeSession), \
+                            patch.object(aiohttp, "ClientSession", FakeSession), \
                             patch("foundation.outbound.socket.getaddrinfo", return_value=[(2, 1, 6, "", (addresses[0], 443))]):
                         if outcome == "cancelled":
                             with self.assertRaises(asyncio.CancelledError):
@@ -190,7 +192,7 @@ class ReportSourceApiTests(unittest.IsolatedAsyncioTestCase):
                 return FakeResponse()
 
         original_redmine_client = source_api.RedmineClient
-        original_client_session = source_api.aiohttp.ClientSession
+        original_client_session = aiohttp.ClientSession
         original_analyze = source_api._analyze_report_file
         original_load_creds = source_api._load_redmine_credentials
         original_save_creds = source_api._save_redmine_credentials
@@ -198,7 +200,7 @@ class ReportSourceApiTests(unittest.IsolatedAsyncioTestCase):
         source_api.REDMINE_ISSUE_ID_CACHE["1588042"] = "1588042"
         try:
             source_api.RedmineClient = FakeRedmineClient
-            source_api.aiohttp.ClientSession = lambda *args, **kwargs: FakeSession(kwargs["connector"])
+            aiohttp.ClientSession = lambda *args, **kwargs: FakeSession(kwargs["connector"])
             async def fake_load_creds(_request):
                 return {}
 
@@ -221,7 +223,7 @@ class ReportSourceApiTests(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(response.body.decode("utf-8"))
         finally:
             source_api.RedmineClient = original_redmine_client
-            source_api.aiohttp.ClientSession = original_client_session
+            aiohttp.ClientSession = original_client_session
             source_api._analyze_report_file = original_analyze
             source_api._load_redmine_credentials = original_load_creds
             source_api._save_redmine_credentials = original_save_creds

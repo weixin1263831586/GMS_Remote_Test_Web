@@ -137,6 +137,11 @@ lsof() { return 1; }
 fuser() { echo 'unexpected process termination' >&2; return 1; }
 sleep() { printf 'sleep %s\n' "$*" >> "$RESTART_CALLS"; SECONDS=$((SECONDS + 1)); }
 curl() {
+    if [[ "${*: -1}" == */api/system/health/ready ]]; then
+        printf 'readiness-probe\n' >> "$RESTART_CALLS"
+        [[ "$RESTART_CASE" != readiness_fails ]]
+        return
+    fi
     printf 'health-probe\n' >> "$RESTART_CALLS"
     case "$RESTART_CASE" in
         health_fails|web_crash|web_restart_loop) return 1 ;;
@@ -379,6 +384,7 @@ def test_restart_updates_managed_entrypoints_before_stopping_services(tmp_path):
     assert calls.index("daemon-reload") < calls.index("stop gms-web-app.service")
     assert calls.index("--user daemon-reload") < calls.index("stop gms-web-app.service")
     assert calls.index("health-probe") < calls.index("restart gms-web-app-local-worker.service")
+    assert calls.index("restart gms-web-app-local-worker.service") < calls.index("readiness-probe")
     assert calls.count("is-active --quiet gms-web-app-local-worker.service") == 2
 
 
@@ -479,6 +485,15 @@ def test_restart_health_timeout_does_not_report_success(tmp_path):
     assert "服务管理完成" not in result.stdout
     assert 1 < calls.count("health-probe") <= 60
     assert "restart gms-redmine-daily-brief-worker.service" not in calls
+
+
+def test_restart_reports_unready_dependencies_when_web_is_live(tmp_path):
+    result, calls, _ = run_restart(tmp_path, "structured", "readiness_fails")
+    assert result.returncode != 0
+    assert "必需依赖尚未就绪" in result.stderr
+    assert "服务管理完成" not in result.stdout
+    assert calls.count("health-probe") == 1
+    assert 1 < calls.count("readiness-probe") <= 60
 
 
 def test_systemd_protocol_update_preserves_explicit_options(tmp_path):

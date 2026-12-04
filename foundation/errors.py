@@ -6,7 +6,7 @@ from functools import wraps
 
 from fastapi import HTTPException
 
-from foundation.error_model import ApiError
+from foundation.error_model import ApiError, sqlite_dependency_error
 from foundation.responses import error_response
 
 
@@ -32,7 +32,10 @@ def handle_api_errors(function):
                 'API error in %s: %s %s', function.__name__, exc.code, exc.message
             )
             return exc.to_response()
-        except Exception:
+        except Exception as exc:
+            database_error = sqlite_dependency_error(exc)
+            if database_error is not None:
+                return database_error.to_response()
             # Unexpected exceptions are programming/internal failures. Keep the
             # traceback in server logs, but never expose exception strings to
             # API clients: they can contain filesystem paths, remote command
@@ -51,7 +54,10 @@ def handle_api_errors(function):
                 'API error in %s: %s %s', function.__name__, exc.code, exc.message
             )
             return exc.to_response()
-        except Exception:
+        except Exception as exc:
+            database_error = sqlite_dependency_error(exc)
+            if database_error is not None:
+                return database_error.to_response()
             logger.exception('Error in %s', function.__name__)
             return error_response(_INTERNAL_ERROR_MESSAGE, status_code=500)
 

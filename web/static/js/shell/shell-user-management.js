@@ -1,5 +1,5 @@
         // ==================== 用户管理功能 ====================
-        let usersRefreshInterval = null;
+        let usersPolling = null;
         let usersHasLoaded = false;
         let usersListCache = [];
         let usersLocalDevicesReloadTimer = null;
@@ -7,76 +7,54 @@
         // 提权成功或列表加载成功时清除。
         let usersAccessDenied = false;
 
-        async function loadUsersList(elevationRetried = false) {
+        async function loadUsersList(elevationRetried = false, options = {}) {
             if (this?.matches?.('button[data-busy-size]')) {
                 return withActionButtonBusy(this, '刷新中', async () => {
-                    if (await loadUsersList(elevationRetried)) showToast('用户列表已刷新', 'success');
+                    if (await loadUsersList(elevationRetried, options)) showToast('用户列表已刷新', 'success');
                 });
             }
+            const {background = false, signal = window.GmsPageLifecycle.signalFor('users')} = options;
             const tbody = document.getElementById('users-table-body');
+            if (signal.aborted) return;
             if (tbody) tbody.setAttribute('aria-busy', 'true');
+            const promptElevation = async () => {
+                const granted = !background && !elevationRetried && window.requestElevatedAccess
+                    && await window.requestElevatedAccess('查看用户管理');
+                if (signal.aborted || window.GmsDocumentAbort.signal.aborted) return;
+                usersAccessDenied = !granted;
+                if (granted) return loadUsersList(true, {background, signal});
+                displayUsersListAccessMessage('需要管理员提权后查看用户管理');
+            };
             try {
-                // 本地提权状态已知为否时，先向服务端确认（新标签页可能
-                // 丢失本地标记），仍未提权则直接进入提权流程，避免发出
-                // 一次必然 403 的 /api/users/list 探测请求。
-                if (!elevationRetried && state.authRequired && !state.elevated) {
+                if (!background && !elevationRetried && state.authRequired && !state.elevated) {
                     let elevated = false;
                     try {
-                        const status = await fetchAuthStatus();
-                        if (status.elevated) {
-                            _markElevated(status.elevated_until);
-                            elevated = true;
-                        }
+                        const status = await window.GmsApi.requestJson('/api/auth/status', {signal});
+                        elevated = Boolean(status.elevated);
+                        if (elevated) _markElevated(status.elevated_until);
                     } catch (error) {
+                        if (isApiRequestCancelled(error, signal)) return;
                         debugLog('[Users] elevation status check failed; falling back to probe', error);
                     }
-                    if (!elevated) {
-                        const granted = window.requestElevatedAccess
-                            ? await window.requestElevatedAccess('查看用户管理')
-                            : false;
-                        if (granted) {
-                            usersAccessDenied = false;
-                            return loadUsersList(true);
-                        }
-                        usersAccessDenied = true;
-                        displayUsersListAccessMessage('需要管理员提权后查看用户管理');
-                        return;
-                    }
+                    if (!elevated) return await promptElevation();
                 }
 
-                const resp = await fetch('/api/users/list', { credentials: 'same-origin' });
-                const data = await resp.json();
-
-                if (resp.status === 403 && data.detail?.elevation_required && !elevationRetried) {
-                    const granted = window.requestElevatedAccess
-                        ? await window.requestElevatedAccess('查看用户管理')
-                        : false;
-                    if (granted) {
-                        usersAccessDenied = false;
-                        return loadUsersList(true);
-                    }
-                    usersAccessDenied = true;
-                    displayUsersListAccessMessage('需要管理员提权后查看用户管理');
-                    return;
-                }
-
-                if (!resp.ok) {
-                    const detail = typeof data.detail === 'object'
-                        ? data.detail.message
-                        : data.detail;
-                    throw new Error(detail || data.error || `HTTP ${resp.status}`);
-                }
+                const data = await apiCall('/api/users/list', 'GET', null, {
+                    signal, background: true, silentToast: true
+                });
                 usersAccessDenied = false;
                 if (data.users) {
                     displayUsersList(data.users);
                     return true;
                 }
-            } catch (e) {
-                console.error('[Users] Error loading users:', e);
-                if (usersHasLoaded) showToast(`用户列表刷新失败：${e.message}`, 'error');
-                else displayUsersListAccessMessage(`用户列表加载失败：${e.message}`);
+            } catch (error) {
+                if (isApiRequestCancelled(error, signal)) return;
+                if (error.elevationRequired) return await promptElevation();
+                console.error('[Users] Error loading users:', error);
+                if (usersHasLoaded && !background) showToast(`用户列表刷新失败：${error.message}`, 'error');
+                else if (!usersHasLoaded) displayUsersListAccessMessage(`用户列表加载失败：${error.message}`);
             } finally {
-                if (tbody) tbody.setAttribute('aria-busy', 'false');
+                if (tbody && !signal.aborted) tbody.setAttribute('aria-busy', 'false');
             }
         }
 
@@ -116,25 +94,19 @@
 
         // 启动用户列表自动刷新（仅当在 users 页面时）
         function startUsersAutoRefresh() {
-            if (usersRefreshInterval) return;
-            usersRefreshInterval = setInterval(() => {
-                // 用户已取消提权时不再反复探测；重新进入页面会再次提示。
-                if (currentPage === 'users'
-                    && !document.hidden
-                    && !usersAccessDenied
+            if (usersPolling && !usersPolling.signal.aborted) return;
+            usersPolling = window.gmsStartPolling(signal => {
+                if (currentPage === 'users' && !usersAccessDenied
                     && !window.agentAccessPanelIsOpen?.()
                     && !window.sdkConfigPanelIsOpen?.()) {
-                    loadUsersList();
+                    return loadUsersList(false, {background: true, signal});
                 }
-            }, 10000);
+            }, {interval: 10000, signal: window.GmsPageLifecycle.signalFor('users')});
         }
 
-        // 停止用户列表自动刷新
         function stopUsersAutoRefresh() {
-            if (usersRefreshInterval) {
-                clearInterval(usersRefreshInterval);
-                usersRefreshInterval = null;
-            }
+            usersPolling?.stop();
+            usersPolling = null;
             if (usersLocalDevicesReloadTimer) {
                 clearTimeout(usersLocalDevicesReloadTimer);
                 usersLocalDevicesReloadTimer = null;

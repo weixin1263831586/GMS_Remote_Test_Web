@@ -16,6 +16,8 @@ from features.devices.rockusb import (
     rockusb_loader_serials,
     rockusb_loader_vid_pids,
 )
+from foundation.cache import TTLCache
+from foundation.command_result import CommandResult
 
 
 def _request(username: str) -> Request:
@@ -209,13 +211,13 @@ class RockusbManagerScanTests(unittest.TestCase):
         adb_output = "List of devices attached\nIN-ADB\tunauthorized\n"
 
         def fake_run(cmd, **_kwargs):
-            if cmd[:1] == ["adb"]:
-                return SimpleNamespace(stdout=adb_output, stderr="", returncode=0)
-            return SimpleNamespace(stdout=PROBE_OUTPUT, stderr="", returncode=0)
+            if cmd[1:] == ['devices']:
+                return CommandResult(stdout=adb_output)
+            return CommandResult(stdout=PROBE_OUTPUT)
 
         with (
             patch("features.devices.manager.has_blocked_adb_process", return_value=False),
-            patch("features.devices.manager.subprocess.run", side_effect=fake_run),
+            patch('features.devices.manager.run_local_command', side_effect=fake_run),
         ):
             serials = manager.get_rockusb_loader_devices()
 
@@ -234,8 +236,7 @@ class RockusbManagerScanTests(unittest.TestCase):
 class DeviceListLoaderMergeTests(unittest.IsolatedAsyncioTestCase):
     async def _list_devices(self, *, adb, loader):
         global_state = SimpleNamespace(
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
             user_states={},
@@ -297,13 +298,13 @@ class DeviceListLoaderMergeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(devices), 1)
         self.assertEqual(devices[0]["protocol"], "adb")
-        cached = state.device_cache["devices"]
+        cached = state.device_cache.get(None, allow_expired=True)
         self.assertEqual(len(cached), 1)
         self.assertEqual(cached[0]["protocol"], "adb")
 
     async def test_loader_entry_survives_cached_reads(self):
         _devices, state = await self._list_devices(adb=[], loader=["RK3562GMS7"])
-        cached = state.device_cache["devices"]
+        cached = state.device_cache.get(None, allow_expired=True)
         self.assertEqual(cached[0]["protocol"], "rockusb-loader")
         self.assertEqual(cached[0]["status"], "loader")
 

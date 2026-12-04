@@ -4,7 +4,7 @@
     const allTabs = [...monitorTabs, ...issueTabs];
     let initialTab = new URLSearchParams(window.location.search).get('tab') || '';
     if (!allTabs.includes(initialTab)) {
-      try { initialTab = window.sessionStorage.getItem(TAB_STORAGE_KEY) || ''; } catch (_) { initialTab = ''; }
+      initialTab = window.gmsReadPrivateStorage(TAB_STORAGE_KEY, true) || '';
     }
     let tab = allTabs.includes(initialTab) ? initialTab : 'changes';
     let globalSearchActive = false;
@@ -70,16 +70,7 @@
     // 全局搜索（跨三类）统一聚合列规范，与 GMS Update Monitor 相同。
     const GLOBAL_HEADERS = ['类别', '标识', '摘要', '时间/发布', '操作'];
     const GLOBAL_WIDTHS = ['130px', '260px', '', '210px', '80px'];
-    async function fetchJson(url) {
-      const r = await fetch(url);
-      const data = await r.json();
-      if (!r.ok || !data.success) {
-        const error = new Error(data.error || 'HTTP ' + r.status);
-        error.status = r.status;
-        throw error;
-      }
-      return data;
-    }
+    const fetchJson = url => window.GmsApi.requestJson(url, {requireSuccess: true});
     function sectionBadgeText(text) {
       const badge = document.getElementById('section-badge');
       badge.textContent = text;
@@ -361,7 +352,7 @@
     }
     function rememberTab() {
       try {
-        window.sessionStorage.setItem(TAB_STORAGE_KEY, tab);
+        window.gmsWritePrivateStorage(TAB_STORAGE_KEY, tab, true);
       } catch (_) {}
     }
     function setTab(next) {
@@ -903,15 +894,6 @@
       sectionBadgeText('');
       updatePager();
 
-    }
-    function showToast(message, type='info') {
-      const el = document.getElementById('toast');
-      if (!el) return;
-      el.textContent = message;
-      el.className = 'toast' + (type === 'error' ? ' error' : '');
-      el.style.display = 'block';
-      clearTimeout(showToast._timer);
-      showToast._timer = setTimeout(() => { el.style.display = 'none'; }, 3600);
     }
     function notifyUser(title, message, level, data = {}) {
       level = level || 'info';

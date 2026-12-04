@@ -11,11 +11,7 @@ async function loadDevices(forceRefresh = false) {
         const endpoint = isLocalAutomationWorker(workerId)
             ? `/api/devices/list?force_refresh=${forceRefresh ? '1' : '0'}`
             : `/api/cluster/devices?worker_id=${encodeURIComponent(workerId)}`;
-        const resp = await fetch(endpoint, {cache: 'no-store'});
-        const payload = await resp.json();
-        if (!resp.ok || payload.success === false) {
-            throw new Error(payload.error || `测试主机 ${workerId} 的设备加载失败`);
-        }
+        const payload = await window.GmsApi.requestJson(endpoint, {cache: 'no-store'});
         connectedDevices = isLocalAutomationWorker(workerId) ? payload : (payload.devices || []);
         const items = Array.isArray(connectedDevices) ? connectedDevices : [];
         qs('automation-device-list').innerHTML = items.length
@@ -57,8 +53,7 @@ async function loadTestSuitesForAutomation() {
         const workerId = selectedWorkerId();
         const endpoint = isLocalAutomationWorker(workerId) ? '/api/test/suites'
             : `/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`;
-        const resp = await fetch(endpoint, {cache: 'no-store'});
-        const data = await resp.json();
+        const data = await window.GmsApi.requestJson(endpoint, {cache: 'no-store'});
         testSuites = (data.suites || data.data?.suites || [])
             .filter(suite => suite.available !== false)
             .map(suite => ({...suite,

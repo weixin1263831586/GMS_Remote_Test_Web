@@ -1,9 +1,39 @@
 import sqlite3
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
 
 import pytest
 
 from features.redmine.knowledge.repository import RedmineKnowledgeDB
+from features.redmine.repository import RedmineAgentDB
 from features.redmine.repository.storage import RepositoryStorageMixin
+
+
+def test_scheduled_run_claim_is_persisted_across_repository_instances(tmp_path, monkeypatch):
+    monkeypatch.setattr('features.redmine.repository.schema.utc_iso', lambda: '2026-12-03T10:00:00Z')
+    first = RedmineAgentDB(tmp_path / 'redmine.sqlite3', tmp_path / 'docs')
+    second = RedmineAgentDB(tmp_path / 'redmine.sqlite3', tmp_path / 'docs')
+    window = ('2026-12-02T10:00:00Z', '2026-12-03T10:00:00Z', 10)
+    with ThreadPoolExecutor(2) as pool:
+        claims = [
+            pool.submit(repository.create_run, f'schedule-{number}', 'scheduled', *window)
+            for number, repository in enumerate((first, second))
+        ]
+        assert sorted(claim.result() for claim in claims) == [False, True]
+    assert first.mark_stale_running_runs() == 1
+    assert not second.create_run('retry-after-restart', 'scheduled', *window)
+    assert second.create_run('manual-scan', 'manual', *window)
+
+
+def _claim_today_at_process_start(root, number):
+    repository = RedmineAgentDB(root / 'redmine.sqlite3', root / 'docs')
+    return repository.create_run(f'scheduled-{number}', 'scheduled', '', '', 10)
+
+
+def test_cold_initialization_and_scheduled_claim_are_process_safe(tmp_path):
+    with ProcessPoolExecutor(4, mp_context=get_context('spawn')) as pool:
+        claims = [pool.submit(_claim_today_at_process_start, tmp_path, number) for number in range(4)]
+        assert sorted(claim.result(timeout=30) for claim in claims) == [False, False, False, True]
 
 
 @pytest.mark.parametrize(

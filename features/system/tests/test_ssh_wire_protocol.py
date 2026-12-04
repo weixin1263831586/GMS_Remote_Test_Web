@@ -24,7 +24,7 @@ class _Peer(paramiko.ServerInterface):
     def get_allowed_auths(self, username):
         return 'password'
 
-    def check_channel_request(self, kind, chanid):
+    def check_channel_request(self, kind, _chanid):
         return (paramiko.OPEN_SUCCEEDED if kind == 'session'
                 else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED)
 

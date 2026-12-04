@@ -36,7 +36,7 @@ class PdfParseError(ValueError):
     """A PDF cannot safely be used as searchable evidence."""
 
 
-class PdfRuntimeUnavailable(PdfParseError):
+class PdfRuntimeUnavailableError(PdfParseError):
     """The local PDF decoder runtime is unavailable; the input is not at fault."""
 
 
@@ -51,8 +51,11 @@ def has_broken_text(text: str) -> bool:
 
 @lru_cache(maxsize=2)
 def _converter(full_page: bool):
-    if sys.version_info < (3, 11):
-        raise PdfRuntimeUnavailable("PDF 解析环境未就绪，请管理员运行 scripts/deployment/install_pdf_runtime.sh")
+    if (sys.version_info < (3, 11) or sys.version_info.releaselevel != "final"
+            or not hasattr(sys, "get_int_max_str_digits")):
+        raise PdfRuntimeUnavailableError(
+            "PDF 解析需要正式发布的 Python 3.11+，请管理员运行 scripts/deployment/install_pdf_runtime.sh"
+        )
     from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
@@ -166,7 +169,7 @@ def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
     executable = Path(configured) if configured else root / ".venv-pdf/bin/python"
     if configured or executable.is_file():
         if not executable.is_absolute() or not executable.is_file() or not os.access(executable, os.X_OK):
-            raise PdfRuntimeUnavailable("PDF 解析解释器不可用，请管理员检查 GMS_PDF_PYTHON 或安装独立解析环境")
+            raise PdfRuntimeUnavailableError("PDF 解析解释器不可用，请管理员检查 GMS_PDF_PYTHON 或安装独立解析环境")
         if executable != Path(sys.executable).absolute():
             return _parse_isolated(root, executable, Path(path), include_structure)
     return _parse_local(path, include_structure=include_structure)
@@ -184,17 +187,17 @@ def _parse_isolated(root, executable, path, include_structure):
                 timeout=3600, check=False,
             )
             if run.returncode or not output.is_file() or output.stat().st_size > 100 * 1024 * 1024:
-                raise PdfRuntimeUnavailable("独立 PDF 解析进程失败或结果超限，请管理员检查解析环境及日志")
+                raise PdfRuntimeUnavailableError("独立 PDF 解析进程失败或结果超限，请管理员检查解析环境及日志")
             result = json.loads(output.read_text(encoding="utf-8"))
             if result.get("error"):
-                error_type = PdfRuntimeUnavailable if result.get("runtime_unavailable") else PdfParseError
+                error_type = PdfRuntimeUnavailableError if result.get("runtime_unavailable") else PdfParseError
                 raise error_type(result["error"])
             return ParsedPdf(result["markdown"], result["structure"])
     except PdfParseError:
         raise
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         logger.warning("Isolated PDF decoder failed: %s", type(exc).__name__)
-        raise PdfRuntimeUnavailable("独立 PDF 解析进程异常，请管理员检查本地解析环境") from exc
+        raise PdfRuntimeUnavailableError("独立 PDF 解析进程异常，请管理员检查本地解析环境") from exc
 
 
 def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
@@ -263,7 +266,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
         raise
     except ImportError as exc:
         logger.warning("PDF decoder dependency import failed: %s", exc.name or type(exc).__name__)
-        raise PdfRuntimeUnavailable("PDF 解析依赖未安装或无法导入，请管理员运行 scripts/deployment/install_pdf_runtime.sh") from exc
+        raise PdfRuntimeUnavailableError("PDF 解析依赖未安装或无法导入，请管理员运行 scripts/deployment/install_pdf_runtime.sh") from exc
     except Exception as exc:
         logger.warning("PDF conversion failed: %s", type(exc).__name__)
         raise PdfParseError("PDF 解析失败，请检查文件或本地 OCR 模型") from exc
@@ -279,7 +282,7 @@ def _decoder_main():
         result = _parse_local(path, include_structure=include == "1")
         payload = {"markdown": result.markdown, "structure": result.structure}
     except PdfParseError as exc:
-        payload = {"error": str(exc), "runtime_unavailable": isinstance(exc, PdfRuntimeUnavailable)}
+        payload = {"error": str(exc), "runtime_unavailable": isinstance(exc, PdfRuntimeUnavailableError)}
     Path(output).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return 0
 

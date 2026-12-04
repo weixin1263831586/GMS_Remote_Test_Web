@@ -7,6 +7,33 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeModalsTests(RuntimeUiHarness):
+    def test_one_hundred_confirm_dialog_cycles_release_stack_and_callbacks(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            result = page.evaluate("""async () => {
+                let cancelled = 0;
+                for (let cycle = 0; cycle < 100; cycle++) {
+                    const answer = showConfirmDialog('确认', '测试关闭', null, () => cancelled++);
+                    await Promise.resolve();
+                    if (document.querySelectorAll('#confirm-modal.show').length !== 1) {
+                        throw new Error('Confirmation has no unique visible instance');
+                    }
+                    document.getElementById('confirm-cancel-btn').click();
+                    if (await answer || ModalManager.isOpen('confirm-modal')) {
+                        throw new Error('Confirmation remained active after cancelling');
+                    }
+                }
+                return {
+                    cancelled, active: document.querySelectorAll('.modal.show').length,
+                    backgroundLocked: [...document.body.children].some(el => el.inert),
+                };
+            }""")
+            self.assertEqual(result, {"cancelled": 100, "active": 0, "backgroundLocked": False})
+        finally:
+            page.close()
+
     def test_sidebar_left_drag_handle_is_compact_and_reorders(self):
         page = self.new_page()
         try:
@@ -77,7 +104,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                     const order = [...document.querySelectorAll('#sidebar-nav .sidebar-item')]
                         .map(item => item.dataset.page);
                     return JSON.stringify(order) !== JSON.stringify(before)
-                        && JSON.stringify(order) === localStorage.getItem('gms_sidebar_order');
+                        && JSON.stringify(order) === window.gmsReadPrivateStorage('gms_sidebar_order');
                 }""", arg=before,
             )
             after = nav.locator(".sidebar-item").evaluate_all(

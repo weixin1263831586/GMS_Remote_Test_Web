@@ -132,10 +132,12 @@ def test_async_connections_are_scoped_by_username():
     facade = SSHAsyncManager(manager)
     first, second = MagicMock(), MagicMock()
 
-    with patch.object(manager, "create_connection", side_effect=[first, second]) as create:
-        with patch("features.system.host.ssh.ssh_executor.run_async", return_value=MagicMock()):
-            asyncio.run(facade.execute_command_simple("host-a", "alice", "pw-a", "whoami"))
-            asyncio.run(facade.execute_command_simple("host-a", "bob", "pw-b", "whoami"))
+    with (
+        patch.object(manager, "create_connection", side_effect=[first, second]) as create,
+        patch("features.system.host.ssh.ssh_executor.run_async", return_value=MagicMock()),
+    ):
+        asyncio.run(facade.execute_command_simple("host-a", "alice", "pw-a", "whoami"))
+        asyncio.run(facade.execute_command_simple("host-a", "bob", "pw-b", "whoami"))
 
     assert [call.args[0]["username"] for call in create.call_args_list] == ["alice", "bob"]
 

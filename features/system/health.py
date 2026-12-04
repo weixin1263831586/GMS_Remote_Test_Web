@@ -7,7 +7,6 @@ import hashlib
 import hmac
 import os
 import shutil
-import subprocess
 import time
 from copy import deepcopy
 from pathlib import Path
@@ -22,6 +21,7 @@ from foundation.automation_port import get_worker_status
 from foundation.cache import TTLCache
 from foundation.config import settings
 from foundation.database import connect_sqlite
+from foundation.processes import run_local_command
 from foundation.product import APPLICATION_VERSION, SERVICE_NAME
 from foundation.security import bearer_token
 from foundation.timestamps import utc_iso
@@ -83,19 +83,10 @@ def _check_adb() -> dict[str, Any]:
     executable = shutil.which("adb")
     if not executable:
         return {"ok": False, "error": "adb executable not found"}
-    try:
-        result = subprocess.run(
-            [executable, "devices"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": False, "error": str(exc)}
+    result = run_local_command([executable, "devices"], timeout=5)
     return {
-        "ok": result.returncode == 0,
-        "returncode": result.returncode,
+        "ok": result.ok,
+        "returncode": result.code,
         "device_count": max(0, len([
             line for line in result.stdout.splitlines()[1:]
             if line.strip() and "\t" in line

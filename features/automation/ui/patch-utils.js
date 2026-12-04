@@ -69,20 +69,18 @@ async function loadClusterWorkers() {
     const select = qs('automation-worker');
     if (!select) return;
     try {
-        const statusResponse = await fetch('/api/cluster/status', {cache: 'no-store'});
-        const status = await statusResponse.json();
+        const status = await window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store'});
         atsLocalWorkerId = String(status.local_worker_id || atsLocalWorkerId);
         const contextWorker = atsWorkspaceContext.scope_mode === 'cluster'
             ? atsWorkspaceContext.worker_id : atsLocalWorkerId;
         const previous = contextWorker || select.value || atsLocalWorkerId;
-        if (!statusResponse.ok || !status.enabled) {
+        if (!status.enabled) {
             select.innerHTML = `<option value="${esc(atsLocalWorkerId)}">Controller / Local Worker（需启用集群 Agent）</option>`;
             select.disabled = true;
             select.title = 'GMS ATS 使用持久化任务队列，请先启用集群能力和 Worker Agent';
             return;
         }
-        const response = await fetch('/api/cluster/workers', {cache: 'no-store'});
-        const payload = await response.json();
+        const payload = await window.GmsApi.requestJson('/api/cluster/workers', {cache: 'no-store'});
         const workers = payload.workers || [];
         const workerAvailability = worker => {
             if (worker.status === 'draining') return '停止派发';

@@ -914,7 +914,7 @@ class FrontendIntegrityTests(unittest.TestCase):
             main_text,
         )
         self.assertIn(
-            "await mgmtLoadGroups();\n                // Group loading is another asynchronous boundary.",
+            "await mgmtLoadGroups(signal);\n                window.GmsApi.requireActiveRequest(signal);",
             main_text,
         )
         self.assertIn("workspace-scope-pending", main_text)
@@ -1030,8 +1030,10 @@ class FrontendIntegrityTests(unittest.TestCase):
     def test_automation_api_handles_non_json_errors_without_unhandled_promises(self):
         automation_text = read_text("features/automation/ui/page.js")
 
-        self.assertIn("const text = await resp.text()", automation_text)
-        self.assertIn("data = text ? JSON.parse(text) : {}", automation_text)
+        self.assertIn("window.GmsApi.requestJson(path", automation_text)
+        transport = read_text("web/static/js/browser-session.js")
+        self.assertIn("if (!(error instanceof SyntaxError)) throw error;", transport)
+        self.assertIn("throw responseError(response, null", transport)
         self.assertIn("loadRuns().catch(err => toast(err.message))", automation_text)
         self.assertIn("loadBuildJobs().catch(err => toast(err.message))", automation_text)
 
@@ -1227,7 +1229,9 @@ class FrontendIntegrityTests(unittest.TestCase):
         """
         agent = read_text("web/static/js/pages/conversational-agent.js")
         self.assertIn("function stopAgentPolling()", agent)
-        self.assertIn("clearInterval(agentPollTimer);", agent)
+        self.assertIn('agentPollTimer = window.gmsStartPolling(fetchAgentSession', agent)
+        self.assertIn('agentPollTimer?.stop();', agent)
+        self.assertIn('agentPollFlight?.controller.abort();', agent)
         switching = read_text("web/static/js/shell/shell-page-switching.js")
         self.assertIn(
             "if (pageName !== 'agent' && typeof stopAgentPolling === 'function') stopAgentPolling();",

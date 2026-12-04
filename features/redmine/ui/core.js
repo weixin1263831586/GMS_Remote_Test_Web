@@ -61,22 +61,10 @@ async function loadStatsConfig() {
 
 // ---- API helper ----
 async function api(url, options) {
-  const r = await fetch(url, {credentials: 'same-origin', cache: 'no-store', ...(options || {})});
-  const text = await r.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch (e) {
-    throw new Error((r.status ? 'HTTP ' + r.status + ': ' : '') + (text || e.message).slice(0, 180));
-  }
-  if (!r.ok) {
-    const detail = data.error || data.detail || ('HTTP ' + r.status);
-    const error = new Error(r.status === 401 ? '登录状态已失效，请刷新后重新登录' : detail);
-    error.status = r.status;
-    throw error;
-  }
-  if (!data.success) throw new Error(data.error || '请求失败');
-  return data.data || data;
+  const result = await window.GmsApi.requestJson(url, {
+    credentials: 'same-origin', cache: 'no-store', ...options, requireSuccess: true
+  });
+  return result.data || result;
 }
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

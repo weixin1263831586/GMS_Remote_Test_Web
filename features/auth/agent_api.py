@@ -11,6 +11,7 @@ import json
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from foundation.error_model import ApiError
 from foundation.responses import error_response
 
 from .access import (
@@ -137,7 +138,7 @@ async def auth_agent_enroll(request: Request, req: dict):
     source_ip = get_client_ip(request)
     retry_after = auth_service.auth_retry_after("agent-enroll", "code", source_ip)
     if retry_after:
-        response = error_response("配对码尝试过于频繁，请稍后重试", status_code=429)
+        response = ApiError.rate_limited('配对码尝试过于频繁，请稍后重试').to_response()
         response.headers["Retry-After"] = str(max(1, retry_after))
         return response
     try:

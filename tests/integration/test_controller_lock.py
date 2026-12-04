@@ -10,29 +10,34 @@ from foundation.process_sync import controller_process_lock
 
 
 class ControllerLockTests(unittest.TestCase):
-    def test_lock_is_reentrant_in_process_and_rejects_second_process(self):
+    def test_root_locks_are_independent_reentrant_and_block_other_processes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            with controller_process_lock(root), controller_process_lock(root):
-                completed = subprocess.run(
-                    [
-                        sys.executable,
-                        "-c",
-                        (
-                            "from pathlib import Path; "
-                            "from foundation.process_sync import controller_process_lock; "
-                            f"root=Path({str(root)!r}); "
-                            "ctx=controller_process_lock(root); "
-                            "\ntry:\n ctx.__enter__()\nexcept RuntimeError:\n raise SystemExit(0)"
-                            "\nraise SystemExit(1)"
-                        ),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
-                )
-                self.assertEqual(completed.returncode, 0, completed.stderr)
+            first, second = root / "first", root / "second"
+            with controller_process_lock(first), controller_process_lock(first), controller_process_lock(second):
+                for locked in (first, second):
+                    completed = subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            """
+from pathlib import Path
+from foundation.process_sync import controller_process_lock
+import sys
+try:
+    with controller_process_lock(Path(sys.argv[1])):
+        raise SystemExit(1)
+except RuntimeError:
+    raise SystemExit(0)
+""",
+                            str(locked),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
 
 
 if __name__ == "__main__":

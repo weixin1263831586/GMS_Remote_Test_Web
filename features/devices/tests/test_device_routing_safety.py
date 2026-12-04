@@ -16,6 +16,7 @@ from features.devices.usbip.operations import (
     USBIPOperationGate,
     serialize_usbip_operation,
 )
+from foundation.cache import TTLCache
 
 
 def _request() -> SimpleNamespace:
@@ -207,8 +208,7 @@ async def test_local_usbip_partial_disconnect_preserves_sibling_assignment_and_s
         usbip_states_lock=threading.RLock(),
         usbip_devices_source={},
         usbip_devices_source_lock=threading.RLock(),
-        device_cache={"devices": [], "timestamp": 0},
-        device_cache_lock=threading.RLock(),
+        device_cache=TTLCache(3, max_entries=1, retain_expired=True),
     )
 
     with patch.object(integrations.runtime.get_runtime(), "global_state", global_state), patch.object(

@@ -216,7 +216,7 @@ class RuntimeDeviceManagementLoadingTests(RuntimeUiHarness):
                             beforeReady, managementRequests, clusterRequests,
                             ids: allDevices.map(device => device.device_id),
                             text: document.getElementById('devices-table-body').textContent,
-                            refreshing: Boolean(devicesRefreshInterval)
+                            refreshing: Boolean(devicesPolling && !devicesPolling.signal.aborted)
                         };
                     } finally {
                         stopDevicesAutoRefresh();

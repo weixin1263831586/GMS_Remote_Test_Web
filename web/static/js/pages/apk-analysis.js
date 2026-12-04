@@ -1,8 +1,8 @@
 // ==================== APK Analysis ====================
 
 window.apkCurrentTaskId = null;
-window.apkPollInterval = null;
-window.apkStatusPollInFlight = false;
+let apkPolling = null;
+let apkStatusRequest = null;
 window.apkPollGeneration = 0;
 window.apkNotifiedTaskId = null;
 window.apkPendingOpenTarget = null;
@@ -14,21 +14,24 @@ const APK_ANALYSIS_TAB_STORAGE_KEY = 'gms_apk_analysis_tab';
 const APK_ANALYSIS_TABS = new Set(['manifest', 'permissions', 'source']);
 
 function storedApkAnalysisTab() {
-    try {
-        const saved = window.sessionStorage.getItem(APK_ANALYSIS_TAB_STORAGE_KEY) || '';
-        return APK_ANALYSIS_TABS.has(saved) ? saved : 'manifest';
-    } catch (_error) {
-        return 'manifest';
-    }
+    const saved = window.gmsReadPrivateStorage(APK_ANALYSIS_TAB_STORAGE_KEY, true);
+    return APK_ANALYSIS_TABS.has(saved) ? saved : 'manifest';
 }
 
 function stopApkPolling() {
-    clearInterval(window.apkPollInterval);
-    window.apkPollInterval = null;
-    window.apkStatusPollInFlight = false;
+    apkPolling?.stop();
+    apkPolling = null;
+    apkStatusRequest?.abort();
+    apkStatusRequest = null;
     // Responses started for the old task are no longer allowed to change the
     // current task's UI, timers, notifications, or selected source files.
     window.apkPollGeneration += 1;
+}
+
+function startApkPolling() {
+    if (apkPolling && !apkPolling.signal.aborted) return;
+    // Completion notifications remain available while the user visits other Shell pages.
+    apkPolling = window.gmsStartPolling(pollApkStatus, {interval: STATUS_POLL_INTERVAL});
 }
 
 function setApkUploadEmpty(empty) {
@@ -182,9 +185,7 @@ async function restoreApkTask(taskId, options = {}) {
 
     const status = await pollApkStatus();
     if (window.apkCurrentTaskId !== taskId || window.apkPollGeneration !== generation) return;
-    if (status?.status === 'analyzing' && !window.apkPollInterval) {
-        window.apkPollInterval = setInterval(pollApkStatus, STATUS_POLL_INTERVAL);
-    }
+    if (status?.status === 'analyzing') startApkPolling();
     if (!options.fromHistoryLoad) {
         showToast(`已恢复 APK 任务: ${status?.filename || task.filename || taskId}`, 'info');
     }
@@ -314,10 +315,8 @@ async function startApkAnalysis() {
         const data = await apiCall(`/api/apk/analyze/${window.apkCurrentTaskId}`, 'POST');
 
         if (data.success) {
-            // 先清理旧轮询器再启动:重复点击"开始分析"时直接覆盖
-            // window.apkPollInterval 会泄漏旧 interval(每个都在 poll)。
             stopApkPolling();
-            window.apkPollInterval = setInterval(pollApkStatus, STATUS_POLL_INTERVAL);
+            startApkPolling();
             void loadApkTaskHistory(true);
             await pollApkStatus();
         } else {
@@ -336,19 +335,22 @@ async function startApkAnalysis() {
     }
 }
 
-async function pollApkStatus() {
+async function pollApkStatus(pollSignal) {
     if (!window.apkCurrentTaskId) return;
-    if (window.apkStatusPollInFlight) return;
+    if (apkStatusRequest) return;
     const taskId = window.apkCurrentTaskId;
     const generation = window.apkPollGeneration;
-    window.apkStatusPollInFlight = true;
+    const request = new AbortController();
+    apkStatusRequest = request;
+    const signal = pollSignal ? AbortSignal.any([request.signal, pollSignal]) : request.signal;
+    const currentTask = () => window.apkCurrentTaskId === taskId && window.apkPollGeneration === generation;
 
     try {
-        const data = await apiCall(`/api/apk/status/${taskId}`);
+        const data = await apiCall(`/api/apk/status/${taskId}`, 'GET', null, {
+            signal, background: Boolean(pollSignal), silentToast: true
+        });
 
-        if (window.apkCurrentTaskId !== taskId || window.apkPollGeneration !== generation) {
-            return;
-        }
+        if (!currentTask() || signal.aborted) return;
 
         if (!data.success) {
             stopApkPolling();
@@ -444,6 +446,7 @@ async function pollApkStatus() {
         }
         return status;
     } catch (e) {
+        if (!currentTask() || isApiRequestCancelled(e, signal)) return;
         stopApkPolling();
         $('apk-analysis-state').textContent = `状态查询失败: ${e.message}`;
         const btn = $('apk-btn-analyze');
@@ -452,9 +455,7 @@ async function pollApkStatus() {
             btn.textContent = '重新分析';
         }
     } finally {
-        if (window.apkCurrentTaskId === taskId && window.apkPollGeneration === generation) {
-            window.apkStatusPollInFlight = false;
-        }
+        if (apkStatusRequest === request) apkStatusRequest = null;
     }
 }
 
@@ -891,7 +892,7 @@ function closeApkFileViewer() {
 function switchApkTab(tabName, {persist = true} = {}) {
     const target = APK_ANALYSIS_TABS.has(tabName) ? tabName : 'manifest';
     if (persist) {
-        try { window.sessionStorage.setItem(APK_ANALYSIS_TAB_STORAGE_KEY, target); } catch (_error) {}
+        window.gmsWritePrivateStorage(APK_ANALYSIS_TAB_STORAGE_KEY, target, true);
     }
     document.querySelectorAll('[data-apk-tab]').forEach(btn => {
         const active = btn.dataset.apkTab === target;

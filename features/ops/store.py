@@ -23,7 +23,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, sqlite_transaction
 from foundation.ops_port import IncidentResult, OpsEvent
 from foundation.timestamps import try_parse_utc, utc_now
 from foundation.timestamps import utc_iso as utc_now_iso
@@ -65,7 +65,7 @@ class OpsStore:
 
     def _init_schema(self) -> None:
         # 进程安全（仓库硬规则）：BEGIN IMMEDIATE 串行化建表迁移，语句幂等。
-        with self._schema_lock, self._open_connection() as conn:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS ops_events (
@@ -149,7 +149,7 @@ class OpsStore:
     # ---- flags -----------------------------------------------------------
 
     def get_flag(self, key: str, default: Any = None) -> Any:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 "SELECT value_json FROM ops_flags WHERE key=?", (key,)
             ).fetchone()
@@ -161,7 +161,7 @@ class OpsStore:
             return default
 
     def set_flag(self, key: str, value: Any, updated_by: str = "") -> None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """INSERT INTO ops_flags (key, value_json, updated_at, updated_by)
@@ -174,7 +174,7 @@ class OpsStore:
             )
 
     def flag_meta(self, key: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 "SELECT updated_at, updated_by FROM ops_flags WHERE key=?", (key,)
             ).fetchone()
@@ -211,7 +211,7 @@ class OpsStore:
         # 去重查询与插入必须在同一 BEGIN IMMEDIATE 事务内：分开两次连接
         # 时两个进程可能同时读到“无新鲜事件”然后各插一条。
         if not (dedup_key and suppress_minutes > 0):
-            with self._connect() as conn:
+            with sqlite_transaction(self._connect()) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     """INSERT INTO ops_events
@@ -230,7 +230,7 @@ class OpsStore:
                     ),
                 )
             return {"event": self.get_event(event_id), "suppressed": False}
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """SELECT * FROM ops_events
@@ -266,7 +266,7 @@ class OpsStore:
         return {"event": self.get_event(event_id), "suppressed": False}
 
     def get_event(self, event_id: str) -> OpsEvent | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM ops_events WHERE id=?", (event_id,)
             ).fetchone()
@@ -282,12 +282,12 @@ class OpsStore:
             params.append(status)
         query += " ORDER BY created_at DESC, id DESC LIMIT ?"
         params.append(max(1, min(int(limit), 500)))
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(query, params).fetchall()
         return [dict(row) for row in rows]
 
     def ack_event(self, event_id: str, username: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """UPDATE ops_events SET status='ack',
@@ -312,7 +312,7 @@ class OpsStore:
             params.append(utc_now_iso())
         query += " ORDER BY created_at ASC, id ASC LIMIT ?"
         params.append(max(1, min(int(limit), 100)))
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(query, params).fetchall()
         return [dict(row) for row in rows]
 
@@ -334,7 +334,7 @@ class OpsStore:
             if retry_at < attempted + timedelta(seconds=delay):
                 retry_at += timedelta(seconds=1)
             retry_at = utc_now_iso(retry_at)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """UPDATE ops_events
@@ -371,7 +371,7 @@ class OpsStore:
         return age >= _retry_delay_seconds(attempts)
 
     def open_event_count(self) -> int:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS n FROM ops_events WHERE status='open'"
             ).fetchone()

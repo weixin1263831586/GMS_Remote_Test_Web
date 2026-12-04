@@ -1,8 +1,38 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import logging
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
+
+
+def task_transition_allowed(
+    current: str, target: str, transitions: Mapping[str, Collection[str]],
+) -> bool:
+    """Check a domain's transition table, including explicitly allowed self-transitions."""
+    return target in transitions.get(current, ())
+
+
+async def run_periodic(
+    tick: Callable[[], Awaitable[float | None]],
+    *,
+    interval: float,
+    logger: logging.Logger,
+    name: str,
+    initial_delay: float = 0,
+    error_delay: float | None = None,
+    stopped: Callable[[], bool] | None = None,
+) -> None:
+    """Run one tick at a time, with cancellation and an optional per-tick interval."""
+    if initial_delay:
+        await asyncio.sleep(initial_delay)
+    while stopped is None or not stopped():
+        try:
+            next_interval = await tick()
+        except Exception:
+            logger.exception('%s failed', name)
+            next_interval = error_delay
+        await asyncio.sleep(interval if next_interval is None else next_interval)
 
 
 class SingleFlightTask:

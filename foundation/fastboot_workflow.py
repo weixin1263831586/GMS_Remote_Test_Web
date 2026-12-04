@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import PurePath
 
 from foundation.command_result import CommandResult
+from foundation.processes import run_local_command
 
 
 __all__ = [
@@ -128,17 +128,8 @@ TransportResetCallback = Callable[[str, str], None]
 
 
 def subprocess_runner(argv: list[str], timeout: int) -> CommandResult:
-    try:
-        completed = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-        return CommandResult(completed.stdout, completed.stderr, completed.returncode)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return CommandResult(stderr=str(exc), code=-1)
+    """Execute the FastbootPreparer's local argv contract."""
+    return run_local_command(argv, timeout=timeout)
 
 
 class FastbootPreparer:

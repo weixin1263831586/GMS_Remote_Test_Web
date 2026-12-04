@@ -12,8 +12,10 @@ from datetime import timedelta
 
 from starlette.websockets import WebSocketState
 
+from foundation.cache import TTLCache
 from foundation.common_utils import CommonUtils
 from foundation.config import (
+    DEVICE_CACHE_TTL,
     FIRMWARE_UPLOAD_PROGRESS_MAX_ITEMS_PER_CLIENT,
     UPLOAD_PROGRESS_MAX_AGE_SECONDS,
     USBIP_STATE_MAX_AGE_SECONDS,
@@ -33,8 +35,7 @@ class GlobalState:
 
     def __init__(self, registry=None):
         self.test_logs = {}      # {client_id: log_entries}
-        self.device_cache = {'devices': [], 'timestamp': 0}  # 3秒TTL
-        self.device_cache_lock = threading.Lock()
+        self.device_cache = TTLCache(DEVICE_CACHE_TTL, max_entries=1, retain_expired=True)
         self.websocket_registry = registry if registry is not None else WebSocketRegistry()
         self.websocket_connections = self.websocket_registry.subscribers
         self.websocket_connections_lock = self.websocket_registry.lock

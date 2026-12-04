@@ -7,6 +7,45 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
+    def test_apk_status_error_from_previous_selection_cannot_stop_current_polling(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('apk-analysis')")
+            self.assertEqual(page.evaluate("""async () => {
+                const original = window.apiCall;
+                let rejectPrior;
+                window.apiCall = (url, ...args) => {
+                    if (url === '/api/apk/status/previous') {
+                        return new Promise((_, reject) => { rejectPrior = reject; });
+                    }
+                    if (url === '/api/apk/status/current') {
+                        return Promise.resolve({success: true, data: {status: 'analyzing', progress: 42}});
+                    }
+                    return original(url, ...args);
+                };
+                try {
+                    stopApkPolling();
+                    window.apkCurrentTaskId = 'previous';
+                    const previous = pollApkStatus();
+                    stopApkPolling();
+                    window.apkCurrentTaskId = 'current';
+                    await pollApkStatus();
+                    startApkPolling();
+                    rejectPrior(new Error('late response from previous task'));
+                    await previous;
+                    return {
+                        active: apkPolling && !apkPolling.signal.aborted,
+                        state: document.getElementById('apk-analysis-state').textContent,
+                    };
+                } finally {
+                    stopApkPolling();
+                    window.apiCall = original;
+                }
+            }"""), {"active": True, "state": "正在反编译... (42%)"})
+        finally:
+            page.close()
+
     def test_suite_type_palette_matches_reports_and_suite_list(self):
         page = self.new_page()
         try:
@@ -1039,7 +1078,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                 "display", "none"
             )
             self.assertEqual(
-                page.evaluate("sessionStorage.getItem('gms_apk_analysis_tab')"),
+                page.evaluate("window.gmsReadPrivateStorage('gms_apk_analysis_tab', true)"),
                 "permissions",
             )
         finally:

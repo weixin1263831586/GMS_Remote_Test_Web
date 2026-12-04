@@ -8,7 +8,6 @@ import re
 import shlex
 
 from features.devices import parse_adb_device_states
-from foundation.websocket_registry import has_notification_target
 from foundation.cluster_port import (
     FirmwareRecoveryResult,
     PreparedFirmwareRecovery,
@@ -18,6 +17,7 @@ from foundation.cluster_port import (
 from foundation.error_model import ApiError
 from foundation.networking import is_local_host
 from foundation.ssh_executor import ssh_executor
+from foundation.websocket_registry import has_notification_target
 
 from . import runtime
 from .usbip_transport import (

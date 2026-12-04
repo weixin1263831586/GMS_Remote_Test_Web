@@ -1,5 +1,5 @@
 // ==================== Test Reports ====================
-let reportsRefreshInterval = null;
+let reportsPolling = null;
 let currentUserFilter = false;  // 当前是否只显示本用户报告
 let reportsWorkersLoaded = false;
 let reportsWorkersPromise = null;
@@ -10,7 +10,6 @@ let reportsRequestGeneration = 0;
 let reportsHasLoaded = false;
 let reportsLastLoadedAt = 0;
 let reportsLastQueryKey = '';
-let reportsRefreshInFlight = false;
 let notificationFocusedReport = null;
 let notificationReportFocusGeneration = 0;
 const REPORTS_REENTRY_CACHE_MS = 10000;
@@ -60,10 +59,8 @@ async function loadReportWorkersOnce() {
 
 function requestReportsData(url) {
     if (reportsRequests.has(url)) return reportsRequests.get(url);
-    const request = fetch(url, {cache: 'no-store'}).then(async response => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
-    }).finally(() => reportsRequests.delete(url));
+    const request = window.GmsApi.requestJson(url, {cache: 'no-store'})
+        .finally(() => reportsRequests.delete(url));
     reportsRequests.set(url, request);
     return request;
 }
@@ -117,42 +114,33 @@ function reportsListUrl(userOnly, cursor = '') {
 }
 
 function cleanupReportsPolling() {
-    if (reportsRefreshInterval) {
-        clearInterval(reportsRefreshInterval);
-        reportsRefreshInterval = null;
-    }
+    reportsPolling?.stop();
+    reportsPolling = null;
 }
 
 function ensureReportsPolling() {
-    if (currentPage !== 'reports' || reportsRefreshInterval) return;
-    let lastReportsHash = null;
-
-    reportsRefreshInterval = setInterval(async () => {
-        if (currentPage === 'reports' && !document.hidden && !reportsRefreshInFlight && !notificationFocusedReport) {
-            reportsRefreshInFlight = true;
-            try {
-                if (reportsLoadedPages > 1) return;
-                const url = reportsListUrl(currentUserFilter);
-                const data = await requestReportsData(url);
-                const reportsHash = JSON.stringify(data.reports);
-
-                if (reportsHash !== lastReportsHash) {
-                    lastReportsHash = reportsHash;
-                    reportsLoadedItems = Array.isArray(data.reports) ? data.reports : [];
-                    reportsNextCursor = data.next_cursor || '';
-                    reportsHasLoaded = true;
-                    reportsLastLoadedAt = Date.now();
-                    reportsLastQueryKey = url;
-                    displayTestReports(reportsLoadedItems);
-                    renderReportsPagination();
-                }
-            } catch (error) {
-                console.error('[Reports] Error refreshing reports:', error);
-            } finally {
-                reportsRefreshInFlight = false;
-            }
+    if (currentPage !== 'reports' || (reportsPolling && !reportsPolling.signal.aborted)) return;
+    reportsPolling = window.gmsStartPolling(async signal => {
+        if (currentPage !== 'reports' || notificationFocusedReport || reportsLoadedPages > 1) return;
+        const generation = reportsRequestGeneration;
+        const url = reportsListUrl(currentUserFilter);
+        if (reportsRequests.has(url)) return;
+        const data = await window.GmsApi.requestJson(url, {cache: 'no-store', signal});
+        if (signal.aborted || generation !== reportsRequestGeneration || notificationFocusedReport
+                || url !== reportsListUrl(currentUserFilter) || reportsLoadedPages > 1) return;
+        const items = Array.isArray(data.reports) ? data.reports : [];
+        const nextCursor = data.next_cursor || '';
+        const changed = nextCursor !== reportsNextCursor || JSON.stringify(items) !== JSON.stringify(reportsLoadedItems);
+        reportsLoadedItems = items;
+        reportsNextCursor = nextCursor;
+        reportsHasLoaded = true;
+        reportsLastLoadedAt = Date.now();
+        reportsLastQueryKey = url;
+        if (changed) {
+            displayTestReports(reportsLoadedItems);
+            renderReportsPagination();
         }
-    }, REPORTS_REFRESH_INTERVAL);
+    }, {interval: REPORTS_REFRESH_INTERVAL, signal: window.GmsPageLifecycle.signalFor('reports')});
 }
 
 function renderReportsPagination() {
@@ -175,6 +163,8 @@ function renderReportsPagination() {
 
 async function loadTestReports(userOnly = false, append = false, force = false) {
     const requestGeneration = ++reportsRequestGeneration;
+    const signal = window.GmsPageLifecycle.signalFor('reports');
+    const currentRequest = () => !signal.aborted && requestGeneration === reportsRequestGeneration;
     if (force || append) notificationFocusedReport = null;
     if (notificationFocusedReport) {
         displayTestReports([notificationFocusedReport]);
@@ -186,6 +176,7 @@ async function loadTestReports(userOnly = false, append = false, force = false) 
     if (tbody) tbody.setAttribute('aria-busy', 'true');
     try {
         await (window.GmsWorkspace?.ready || Promise.resolve());
+        if (!currentRequest()) return;
         const workersPromise = loadReportWorkers();
         const queryKey = reportsListUrl(userOnly);
         // 筛选或 Worker 已改变时，旧游标不再属于当前查询。刷新失败后
@@ -199,6 +190,7 @@ async function loadTestReports(userOnly = false, append = false, force = false) 
             && reportsLastQueryKey === queryKey;
         if (hasCachedQuery) {
             await workersPromise;
+            if (!currentRequest()) return;
             displayTestReports(reportsLoadedItems);
             renderReportsPagination();
             ensureReportsPolling();
@@ -213,7 +205,7 @@ async function loadTestReports(userOnly = false, append = false, force = false) 
             requestReportsData(url),
             workersPromise,
         ]);
-        if (requestGeneration !== reportsRequestGeneration) return;
+        if (!currentRequest()) return;
 
         const page = Array.isArray(data.reports) ? data.reports : [];
         if (append) {
@@ -235,7 +227,7 @@ async function loadTestReports(userOnly = false, append = false, force = false) 
         renderReportsPagination();
         ensureReportsPolling();
     } catch (e) {
-        if (requestGeneration !== reportsRequestGeneration) return;
+        if (!currentRequest() || isApiRequestCancelled(e, signal)) return;
         console.error('[Reports] Error loading reports:', e);
         if (hadRenderedReports) {
             showToast('报告列表刷新失败: ' + e.message, 'error');

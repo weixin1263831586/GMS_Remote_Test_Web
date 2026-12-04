@@ -15,12 +15,20 @@ class JenkinsClient:
     def __init__(self, config: dict[str, Any], session: Any | None = None):
         self.config = config or {}
         self.base_url = str(self.config.get("base_url") or "").rstrip("/") + "/"
-        self.session = session or requests.Session()
+        self._owns_session = session is None
+        self.session = requests.Session() if session is None else session
         username = str(self.config.get("username") or "").strip()
         token = str(self.config.get("api_token") or self.config.get("token") or "").strip()
         if username and token:
             self.session.auth = (username, token)
         self.session.verify = bool(self.config.get("verify_ssl", True))
+
+    def __enter__(self) -> JenkinsClient:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        if self._owns_session:
+            self.session.close()
 
     def _job_url(self, job_name: str, suffix: str = "") -> str:
         parts = [quote(part, safe="") for part in str(job_name or "").strip("/").split("/") if part]

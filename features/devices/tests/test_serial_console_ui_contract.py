@@ -112,8 +112,8 @@ def test_console_distinguishes_channel_from_port_and_reconnects():
     # 自动重连由 connectSocket 内的 reconnectTimer 承接，
     # socketGeneration 会话代次保护丢弃旧会话的迟到回调。
     assert "connectSocket(session)" in SCRIPT
-    assert "clearTimeout(session.reconnectTimer)" in SCRIPT
-    assert "session.reconnectTimer = setTimeout" in SCRIPT
+    assert 'window.gmsCancelSocketReconnect(session.reconnectTimer)' in SCRIPT
+    assert 'session.reconnectTimer = window.gmsScheduleSocketReconnect' in SCRIPT
     assert "session.socketGeneration" in SCRIPT
     assert 'data-console-action="reconnect"' in Path(
         "features/devices/ui/page.html"

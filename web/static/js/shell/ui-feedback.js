@@ -69,33 +69,6 @@ function openConfirmDialog(title, message, onConfirm, onCancel) {
     });
 }
 
-let _toastToken = 0;
-function showToast(message, type = 'info') {
-    const toast = document.getElementById('toast');
-    if (!toast) return;
-    // 版本号守卫：只有最新一次调用的定时器才能隐藏 Toast，
-    // 避免连续调用时旧定时器提前关掉新 Toast。
-    const token = ++_toastToken;
-    toast.textContent = message;
-    toast.className = `toast ${type} show`;
-
-    // 根据消息类型自动调整显示时间
-    const durationMap = {
-        'success': 2000,  // 成功消息：2秒
-        'info': 2500,     // 普通信息：2.5秒
-        'warning': 3500,  // 警告消息：3.5秒
-        'error': 5000     // 错误消息：5秒（需要更多时间阅读）
-    };
-
-    const duration = durationMap[type] || 3000;
-
-    setTimeout(() => {
-        if (token === _toastToken) {
-            toast.className = `toast ${type}`;
-        }
-    }, duration);
-}
-
 // ==================== Snackbar 右下角通知 ====================
 
 // 暴露到全局作用域，确保模板中的函数可以调用

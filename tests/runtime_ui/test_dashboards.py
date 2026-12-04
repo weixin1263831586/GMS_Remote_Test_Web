@@ -192,6 +192,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                         arg=selector,
                     )
                     self.assertTrue(frame.evaluate(f"Boolean({timer_name})"))
+                    frame.evaluate(f'window.previousPoll = {timer_name}')
 
                     page.evaluate("switchPage('test', null)")
                     page.wait_for_function(
@@ -200,6 +201,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                         arg=selector,
                     )
                     self.assertFalse(frame.evaluate(f"Boolean({timer_name})"))
+                    self.assertTrue(frame.evaluate('window.previousPoll.signal.aborted'))
 
                     page.evaluate("name => switchPage(name, null)", page_name)
                     page.wait_for_function(
@@ -208,6 +210,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                         arg=selector,
                     )
                     self.assertTrue(frame.evaluate(f"Boolean({timer_name})"))
+                    self.assertTrue(frame.evaluate(f'{timer_name} !== window.previousPoll && !{timer_name}.signal.aborted'))
         finally:
             page.close()
 
@@ -215,17 +218,18 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            timers = [
-                ("users", "usersRefreshInterval"),
-                ("devices", "devicesRefreshInterval"),
-                ("reports", "reportsRefreshInterval"),
+            polls = [
+                ("users", "usersPolling"),
+                ("devices", "devicesPolling"),
+                ("reports", "reportsPolling"),
             ]
-            for page_name, timer_name in timers:
+            for page_name, poll_name in polls:
                 with self.subTest(page=page_name):
                     page.evaluate("name => switchPage(name, null)", page_name)
-                    page.wait_for_function(f"Boolean({timer_name})")
+                    page.wait_for_function(f"{poll_name} && !{poll_name}.signal.aborted")
+                    page.evaluate(f"window.retiringPollSignal = {poll_name}.signal")
                     page.evaluate("switchPage('test', null)")
-                    page.wait_for_function(f"!{timer_name}")
+                    page.wait_for_function(f"!{poll_name} && window.retiringPollSignal.aborted")
         finally:
             page.close()
 
@@ -335,7 +339,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 "window.__rejectStableRedmine(new Error('simulated refresh failure'))"
             )
             expect(page.locator("#statsContent")).to_have_attribute("aria-busy", "false")
-            page.evaluate("api = window.__originalRedmineApiForStableRefresh")
+            page.evaluate("() => { api = window.__originalRedmineApiForStableRefresh; }")
             expect(page.locator("#statsContent")).to_contain_text(
                 "old-redmine-dashboard"
             )
@@ -371,7 +375,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 "window.__rejectStableGerrit(new Error('simulated refresh failure'))"
             )
             expect(page.locator("#personalContent")).to_have_attribute("aria-busy", "false")
-            page.evaluate("api = window.__originalGerritApiForStableRefresh")
+            page.evaluate("() => { api = window.__originalGerritApiForStableRefresh; }")
             expect(page.locator("#personalContent")).to_contain_text(
                 "old-gerrit-dashboard"
             )

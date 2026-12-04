@@ -104,10 +104,8 @@ if(typeof ResizeObserver!=='undefined'){
 window.GmsEmbeddedWorkspace?.markReady();
 function syncClusterAutoRefresh(event){
  const visible=event?.detail?.visible??window.GmsEmbeddedWorkspace?.isVisible?.()??true;
- if(clusterRefreshInterval){clearInterval(clusterRefreshInterval);clusterRefreshInterval=null}
- if(!visible)return;
- refresh();
- clusterRefreshInterval=setInterval(()=>refresh(),10000);
+ if(!visible){clusterRefreshInterval?.stop();clusterRefreshInterval=null;return}
+ clusterRefreshInterval??=window.gmsStartPolling(signal=>refresh(false,signal),{interval:10000,immediate:true});
 }
 window.addEventListener('gms:embedded-visibility',syncClusterAutoRefresh);
 syncClusterAutoRefresh();

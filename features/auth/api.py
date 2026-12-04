@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from foundation.cache import TTLCache
 from foundation.config import config_manager
+from foundation.error_model import ApiError
 from foundation.networking import get_client_ip
 from foundation.responses import error_response
 from foundation.security import secrets_equal
@@ -124,7 +125,7 @@ def _default_admin_username() -> str:
 
 
 def _rate_limit_response(retry_after: int) -> JSONResponse:
-    response = error_response("登录尝试过于频繁，请稍后重试", status_code=429)
+    response = ApiError.rate_limited('登录尝试过于频繁，请稍后重试').to_response()
     response.headers["Retry-After"] = str(max(1, retry_after))
     return response
 

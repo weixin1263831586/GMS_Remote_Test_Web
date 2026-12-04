@@ -150,8 +150,8 @@
         // 远端 device action 统一等待：Controller 等待窗口超时返回
         // accepted + command_id 时继续轮询命令终态，避免把 accepted
         // 误当最终数据（截图/布局/包列表显示为空）。
-        async function executeClusterCommandAndWait(payload, pollContext = null) {
-            const result = await apiCall('/api/cluster/devices/actions', 'POST', payload);
+        async function executeClusterCommandAndWait(payload, pollContext = null, options = {}) {
+            const result = await apiCall('/api/cluster/devices/actions', 'POST', payload, options);
             if (!result || !result.accepted) return result;
             const commandId = result.command_id;
             const deadline = Date.now() + 200000;
@@ -160,8 +160,12 @@
                     throw new Error('操作已取消（页面已切换）');
                 }
                 await new Promise(resolve => setTimeout(resolve, 2000));
+                options.signal?.throwIfAborted();
+                if (pollContext && !pollContext()) {
+                    throw new DOMException('操作已取消（页面已切换）', 'AbortError');
+                }
                 const status = await apiCall(
-                    `/api/cluster/commands/${encodeURIComponent(commandId)}`
+                    `/api/cluster/commands/${encodeURIComponent(commandId)}`, 'GET', null, options
                 );
                 const command = status.command || {};
                 if (command.status === 'completed') {

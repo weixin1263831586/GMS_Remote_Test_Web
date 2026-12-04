@@ -3,7 +3,7 @@ function resourceBytes(bytes) {
     return value >= 1024**3 ? `${(value / 1024**3).toFixed(2)} GiB` : `${(value / 1024**2).toFixed(1)} MiB`;
 }
 
-async function loadRuns() {
+async function loadRuns({signal} = {}) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', async () => {
             const pane = activeWorkflowPane;
@@ -24,7 +24,7 @@ async function loadRuns() {
     if (state.reports_only) query.set('reports_only', 'true');
     if (atsStatus) query.set('status', atsStatus);
     const request = ++atsHistoryRequest;
-    const data = await api('/api/automation/runs?' + query);
+    const data = await api('/api/automation/runs?' + query, {signal});
     if (request !== atsHistoryRequest) return;
     atsRuns = data.items || [];
     refreshHistoryFilterOptions();

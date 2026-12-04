@@ -16,6 +16,7 @@ from pathlib import Path
 
 from fastapi.responses import JSONResponse
 
+from foundation.private_config import atomic_write_json
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.responses import error_response
 from foundation.uploads import (
@@ -166,11 +167,7 @@ def _read_metadata(session_dir: str) -> dict | None:
 
 
 def _write_uploaded_chunks(session_dir: str, uploaded_chunks: set[int]) -> None:
-    target = os.path.join(session_dir, "uploaded_chunks.json")
-    temporary = f"{target}.{uuid.uuid4().hex}.tmp"
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(sorted(uploaded_chunks), handle)
-    os.replace(temporary, target)
+    atomic_write_json(Path(session_dir) / "uploaded_chunks.json", sorted(uploaded_chunks))
 
 
 def _validate_metadata(

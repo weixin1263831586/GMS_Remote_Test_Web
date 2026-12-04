@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket
 
+from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 
 
@@ -48,8 +49,7 @@ class ControllerStateContract(UserStateContract, ApkStateContract, Protocol):
     test_logs: dict[str, list[Any]]
     test_logs_lock: AbstractContextManager[bool]
     last_saved_log_file: dict[str, str]
-    device_cache: dict[str, Any]
-    device_cache_lock: AbstractContextManager[bool]
+    device_cache: TTLCache[None, list[dict[str, Any]]]
     websocket_connections: dict[str, WebSocket | set[WebSocket]]
     websocket_connections_lock: AbstractContextManager[bool]
     firmware_upload_progress: dict[str, Any]

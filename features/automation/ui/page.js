@@ -250,9 +250,9 @@ switchWorkflowPane(activeWorkflowPane, {persist: false, load: false});
 setStatusFilter(atsStatus, {persist: false, load: false});
 restoreRunHistoryControls();
 
-async function loadWorkerStatus() {
+async function loadWorkerStatus({signal} = {}) {
     try {
-        const data = await api('/api/automation/worker/status');
+        const data = await api('/api/automation/worker/status', {signal});
         renderWorkerStatus(data);
     } catch { /* worker status is informational only */ }
 }
@@ -322,32 +322,28 @@ function userIsEditing() {
 // 页面隐藏时暂停请求，重新进入后立即追平一次状态。
 let automationRefreshInterval = null;
 let automationRefreshStarted = false;
-let automationRefreshPromise = null;
-async function refreshAutomationActivity() {
-    if (automationRefreshPromise) return automationRefreshPromise;
-    automationRefreshPromise = refreshAutomationActivityOnce().finally(() => {
-        automationRefreshPromise = null;
-    });
-    return automationRefreshPromise;
-}
-
-async function refreshAutomationActivityOnce() {
+async function refreshAutomationActivity(signal) {
     if (userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
     try {
-        await loadWorkerStatus();
-        if (activeWorkflowPane === 'runs') await loadDashboard();
-        if (activeWorkflowPane === 'plans') await loadTestPlans();
-        if (activeWorkflowPane === 'runs') await loadRuns();
+        const options = {signal};
+        await loadWorkerStatus(options);
+        if (signal.aborted) return;
+        if (activeWorkflowPane === 'runs') {
+            await loadDashboard(options);
+            await loadRuns(options);
+        }
+        if (activeWorkflowPane === 'plans') await loadTestPlans(options);
         if (activeWorkflowPane === 'ops') {
-            await loadOpsStatus();
-            await loadOpsEvents();
-            await loadOpsDisk();
+            await Promise.all([loadOpsStatus(options), loadOpsEvents(options), loadOpsDisk(options)]);
         }
         if (activeWorkflowPane === 'build') {
-            await loadBuildJobs();
-            if (selectedBuildJobId) await loadBuildLog(selectedBuildJobId, {silent: true});
+            await loadBuildJobs(options);
+            if (selectedBuildJobId) await loadBuildLog(selectedBuildJobId, {silent: true, signal});
         }
-        if (activeWorkflowPane === 'events' && selectedRunId) { await loadRuns(); await refreshSelectedEvents(); }
+        if (activeWorkflowPane === 'events' && selectedRunId) {
+            await loadRuns(options);
+            if (selectedRunId) await loadEvents(selectedRunId, options);
+        }
     } catch (_) { /* 后台刷新静默失败 */ }
 }
 
@@ -355,14 +351,15 @@ function syncAutomationAutoRefresh(event) {
     const visible = event?.detail?.visible
         ?? window.GmsEmbeddedWorkspace?.isVisible?.()
         ?? true;
-    if (automationRefreshInterval) {
-        clearInterval(automationRefreshInterval);
+    if (!visible) {
+        automationRefreshInterval?.stop();
         automationRefreshInterval = null;
+        return;
     }
-    if (!visible) return;
-    if (automationRefreshStarted) refreshAutomationActivity();
+    automationRefreshInterval ??= window.gmsStartPolling(refreshAutomationActivity, {
+        interval: 8000, immediate: automationRefreshStarted
+    });
     automationRefreshStarted = true;
-    automationRefreshInterval = setInterval(refreshAutomationActivity, 8000);
 }
 window.addEventListener('gms:embedded-workspace', event => {
     applyAutomationWorkspaceContext(

@@ -9,8 +9,10 @@ import threading
 import time
 from typing import Any
 
+from foundation.adb_binary import adb_binary
 from foundation.error_model import ApiError
 from foundation.networking import is_local_host
+from foundation.processes import run_local_command
 from foundation.security import is_safe_device_id
 
 from .adb.operations import (
@@ -148,17 +150,8 @@ def _blocked_adb_from_ps(ps_output: str) -> bool:
 
 
 def has_blocked_adb_process() -> bool:
-    try:
-        result = subprocess.run(
-            ["ps", "-eo", "stat,etimes,args"],
-            capture_output=True,
-            text=True,
-            timeout=1,
-        )
-    except Exception:
-        return False
-
-    if _blocked_adb_from_ps(result.stdout):
+    result = run_local_command(['ps', '-eo', 'stat,etimes,args'], timeout=1)
+    if result.ok and _blocked_adb_from_ps(result.stdout):
         logger.warning(
             "[Device] Detected hung local adb process; skipping local adb scan"
         )
@@ -199,21 +192,11 @@ class DeviceManager:
                 if not acquired:
                     logger.warning("[Device] Local adb devices query skipped because a previous query is still running")
                     return []
-                from foundation.adb_binary import adb_binary
-
-                result = subprocess.run(
-                    [adb_binary(), 'devices'],
-                    capture_output=True,
-                    text=True,
-                    timeout=5
-                )
-                if result.returncode != 0:
-                    logger.warning(f"[Device] Local adb devices failed: {result.stderr.strip()}")
+                result = run_local_command([adb_binary(), 'devices'], timeout=5)
+                if not result.ok:
+                    logger.warning('[Device] Local adb devices failed: %s', result.stderr.strip())
                     return []
                 return DeviceUtils.parse_adb_devices(result.stdout)
-            except FileNotFoundError:
-                logger.warning("[Device] adb command not found on local host")
-                return []
             except Exception as e:
                 logger.error(f"[Device] Error getting local devices: {e}")
                 return []
@@ -252,26 +235,11 @@ class DeviceManager:
         config = self.config_manager.load_config()
 
         if ssh is None and is_local_host(config.get("ubuntu_host", "")):
-            try:
-                result = subprocess.run(
-                    ["fastboot", "devices"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                if result.returncode != 0:
-                    logger.warning(
-                        "[Device] Local fastboot devices failed: %s",
-                        result.stderr.strip(),
-                    )
-                    return []
-                return DeviceUtils.parse_fastboot_devices(result.stdout)
-            except FileNotFoundError:
-                logger.warning("[Device] fastboot command not found on local host")
+            result = run_local_command(['fastboot', 'devices'], timeout=5)
+            if not result.ok:
+                logger.warning('[Device] Local fastboot devices failed: %s', result.stderr.strip())
                 return []
-            except Exception as exc:
-                logger.error("[Device] Error getting local fastboot devices: %s", exc)
-                return []
+            return DeviceUtils.parse_fastboot_devices(result.stdout)
 
         if ssh is None:
             ssh = self.ssh_manager.get_connection(config)
@@ -324,37 +292,18 @@ class DeviceManager:
         loader_pids = rockusb_loader_vid_pids(config)
 
         if ssh is None and is_local_host(config.get("ubuntu_host", "")):
-            try:
-                if has_blocked_adb_process():
-                    logger.warning(
-                        "[Device] Local adb server is blocked in kernel state; "
-                        "skipping rockusb loader scan"
-                    )
-                    return []
-                adb_raw = subprocess.run(
-                    ["adb", "devices"],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                probe = subprocess.run(
-                    ["bash", "-c", ROCKUSB_SYSFS_PROBE_COMMAND],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-            except FileNotFoundError:
-                logger.warning("[Device] bash/adb unavailable for rockusb loader scan")
-                return []
-            except Exception as exc:
-                logger.error("[Device] Error scanning local rockusb loader devices: %s", exc)
-                return []
-            if adb_raw.returncode != 0 or probe.returncode != 0:
+            if has_blocked_adb_process():
                 logger.warning(
-                    "[Device] Local probe failed (adb rc=%s, sysfs rc=%s); "
-                    "treating loader scan as indeterminate",
-                    adb_raw.returncode, probe.returncode,
+                    '[Device] Local adb server is blocked in kernel state; skipping rockusb loader scan',
                 )
+                return []
+            adb_raw = run_local_command([adb_binary(), 'devices'], timeout=5)
+            if not adb_raw.ok:
+                logger.warning('[Device] ADB probe failed (rc=%s); treating loader scan as indeterminate', adb_raw.code)
+                return []
+            probe = run_local_command(['bash', '-c', ROCKUSB_SYSFS_PROBE_COMMAND], timeout=5)
+            if not probe.ok:
+                logger.warning('[Device] sysfs probe failed (rc=%s); treating loader scan as indeterminate', probe.code)
                 return []
             return rockusb_loader_serials(
                 probe.stdout,

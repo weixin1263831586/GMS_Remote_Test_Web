@@ -14,7 +14,7 @@ import aiohttp
 
 from features.gerrit.config import MAX_QUERY_PAGE_SIZE
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, resolve_outbound_target
-from foundation.outbound_aiohttp import PinnedOutboundResolver
+from foundation.outbound_aiohttp import pinned_http_session
 
 
 def resolve_gerrit_target(url: str) -> ResolvedOutboundTarget:
@@ -100,19 +100,17 @@ async def _post_gerrit_review_rest(
     payload: dict[str, Any] = {"message": message}
     if verified is not None:
         payload["labels"] = {"Verified": int(verified)}
-    timeout = aiohttp.ClientTimeout(total=30)
     try:
         target = await asyncio.to_thread(resolve_gerrit_target, url)
     except UnsafeOutboundURL:
         return {"sent": False, "source": "rest", "error": "Gerrit target is not authorized for outbound access"}
-    connector = aiohttp.TCPConnector(ssl=_rest_ssl(cfg), resolver=PinnedOutboundResolver(target))
     auth = aiohttp.BasicAuth(
         str(cfg.get("rest_username") or ""),
         str(cfg.get("rest_password") or ""),
     )
     try:
-        async with aiohttp.ClientSession(
-            timeout=timeout, connector=connector, auth=auth
+        async with pinned_http_session(
+            target, timeout=30, ssl=_rest_ssl(cfg), auth=auth,
         ) as session, session.post(url, json=payload, allow_redirects=False) as response:
             if response.status >= 300:
                 return {
@@ -347,18 +345,18 @@ async def _query_gerrit_via_rest(
     auth = None
     if api_prefix:
         auth = aiohttp.BasicAuth(str(cfg["rest_username"]), str(cfg["rest_password"]))
-    timeout = aiohttp.ClientTimeout(total=60)
     try:
         target = await asyncio.to_thread(resolve_gerrit_target, base_url)
     except UnsafeOutboundURL:
         return {"items": [], "stats": {}, "source": "rest", "error": "Gerrit target is not authorized for outbound access"}
-    connector = aiohttp.TCPConnector(ssl=_rest_ssl(cfg), resolver=PinnedOutboundResolver(target))
     headers = {"Accept": "application/json"}
     items: list[dict[str, Any]] = []
     start = 0
     more_changes = False
     try:
-        async with aiohttp.ClientSession(timeout=timeout, connector=connector, auth=auth, headers=headers) as session:
+        async with pinned_http_session(
+            target, timeout=60, ssl=_rest_ssl(cfg), auth=auth, headers=headers,
+        ) as session:
             while max_total is None or len(items) < max_total:
                 remaining = page_size if max_total is None else min(page_size, max_total - len(items))
                 if remaining <= 0:

@@ -51,6 +51,35 @@ def test_registered_policy_exclusion_rechecked(tmp_path, monkeypatch):
     assert provider.sync()["indexed"] == 0
 
 
+def test_one_edited_section_reembeds_only_changed_text_and_revises_evidence(tmp_path, monkeypatch):
+    store = KnowledgeStore(tmp_path / "kb.sqlite3", tmp_path / "attachments")
+    monkeypatch.setattr(personal_semantic, "policy_import_filter", lambda owner: lambda doc: False)
+    doc = store.create_doc("u1", space_id=store.default_space_id("u1"), title="Guide",
+                           content_md="# Setup\nambient setup\n\n# Limits\nthermal constraints")
+    batches = []
+
+    class RecordingEncoder(Encoder):
+        def encode(self, texts):
+            batches.append(texts)
+            return super().encode(texts)
+
+    provider = PersonalSemantic(store, "u1", embedder=RecordingEncoder())
+    assert provider.sync()["indexed"] == 2
+    old_hit = provider.search("thermal")[0][0]
+    batches.clear()
+    changed = "# Setup\nexpanded ambient setup instructions\n\n# Limits\nthermal constraints"
+    store.update_doc("u1", doc["doc_id"], {"raw_content": changed, "content_md": changed})
+    assert provider.status()["indexed"] == 1
+    assert provider.sync()["coverage_complete"]
+    assert batches == [["Guide\nSetup\n# Setup\nexpanded ambient setup instructions\n\n"]]
+    new_hit = provider.search("thermal")[0][0]
+    assert new_hit["reference"] != old_hit["reference"]
+    assert new_hit["start_char"] > old_hit["start_char"]
+    assert personal_semantic.read_personal_reference(
+        store, "u1", "read:" + old_hit["reference"], exclude_document=lambda doc: False,
+    )["status"] == "stale"
+
+
 def test_personal_embedding_redacts_before_splitting(tmp_path, monkeypatch):
     store = KnowledgeStore(tmp_path / "kb.sqlite3", tmp_path / "attachments")
     monkeypatch.setattr(personal_semantic, "policy_import_filter", lambda owner: lambda doc: False)

@@ -500,27 +500,26 @@ if [[ -n "${GMS_CURL_CA_CERT:-}" ]]; then
 else
     CURL_TLS_ARGS=(-k)
 fi
-echo -e "${BLUE}  进行健康检查...${NC}"
-HEALTH_OK=false
-HEALTH_WEB_RESTARTS=''
-HEALTH_STARTED=$SECONDS
-HEALTH_DEADLINE=$((SECONDS + 60))
-attempt=0
-while (( SECONDS < HEALTH_DEADLINE )); do
-    if curl --noproxy '*' --connect-timeout 1 --max-time 2 -s -f "${CURL_TLS_ARGS[@]}" "https://localhost:${PORT}/api/system/health/live" >/dev/null 2>&1; then
-        HEALTH_OK=true
-        break
-    fi
-    check_web_startup
-    attempt=$((attempt + 1))
-    if (( attempt == 1 || attempt % 5 == 0 )); then
-        echo -e "${BLUE}  等待服务就绪... (已等待 $((SECONDS - HEALTH_STARTED)) 秒)${NC}"
-    fi
-    (( SECONDS < HEALTH_DEADLINE )) || break
-    sleep 1
-done
+wait_for_web_health() {
+    local endpoint="$1" HEALTH_WEB_RESTARTS='' started=$SECONDS deadline=$((SECONDS + 60)) attempt=0
+    while (( SECONDS < deadline )); do
+        if curl --noproxy '*' --connect-timeout 1 --max-time 2 -s -f "${CURL_TLS_ARGS[@]}" \
+            "https://localhost:${PORT}/api/system/health/${endpoint}" >/dev/null 2>&1; then
+            return 0
+        fi
+        check_web_startup
+        attempt=$((attempt + 1))
+        if (( attempt == 1 || attempt % 5 == 0 )); then
+            echo -e "${BLUE}  等待服务就绪... (已等待 $((SECONDS - started)) 秒)${NC}"
+        fi
+        (( SECONDS < deadline )) || break
+        sleep 1
+    done
+    return 1
+}
 
-if [[ "${HEALTH_OK}" == "true" ]]; then
+echo -e "${BLUE}  进行健康检查...${NC}"
+if wait_for_web_health live; then
     echo -e "${GREEN}  ✓ ${PORT} 启动成功${NC}"
 else
     echo -e "${RED}  ✗ ${PORT} 健康检查失败${NC}"
@@ -567,6 +566,8 @@ if [[ -f "${WORKER_UNIT_FILE}" ]]; then
         || fail_service_action "设备 Worker 未进入 active 状态 (${WORKER_SERVICE})"
     echo -e "${GREEN}  ✓ Worker Agent 已重启${NC}"
 fi
+echo -e "${BLUE}  验证 Controller 和 Worker 就绪状态...${NC}"
+wait_for_web_health ready || fail_service_action "Controller 或必需依赖尚未就绪，请检查系统健康详情"
 finish_stage
 echo ""
 

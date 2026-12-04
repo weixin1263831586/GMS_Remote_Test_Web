@@ -231,18 +231,14 @@
         const canvas = el('aoa-screen-canvas');
         if (canvas) canvas.hidden = true;
         stopScreenshotPolling();
-        if (typeof window.aoaRefreshScreen !== 'function') return;
-        window.aoaRefreshScreen();
-        // 不依赖 state.active：实时流启动失败的回退路径里 active 已复位，
-        // 但画面仍需轮询（stop() 统一负责停止）。
-        state.pollTimer = setInterval(() => {
-            if (typeof window.aoaRefreshScreen !== 'function') return;
-            window.aoaRefreshScreen();
-        }, 1200);
+        state.pollTimer = window.gmsStartPolling(signal => window.aoaRefreshScreen?.({signal}), {
+            interval: 1200, immediate: true,
+        });
     }
 
     function stopScreenshotPolling() {
-        if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+        state.pollTimer?.stop();
+        state.pollTimer = null;
     }
 
     function handleStreamFailure(message) {

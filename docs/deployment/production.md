@@ -115,7 +115,7 @@ sudo journalctl -u gms-web-app -f
 4. 停止旧服务：若存在 `/etc/systemd/system/gms-web-app.service` 则通过 systemd 停止，并清理端口残留进程。
 5. 启动新服务：优先通过 systemd 重启 `gms-web-app.service`；unit 不存在时回退为 `nohup` 直接启动 Uvicorn，使用已准备的 HTTPS 证书，日志写入 `fastapi.log`、PID 写入 `fastapi.pid`。同一阶段立即探测 `https://localhost:<端口>/api/system/health/live`，失败后间隔 1 秒重试，总时限约 60 秒，单次请求上限 2 秒。若进程已退出或 systemd 正在安排自动重启，脚本立即报告失败和日志查询命令。
 6. 确认本机 VNC（x11vnc / websockify）已就绪，必要时补启动，不重复强制重启。
-7. 重启已安装的晨报 Worker、已启用或正在运行的系统级设备 Worker，以及已安装的用户级设备 Worker。
+7. 重启已安装的晨报 Worker、已启用或正在运行的系统级设备 Worker，以及已安装的用户级设备 Worker。最后探测 `/api/system/health/ready`，确认存储、SQLite、已启用的 ATS 和本机 Worker 达到就绪条件后报告成功。探测总时限约 60 秒。管理员可通过 `/api/system/health/details` 查看未通过的项目。
 
 首项为停机前配置准备，后续六项对应脚本实际显示的六个阶段；脚本分别报告阶段耗时和整体耗时。
 

@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, Response
 
 from features.auth import (
     browser_session_page,
-    is_elevated,
+    has_role,
     require_authenticated_user_when_auth_required,
     require_role_when_auth_required,
 )
@@ -46,7 +46,7 @@ def status(request: Request, response: Response, _user=READ):
     # Read-only capability flag. Match the actual admin dependency, including
     # anonymous dev mode and a temporarily elevated human session. Never expose
     # private notification settings or use GET /settings as a role probe.
-    can_manage = _user is None or is_elevated(request)
+    can_manage = _user is None or has_role(request, _user, ('admin',))
     return {'success': True, 'data': {
         **{k: config[k] for k in ('enabled', 'scan_time', 'timezone', 'next_run_at', 'tasks')},
         'can_manage': can_manage,

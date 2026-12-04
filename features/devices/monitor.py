@@ -9,8 +9,7 @@ logger = logging.getLogger(__name__)
 
 
 def invalidate_device_cache(global_state) -> None:
-    with global_state.device_cache_lock:
-        global_state.device_cache = {"devices": [], "timestamp": 0}
+    global_state.device_cache.invalidate(None)
 
 
 class USBMonitor:

@@ -49,6 +49,7 @@ def test_sftp_initialization_failure_closes_channel():
 def test_terminal_acquisition_cancel_closes_late_resources():
     import asyncio
     import threading
+
     from foundation.ssh_connection import acquire_ssh_terminal_async
 
     client, channel = MagicMock(), MagicMock()

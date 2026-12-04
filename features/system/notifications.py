@@ -8,6 +8,7 @@ import logging
 import sqlite3
 import threading
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from foundation.config import (
     VALID_NOTIFICATION_LEVELS,
     settings,
 )
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, sqlite_transaction
 from foundation.errors import handle_api_errors
 from foundation.events import (
     EVENT_DEVICE_LOCK_CHANGED,
@@ -41,6 +42,8 @@ logger = logging.getLogger(__name__)
 _DUPLICATE_WINDOW_SECONDS = 120
 
 _event_loop: asyncio.AbstractEventLoop | None = None
+_event_subscription: Callable[[], None] | None = None
+_event_subscription_lock = threading.Lock()
 
 
 class NotificationStore:
@@ -53,7 +56,7 @@ class NotificationStore:
         self._initialize()
 
     def _initialize(self) -> None:
-        with self._schema_lock, self._open_connection() as conn:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
@@ -134,7 +137,7 @@ class NotificationStore:
         return str(row["notification_id"])
 
     def upsert(self, owner_id: str, record: dict[str, Any]) -> dict[str, Any]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             duplicate_id = self._recent_duplicate_id(
                 conn, owner_id, record["message"],
             )
@@ -179,7 +182,7 @@ class NotificationStore:
         return {**record, "id": record_id}
 
     def list(self, owner_id: str, limit: int) -> dict[str, Any]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 """SELECT * FROM notifications WHERE owner_id=?
                    ORDER BY sequence DESC LIMIT ?""",
@@ -196,7 +199,7 @@ class NotificationStore:
         }
 
     def mark_read(self, owner_id: str, ids: list[str] | None) -> dict[str, Any]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             if ids:
                 unique_ids = list(dict.fromkeys(str(item) for item in ids))[:500]
                 placeholders = ",".join("?" for _ in unique_ids)
@@ -220,7 +223,7 @@ class NotificationStore:
         return {"updated": cursor.rowcount, "unread_count": unread_count}
 
     def clear(self, owner_id: str) -> dict[str, Any]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             cursor = conn.execute(
                 "DELETE FROM notifications WHERE owner_id=?",
                 (owner_id,),
@@ -265,18 +268,26 @@ def bind_event_bus_loop(
     loop: asyncio.AbstractEventLoop | None = None,
 ) -> asyncio.AbstractEventLoop:
     """Bind the EventBus bridge to the ASGI loop used by this process."""
-    global _event_loop
+    global _event_loop, _event_subscription
 
-    _event_loop = loop or asyncio.get_running_loop()
-    return _event_loop
+    bound = loop or asyncio.get_running_loop()
+    with _event_subscription_lock:
+        if _event_subscription is None:
+            _event_subscription = event_bus.subscribe("*", _event_bus_listener)
+        _event_loop = bound
+    return bound
 
 
 def unbind_event_bus_loop(loop: asyncio.AbstractEventLoop | None = None) -> None:
     """Detach a previously bound ASGI loop during application shutdown."""
-    global _event_loop
+    global _event_loop, _event_subscription
 
-    if loop is None or _event_loop is loop:
-        _event_loop = None
+    with _event_subscription_lock:
+        if loop is None or _event_loop is loop:
+            _event_loop = None
+            if _event_subscription is not None:
+                _event_subscription()
+                _event_subscription = None
 
 
 def _schedule_event_broadcast(event_type: str, payload: dict[str, Any]) -> None:
@@ -285,6 +296,8 @@ def _schedule_event_broadcast(event_type: str, payload: dict[str, Any]) -> None:
         return
 
     def create_task() -> None:
+        if _event_loop is not loop:
+            return
         task = loop.create_task(broadcast_event(event_type, payload))
         global_state.background_tasks.add(task)
         task.add_done_callback(global_state.background_tasks.discard)
@@ -310,9 +323,6 @@ def _event_bus_listener(event_type: str, payload: dict[str, Any]) -> None:
     captured by the application lifespan.
     """
     _schedule_event_broadcast(event_type, dict(payload))
-
-
-event_bus.subscribe("*", _event_bus_listener)
 
 
 def store_notification(

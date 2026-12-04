@@ -59,21 +59,35 @@ def hold_sync_lock(path: Path):
 
 
 _LOCK = threading.Lock()
-_HANDLE: TextIO | None = None
-_REFERENCES = 0
+_CONTROLLER_LOCKS: dict[Path, tuple[TextIO, int]] = {}
+
+
+def _reset_controller_locks_after_fork() -> None:
+    # Closing the child's duplicate descriptors preserves the parent's locks.
+    for handle, _ in _CONTROLLER_LOCKS.values():
+        handle.close()
+    _CONTROLLER_LOCKS.clear()
+    _LOCK.release()
+
+
+os.register_at_fork(
+    before=_LOCK.acquire, after_in_parent=_LOCK.release,
+    after_in_child=_reset_controller_locks_after_fork,
+)
 
 
 @contextmanager
 def controller_process_lock(data_root: Path) -> Iterator[None]:
-    """Reject a second Controller while allowing same-process test apps."""
-    global _HANDLE, _REFERENCES
+    """Lock one runtime data root, with reentry by the owning process."""
+    pid = os.getpid()
+    path = Path(data_root).resolve() / "controller.lock"
     with _LOCK:
-        if _HANDLE is None:
-            path = Path(data_root) / "controller.lock"
+        entry = _CONTROLLER_LOCKS.get(path)
+        if entry is None:
             path.parent.mkdir(parents=True, exist_ok=True)
             handle = path.open("a+", encoding="utf-8")
-            os.chmod(path, 0o600)
             try:
+                os.fchmod(handle.fileno(), 0o600)
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 handle.seek(0)
@@ -82,19 +96,30 @@ def controller_process_lock(data_root: Path) -> Iterator[None]:
                 raise RuntimeError(
                     f"another GMS Controller already owns {path} (pid={owner})"
                 ) from exc
-            handle.seek(0)
-            handle.truncate()
-            handle.write(str(os.getpid()))
-            handle.flush()
-            os.fsync(handle.fileno())
-            _HANDLE = handle
-        _REFERENCES += 1
+            except BaseException:
+                handle.close()
+                raise
+            try:
+                handle.seek(0)
+                handle.truncate()
+                handle.write(str(pid))
+                handle.flush()
+                os.fsync(handle.fileno())
+            except BaseException:
+                handle.close()
+                raise
+            _CONTROLLER_LOCKS[path] = (handle, 1)
+        else:
+            handle, references = entry
+            _CONTROLLER_LOCKS[path] = (handle, references + 1)
     try:
         yield
     finally:
-        with _LOCK:
-            _REFERENCES -= 1
-            if _REFERENCES == 0 and _HANDLE is not None:
-                fcntl.flock(_HANDLE.fileno(), fcntl.LOCK_UN)
-                _HANDLE.close()
-                _HANDLE = None
+        if os.getpid() == pid:
+            with _LOCK:
+                handle, references = _CONTROLLER_LOCKS[path]
+                if references == 1:
+                    del _CONTROLLER_LOCKS[path]
+                    handle.close()
+                else:
+                    _CONTROLLER_LOCKS[path] = (handle, references - 1)

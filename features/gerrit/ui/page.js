@@ -21,20 +21,10 @@ let pendingWorkspaceChangeId = '';
 const gerritDashboardRequestGeneration = {personal: 0, department: 0, query: 0};
 const esc = window.escapeHtml;
 async function api(url, options) {
-  const r = await fetch(url, {credentials: 'same-origin', cache: 'no-store', ...(options || {})});
-  const text = await r.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch (e) {
-    throw Object.assign(new Error((r.status ? 'HTTP ' + r.status + ': ' : '') + (text || e.message).slice(0, 180)), {status: r.status});
-  }
-  if (!r.ok) {
-    const detail = data.error || data.detail || ('HTTP ' + r.status);
-    throw Object.assign(new Error(r.status === 401 ? '登录状态已失效，请刷新后重新登录' : detail), {status: r.status});
-  }
-  if (!data.success) throw new Error(data.error || data.detail || '请求失败');
-  return data.data || data;
+  const result = await window.GmsApi.requestJson(url, {
+    credentials: 'same-origin', cache: 'no-store', ...options, requireSuccess: true
+  });
+  return result.data || result;
 }
 async function init() {
   config = await api('/api/gerrit-dashboard/config');

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, sqlite_transaction
 
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
@@ -35,7 +35,7 @@ class SuiteTaskStore:
         self._initialize()
 
     def _initialize(self) -> None:
-        with self._schema_lock, self._open_connection() as connection:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(
                 """
@@ -86,7 +86,7 @@ class SuiteTaskStore:
         payload = dict(task)
         payload["created_at"] = created_at
         payload["updated_at"] = float(payload.get("updated_at") or created_at)
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             connection.execute(
                 """INSERT INTO suite_tasks
                        (task_id, owner_id, kind, status, created_at,
@@ -104,7 +104,7 @@ class SuiteTaskStore:
             )
 
     def update(self, task_id: str, **updates: Any) -> dict[str, Any] | None:
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT payload_json FROM suite_tasks WHERE task_id=?", (task_id,)
@@ -129,7 +129,7 @@ class SuiteTaskStore:
         return task
 
     def get(self, task_id: str, owner_id: str) -> dict[str, Any] | None:
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             row = connection.execute(
                 """SELECT payload_json FROM suite_tasks
                    WHERE task_id=? AND owner_id=?""",
@@ -139,7 +139,7 @@ class SuiteTaskStore:
 
     def list_active(self) -> list[dict[str, Any]]:
         placeholders = ",".join("?" for _ in self.ACTIVE_STATES)
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             rows = connection.execute(
                 f"""SELECT payload_json FROM suite_tasks
                     WHERE status IN ({placeholders}) ORDER BY created_at""",
@@ -156,7 +156,7 @@ class SuiteTaskStore:
         return None
 
     def delete_finished_before(self, cutoff: float) -> int:
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             cursor = connection.execute(
                 """DELETE FROM suite_tasks
                    WHERE status IN ('completed', 'error', 'interrupted')

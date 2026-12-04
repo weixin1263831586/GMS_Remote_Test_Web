@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import functools
 import inspect
 import logging
@@ -603,14 +602,12 @@ def _invalidate_cached_readiness(error: ApiError) -> None:
     state = runtime.global_state
     if not state or not status:
         return
-    with state.device_cache_lock:
-        cache = state.device_cache
-        matches = [item for item in cache.get("devices", [])
-                   if isinstance(item, dict) and item.get("device_id") == details.get("device")]
-        if matches:
-            for item in matches:
-                item["status"] = status
-            cache["timestamp"] = 0
+    cache = state.device_cache
+    snapshot = cache.get(None, allow_expired=True)
+    device_id = details.get('device')
+    if snapshot and any(item.get('device_id') == device_id for item in snapshot):
+        updated = [{**item, 'status': status} if item.get('device_id') == device_id else item for item in snapshot]
+        cache.replace(None, snapshot, updated, ttl_seconds=0)
 
 
 def _read_device_info(device_id: str, ssh) -> dict:

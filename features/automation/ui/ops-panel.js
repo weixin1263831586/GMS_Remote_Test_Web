@@ -38,9 +38,9 @@ function renderBlockedRunsBanner() {
         </div>`;
 }
 
-async function loadOpsStatus() {
+async function loadOpsStatus({signal} = {}) {
     try {
-        const data = await api('/api/ops/status');
+        const data = await api('/api/ops/status', {signal});
         opsStatusCache = data;
         renderOpsStatus(data);
         // 平台健康变化即时反映到运行监控的受阻横幅。
@@ -48,11 +48,11 @@ async function loadOpsStatus() {
     } catch { /* ops status is informational; next tick retries */ }
 }
 
-async function loadOpsDisk() {
+async function loadOpsDisk({signal} = {}) {
     const wrap = qs('ops-disk');
     if (!wrap) return;
     try {
-        const data = await api('/api/ops/disk');
+        const data = await api('/api/ops/disk', {signal});
         const disk = data || {};
         const candidates = (disk.candidates || []);
         wrap.innerHTML = `
@@ -137,9 +137,9 @@ async function toggleKillSwitch() {
     } catch (error) { toast(error.message); }
 }
 
-async function loadOpsEvents() {
+async function loadOpsEvents({signal} = {}) {
     try {
-        const data = await api('/api/ops/events?limit=100');
+        const data = await api('/api/ops/events?limit=100', {signal});
         opsEventsCache = data.items || [];
         renderOpsEvents();
     } catch { /* events refresh is background-only */ }

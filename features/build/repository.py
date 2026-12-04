@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from features.build.models import BuildServerConfig, BuildTemplateConfig
-from foundation.database import open_sqlite
+from foundation.database import open_sqlite, sqlite_transaction
 from foundation.timestamps import utc_iso as utc_now_iso
 
 
@@ -43,7 +43,7 @@ class BuildStore:
         return conn
 
     def _init_schema(self) -> None:
-        with self._schema_lock, self._open_connection() as conn:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS build_jobs (
                     id TEXT PRIMARY KEY,
@@ -78,7 +78,7 @@ class BuildStore:
         values = {column: str(job.get(column, "")) for column in JOB_COLUMNS}
         columns_sql = ", ".join(JOB_COLUMNS)
         placeholders = ", ".join("?" for _ in JOB_COLUMNS)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute(
                 f"INSERT INTO build_jobs ({columns_sql}) VALUES ({placeholders})",
                 [values[column] for column in JOB_COLUMNS],
@@ -86,7 +86,7 @@ class BuildStore:
         return self.get_job(values["id"])
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute("SELECT * FROM build_jobs WHERE id = ?", (job_id,)).fetchone()
         return self._row_to_dict(row)
 
@@ -109,7 +109,7 @@ class BuildStore:
             conditions.append("status = ?")
             params.append(status)
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM build_jobs" + where
                 + " ORDER BY created_at DESC, id DESC LIMIT ?",
@@ -119,7 +119,7 @@ class BuildStore:
 
     def list_queued_jobs(self) -> list[dict[str, Any]]:
         """Return all queued job identities in FIFO order for scheduling."""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT id, server_id FROM build_jobs WHERE status = 'queued'"
                 " ORDER BY created_at ASC, id ASC"
@@ -128,7 +128,7 @@ class BuildStore:
 
     def count_running_jobs(self, server_id: str) -> int:
         """Count every running job on the selected server."""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             return int(conn.execute(
                 "SELECT COUNT(*) FROM build_jobs WHERE server_id = ? AND status = 'running'",
                 (server_id,),
@@ -140,7 +140,7 @@ class BuildStore:
         clean = {key: str(value) for key, value in updates.items() if key in allowed}
         clean["updated_at"] = utc_now_iso()
         assignments = ", ".join(f"{key} = ?" for key in clean)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             condition = "id = ?"
             params = [*clean.values(), job_id]
             if expected_status is not None:
@@ -153,7 +153,7 @@ class BuildStore:
         return self.get_job(job_id)
 
     def delete_job(self, job_id: str) -> bool:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             cursor = conn.execute("DELETE FROM build_jobs WHERE id = ?", (job_id,))
         return cursor.rowcount == 1
 
@@ -171,7 +171,7 @@ class BuildStore:
         means another worker already claimed, cancelled, or completed it.
         """
         now = utc_now_iso()
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             # Protect capacity calculation and state transition in one
             # cross-process write transaction.
             conn.execute("BEGIN IMMEDIATE")
