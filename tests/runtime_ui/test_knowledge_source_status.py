@@ -136,6 +136,40 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_private_library_delete_confirmation_and_selection_reset(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            base = self.base_url + "/api/knowledge/"
+            space = page.request.post(base + "spaces", data={"name": "Delete browser library"})
+            self.assertTrue(space.ok, space.text())
+            space_id = space.json()["data"]["space_id"]
+            doc = page.request.post(base + "docs", data={
+                "space_id": space_id, "title": "Delete browser document", "content_md": "Delete browser content",
+            })
+            self.assertTrue(doc.ok, doc.text())
+            doc_id = doc.json()["data"]["doc_id"]
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); await kbRefreshAll(); }")
+            listing = page.locator("#kb-space-list")
+            expect(listing.locator('[data-click="kbDeleteSpace"][data-a0="public_knowledge"]')).to_have_count(0)
+            listing.locator(f'[data-click="kbSelectSpace"][data-a0="{space_id}"]').click()
+            page.locator(f'#kb-tree [data-click="kbOpenDoc"][data-a0="{doc_id}"]').click()
+            expect(page.locator("#kb-doc-preview")).to_contain_text("Delete browser content")
+            remove = listing.get_by_role("button", name="删除知识库：Delete browser library")
+            expect(remove).to_be_visible()
+            page.evaluate("window.showConfirmDialog = async () => false")
+            remove.click()
+            expect(remove).to_be_visible()
+            self.assertTrue(page.request.get(base + "docs/" + doc_id).ok)
+            page.evaluate("window.showConfirmDialog = async () => true")
+            remove.click()
+            expect(remove).to_have_count(0)
+            expect(page.locator("#kb-doc-preview")).not_to_contain_text("Delete browser content")
+            expect(listing.locator('[data-click="kbSelectSpace"].is-selected')).to_have_count(1)
+            self.assertEqual(page.request.get(base + "docs/" + doc_id).status, 404)
+        finally:
+            page.close()
+
     def test_public_readonly_navigation_and_document_actions(self):
         page = self.new_page()
         try:
