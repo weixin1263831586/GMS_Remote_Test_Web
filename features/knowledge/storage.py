@@ -277,6 +277,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                           d.summary,
                           d.favorite,
                           d.source,
+                          d.source_file,
                           COALESCE((SELECT COUNT(*) FROM knowledge_nodes c WHERE c.parent_id=n.node_id AND c.archived=0), 0) AS child_count
                    FROM knowledge_nodes n
                    LEFT JOIN knowledge_docs d ON d.node_id = n.node_id
