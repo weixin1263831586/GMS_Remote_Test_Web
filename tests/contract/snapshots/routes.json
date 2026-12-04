@@ -2245,6 +2245,12 @@
   },
   {
     "methods": [
+      "DELETE"
+    ],
+    "path": "/api/knowledge/spaces/{space_id}"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/knowledge/tags"
