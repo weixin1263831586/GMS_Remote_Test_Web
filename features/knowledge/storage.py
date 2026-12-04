@@ -739,8 +739,9 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 conn.execute(f"DELETE FROM {table} WHERE user_id=? AND doc_id=?", (user_id, doc_id))
 
     def delete_space(self, user_id: str, space_id: str) -> bool:
-        """Delete exactly one owned private space, including all its documents."""
-        if user_id == PUBLIC_KNOWLEDGE_OWNER or space_id == PUBLIC_KNOWLEDGE_SPACE:
+        """Delete an owned space's contents; retain the fixed shared corpus entry."""
+        shared = space_id == PUBLIC_KNOWLEDGE_SPACE
+        if shared != (user_id == PUBLIC_KNOWLEDGE_OWNER):
             return False
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -753,7 +754,11 @@ class KnowledgeStore(KnowledgeVersionMixin):
             )]
             self._delete_documents(conn, user_id, doc_ids)
             conn.execute("DELETE FROM knowledge_nodes WHERE user_id=? AND space_id=?", (user_id, space_id))
-            conn.execute("DELETE FROM knowledge_spaces WHERE user_id=? AND space_id=?", (user_id, space_id))
+            if shared:
+                conn.execute("UPDATE knowledge_spaces SET updated_at=? WHERE user_id=? AND space_id=?",
+                             (utc_iso(), user_id, space_id))
+            else:
+                conn.execute("DELETE FROM knowledge_spaces WHERE user_id=? AND space_id=?", (user_id, space_id))
             conn.commit()
         for doc_id in doc_ids:
             self._delete_doc_files(user_id, doc_id)
