@@ -211,11 +211,15 @@ body {
 
 .notification-badge {
     position: absolute;
-    top: -6px;
-    right: -6px;
+    /* Keep the unread counter within the sidebar's horizontal edge. The
+       footer already reserves 8px above the 24px bell for the raised badge. */
+    inset-block-start: -4px;
+    inset-inline-end: 0;
     min-width: 16px;
     height: 16px;
-    padding: 0 4px;
+    padding: 0 2px;
+    text-align: center;
+    white-space: nowrap;
     border-radius: 999px;
     background: var(--danger-color);
     color: #fff;
