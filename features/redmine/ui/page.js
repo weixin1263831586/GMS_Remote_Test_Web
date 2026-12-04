@@ -93,8 +93,12 @@ if (redmineAnalysisOnly) {
       });
     }
   } catch (_) {}
-  redmineInitialLoad.catch(function() {}).finally(function() {
-    window.GmsEmbeddedWorkspace && window.GmsEmbeddedWorkspace.markReady();
+  // switchTab has synchronously selected the tab, restored the toolbar and
+  // mounted its loading state. Reveal the interactive layout independently
+  // of the remote statistics/issue requests, as the cluster workspace does.
+  window.GmsEmbeddedWorkspace?.markReady();
+  redmineInitialLoad.catch(function(error) {
+    console.warn('[Redmine] Initial data load failed:', error);
   });
 }
 
