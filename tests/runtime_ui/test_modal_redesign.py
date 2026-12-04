@@ -243,6 +243,55 @@ class ModalRedesignTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_all_minimized_dock_chips_share_fixed_responsive_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            chips = page.locator(".modal-minimized-dock > .modal-minimized-chip")
+            self.assertEqual(chips.count(), 5)
+            # Geometry fixture only: other tests exercise real minimize/restore.
+            chips.evaluate_all("""items => items.forEach((chip, index) => {
+                chip.style.display = 'flex';
+                chip.querySelector('.modal-minimized-title').textContent =
+                    index % 2 ? '短状态' : 'Very long upload or device status '.repeat(40);
+            })""")
+            for width, height in ((1920, 1080), (1792, 856), (960, 680), (390, 844), (320, 640)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    samples = chips.evaluate_all("""items => items.map(chip => {
+                        const rect = el => {
+                            const r = el.getBoundingClientRect();
+                            return {x:r.x, y:r.y, width:r.width, height:r.height, right:r.right, bottom:r.bottom};
+                        };
+                        const status = chip.querySelector('.modal-minimized-title');
+                        return {card:rect(chip), restore:rect(chip.firstElementChild),
+                                close:rect(chip.lastElementChild), status:rect(status),
+                                ellipsis:getComputedStyle(status).textOverflow,
+                                overflow:chip.scrollWidth - chip.clientWidth};
+                    })""")
+                    first = samples[0]
+                    for i, sample in enumerate(samples):
+                        card = sample["card"]
+                        self.assertAlmostEqual(card["width"], min(380, width - 36), delta=1)
+                        self.assertAlmostEqual(card["height"], 50, delta=1)
+                        self.assertGreaterEqual(card["x"], 0)
+                        self.assertLessEqual(card["right"], width)
+                        self.assertLessEqual(card["bottom"], height)
+                        self.assertAlmostEqual(card["x"], first["card"]["x"], delta=1)
+                        for key, expected in (("restore", 112), ("close", 56)):
+                            self.assertAlmostEqual(sample[key]["width"], expected, delta=1)
+                            self.assertAlmostEqual(sample[key]["height"], 28, delta=1)
+                            self.assertAlmostEqual(sample[key]["x"], first[key]["x"], delta=1)
+                        self.assertLessEqual(sample["restore"]["right"], sample["status"]["x"])
+                        self.assertLessEqual(sample["status"]["right"], sample["close"]["x"])
+                        self.assertEqual(sample["ellipsis"], "ellipsis")
+                        self.assertLessEqual(sample["overflow"], 1)
+                        if i:
+                            self.assertLessEqual(samples[i-1]["card"]["bottom"], card["y"])
+        finally:
+            page.close()
+
     def test_six_workspace_dialogs_share_geometry(self):
         page = self.new_page()
         try:
