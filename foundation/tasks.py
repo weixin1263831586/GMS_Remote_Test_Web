@@ -3,19 +3,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, time, timedelta
 from enum import Enum
 from typing import Any
 
 from foundation.timestamps import as_utc, next_wall_occurrence
-
-
-def task_transition_allowed(
-    current: str, target: str, transitions: Mapping[str, Collection[str]],
-) -> bool:
-    """Check a domain's transition table, including explicitly allowed self-transitions."""
-    return target in transitions.get(current, ())
 
 
 async def run_periodic(
@@ -155,7 +148,7 @@ class WallClockTrigger:
     persisted ``next_run_at`` schedules use.
     """
 
-    _LOOKBACK = timedelta(days=8)
+    _LOOKBACK = timedelta(days=15)
 
     def __init__(
         self, *, clock: time, zone, weekdays: Collection[int] | None = None,
@@ -220,26 +213,25 @@ class WallClockTrigger:
     def due(self, now: datetime) -> datetime | None:
         """Return the pending occurrence to start on this tick, or None."""
         now = _aware(now)
-        if self._pending is None:
+        window = timedelta(minutes=1) if self.policy is MissedRunPolicy.SKIP else self.catch_up_window
+        expired = self._pending is not None and (
+            now - self._pending > window
+            or (self.policy is MissedRunPolicy.SKIP and now - self._pending == window)
+        )
+        if self._pending is None or expired:
             latest = self._latest_occurrence(now)
-            if self.policy is not MissedRunPolicy.CATCH_UP or now - latest > self.catch_up_window:
-                # Nothing owed: wait for the next occurrence.
-                self._pending = self._occurrence_after(latest)
-            else:
+            self._advance_from(latest)
+            age = now - latest
+            if timedelta(0) <= age <= window and not (self.policy is MissedRunPolicy.SKIP and age == window):
                 self._pending = latest
         pending = self._pending
         if pending > now:
             return None
-        if self.policy is MissedRunPolicy.SKIP and now >= pending + timedelta(minutes=1):
+        if self._attempts >= self.max_attempts:
             self._advance_from(pending)
             return None
         if self._retry_after is not None and now < self._retry_after:
             return None
-        if self._attempts >= self.max_attempts:
-            # Give up on this occurrence; a much later tick may find the next
-            # one due as well.
-            self._advance_from(pending)
-            return self.due(now)
         return pending
 
     def _advance_from(self, occurrence: datetime) -> None:

@@ -843,6 +843,7 @@
       "kbCloseUpload",
       "kbCopyMarkdown",
       "kbDeleteCurrent",
+      "kbDeleteSpace",
       "kbDownloadMarkdown",
       "kbEditMetadata",
       "kbHandleFileSelect",

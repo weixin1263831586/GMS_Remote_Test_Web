@@ -568,6 +568,7 @@ def test_upload_progress_reaches_parser_thread_and_is_removed_on_failure(persona
 
 def test_public_library_clear_requires_admin_and_keeps_fixed_entry(personal_client, monkeypatch):
     from pathlib import Path
+
     from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
 
     client, store, private = personal_client

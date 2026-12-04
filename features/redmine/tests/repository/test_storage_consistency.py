@@ -63,3 +63,23 @@ def test_issue_documents_use_atomic_publication(tmp_path):
     repository.write_issue_doc(1, "second")
     assert (tmp_path / "redmine-1.md").read_text(encoding="utf-8") == "second"
     assert list(tmp_path.iterdir()) == [tmp_path / "redmine-1.md"]
+
+
+def test_scheduled_retry_budget_survives_restart_and_claim_closes_occurrence(tmp_path):
+    db = tmp_path / 'redmine.sqlite3'
+    docs = tmp_path / 'docs'
+    instances = [RedmineAgentDB(db, docs), RedmineAgentDB(db, docs)]
+    day = '2026-12-03'
+
+    def reserve(repository, now, scan_day=day):
+        return repository.reserve_scheduled_attempt(scan_day, now, retry_delay=30, max_attempts=2)
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(lambda repo: reserve(repo, 100), instances)) == [False, True]
+    restarted = RedmineAgentDB(db, docs)
+    assert not reserve(restarted, 129)
+    assert reserve(restarted, 130)
+    assert not reserve(restarted, 160)
+    assert restarted.create_run('scheduled-id', 'scheduled', '', '', 10, scheduled_day=day)
+    assert not restarted.create_run('duplicate', 'scheduled', '', '', 10, scheduled_day=day)
+    assert reserve(restarted, 160, '2026-12-04')

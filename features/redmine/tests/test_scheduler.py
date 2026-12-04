@@ -22,13 +22,19 @@ def at(text: str) -> datetime:
 
 
 class FakeService:
-    def __init__(self, outcomes: list[dict | None]):
+    def __init__(self, outcomes: list[dict | Exception | None]):
         self.outcomes = list(outcomes)
         self.calls = 0
+        self.repository = self
 
-    async def start_run(self, *, hours, max_issues, mode):
+    def reserve_scheduled_attempt(self, scan_day, now, *, retry_delay, max_attempts):
+        return True
+
+    async def start_run(self, *, hours, max_issues, mode, scheduled_day):
         self.calls += 1
         outcome = self.outcomes.pop(0) if self.outcomes else None
+        if isinstance(outcome, Exception):
+            raise outcome
         if outcome is not None:
             return outcome
         return {"success": True, "run_id": f"run-{self.calls}"}
@@ -41,7 +47,11 @@ def run_ticks(service, clocks: list[datetime]) -> list[dict]:
     async def fake_periodic(tick, **kwargs):
         for clock in clocks:
             with patch.object(scheduler, 'local_clock', return_value=clock):
-                results.append(await tick())
+                try:
+                    results.append(await tick())
+                except RuntimeError:
+                    # The periodic runner catches each failure and continues the loop.
+                    continue
 
     async def scenario():
         with (
@@ -108,6 +118,14 @@ def test_permanently_busy_agent_exhausts_the_budget_and_the_next_day_still_runs(
     assert service.calls == scheduler._MAX_START_ATTEMPTS
     run_ticks(service, [at('2026-12-05T02:00:00')])
     assert service.calls == scheduler._MAX_START_ATTEMPTS + 1
+
+
+def test_startup_exception_consumes_an_attempt_and_applies_retry_delay():
+    service = FakeService([RuntimeError("startup failed")])
+    run_ticks(service, [at('2026-12-04T02:00:00'), at('2026-12-04T02:01:00')])
+    assert service.calls == 1
+    run_ticks(service, [at('2026-12-04T02:05:00')])
+    assert service.calls == 2
 
 
 def test_scheduler_keeps_the_injected_service_contract():

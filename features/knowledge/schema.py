@@ -8,7 +8,7 @@ import sqlite3
 KNOWLEDGE_REQUIRED_TABLES = frozenset({
     "knowledge_spaces", "knowledge_nodes", "knowledge_docs", "knowledge_tags",
     "knowledge_doc_tags", "knowledge_attachments", "knowledge_links",
-    "knowledge_fts", "knowledge_doc_versions", "knowledge_structure", "knowledge_pdf_artifacts",
+    "knowledge_fts", "knowledge_doc_versions", "knowledge_structure", "knowledge_document_artifacts",
 })
 
 
@@ -96,7 +96,7 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             spans TEXT NOT NULL,
             PRIMARY KEY(user_id, doc_id)
         );
-        CREATE TABLE IF NOT EXISTS knowledge_pdf_artifacts (
+        CREATE TABLE IF NOT EXISTS knowledge_document_artifacts (
             user_id TEXT NOT NULL,
             doc_id TEXT NOT NULL,
             original_sha256 TEXT NOT NULL,
@@ -105,10 +105,10 @@ def initialize_knowledge_schema(conn: sqlite3.Connection) -> None:
             payload TEXT NOT NULL,
             PRIMARY KEY(user_id, doc_id, original_sha256, markdown_sha256)
         );
-        CREATE TRIGGER IF NOT EXISTS knowledge_pdf_artifacts_delete
+        CREATE TRIGGER IF NOT EXISTS knowledge_document_artifacts_delete
             AFTER DELETE ON knowledge_docs
             BEGIN
-                DELETE FROM knowledge_pdf_artifacts WHERE user_id=old.user_id AND doc_id=old.doc_id;
+                DELETE FROM knowledge_document_artifacts WHERE user_id=old.user_id AND doc_id=old.doc_id;
             END;
         CREATE TRIGGER IF NOT EXISTS knowledge_structure_delete
             AFTER DELETE ON knowledge_docs

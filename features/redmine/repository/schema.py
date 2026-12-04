@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import open_write_sqlite, sqlite_transaction
-from foundation.timestamps import register_sqlite_time_functions, utc_iso
+from foundation.timestamps import local_clock, register_sqlite_time_functions, utc_iso
 
 from ..users import (
     DB_PATH,
@@ -25,12 +25,13 @@ class RepositorySchemaMixin:
         "redmine_agent_attachments",
         "redmine_agent_references",
         "redmine_agent_issue_status_history",
+        "redmine_agent_schedule_attempts",
     })
 
     # 当前 schema 版本（PRAGMA user_version）。改动 DDL 后 +1：旧库在下一次
     # 启动时重放迁移。迁移整体在 BEGIN IMMEDIATE 写事务内完成、并在同一事务
     # 内盖章，崩溃回滚后自然重放（见 init_db）。
-    _SCHEMA_VERSION = 1
+    _SCHEMA_VERSION = 2
 
     def __init__(self, db_path: Path = DB_PATH, docs_dir: Path = DOCS_DIR):
         self.db_path = Path(db_path)
@@ -45,15 +46,6 @@ class RepositorySchemaMixin:
         self.docs_dir.mkdir(parents=True, exist_ok=True)
         conn = open_write_sqlite(self.db_path)
         register_sqlite_time_functions(conn)
-        # 与 knowledge/schema、daily_brief/repository 同规（仓库硬规则：Web/
-        # Worker/CLI 多进程并发同一库）：WAL 允许读写并行，busy_timeout 把写锁
-        # 竞争从立即 "database is locked" 变成等待重试。PRAGMA 失败只吞并发
-        # 建库窗口里的 locked/busy，磁盘/权限等真实故障照常上抛。
-        try:
-            conn.execute("PRAGMA journal_mode=WAL")
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
-                raise
         if initialize_if_missing:
             existing_tables = {
                 str(row[0])
@@ -72,7 +64,7 @@ class RepositorySchemaMixin:
     def init_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        with self._schema_lock, self.connect(initialize_if_missing=False) as conn:
+        with self._schema_lock, sqlite_transaction(self.connect(initialize_if_missing=False)) as conn:
             # 跨进程 schema 初始化/迁移必须持有 SQLite 写锁：Web 进程、Redmine
             # agent CLI、定时任务会并发打开同一库，进程内的 _schema_lock 覆盖
             # 不了 TOCTOU——两个进程同时读到「列缺失」再同时 ALTER TABLE 会以
@@ -114,6 +106,14 @@ class RepositorySchemaMixin:
                 )
                 """
             )
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS redmine_agent_schedule_attempts (
+                    scan_day TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL,
+                    retry_after REAL NOT NULL,
+                    claimed_run_id TEXT
+                )
+            """)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS redmine_agent_issues (
@@ -312,6 +312,7 @@ class RepositorySchemaMixin:
                 DELETE FROM redmine_agent_attachments;
                 DELETE FROM redmine_agent_issues;
                 DELETE FROM redmine_agent_runs;
+                DELETE FROM redmine_agent_schedule_attempts;
                 """
             )
             try:
@@ -323,27 +324,43 @@ class RepositorySchemaMixin:
 
     # Runs
 
-    def create_run(self, run_id: str, mode: str, window_start: str, window_end: str, max_issues: int) -> bool:
+    def reserve_scheduled_attempt(
+        self, scan_day: str, now: float, *, retry_delay: float, max_attempts: int,
+    ) -> bool:
+        """Persist the attempt before startup so competing schedulers share its retry budget."""
+        with sqlite_transaction(self.connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """
+                INSERT INTO redmine_agent_schedule_attempts (scan_day, attempts, retry_after)
+                VALUES (?, 1, ?)
+                ON CONFLICT(scan_day) DO UPDATE SET
+                    attempts = attempts + 1, retry_after = excluded.retry_after
+                WHERE claimed_run_id IS NULL AND attempts < ? AND retry_after <= ?
+                """,
+                (scan_day, now + retry_delay, max_attempts, now),
+            )
+            return cursor.rowcount == 1
+
+    def create_run(
+        self, run_id: str, mode: str, window_start: str, window_end: str, max_issues: int,
+        *, scheduled_day: str | None = None,
+    ) -> bool:
         started_at = utc_iso()
         with sqlite_transaction(self.connect()) as conn:
             if mode == "scheduled":
-                # The write transaction keeps the local-date claim atomic with
-                # insertion. A restart can observe a completed or interrupted run.
                 conn.execute("BEGIN IMMEDIATE")
                 cursor = conn.execute(
                     """
-                    INSERT INTO redmine_agent_runs
-                    (run_id, status, mode, window_start, window_end, max_issues, started_at)
-                    SELECT ?, 'running', ?, ?, ?, ?, ?
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM redmine_agent_runs
-                        WHERE mode='scheduled'
-                          AND date(started_at, 'localtime') = date(?, 'localtime')
-                    )
+                    INSERT INTO redmine_agent_schedule_attempts (scan_day, attempts, retry_after, claimed_run_id)
+                    VALUES (?, 0, 0, ?)
+                    ON CONFLICT(scan_day) DO UPDATE SET claimed_run_id = excluded.claimed_run_id
+                    WHERE claimed_run_id IS NULL
                     """,
-                    (run_id, mode, window_start, window_end, max_issues, started_at, started_at),
+                    (scheduled_day or local_clock().date().isoformat(), run_id),
                 )
-                return cursor.rowcount == 1
+                if cursor.rowcount != 1:
+                    return False
             conn.execute(
                 """
                 INSERT OR REPLACE INTO redmine_agent_runs

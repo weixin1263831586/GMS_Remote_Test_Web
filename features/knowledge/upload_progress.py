@@ -1,10 +1,11 @@
 """Request-scoped document import milestones, independent of storage ownership."""
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-import re
 from threading import Lock
 
 from fastapi import HTTPException
+
 
 _lock = Lock()
 _active = {}

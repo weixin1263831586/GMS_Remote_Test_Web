@@ -7,8 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
-from foundation.tasks import task_transition_allowed
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
 from foundation.timestamps import utc_iso_precise as utc_now_iso
 
 
@@ -78,13 +77,7 @@ _RUN_FORWARD_TRANSITIONS = {
 
 
 def validate_run_transition(from_status: str, to_status: str) -> None:
-    if from_status == to_status:
-        return
-    if from_status in TERMINAL_STATUSES:
-        raise ValueError(f"terminal automation run cannot transition: {from_status} -> {to_status}")
-    if to_status not in {RUN_STATUS_CANCELLED, RUN_STATUS_FAILED} and not task_transition_allowed(
-        from_status, to_status, _RUN_FORWARD_TRANSITIONS
-    ):
+    if not validate_transition("automation_run", from_status, to_status):
         raise ValueError(f"invalid automation run transition: {from_status} -> {to_status}")
 
 
@@ -93,6 +86,7 @@ def validate_run_transition(from_status: str, to_status: str) -> None:
 # non-terminal statuses rather than a hand-written list.
 AUTOMATION_RUN = register_task_kind(TaskKindContract(
     kind="automation_run",
+    idempotent_updates=True,
     transitions=_RUN_FORWARD_TRANSITIONS,
     phases={
         RUN_STATUS_QUEUED: TaskPhase.QUEUED,

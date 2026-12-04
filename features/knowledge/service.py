@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from features.kkagent import model_catalog_fingerprint
+from foundation.document_progress import document_progress
 
 from .intelligent import (
     local_document_model,
@@ -17,9 +18,8 @@ from .intelligent import (
     wiki_source,
 )
 from .parsers import parse_file
-from foundation.document_progress import document_progress
-from .upload_progress import report_parser_progress, report_upload
 from .storage import POLICY_IMPORT_SOURCE, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, KnowledgeStore
+from .upload_progress import report_parser_progress, report_upload
 
 
 # 解耦 seam（test_feature_dependency_cycles）：ask() 需要 AI 生成答案，但

@@ -14,9 +14,14 @@ machine and be missing from the shared lifecycle view.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+import json
+import math
+import threading
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from concurrent.futures import Future
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
@@ -75,6 +80,8 @@ class TaskKindContract:
     cancellable: frozenset[str] = frozenset()
     progress_field: str | None = None
     global_targets: frozenset[str] = frozenset()
+    idempotent_updates: bool = False
+    owner_required: bool = False
 
     def __post_init__(self) -> None:
         if not self.kind:
@@ -108,6 +115,10 @@ class TaskKindContract:
         return self.phases.get(status, TaskPhase.UNKNOWN)
 
     def allows(self, current: str, target: str) -> bool:
+        if current not in self.phases:
+            return False
+        if current == target and self.idempotent_updates:
+            return True
         if current in self.terminal:
             return False
         return target in self.transitions.get(current, ()) or target in self.global_targets
@@ -174,20 +185,17 @@ def normalize_progress(kind: str, record: Mapping[str, Any]) -> int | None:
         return 0
     try:
         value = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
-    if value != value:  # NaN
+    if not math.isfinite(value):
         return None
     return max(0, min(100, round(value)))
 
 
 def advance_progress(current: int | None, target: int | None) -> int | None:
     """Monotonic progress: a late callback must not walk the bar backwards."""
-    if target is None:
-        return current
-    if current is None or target > current:
-        return target
-    return current
+    highest = max((value for value in (current, target) if value is not None), default=None)
+    return None if highest is None else max(0, min(100, highest))
 
 
 @dataclass(frozen=True)
@@ -200,8 +208,11 @@ class TaskIdentity:
     parent_id: str = ""
 
     def __post_init__(self) -> None:
+        contract = task_kind(self.kind)
         if not str(self.task_id or "").strip():
             raise ValueError(f"{self.kind}: task id is required")
+        if contract.owner_required and not self.owner_id.strip():
+            raise ValueError(f"{self.kind}: owner id is required")
         if self.parent_id and self.parent_id == self.task_id:
             raise ValueError(f"{self.kind}: a task cannot be its own parent")
 
@@ -220,57 +231,96 @@ def task_identity(
     )
 
 
-def idempotency_key(kind: str, *parts: Any) -> str:
+def idempotency_key(kind: str, *parts: Any, owner_id: str = "") -> str:
     """Stable key for a task request, so a resend maps onto the same task.
 
-    Parts are stringified and joined with a separator no caller value can
-    contain, then hashed: callers persist the digest instead of a raw payload.
+    Structured JSON preserves field boundaries and distinguishes null, numbers,
+    and strings. Account-scoped task kinds require the owner in the hash.
     """
-    digest = hashlib.sha256()
-    digest.update(kind.encode("utf-8"))
-    for part in parts:
-        digest.update(b"\x1f")
-        digest.update(str(part if part is not None else "").strip().encode("utf-8"))
-    return digest.hexdigest()
+    contract = task_kind(kind)
+    owner_id = owner_id.strip()
+    if contract.owner_required and not owner_id:
+        raise ValueError(f"{kind}: owner id is required")
+    payload = json.dumps([kind, owner_id, parts], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-@dataclass
 class TaskResourceScope:
-    """Collect a task's cleanup steps and run them exactly once.
+    """Release task resources once in reverse registration order."""
 
-    Success, failure and cancellation all end a task; every one of them must
-    release the same things (temp files, leases, worker claims). Registering the
-    steps here means the terminal path cannot skip one, and ``release`` runs all
-    of them even when an earlier step fails.
-    """
+    def __init__(self, kind: str):
+        self.kind = kind
+        self._lock = threading.Lock()
+        self._steps: list[tuple[str, Callable[[], Any], bool]] = []
+        self._started = False
+        self._release_thread: int | None = None
+        self._has_async = False
+        self._done: Future[tuple[tuple[str, BaseException], ...]] = Future()
+        self._cleanup_task: asyncio.Task | None = None
 
-    kind: str
-    failures: list[tuple[str, BaseException]] = field(default_factory=list)
-    _steps: list[tuple[str, Callable[[], Any]]] = field(default_factory=list)
-    _released: bool = False
+    def defer(self, description: str, release: Callable[[], None]) -> None:
+        with self._lock:
+            self._defer(description, release, is_async=False)
 
-    def defer(self, description: str, release: Callable[[], Any]) -> None:
-        if self._released:
+    def defer_async(self, description: str, release: Callable[[], Awaitable[None]]) -> None:
+        with self._lock:
+            self._defer(description, release, is_async=True)
+            self._has_async = True
+
+    def _defer(self, description: str, release: Callable[[], Any], *, is_async: bool) -> None:
+        if self._started:
             raise RuntimeError(f"{self.kind}: cannot defer {description!r} after release")
-        self._steps.append((description, release))
+        self._steps.append((description, release, is_async))
 
     @property
     def released(self) -> bool:
-        return self._released
+        return self._done.done()
 
     def release(self) -> tuple[tuple[str, BaseException], ...]:
-        """Run every cleanup step once; return the ones that failed."""
-        if self._released:
-            return tuple(self.failures)
-        self._released = True
-        steps = self._steps
-        self._steps = []
-        for description, release in reversed(steps):
+        """Run synchronous cleanup, or wait for another thread's synchronous cleanup."""
+        with self._lock:
+            if (self._has_async or self._cleanup_task is not None) and not self._done.done():
+                raise RuntimeError(f"{self.kind}: asynchronous cleanup requires release_async()")
+            if self._release_thread == threading.get_ident() and not self._done.done():
+                raise RuntimeError(f"{self.kind}: cleanup cannot release its own scope")
+            own_cleanup = not self._started
+            self._started = True
+            if own_cleanup:
+                self._release_thread = threading.get_ident()
+        if own_cleanup:
+            failures = []
+            for description, release, _ in reversed(self._steps):
+                try:
+                    release()
+                except BaseException as exc:
+                    failures.append((description, exc))
+            self._steps.clear()
+            self._done.set_result(tuple(failures))
+        return self._done.result()
+
+    async def release_async(self) -> tuple[tuple[str, BaseException], ...]:
+        """Release on the calling event loop; cancelling a waiter leaves cleanup running."""
+        with self._lock:
+            if asyncio.current_task() is self._cleanup_task:
+                raise RuntimeError(f"{self.kind}: cleanup cannot release its own scope")
+            if not self._started:
+                self._started = True
+                self._cleanup_task = asyncio.create_task(self._release_async_steps())
+        return await asyncio.shield(asyncio.wrap_future(self._done))
+
+    async def _release_async_steps(self) -> None:
+        failures = []
+        for description, release, is_async in reversed(self._steps):
             try:
-                release()
-            except Exception as exc:  # one failing step must not leak the rest
-                self.failures.append((description, exc))
-        return tuple(self.failures)
+                if is_async:
+                    await release()
+                else:
+                    release()
+            except BaseException as exc:
+                failures.append((description, exc))
+        self._steps.clear()
+        self._done.set_result(tuple(failures))
+        self._cleanup_task = None
 
 
 def iter_contracts() -> Iterable[TaskKindContract]:

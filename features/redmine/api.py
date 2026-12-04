@@ -222,33 +222,13 @@ def _department_from_profiles(profile_ids: list[str]) -> dict[str, str]:
     return {"department_id": profile_ids[0], "department": ""}
 
 
-def _check_ttl_cache(
-    cache: TTLCache[str, dict[str, Any]], cache_key: str, ttl: int, refresh: bool = False,
-) -> dict[str, Any] | None:
-    """Return cached statistics on a hit, None on a miss.
-
-    The entry is a hit only while it is younger than the TTL in force for this
-    request, so a runtime TTL shortening applies to entries already stored.
-    """
-    if refresh or ttl <= 0:
-        return None
-    cached = cache.get(cache_key, max_age_seconds=ttl)
-    # Callers add response fields to the returned dict, so hand out a copy.
-    return copy.deepcopy(cached) if cached is not None else None
-
-
-def _update_ttl_cache(
-    cache: TTLCache[str, dict[str, Any]], cache_key: str, data: Any, ttl: int = 0,
-) -> None:
-    """Store the statistics under the TTL in force when they were computed.
-
-    ``ttl <= 0`` disables caching for this entry: it is not stored and an
-    older entry for the same key is dropped.
-    """
-    if ttl <= 0:
-        cache.invalidate(cache_key)
-        return
-    cache.set(cache_key, copy.deepcopy(data), ttl_seconds=ttl)
+async def _load_stats(cache, cache_key, ttl, refresh, load):
+    result = await cache.get_or_load_async(
+        cache_key, load, refresh=refresh, max_age_seconds=ttl, ttl_seconds=ttl,
+        cache_if=lambda result: isinstance(result, dict) and result.get("success"),
+        on_hit=lambda result: {**result, "data": {**result["data"], "cache_hit": True}},
+    )
+    return copy.deepcopy(result) if isinstance(result, dict) else result
 
 
 async def start_redmine_agent_run(request: Request, hours: int = 24, max_issues: int = 20, mode: str = "manual") -> dict:

@@ -30,9 +30,9 @@ def read_pdf_asset(artifact, name):
 def load_pdf_evidence(store, owner, doc, body):
     # Do not map raw coordinates onto redacted text, even if lengths match.
     if (Path(doc.get("source_file") or "").suffix.lower() != ".pdf"
-            or body != doc.get("content_md") or not hasattr(store, "get_pdf_artifact")):
+            or body != doc.get("content_md") or not hasattr(store, "get_document_artifact")):
         return None
-    return store.get_pdf_artifact(owner, doc["doc_id"], expected_markdown=body)
+    return store.get_document_artifact(owner, doc["doc_id"], expected_markdown=body)
 
 
 def pdf_locations(artifact, body, start, end):

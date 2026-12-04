@@ -10,8 +10,9 @@
 # it (pip check + Docling/RapidOCR decode self-test) before the reference is
 # switched with one rename. The active version is never modified in place, so a
 # failed installation (dependency conflict, network loss, failed self-test)
-# leaves the previous environment usable; the previous version is retained one
-# generation for inspection and manual rollback. A venv directory is never
+# leaves the previous environment usable. Version directories are retained
+# because running decoders may still import from them after activation.
+# Remove unused versions only with the decoder service stopped. A venv directory is never
 # relocated while it is the active one: its scripts and interpreter links hold
 # absolute paths. A legacy venv directory at <base> is adopted into this layout
 # on the first installation.
@@ -35,6 +36,10 @@ fi
 versions="$base.versions"
 managed="$versions/.managed-python"
 stamp_name=.gms-requirements.sha256
+mkdir -p -- "$versions"
+# Lock the version store before inspecting the active link or building a candidate.
+exec {install_lock}>"$versions/.install.lock"
+flock -x "$install_lock"
 
 usable_python() {
     gms_probe_pdf_python "$1" >/dev/null 2>&1 &&
@@ -82,10 +87,11 @@ activated=""
 
 cleanup() {
     local status=$?
-    if [[ -n "$candidate" && -z "$activated" && -d "$candidate" ]]; then
+    if [[ -n "$candidate" && -z "$activated" && -d "$candidate" &&
+          "$(readlink -- "$base" || true)" != "$candidate" ]]; then
         rm -rf -- "$candidate"
     fi
-    if [[ -n "$detached" && "$status" != 0 && ! -e "$base" && ! -L "$base" ]]; then
+    if [[ -n "$detached" && -d "$detached" && "$status" != 0 && ! -e "$base" && ! -L "$base" ]]; then
         # Switch interrupted between the two renames: put the old environment back.
         mv -T -- "$detached" "$base"
     fi
@@ -97,6 +103,8 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ -L "$base" ]]; then
     active="$(readlink -f -- "$base")"
@@ -125,8 +133,6 @@ if [[ -n "$active" && -z "$legacy" && -f "$active/$stamp_name" &&
     printf 'PDF decoder environment is current: %s\n' "$base/bin/python"
     exit 0
 fi
-
-mkdir -p -- "$versions"
 
 # Base interpreter for the candidate. An existing environment keeps its own
 # interpreter family when that is stable; otherwise a managed interpreter is
@@ -206,26 +212,19 @@ ln -s -- "$candidate" "$link"
 retained=""
 if [[ -n "$legacy" ]]; then
     retained="$versions/v.previous.$(date +%Y%m%d%H%M%S).$$"
-    mv -T -- "$legacy" "$retained"
     detached="$retained"
-    if [[ "$(sed -n 's/^home = //p' "$retained/pyvenv.cfg" 2>/dev/null | head -n 1)" == "$legacy/"* ]]; then
-        relink_venv_base "$retained" "$managed" ||
-            printf '旧 PDF 环境已保留在 %s，但其独立解释器路径已失效，仅作参考。\n' "$retained" >&2
-    fi
+    mv -T -- "$legacy" "$retained"
 fi
 mv -T -- "$link" "$base"
 activated=1
 link=""
 detached=""
 if [[ -n "$retained" ]]; then
+    if [[ "$(sed -n 's/^home = //p' "$retained/pyvenv.cfg" 2>/dev/null | head -n 1)" == "$legacy/"* ]]; then
+        relink_venv_base "$retained" "$managed" ||
+            printf '旧 PDF 环境已保留在 %s，但其独立解释器路径已失效，仅作参考。\n' "$retained" >&2
+    fi
     printf '已保留旧 PDF 环境：%s\n' "$retained"
 fi
-
-# Keep the active version and the most recent other one; drop older versions.
-keep_other="$(find -- "$versions" -maxdepth 1 -mindepth 1 -type d -name 'v.*' ! -path "$candidate" -printf '%T@ %p\n' |
-    sort -rn | head -n 1 | cut -d' ' -f 2- || true)"
-while read -r old; do
-    [[ -z "$old" || "$old" == "$keep_other" ]] || rm -rf -- "$old" || true
-done < <(find -- "$versions" -maxdepth 1 -mindepth 1 -type d -name 'v.*' ! -path "$candidate")
 
 printf 'PDF decoder environment ready: %s\n' "$base/bin/python"

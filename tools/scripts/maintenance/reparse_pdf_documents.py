@@ -11,9 +11,10 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from features.knowledge.parsers import parse_file
 from features.knowledge.storage import POLICY_IMPORT_SOURCE, POLICY_IMPORT_TAG, file_sha256
 from foundation.database import connect_readonly
-from foundation.document_parser import MAX_PDF_BYTES, PDF_PARSER_REVISION, has_broken_text, parse_pdf
+from foundation.document_parser import MAX_PDF_BYTES, PDF_PARSER_REVISION, has_broken_text
 
 
 def candidates(db, owner, space):
@@ -45,19 +46,19 @@ def verify_reparse(snapshot, row, parsed, scratch):
                            raw_content=row["content_md"], source="pdf", source_file=row["source_file"],
                            original_path=str(snapshot))
     updated = store.replace_import(owner, old["doc_id"], source_path=str(snapshot),
-                                   filename=row["source_file"], text=parsed.markdown, summary="PDF audit",
-                                   source="pdf", parsed_structure=parsed.structure,
+                                   filename=row["source_file"], text=parsed["text"], summary="PDF audit",
+                                   source="pdf", parsed_structure=parsed["structure"],
                                    expected_original=old["original_sha256"], expected_text=old["content_md"])
-    assert updated["content_md"] == parsed.markdown
+    assert updated["content_md"] == parsed["text"]
     assert updated["original_attachment_id"] == old["original_attachment_id"]
-    artifact = store.get_pdf_artifact(owner, old["doc_id"])
+    artifact = store.get_document_artifact(owner, old["doc_id"])
     assert artifact and artifact["parser_revision"] == PDF_PARSER_REVISION
-    assert store.get_pdf_artifact("other", old["doc_id"]) is None
+    assert store.get_document_artifact("other", old["doc_id"]) is None
     assert not has_broken_text(updated["content_md"])
     for asset in pdf_assets(artifact):
         assert read_pdf_asset(artifact, asset["path"])
     # Prefer a meaningful identifier, otherwise use a plain English word.
-    terms = re.findall(r"[A-Za-z][A-Za-z0-9_]{5,}", parsed.markdown)
+    terms = re.findall(r"[A-Za-z][A-Za-z0-9_]{5,}", parsed["text"])
     terms = [term for term in terms if not re.fullmatch(r"[a-f0-9]{64}", term)]
     if terms:
         assert any(doc["doc_id"] == old["doc_id"] for doc in store.search(owner, terms[0]))
@@ -99,24 +100,26 @@ def main():
                 shutil.copyfile(original, snapshot)
                 if file_sha256(snapshot) != row["original_sha256"]:
                     raise ValueError("original_changed")
-                parsed = parse_pdf(snapshot)
-                changed = parsed.markdown != row["content_md"]
+                parsed = parse_file(str(snapshot))
+                if not parsed["text"]:
+                    raise ValueError(parsed.get("error") or "document_parse_failed")
+                changed = parsed["text"] != row["content_md"]
                 verification = verify_reparse(snapshot, row, parsed, scratch) if args.verify_index else {}
                 if store:
                     updated = store.replace_import(
                         args.owner, row["doc_id"], source_path=str(snapshot), filename=row["source_file"],
-                        text=parsed.markdown, summary=" ".join(parsed.markdown.split())[:220], source="pdf",
-                        parsed_structure=parsed.structure, expected_original=row["original_sha256"],
+                        text=parsed["text"], summary=" ".join(parsed["text"].split())[:220], source="pdf",
+                        parsed_structure=parsed["structure"], expected_original=row["original_sha256"],
                         expected_text=row["content_md"],
                     )
                     if not updated:
                         raise ValueError("document_missing")
             passed += 1
             print("PDF_ITEM " + json.dumps({"id": row["doc_id"], "status": "parsed",
-                  "changed": changed, "pages": parsed.structure["page_count"],
-                  "no_text_pages": sum(p["status"] == "no_text" for p in parsed.structure["pages"]),
-                  "image_only_pages": sum(p["status"] == "image_only" for p in parsed.structure["pages"]),
-                  "ocr_pages": sum(p["selected"] == "ocr" for p in parsed.structure["pages"]),
+                  "changed": changed, "pages": parsed["structure"]["page_count"],
+                  "no_text_pages": sum(p["status"] == "no_text" for p in parsed["structure"]["pages"]),
+                  "image_only_pages": sum(p["status"] == "image_only" for p in parsed["structure"]["pages"]),
+                  "ocr_pages": sum(p["selected"] == "ocr" for p in parsed["structure"]["pages"]),
                   **verification}), flush=True)
         except Exception as exc:
             failed += 1

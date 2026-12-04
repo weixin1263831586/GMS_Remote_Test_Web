@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import re
+from dataclasses import asdict
 from pathlib import Path
 from zipfile import ZipFile
 
 from lxml import etree, html
 
+from features.retrieval import STRUCTURE_LAYOUT, document_structure
 from foundation.document_parser import PdfParseError, PdfRuntimeUnavailableError, parse_pdf
 from foundation.document_progress import emit_document_progress
 
 from .markdown_bundle import read_bundle_document
+from .structure_index import MAX_STRUCTURE_CHARS
 
 
 TEXT_SUFFIXES = {
@@ -137,6 +140,25 @@ def _docx_text(path):
     return "\n\n".join(blocks)
 
 
+def _parsed_document(text: str, source: str, structure: dict | None = None) -> dict:
+    text = text.strip()
+    if not text or len(text) > MAX_CHARS:
+        return {"text": "", "source": source}
+    scanned = text[:MAX_STRUCTURE_CHARS]
+    return {
+        "text": text,
+        "source": source,
+        "structure": {
+            "parser_revision": f"{source}-v1",
+            **(structure or {}),
+            "format": source,
+            "layout": STRUCTURE_LAYOUT,
+            "scanned_chars": len(scanned),
+            "spans": [asdict(span) for span in document_structure(scanned)],
+        },
+    }
+
+
 def parse_file(path: str, filename: str = "", *, policy_import: bool = False) -> dict:
     file_path = Path(path)
     suffix = (file_path.suffix or Path(filename).suffix).lower()
@@ -150,7 +172,7 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
             text = file_path.read_text(encoding="utf-8", errors="replace")
         elif suffix == ".pdf":
             result = parse_pdf(file_path)
-            return {"text": result.markdown, "source": source, "structure": result.structure}
+            return _parsed_document(result.markdown, source, result.structure)
         elif suffix == ".docx":
             text = _docx_text(file_path)
         elif suffix == ".zip" and not policy_import:
@@ -164,4 +186,4 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
     except Exception:
         # Uploads may be malformed, encrypted or unsupported.
         text = ""
-    return {"text": text if len(text) <= MAX_CHARS else "", "source": source}
+    return _parsed_document(text, source)

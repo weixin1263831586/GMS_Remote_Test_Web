@@ -9,8 +9,7 @@ from zoneinfo import ZoneInfo
 from foundation.database import ensure_schema, open_sqlite, open_write_sqlite
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
-from foundation.tasks import task_transition_allowed
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
 from foundation.timestamps import as_utc, parse_utc, utc_iso
 
 from .models import RadarConfig, next_scan, utc_now
@@ -43,7 +42,6 @@ RADAR_SCAN = register_task_kind(TaskKindContract(
     resumable=frozenset({'running'}),
     cancellable=frozenset({'running'}),
 ))
-_SCAN_TRANSITIONS = RADAR_SCAN.transitions
 
 SCHEMA = '''
     BEGIN IMMEDIATE;
@@ -160,7 +158,7 @@ class RadarStore:
                 raise ApiError.not_found('扫描记录不存在')
             if row['status'] != 'running':
                 return
-            if not task_transition_allowed(row['status'], status, _SCAN_TRANSITIONS):
+            if not validate_transition("radar_scan", row['status'], status):
                 raise ValueError(f'Invalid radar scan status: {status}')
             if len(changes) > MAX_CHANGES_PER_RUN:
                 # 真实总量保留在 summary（邮件与统计以此为准），明细只落前 N 条。

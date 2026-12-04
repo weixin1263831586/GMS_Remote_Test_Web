@@ -12,8 +12,13 @@ from typing import Any
 
 from foundation.errors import TaskCapacityError
 from foundation.responses import ApiResponse
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
-from foundation.tasks import task_transition_allowed
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    register_task_kind,
+    task_identity,
+    validate_transition,
+)
 from foundation.uploads import safe_upload_target_path
 
 from . import runtime
@@ -38,6 +43,7 @@ APK_SYMBOL_INDEX_MAX_FILE_SIZE = 2 * 1024 * 1024
 # transitions, phases, terminal/recovery handling and the progress field.
 APK_ANALYSIS = register_task_kind(TaskKindContract(
     kind='apk_analysis',
+    owner_required=True,
     transitions={
         'uploaded': {'analyzing'},
         'analyzing': {'analyzing', 'uploaded', 'completed', 'error'},
@@ -57,14 +63,12 @@ APK_ANALYSIS = register_task_kind(TaskKindContract(
     cancellable=frozenset({'uploaded', 'analyzing'}),
     progress_field='progress',
 ))
-_APK_TRANSITIONS = APK_ANALYSIS.transitions
 
 
 def create_apk_task(task_id, apk_path, filename, owner_id: str):
     """Create an owner-scoped APK task and enforce that account's task quota."""
-    owner_id = str(owner_id or '').strip()
-    if not owner_id:
-        raise ValueError('APK analysis owner is required')
+    identity = task_identity('apk_analysis', {'task_id': task_id, 'owner_id': owner_id})
+    task_id, owner_id = identity.task_id, identity.owner_id
     os.makedirs(runtime.apk_upload_dir, exist_ok=True)
     with runtime.global_state.apk_analysis_tasks_lock:
         owned_tasks = [
@@ -105,13 +109,13 @@ def persist_apk_task_locked(task_id: str) -> None:
 
 
 def can_start_apk_analysis(status: str) -> bool:
-    return status != 'analyzing' and task_transition_allowed(status, 'analyzing', _APK_TRANSITIONS)
+    return status != 'analyzing' and validate_transition("apk_analysis", status, 'analyzing')
 
 
 def transition_apk_task_locked(task_id: str, status: str, **fields) -> bool:
     """Publish a durable change before exposing it through the in-memory task view."""
     task = runtime.global_state.apk_analysis_tasks.get(task_id)
-    if task is None or not task_transition_allowed(task['status'], status, _APK_TRANSITIONS):
+    if task is None or not validate_transition("apk_analysis", task['status'], status):
         return False
     updated = {**task, **fields, 'status': status}
     if runtime.apk_task_store is not None:

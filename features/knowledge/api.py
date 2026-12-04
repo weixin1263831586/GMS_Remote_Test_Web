@@ -36,7 +36,6 @@ from .policy_imports import (
     policy_import_filter,
 )
 from .service import KnowledgeService
-from .upload_progress import track_upload, upload_status, report_upload
 from .sharing import private_owner, public_reader, readable_scopes, resource_owner, storage_scope, with_access
 from .storage import (
     ATTACHMENT_DIR,
@@ -47,6 +46,7 @@ from .storage import (
     ImportedDocumentReadOnlyError,
     file_sha256,
 )
+from .upload_progress import report_upload, track_upload, upload_status
 
 
 router = APIRouter(prefix="/api/knowledge")
@@ -290,7 +290,7 @@ def _attachment_path(user_id: str, doc_id: str, attachment: dict) -> Path | None
 def _bundle_document(user_id: str, doc_id: str, document: dict) -> dict:
     suffix = Path(document.get("source_file") or "").suffix.lower()
     if suffix == ".pdf":
-        artifact = _service.store.get_pdf_artifact(user_id, doc_id, version_id=document.get("version_id"),
+        artifact = _service.store.get_document_artifact(user_id, doc_id, version_id=document.get("version_id"),
                                                    expected_markdown=document.get("content_md"))
         return {**document, "bundle_assets": pdf_assets(artifact),
                 "pdf_bookmarks": (artifact or {}).get("bookmarks", [])}
@@ -662,7 +662,7 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
                 if not shown or shown.get("original_attachment_id") != attachment_id:
                     return error_response("文档资源不存在", 404)
                 artifact = await asyncio.to_thread(
-                    _service.store.get_pdf_artifact, user_id, doc_id, version_id=pdf_version or None,
+                    _service.store.get_document_artifact, user_id, doc_id, version_id=pdf_version or None,
                     expected_markdown=shown.get("content_md"))
                 payload = read_pdf_asset(artifact, resource)
             else:

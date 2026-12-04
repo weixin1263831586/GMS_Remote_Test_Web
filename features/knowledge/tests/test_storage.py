@@ -47,8 +47,8 @@ class KnowledgeStoreTests(unittest.TestCase):
         self.assertEqual(updated["original_sha256"], original["original_sha256"])
         self.assertEqual(updated["original_attachment_id"], original["original_attachment_id"])
         self.assertEqual(self.store.get_doc("u1", original["doc_id"])["content_md"], "rk3588")
-        self.assertEqual(self.store.get_pdf_artifact("u1", original["doc_id"])["parser_revision"], "test")
-        self.assertIsNone(self.store.get_pdf_artifact("u2", original["doc_id"]))
+        self.assertEqual(self.store.get_document_artifact("u1", original["doc_id"])["parser_revision"], "test")
+        self.assertIsNone(self.store.get_document_artifact("u2", original["doc_id"]))
 
     def test_independent_connections_can_apply_the_same_legacy_schema_upgrade(self):
         root = Path(self.tmp.name)

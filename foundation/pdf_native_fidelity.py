@@ -103,15 +103,15 @@ def picture_text_kind(text, bounds, image_bounds):
     """Recover narrow text-only headings and technical test trees, not diagrams."""
     if not _clean(text):
         return None
-    l, b, r, t = bounds
-    if any(min(r, x2) > max(l, x1) and min(t, y2) > max(b, y1)
+    left, bottom, right, top = bounds
+    if any(min(right, x2) > max(left, x1) and min(top, y2) > max(bottom, y1)
            for x1, y1, x2, y2 in image_bounds):
         return None
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if (len(lines) == 1 and 2 <= len(lines[0]) <= 32
             and re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9 /（）()]+", lines[0])
             and re.search(r"[\u3400-\u9fff]", lines[0])
-            and t - b >= 14 and r - l >= 2 * (t - b)):
+            and top - bottom >= 14 and right - left >= 2 * (top - bottom)):
         return "heading"
     if (len(lines) >= 3 and re.fullmatch(r"[A-Za-z0-9_]+TestCases", lines[0])
             and sum(bool(re.search(r"[A-Za-z0-9_.]+#[A-Za-z0-9_]+", line)) for line in lines) >= 2
@@ -294,6 +294,7 @@ def reconcile_native_document(path, document):
         return
     import pypdfium2 as pdfium
     from pypdfium2 import raw
+
     from foundation.document_progress import emit_document_progress
 
     pdf = pdfium.PdfDocument(str(path))

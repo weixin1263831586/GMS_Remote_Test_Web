@@ -57,22 +57,37 @@ async def _loop(service: RedmineService) -> None:
         occurrence = trigger.due(now)
         if occurrence is None:
             return
+        scan_day = occurrence.astimezone(local_zone()).date().isoformat()
+        reserved = await asyncio.to_thread(
+            service.repository.reserve_scheduled_attempt,
+            scan_day,
+            now.timestamp(),
+            retry_delay=_RETRY_DELAY_SECONDS,
+            max_attempts=_MAX_START_ATTEMPTS,
+        )
+        if not reserved:
+            return
         logger.info(
             "[RedmineAgentScheduler] starting scheduled scan (scheduled_for=%s, window=%dh, max=%d)",
             occurrence.astimezone(local_zone()).isoformat(timespec="minutes"),
             sc["scan_hours_window"], sc["scan_max_issues"],
         )
-        result = await service.start_run(
-            hours=sc["scan_hours_window"],
-            max_issues=sc["scan_max_issues"],
-            mode="scheduled",
-        )
+        try:
+            result = await service.start_run(
+                hours=sc["scan_hours_window"],
+                max_issues=sc["scan_max_issues"],
+                mode="scheduled",
+                scheduled_day=scan_day,
+            )
+        except Exception:
+            trigger.failed(local_clock())
+            raise
         if result.get("success"):
             trigger.started()
         else:
             # The occurrence stays pending: a busy agent is retried later, and
             # the attempt budget bounds how long the scheduler keeps trying.
-            trigger.failed(now)
+            trigger.failed(local_clock())
         logger.info("[RedmineAgentScheduler] scan start result: %s", result)
 
     await run_periodic(tick, interval=30, error_delay=60, logger=logger,

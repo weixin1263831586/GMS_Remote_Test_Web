@@ -53,6 +53,19 @@ def test_skip_policy_only_fires_inside_the_scheduled_minute():
     assert schedule.due(local(SHANGHAI, '2026-12-05T02:01:00')) is None
 
 
+def test_first_skip_tick_inside_scheduled_minute_is_due():
+    schedule = trigger(policy=MissedRunPolicy.SKIP)
+    assert schedule.due(local(SHANGHAI, '2026-12-05T02:00:30')) is not None
+
+
+def test_old_pending_is_discarded_after_sleep_and_latest_occurrence_is_offered():
+    schedule = trigger()
+    assert schedule.due(local(SHANGHAI, '2026-12-04T02:00:00')) is not None
+    schedule.failed(local(SHANGHAI, '2026-12-04T02:00:00'))
+    now = local(SHANGHAI, '2026-12-08T03:00:00')
+    assert schedule.due(now) == as_utc(local(SHANGHAI, '2026-12-08T02:00:00'))
+
+
 def test_failed_start_is_retried_with_pacing_up_to_the_attempt_limit():
     schedule = trigger(max_attempts=2)
     due_at = schedule.due(local(SHANGHAI, '2026-12-04T02:00:00'))

@@ -14,29 +14,30 @@
     const reviewAccount = window.DeviceReviewLogin.consumeSuccessfulLogin();
 
     async function request(method, path) {
-        const response = await fetch(path, {method, credentials: 'same-origin',
-            headers: {'Accept': 'application/json'}});
-        if ([401, 403].includes(response.status)) {
-            stopped = true;
-            clearTimeout(timer);
-            details.replaceChildren();
-            const reason = '登录已失效或权限不足，请重新登录发起申请的 Agent 所属平台账号。';
-            window.DeviceReviewLogin.open(reason);
-            throw new Error(reason);
+        try {
+            return await window.GmsApi.requestJson(path, {method, credentials: 'same-origin',
+                headers: {'Accept': 'application/json'}});
+        } catch (error) {
+            if ([401, 403].includes(error.status)) {
+                stopped = true;
+                clearTimeout(timer);
+                details.replaceChildren();
+                const reason = '登录已失效或权限不足，请重新登录发起申请的 Agent 所属平台账号。';
+                window.DeviceReviewLogin.open(reason);
+                throw new Error(reason);
+            }
+            if (error.status === 404) {
+                stopped = true;
+                clearTimeout(timer);
+                details.replaceChildren();
+                const reason = reviewAccount
+                    ? `账号 ${reviewAccount} 已登录成功，但无法读取此请求。请求不存在或属于其他账号，请切换为发起申请的 Agent 所属平台账号；仍不可用时请由原 Agent 重新申请。`
+                    : '请求不存在或不属于当前登录账号。请登录发起申请的 Agent 所属平台账号；仍不可用时请由原 Agent 重新申请。';
+                if (!reviewAccount) window.DeviceReviewLogin.open(reason);
+                throw new Error(reason);
+            }
+            throw error;
         }
-        if (response.status === 404) {
-            stopped = true;
-            clearTimeout(timer);
-            details.replaceChildren();
-            const reason = reviewAccount
-                ? `账号 ${reviewAccount} 已登录成功，但无法读取此请求。请求不存在或属于其他账号，请切换为发起申请的 Agent 所属平台账号；仍不可用时请由原 Agent 重新申请。`
-                : '请求不存在或不属于当前登录账号。请登录发起申请的 Agent 所属平台账号；仍不可用时请由原 Agent 重新申请。';
-            if (!reviewAccount) window.DeviceReviewLogin.open(reason);
-            throw new Error(reason);
-        }
-        const body = await response.json();
-        if (!response.ok || body.success === false) throw new Error(body.error || '请求失败，稍后自动重试');
-        return body;
     }
 
     async function refresh() {

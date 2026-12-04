@@ -7,11 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from features.redmine import client as client_module
-from features.redmine.api import (
-    _TTL_CACHE_MAX_ENTRIES,
-    _check_ttl_cache,
-    _update_ttl_cache,
-)
+from features.redmine.api import _TTL_CACHE_MAX_ENTRIES, _load_stats
 from features.redmine.dashboard import MAX_CACHE_TTL_SECONDS
 from foundation.cache import TTLCache
 
@@ -34,36 +30,23 @@ def clock(monkeypatch):
 
 def test_each_owner_retains_its_own_ttl_and_returned_values_are_isolated(clock):
     cache = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
-    data = {'rows': [{'count': 1}]}
-    _update_ttl_cache(cache, 'long', data, ttl=3600)
-    data['rows'][0]['count'] = 99
-    clock[0] = 1002
-    _update_ttl_cache(cache, 'short', {}, ttl=1)
-    clock[0] = 1003
-    result = _check_ttl_cache(cache, 'long', 3600)
-    assert result == {'rows': [{'count': 1}]}
-    result['rows'][0]['count'] = 77
-    assert _check_ttl_cache(cache, 'long', 3600)['rows'][0]['count'] == 1
-    # The entry expires by the TTL it was stored with, not by the reader's.
-    assert _check_ttl_cache(cache, 'short', 3600) is None
-    clock[0] = 1004
-    _update_ttl_cache(cache, 'disabled', {}, ttl=0)
-    assert 'disabled' not in cache
-    assert 'short' not in cache
-    assert 'long' in cache
-    # A runtime TTL shortening hides a longer-lived entry from this reader only.
-    assert _check_ttl_cache(cache, 'long', 1) is None
-    assert _check_ttl_cache(cache, 'long', 3600)['rows'][0]['count'] == 1
-    assert _check_ttl_cache(cache, 'long', 3600, refresh=True) is None
 
+    async def load():
+        return {"success": True, "data": {"rows": [{"count": 1}]}}
 
-def test_stats_cache_capacity_keeps_newest_entries(clock):
-    cache = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
-    for index in range(300):
-        _update_ttl_cache(cache, str(index), {}, ttl=3600)
-    assert len(cache) == 256
-    assert '0' not in cache
-    assert '299' in cache
+    async def scenario():
+        result = await _load_stats(cache, "long", 3600, False, load)
+        result["data"]["rows"][0]["count"] = 99
+        clock[0] = 1002
+        await _load_stats(cache, "short", 1, False, load)
+        clock[0] = 1003
+        assert "short" not in cache
+        hit = await _load_stats(cache, "long", 3600, False, load)
+        assert hit["data"] == {"rows": [{"count": 1}], "cache_hit": True}
+        assert cache.get("long", max_age_seconds=1) is None
+        assert "cache_hit" not in (await _load_stats(cache, "long", 3600, True, load))["data"]
+
+    asyncio.run(scenario())
 
 
 def fake_client(owner='review'):

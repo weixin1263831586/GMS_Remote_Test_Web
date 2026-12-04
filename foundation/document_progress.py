@@ -5,9 +5,10 @@ a fabricated whole-document percentage. No business or UI dependencies.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Callable
+
 
 _sink: ContextVar[Callable | None] = ContextVar("document_progress_sink", default=None)
 

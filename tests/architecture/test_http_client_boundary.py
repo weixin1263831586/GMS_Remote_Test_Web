@@ -173,24 +173,23 @@ FRONTEND_DIRECT_FETCH_FILES: dict[str, str] = {
     "web/static/js/pages/device-review-login.js": "device review login runs before the Shell loads api.js",
     "web/static/js/shell/shell-client-identity.js": "client identity detection precedes authentication",
     "web/static/js/pages/conversational-agent.js": "streaming chat responses need the raw Response body",
-    "web/static/js/pages/test-reports.js": "blob download needs the raw Response",
-    "web/static/js/shell/server-sync.js": "sync is deliberately silent (console only)",
     "web/static/js/shell/shell-device-override.js": "config-explorer read-only probes stay silent",
     "web/static/js/shell/shell-personal-knowledge.js": "iframe workspace posts with its own error surface",
     "web/static/js/shell/aoa-live-screen.js": "live screen stream; raw Response",
     "web/static/js/shell/shell-page-switching.js": "sidebar order load precedes the workspace",
     "web/static/js/shell/shell-device-management.js": "device probes use Promise.allSettled and stay silent",
     "web/static/js/navigation.js": "navigation config/current-user load before the Shell is interactive",
-    "web/static/js/update-radar-settings.js": "shared by the Shell and the standalone radar page without api.js",
     "web/static/js/pages/security-audit.js": "page-view telemetry is fire-and-forget",
-    "web/static/js/pages/device-debug-review.js": "standalone review page without the Shell",
-    "web/static/js/pages/device-deployment-review.js": "standalone review page without the Shell",
     "web/static/js/pages/firmware-burn-share.js": "shared burn workspace with its own request helper",
     "web/static/js/pages/firmware-burn-usbip.js": "USB/IP host probe precedes the workspace",
-    "web/static/js/pages/test-suite-browser-transfer.js": "download progress polls stay silent",
     "web/static/js/pages/report-analysis.js": "analysis runs with its own progress surface",
     "web/static/js/pages/test-suite-browser-files.js": "log-dir analysis upload with its own progress surface",
     "web/static/js/pages/api-docs.js": "API docs page tests endpoints; must show raw errors",
+}
+
+# Exact call sites that need the raw response.
+FRONTEND_RAW_FETCH_CALLS = {
+    "web/static/js/pages/test-reports.js": 'fetch(`/api/reports/download?${identity}&download=true`)',
 }
 
 
@@ -218,8 +217,12 @@ def _frontend_direct_fetch_files() -> list[str]:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
+        relative = path.relative_to(ROOT).as_posix()
+        allowed = FRONTEND_RAW_FETCH_CALLS.get(relative)
+        if allowed:
+            text = _without_line_comments(text).replace(allowed, "", 1)
         if _has_direct_fetch(text):
-            hits.append(path.relative_to(ROOT).as_posix())
+            hits.append(relative)
     return hits
 
 
@@ -288,6 +291,11 @@ class FrontendFetchBoundaryTests(unittest.TestCase):
     def test_registered_frontend_files_still_use_raw_fetch(self):
         stale = sorted(FRONTEND_DIRECT_FETCH_FILES.keys() - set(_frontend_direct_fetch_files()))
         self.assertEqual(stale, [], "stale frontend fetch registry entries; remove them")
+
+    def test_registered_raw_response_calls_still_exist(self):
+        for filename, call in FRONTEND_RAW_FETCH_CALLS.items():
+            source = _without_line_comments((ROOT / filename).read_text(encoding="utf-8"))
+            self.assertEqual(source.count(call), 1, filename)
 
 
 class FrontendXhrBoundaryTests(unittest.TestCase):

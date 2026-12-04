@@ -8,6 +8,7 @@ from typing import Any
 
 from features.build.models import BuildServerConfig, BuildTemplateConfig
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.task_lifecycle import validate_transition
 from foundation.timestamps import utc_iso as utc_now_iso
 
 
@@ -141,6 +142,13 @@ class BuildStore:
         clean["updated_at"] = utc_now_iso()
         assignments = ", ".join(f"{key} = ?" for key in clean)
         with sqlite_transaction(self._connect()) as conn:
+            if "status" in clean:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute("SELECT * FROM build_jobs WHERE id = ?", (job_id,)).fetchone()
+                if current is None or (expected_status is not None and current["status"] != expected_status):
+                    return self._row_to_dict(current)
+                if not validate_transition("build_job", current["status"], clean["status"]):
+                    raise ValueError(f"invalid build job transition: {current['status']} -> {clean['status']}")
             condition = "id = ?"
             params = [*clean.values(), job_id]
             if expected_status is not None:

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
-from foundation.tasks import task_transition_allowed
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
 
 
 # The contract is the single source of truth: transition checks, terminal and
 # recovery handling all read the same table.
 CLUSTER_JOB = register_task_kind(TaskKindContract(
     kind="cluster_job",
+    idempotent_updates=True,
     transitions={
         "assigned": {"dispatching", "stopping", "completed", "failed", "cancelled", "worker_lost"},
         "dispatching": {"running", "stopping", "completed", "failed", "cancelled", "worker_lost"},
@@ -35,7 +35,6 @@ CLUSTER_JOB = register_task_kind(TaskKindContract(
     resumable=frozenset({"assigned", "dispatching", "running", "stopping", "worker_lost"}),
     cancellable=frozenset({"assigned", "dispatching", "running", "worker_lost"}),
 ))
-_ALLOWED_TRANSITIONS = CLUSTER_JOB.transitions
 
 
 class InvalidJobTransitionError(ValueError):
@@ -43,9 +42,7 @@ class InvalidJobTransitionError(ValueError):
 
 
 def validate_job_transition(from_status: str, to_status: str) -> None:
-    if from_status == to_status:
-        return
-    if not task_transition_allowed(from_status, to_status, _ALLOWED_TRANSITIONS):
+    if not validate_transition("cluster_job", from_status, to_status):
         raise InvalidJobTransitionError(
             f"invalid cluster job transition: {from_status or '<empty>'} -> {to_status}"
         )

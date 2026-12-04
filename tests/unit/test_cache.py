@@ -10,9 +10,9 @@ from foundation.cache import TTLCache
 def test_expired_observations_respect_per_entry_ttl_and_capacity(monkeypatch):
     now = [0.0]
     monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
-    cache = TTLCache(5, max_entries=2, retain_expired=True)
-    cache.set('default', ['device-a'])
-    cache.set('backoff', [], ttl_seconds=30)
+    cache = TTLCache(30, max_entries=2, retain_expired=True)
+    cache.set('default', ['device-a'], ttl_seconds=5)
+    cache.set('backoff', [], ttl_seconds=60)
     now[0] = 5
     assert cache.get('default') is None
     assert cache.get('default', allow_expired=True) == ['device-a']
@@ -23,6 +23,15 @@ def test_expired_observations_respect_per_entry_ttl_and_capacity(monkeypatch):
     assert cache.get('backoff') is None
     cache.set('new', [])
     assert cache.get('default', allow_expired=True) is None
+
+
+def test_per_entry_ttl_cannot_exceed_instance_ttl(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    cache = TTLCache(5)
+    cache.set('key', 'value', ttl_seconds=60)
+    now[0] = 5
+    assert cache.get('key') is None
 
 
 @pytest.mark.asyncio
@@ -331,3 +340,30 @@ def test_reverse_mixed_interleave_also_keeps_newest_started_load():
         assert cache.get('key') == 'new'
 
     asyncio.run(scenario())
+
+
+@pytest.mark.asyncio
+async def test_clearing_during_dynamic_load_detaches_shared_waiters_and_prevents_refill():
+    cache = TTLCache(100)
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def old_load():
+        nonlocal calls
+        calls += 1
+        started.set()
+        await finish.wait()
+        return 'old config'
+
+    waiters = [asyncio.create_task(cache.get_or_load_async('stats', old_load, ttl_seconds=10)) for _ in range(2)]
+    await started.wait()
+    cache.clear()
+
+    async def new_load():
+        return 'new config'
+
+    assert await cache.get_or_load_async('stats', new_load, ttl_seconds=10, refresh=True) == 'new config'
+    finish.set()
+    assert await asyncio.gather(*waiters) == ['old config', 'old config']
+    assert cache.get('stats') == 'new config'
+    assert calls == 1

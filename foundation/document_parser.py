@@ -29,6 +29,9 @@ MAX_PDF_PAGES = 500
 MAX_PDF_BYTES = 100 * 1024 * 1024
 MAX_PDF_CHARS = 5_000_000
 MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
+STANDARD_CONVERSION_TIMEOUT = 600
+LONG_CONVERSION_TIMEOUT = 1800
+LONG_DOCUMENT_PAGES = 40
 PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v7"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
@@ -53,7 +56,7 @@ def has_broken_text(text: str) -> bool:
 
 
 @lru_cache(maxsize=2)
-def _converter(full_page: bool):
+def _converter(full_page: bool, timeout: int):
     if (sys.version_info < (3, 11) or sys.version_info.releaselevel != "final"
             or not hasattr(sys, "get_int_max_str_digits")):
         raise PdfRuntimeUnavailableError(
@@ -69,7 +72,7 @@ def _converter(full_page: bool):
         do_table_structure=True,
         generate_picture_images=True,
         enable_remote_services=False,
-        document_timeout=600,
+        document_timeout=timeout,
         accelerator_options=AcceleratorOptions(num_threads=4, device=AcceleratorDevice.CPU),
         ocr_options=RapidOcrOptions(
             backend="onnxruntime", lang=["ch"], force_full_page_ocr=full_page,
@@ -130,8 +133,10 @@ def _pdf_bookmarks(path: Path, page_count: int) -> list[dict]:
     return result
 
 
-def _convert(path: Path, *, full_page: bool = False, page_range=None):
-    converter = _converter(full_page)
+def _convert(
+    path: Path, *, full_page: bool = False, page_range=None, timeout: int = STANDARD_CONVERSION_TIMEOUT,
+):
+    converter = _converter(full_page, timeout)
     from docling.datamodel.base_models import ConversionStatus
 
     kwargs = {"max_num_pages": MAX_PDF_PAGES, "max_file_size": MAX_PDF_BYTES}
@@ -205,8 +210,11 @@ def parse_pdf(path: str | Path, *, include_structure: bool = True) -> ParsedPdf:
     if configured or executable.is_file():
         if not executable.is_absolute() or not executable.is_file() or not os.access(executable, os.X_OK):
             raise PdfRuntimeUnavailableError("PDF 解析解释器不可用，请管理员检查 GMS_PDF_PYTHON 或安装独立解析环境")
-        if executable != Path(sys.executable).absolute():
-            return _parse_isolated(root, executable, Path(path), include_structure)
+        # Pin the venv directory without resolving its python symlink to the base interpreter.
+        pinned_executable = executable.parent.resolve() / executable.name
+        current = Path(sys.executable).absolute()
+        if pinned_executable != current.parent.resolve() / current.name:
+            return _parse_isolated(root, pinned_executable, Path(path), include_structure)
     return _parse_local(path, include_structure=include_structure)
 
 
@@ -285,7 +293,8 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
         emit_document_progress("waiting_decoder")
         with _CONVERSION_LOCK:
             emit_document_progress("converting", total=count)
-            document = _convert(path)
+            timeout = LONG_CONVERSION_TIMEOUT if count > LONG_DOCUMENT_PAGES else STANDARD_CONVERSION_TIMEOUT
+            document = _convert(path, timeout=timeout)
             if set(document.pages) != set(range(1, count + 1)):
                 raise PdfParseError("PDF 解析页码不完整")
             from foundation.pdf_native_fidelity import reconcile_native_document

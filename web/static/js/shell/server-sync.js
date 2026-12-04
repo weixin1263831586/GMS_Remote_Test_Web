@@ -7,7 +7,8 @@ async function syncToolsToServer() {
 
     syncInProgress = true;
     try {
-        const response = await fetch('/api/websites/save', {
+        await window.GmsApi.requestJson('/api/websites/save', {
+            requireSuccess: true,
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -16,12 +17,7 @@ async function syncToolsToServer() {
             })
         });
 
-        const result = await response.json();
-        if (result.success) {
-            debugLog('[ToolsSync] Data synced to server successfully');
-        } else {
-            console.error('[ToolsSync] Failed to sync data to server:', result.error);
-        }
+        debugLog('[ToolsSync] Data synced to server successfully');
     } catch (error) {
         console.error('[ToolsSync] Error syncing data to server:', error);
     } finally {
@@ -31,8 +27,7 @@ async function syncToolsToServer() {
 
 async function loadToolsFromServer() {
     try {
-        const response = await fetch('/api/websites/load');
-        const result = await response.json();
+        const result = await window.GmsApi.requestJson('/api/websites/load');
 
         if (result.success && result.tools) {
             debugLog('[ToolsSync] Data loaded from server:', result.last_updated);

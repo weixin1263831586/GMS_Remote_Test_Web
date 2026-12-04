@@ -501,18 +501,12 @@ async function deleteReport(timestamp, reportId = '', reportName = '') {
         const identity = reportId
             ? `report_id=${encodeURIComponent(reportId)}`
             : `timestamp=${encodeURIComponent(timestamp)}`;
-        const response = await fetch(`/api/reports/delete?${identity}`, {
-            method: 'DELETE'
+        await window.GmsApi.requestJson(`/api/reports/delete?${identity}`, {
+            method: 'DELETE',
+            requireSuccess: true
         });
-
-        const result = await response.json();
-
-        if (result.success) {
-            showToast('报告已删除', 'success');
-            await loadTestReports(currentUserFilter, false, true);
-        } else {
-            showToast('删除失败: ' + (result.error || '未知错误'), 'error');
-        }
+        showToast('报告已删除', 'success');
+        await loadTestReports(currentUserFilter, false, true);
     } catch (error) {
         console.error('Delete report error:', error);
         showToast('删除失败: ' + error.message, 'error');

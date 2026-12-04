@@ -29,6 +29,10 @@ def test_html_heading_table_inline_text_and_active_content(tmp_path):
     assert "| Android 16 | 4 GB |" in result["text"]
     assert "not evidence" not in result["text"]
     assert split_document(result["text"])[0].heading == "RAM requirement"
+    structure = result["structure"]
+    assert structure["format"] == "html"
+    section = next(span for span in structure["spans"] if span["heading"] == "RAM requirement")
+    assert "At least 4 GB RAM." in result["text"][section["start"]:section["end"]]
 
 
 def test_docx_heading_and_table_preserved_in_document_order(tmp_path):
@@ -54,7 +58,7 @@ def test_pdf_preserves_original_page_numbers_and_ignores_empty_pages(tmp_path, m
 
     pages = {1: "First", 2: "", 3: "Third"}
 
-    def convert(path, *, full_page=False, page_range=None):
+    def convert(path, *, full_page=False, page_range=None, timeout=None):
         selected = {page_range[0]: ""} if full_page else pages
         return SimpleNamespace(pages=selected, export_to_dict=lambda: {},
                                export_to_markdown=lambda page_no, **kwargs: selected[page_no])
@@ -72,7 +76,7 @@ def test_pdf_recovers_corrupted_configuration_and_keeps_good_pages(tmp_path, mon
     from foundation import document_parser
 
     calls = []
-    def convert(path, *, full_page=False, page_range=None):
+    def convert(path, *, full_page=False, page_range=None, timeout=None):
         calls.append((full_page, page_range))
         pages = {2: "PRODUCT_SHIPPING_API_LEVEL := 33"} if full_page else {
             1: "Android GMS", 2: "PRODUCT_SHIPPING_API_LEVEL := �"}
@@ -236,10 +240,11 @@ def test_pdf_picture_recovery_preserves_raster_figures_and_ambiguous_regions():
 
 def test_pdf_reports_measured_page_progress_without_changing_conversion(tmp_path, monkeypatch):
     from types import SimpleNamespace
+
     from foundation import document_parser
     from foundation.document_progress import document_progress
 
-    def convert(path, *, full_page=False, page_range=None):
+    def convert(path, *, full_page=False, page_range=None, timeout=None):
         pages = {2: "Recovered"} if full_page else {1: "First", 2: "Broken�", 3: ""}
         if full_page and page_range == (3, 3):
             pages = {3: ""}
@@ -262,6 +267,7 @@ def test_isolated_decoder_relays_progress_before_process_exit(tmp_path, monkeypa
     import json
     import subprocess
     from pathlib import Path
+
     from foundation import document_parser
     from foundation.document_progress import document_progress
 
@@ -325,6 +331,7 @@ def test_document_progress_scope_and_invalid_counters():
 
 def test_pdf_table_cells_keep_native_technical_tokens_and_soft_wraps():
     from types import SimpleNamespace
+
     from foundation.pdf_native_fidelity import reconcile_table, reconcile_text
 
     cases = [
@@ -357,6 +364,7 @@ def test_pdf_table_cells_keep_native_technical_tokens_and_soft_wraps():
 
 def test_pdf_duplicate_text_picture_requires_matching_children():
     from types import SimpleNamespace
+
     from foundation.pdf_native_fidelity import _picture_children_match, reconcile_text
 
     picture = SimpleNamespace()
@@ -368,6 +376,7 @@ def test_pdf_duplicate_text_picture_requires_matching_children():
     native = "GtsExampleTestCases\n├─ com.example.Test#first\n└─\ncom.example.Test#second"
     assert _picture_children_match(document, picture, native, "code")
     assert reconcile_text(native, native, code=True).splitlines()[-1] == "└─ com.example.Test#second"
+
 
 
 
@@ -459,3 +468,20 @@ def test_pdf_run_continuations_do_not_rewrite_quoted_or_escaped_arguments():
     assert restore_code_lines(escaped) == escaped
     explicit = "run gts \\\n--module-arg Example:flag:true"
     assert restore_code_lines(explicit) == explicit
+
+
+@pytest.mark.parametrize("pages, timeout", [(40, 600), (41, 1800)])
+def test_document_conversion_budget_follows_page_count(tmp_path, monkeypatch, pages, timeout):
+    from foundation import document_parser
+
+    calls = []
+
+    def convert(path, *, timeout):
+        calls.append(timeout)
+        raise document_parser.PdfParseError("stop after selecting conversion budget")
+
+    monkeypatch.setattr(document_parser, "_page_count", lambda path: pages)
+    monkeypatch.setattr(document_parser, "_convert", convert)
+    with pytest.raises(document_parser.PdfParseError, match="conversion budget"):
+        document_parser.parse_pdf(tmp_path / "source.pdf")
+    assert calls == [timeout]

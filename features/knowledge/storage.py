@@ -358,7 +358,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                     raise ValueError("导入文件在保存过程中发生变化")
                 conn.execute("UPDATE knowledge_docs SET original_attachment_id=?, original_sha256=? WHERE doc_id=?",
                              (attachment_id, digest, record["doc_id"]))
-            self._save_pdf_artifact(conn, user_id, record["doc_id"], digest, content_md, parsed_structure)
+            self._save_document_artifact(conn, user_id, record["doc_id"], digest, content_md, parsed_structure)
             self._replace_fts(conn, record["doc_id"])
             self._save_version(conn, user_id, record["doc_id"], title=title)
             conn.commit()
@@ -605,7 +605,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                     root = (self.attachment_dir / user_id / doc_id).resolve()
                     if path.is_relative_to(root) and path.is_file() and file_sha256(path) == digest:
                         if current["content_md"] == text:
-                            self._save_pdf_artifact(conn, user_id, doc_id, digest, text, parsed_structure)
+                            self._save_document_artifact(conn, user_id, doc_id, digest, text, parsed_structure)
                             conn.commit()
                             return self.get_doc(user_id, doc_id)
                         # Same immutable source, better parser output: retain original
@@ -619,7 +619,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
                 attachment_id, saved_digest = self._insert_original(conn, user_id, doc_id, source_path, filename, created_files)
             if saved_digest != digest:
                 raise ValueError("导入文件在保存过程中发生变化")
-            self._save_pdf_artifact(conn, user_id, doc_id, saved_digest, text, parsed_structure)
+            self._save_document_artifact(conn, user_id, doc_id, saved_digest, text, parsed_structure)
             now = utc_iso()
             conn.execute("""UPDATE knowledge_docs SET content_md=?,raw_content=?,summary=?,source=?,source_file=?,
                          original_attachment_id=?,original_sha256=?,updated_at=? WHERE user_id=? AND doc_id=?""",
@@ -631,18 +631,18 @@ class KnowledgeStore(KnowledgeVersionMixin):
         return self.get_doc(user_id, doc_id)
 
     @staticmethod
-    def _save_pdf_artifact(conn, user_id, doc_id, original_sha256, markdown, structure):
+    def _save_document_artifact(conn, user_id, doc_id, original_sha256, markdown, structure):
         if not structure or not original_sha256:
             return
         digest = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
-        conn.execute("""INSERT INTO knowledge_pdf_artifacts
+        conn.execute("""INSERT INTO knowledge_document_artifacts
                      (user_id,doc_id,original_sha256,markdown_sha256,parser_revision,payload)
                      VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,doc_id,original_sha256,markdown_sha256)
                      DO UPDATE SET parser_revision=excluded.parser_revision,payload=excluded.payload""",
                      (user_id, doc_id, original_sha256, digest, structure["parser_revision"],
                       json.dumps(structure, ensure_ascii=False)))
 
-    def get_pdf_artifact(self, user_id, doc_id, *, version_id=None, expected_markdown=None):
+    def get_document_artifact(self, user_id, doc_id, *, version_id=None, expected_markdown=None):
         """Read owner-scoped, exact-version provenance; never infer stale coordinates."""
         doc = self.get_version(user_id, doc_id, version_id) if version_id else self.get_doc(user_id, doc_id)
         if (not doc or not doc["original_sha256"]
@@ -650,7 +650,7 @@ class KnowledgeStore(KnowledgeVersionMixin):
             return None
         digest = hashlib.sha256(doc["content_md"].encode("utf-8")).hexdigest()
         with sqlite_transaction(self._connect()) as conn:
-            row = conn.execute("""SELECT payload FROM knowledge_pdf_artifacts
+            row = conn.execute("""SELECT payload FROM knowledge_document_artifacts
                 WHERE user_id=? AND doc_id=? AND original_sha256=? AND markdown_sha256=?""",
                 (user_id, doc_id, doc["original_sha256"], digest)).fetchone()
         return json.loads(row[0]) if row else None

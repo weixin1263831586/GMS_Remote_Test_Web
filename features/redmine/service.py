@@ -81,6 +81,7 @@ class RedmineService:
         hours: int,
         max_issues: int,
         mode: str,
+        scheduled_day: str | None = None,
     ) -> dict:
         run_id = (
             local_clock().strftime("%Y%m%d%H%M%S")
@@ -95,6 +96,7 @@ class RedmineService:
                 max_issues=max_issues,
                 run_id=run_id,
                 mode=mode,
+                **({"scheduled_day": scheduled_day} if scheduled_day else {}),
             ),
         )
 

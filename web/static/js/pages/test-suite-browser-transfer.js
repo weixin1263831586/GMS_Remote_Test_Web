@@ -131,11 +131,7 @@ async function pollTaskProgress({ statusUrl, progressBar, progressPercent, progr
     let lastStatus = '';
     while (true) {
         await new Promise(resolve => setTimeout(resolve, 1000));
-        const resp = await fetch(statusUrl);
-        const result = await resp.json();
-        if (!result.success) {
-            throw new Error(result.error || '任务状态查询失败');
-        }
+        const result = await window.GmsApi.requestJson(statusUrl, {requireSuccess: true});
         const task = result.task;
         const percent = Math.max(0, Math.min(100, Number(task.progress || 0)));
         if (progressBar && percent !== lastPercent) progressBar.style.width = `${percent}%`;
@@ -211,9 +207,10 @@ async function resumeSuiteDownloadIfNeeded() {
     try {
         const { task_id } = JSON.parse(saved);
         if (!task_id) return;
-        const resp = await fetch(`/api/test/suites/download-status/${encodeURIComponent(task_id)}`);
-        const result = await resp.json();
-        if (!result.success || !result.task) {
+        const result = await window.GmsApi.requestJson(
+            `/api/test/suites/download-status/${encodeURIComponent(task_id)}`, {requireSuccess: true}
+        );
+        if (!result.task) {
             window.gmsPrivateSessionStorage.removeItem('active_suite_download');
             return;
         }

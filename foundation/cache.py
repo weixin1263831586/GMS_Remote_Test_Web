@@ -69,14 +69,14 @@ class TTLCache(Generic[KeyT, ValueT]):
                 self._key_versions.pop(key)
                 self._load_seq.pop(key, None)
 
-    def _store_loaded(self, key, value, generation, version, seq):
+    def _store_loaded(self, key, value, generation, version, seq, *, ttl_seconds=None):
         with self._lock:
             if (
                 generation == self._generation
                 and self._key_versions.get(key) is version
                 and self._load_seq.get(key) == seq
             ):
-                self._put(key, value)
+                self._put(key, value, ttl_seconds=ttl_seconds)
 
     def get(
         self, key: KeyT, default: ValueT | None = None, *, allow_expired: bool = False,
@@ -135,11 +135,11 @@ class TTLCache(Generic[KeyT, ValueT]):
             expired = [key for key, item in self._items.items() if self._expired(item, now)]
             for expired_key in expired:
                 del self._items[expired_key]
-        ttl = self.ttl_seconds if ttl_seconds is None else ttl_seconds
+        ttl = self.ttl_seconds if ttl_seconds is None else min(self.ttl_seconds, ttl_seconds)
         if ttl == 0 and not self._retain_expired:
             self._items.pop(key, None)
             return
-        self._items[key] = (now, ttl_seconds, value)
+        self._items[key] = (now, ttl, value)
         self._items.move_to_end(key)
         if self.max_entries is not None:
             while len(self._items) > self.max_entries:
@@ -165,32 +165,39 @@ class TTLCache(Generic[KeyT, ValueT]):
 
     async def get_or_load_async(
         self, key: KeyT, load: Callable[[], Awaitable[ValueT]], *, refresh: bool = False,
+        max_age_seconds: float | None = None, ttl_seconds: float | None = None,
+        cache_if: Callable[[ValueT], bool] | None = None,
+        on_hit: Callable[[ValueT], ValueT] | None = None,
     ) -> ValueT:
         """Share a load in the calling event loop; cancellation affects only its waiter."""
+        if ttl_seconds is not None and ttl_seconds < 0:
+            raise ValueError('ttl_seconds must be non-negative')
         loop = asyncio.get_running_loop()
         with self._lock:
-            if not refresh:
-                cached = self.get(key, _MISSING)
+            if not refresh and ttl_seconds != 0:
+                cached = self.get(key, _MISSING, max_age_seconds=max_age_seconds)
                 if cached is not _MISSING:
-                    return cached
+                    return cached if on_hit is None else on_hit(cached)
             pending = self._pending.setdefault(loop, {})
-            task = pending.get(key)
+            flight_key = (key, refresh, ttl_seconds)
+            task = pending.get((key, True, ttl_seconds)) or pending.get(flight_key)
             if task is None:
                 generation, version, seq = self._begin_load(key)
 
                 async def fill():
                     value = await load()
-                    self._store_loaded(key, value, generation, version, seq)
+                    if cache_if is None or cache_if(value):
+                        self._store_loaded(key, value, generation, version, seq, ttl_seconds=ttl_seconds)
                     return value
 
                 task = loop.create_task(fill())
-                pending[key] = task
+                pending[flight_key] = task
 
                 def finished(done):
                     self._end_load(key, version)
                     with self._lock:
-                        if pending.get(key) is done:
-                            pending.pop(key)
+                        if pending.get(flight_key) is done:
+                            pending.pop(flight_key)
                     # Retrieve failures even if every waiter was cancelled.
                     if not done.cancelled():
                         done.exception()
@@ -207,7 +214,9 @@ class TTLCache(Generic[KeyT, ValueT]):
         self._key_versions.pop(key, None)
         self._load_seq.pop(key, None)
         for pending in self._pending.values():
-            pending.pop(key, None)
+            for flight_key in list(pending):
+                if flight_key[0] == key:
+                    pending.pop(flight_key)
 
     def clear(self) -> None:
         with self._lock:
