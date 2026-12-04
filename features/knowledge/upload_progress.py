@@ -45,6 +45,21 @@ def report_upload(phase, percent):
             _active[key] = {"phase": phase, "percent": percent}
 
 
+def report_parser_progress(event):
+    """Bridge decoder phases to the current authenticated upload only.
+
+    The numeric import milestone remains for ordering, not for display as
+    whole-document completion. Page counters are phase-specific evidence.
+    """
+    key = _current.get()
+    if key is None:
+        return
+    with _lock:
+        previous = _active.get(key)
+        if previous is not None and previous["percent"] <= 30:
+            _active[key] = {"percent": 30, **event}
+
+
 def upload_status(actor, upload_id):
     with _lock:
         status = _active.get((actor, upload_id))
