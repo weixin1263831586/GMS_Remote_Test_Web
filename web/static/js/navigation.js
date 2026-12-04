@@ -181,10 +181,9 @@ async function getRedmineConfig() {
         return cachedRedmineConfig;
     }
 
-    const configResponse = await fetch('/api/config/redmine');
-    const configResult = await configResponse.json();
+    const configResult = await window.GmsApi.requestJson('/api/config/redmine', {requireSuccess: true});
 
-    if (!configResult.success || !configResult.data || !configResult.data.domain) {
+    if (!configResult.data?.domain) {
         throw new Error(configResult.error || 'Redmine 未配置或配置不完整');
     }
 
@@ -261,31 +260,26 @@ async function continueAppInitialization() {
 
     // 🚀 优先加载客户端信息，确保所有API调用都有正确的clientId
     try {
-        const currentUserResponse = await fetch('/api/users/current');
-        if (currentUserResponse.ok) {
-            const userData = await currentUserResponse.json();
-            if (userData.client_id) {
-                state.clientId = userData.client_id;
-                state.clientDisplayId = userData.display_client_id || userData.client_id;
-                if (userData.user) state.currentUser = userData.user;
-                debugLog('[Init] ✅ Set state.clientId from /api/users/current:', state.clientId);
+        const userData = await window.GmsApi.requestJson('/api/users/current');
+        if (userData.client_id) {
+            state.clientId = userData.client_id;
+            state.clientDisplayId = userData.display_client_id || userData.client_id;
+            if (userData.user) state.currentUser = userData.user;
+            debugLog('[Init] ✅ Set state.clientId from /api/users/current:', state.clientId);
 
-                // 检查是否是 unknown 用户（apiCall 中会统一处理弹框）
-                if (userData.client_id.startsWith('unknown@')) {
-                    debugLog('[Init] Detected unknown client, will show username modal via apiCall');
-                } else {
-                    loadNotifications();
-                    // 已获取到正确的用户名，延迟检查 USB/IP 和 VPN 状态（避免阻塞关键请求）
-                    setTimeout(() => {
-                        const statusChecks = [checkUsbipStatus(), checkVpnStatus()];
-                        Promise.all(statusChecks).catch(error => {
-                            debugLog('[Init] Background status check failed:', error);
-                        });
-                    }, 3000);
-                }
+            // 检查是否是 unknown 用户（apiCall 中会统一处理弹框）
+            if (userData.client_id.startsWith('unknown@')) {
+                debugLog('[Init] Detected unknown client, will show username modal via apiCall');
+            } else {
+                loadNotifications();
+                // 已获取到正确的用户名，延迟检查 USB/IP 和 VPN 状态（避免阻塞关键请求）
+                setTimeout(() => {
+                    const statusChecks = [checkUsbipStatus(), checkVpnStatus()];
+                    Promise.all(statusChecks).catch(error => {
+                        debugLog('[Init] Background status check failed:', error);
+                    });
+                }, 3000);
             }
-        } else {
-            debugLog('[Init] Failed to call /api/users/current');
         }
     } catch (error) {
         debugLog('[Init] Error getting current user:', error);

@@ -289,18 +289,12 @@
             const nav = getSidebarNav();
             const order = nav ? getSidebarPages(nav) : getAllSidebarPages();
             try {
-                const response = await fetch('/api/sidebar-order', {
+                await window.GmsApi.requestJson('/api/sidebar-order', {
+                    requireSuccess: true,
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ order, visible_pages: visiblePages })
                 });
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}`);
-                }
-                const data = await response.json();
-                if (data.success === false) {
-                    throw new Error(data.error || 'Save failed');
-                }
             } catch (e) {
                 console.error('[Sidebar] Failed to save visibility:', e);
             }
@@ -308,10 +302,8 @@
 
         async function loadSidebarConfigFromBackend() {
             try {
-                const response = await fetch('/api/sidebar-order');
-                if (!response.ok) return;
-                const data = await response.json();
-                if (data.success === false || !data.data) return;
+                const data = await window.GmsApi.requestJson('/api/sidebar-order', {requireSuccess: true});
+                if (!data.data) return;
 
                 const nav = getSidebarNav();
                 if (nav && Array.isArray(data.data.order) && data.data.order.length > 0) {

@@ -2,7 +2,8 @@
 
 function recordSecurityPageView(pageName) {
     if (!pageName || !state.authReady) return;
-    fetch('/api/security-audit/page-view', {
+    window.GmsApi.requestJson('/api/security-audit/page-view', {
+        requireSuccess: true,
         method: 'POST',
         headers: {
             'Content-Type': 'application/json'
