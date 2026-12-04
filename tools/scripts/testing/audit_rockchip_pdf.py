@@ -49,6 +49,36 @@ def locate(db, attachments):
     raise FileNotFoundError("Exact uploaded PDF not found; do not substitute a different revision")
 
 
+def native_coverage(path, sections):
+    import pypdfium2 as pdfium
+
+    pattern = re.compile(r"\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b")
+    count = missing = 0
+    affected = []
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        for number in range(1, len(pdf) + 1):
+            page = pdf[number - 1]
+            try:
+                textpage = page.get_textpage()
+                try:
+                    expected = set(pattern.findall(textpage.get_text_range()))
+                finally:
+                    textpage.close()
+                present = set(pattern.findall(sections.get(number, "")))
+                absent = expected - present
+                count += len(expected)
+                missing += len(absent)
+                if absent:
+                    affected.append(number)
+            finally:
+                page.close()
+    finally:
+        pdf.close()
+    return {"native_identifiers": count, "missing_identifiers": missing,
+            "affected_pages": affected}
+
+
 def audit(path):
     if digest(path) != SOURCE_SHA256:
         raise ValueError("Source digest mismatch")
@@ -56,7 +86,9 @@ def audit(path):
     pages = result.structure["pages"]
     sections = {p["page"]: result.markdown[p["start"]:p["end"]]
                 for p in pages if p["status"] == "text"}
+    coverage = native_coverage(path, sections)
     checks = {
+        "native_identifier_coverage_complete": coverage["missing_identifiers"] == 0,
         "all_88_pages": result.structure["page_count"] == 88 and len(sections) == 88,
         "heading_page_17": bool(re.search(r"(?m)^#{1,6} +固件基础配置\s*$", sections.get(17, ""))),
         "commands_page_17": bool(re.search(
@@ -75,6 +107,7 @@ def audit(path):
         "makefile_page_81": "PRODUCT_PACKAGES" in sections.get(81, ""),
     }
     print(json.dumps({"checks": checks, "pages": len(sections),
+                      "coverage": coverage,
                       "parser": result.structure["parser_revision"]}, ensure_ascii=False), flush=True)
     if not all(checks.values()):
         raise AssertionError("Source fidelity regression; do not mark the document accepted")
