@@ -320,3 +320,48 @@ def test_document_progress_scope_and_invalid_counters():
     emit_document_progress("preflight")
     assert outer == [{"phase": "converting", "total": 3}, {"phase": "serializing"}]
     assert inner == [{"phase": "exporting", "total": 3, "completed": 2}, {"phase": "exporting", "total": 3}]
+
+
+
+def test_pdf_table_cells_keep_native_technical_tokens_and_soft_wraps():
+    from types import SimpleNamespace
+    from foundation.pdf_native_fidelity import reconcile_table, reconcile_text
+
+    cases = [
+        ("android-cts-xxx- arm _ 64.zip", "android-cts-xxx\ufffe\r\narm_64.zip", "android-cts-xxx-arm_64.zip"),
+        ("run cts-on- gsi-soc", "run cts-on\ufffe\r\ngsi-soc", "run cts-on-gsi-soc"),
+        ("run retry -- retry 0", "run retry --\r\nretry 0", "run retry --retry 0"),
+        ("run cts-on-gsi-soc -m module _ name - t case _ name",
+         "run cts-on-gsi-soc -m module_name -\r\nt case_name", "run cts-on-gsi-soc -m module_name -t case_name"),
+        ("向 Google 申请 android-partner-api@company.co m 账号并申请 RKP",
+         "向 Google 申请 android-partner-api@company.co\r\nm 账号并申请 RKP",
+         "向 Google 申请 android-partner-api@company.com 账号并申请 RKP"),
+        ("「Keymaster 与 Optee（sub- license）」", "「Keymaster 与 Optee（sub\ufffe\r\nlicense）」",
+         "「Keymaster 与 Optee（sub-license）」"),
+    ]
+    for current, native, expected in cases:
+        assert reconcile_text(current, native) == expected
+    # Preserve cells when a native extraction includes a neighbour or a different value.
+    assert reconcile_text("Android 16", "Android 17") == "Android 16"
+    assert reconcile_text("module_name", "module_name other") == "module_name"
+    box = SimpleNamespace(l=0, r=100, t=10, b=30, coord_origin="TOPLEFT")
+    cell = SimpleNamespace(text=cases[0][0], bbox=box)
+    table = SimpleNamespace(data=SimpleNamespace(table_cells=[cell]))
+    textpage = SimpleNamespace(get_text_bounded=lambda *coords: cases[0][1])
+    reconcile_table(table, textpage, 100, 100)
+    assert cell.text == cases[0][2]
+
+
+def test_pdf_duplicate_text_picture_requires_matching_children():
+    from types import SimpleNamespace
+    from foundation.pdf_native_fidelity import _picture_children_match, reconcile_text
+
+    picture = SimpleNamespace()
+    child = SimpleNamespace(text="固件基础配置")
+    document = SimpleNamespace(iterate_items=lambda **kw: [(picture, 0), (child, 1)])
+    assert _picture_children_match(document, picture, "固件基础配置", "heading")
+    assert not _picture_children_match(document, picture, "其他标题", "heading")
+    child.text = "GtsExampleTestCases ├ com.example.Test#first └ com.example.Test#second"
+    native = "GtsExampleTestCases\n├─ com.example.Test#first\n└─\ncom.example.Test#second"
+    assert _picture_children_match(document, picture, native, "code")
+    assert reconcile_text(native, native, code=True).splitlines()[-1] == "└─ com.example.Test#second"
