@@ -66,17 +66,23 @@ class JenkinsClient:
             "status_code": response.status_code,
         }
 
+    def _queue_target(self, queue_url: str) -> tuple[str, str]:
+        """Use the same queue authority and item-id contract for poll and cancel."""
+        queue_url = urljoin(self.base_url, str(queue_url or "").strip())
+        configured_path = urlparse(self.base_url).path.rstrip('/')
+        parsed = urlparse(queue_url)
+        match = re.fullmatch(re.escape(configured_path) + r'/queue/item/(\d+)/?', parsed.path)
+        if (not parsed.hostname or not same_http_origin(self.base_url, queue_url)
+                or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment or not match):
+            raise ValueError("Jenkins queue URL is outside the configured queue endpoint")
+        return queue_url, match.group(1)
+
     def get_queue_item(self, queue_url: str) -> dict[str, Any]:
         try:
-            queue_url = urljoin(self.base_url, str(queue_url or "").strip())
-            configured_path = urlparse(self.base_url).path.rstrip('/')
-            parsed = urlparse(queue_url)
+            queue_url, _ = self._queue_target(queue_url)
         except ValueError:
-            return {"success": False, "error": "Invalid Jenkins queue URL"}
-        if (not same_http_origin(self.base_url, queue_url)
-                or parsed.username or parsed.password or parsed.query or parsed.fragment
-                or not re.fullmatch(re.escape(configured_path) + r'/queue/item/\d+/?', parsed.path)):
-            return {"success": False, "error": "Jenkins queue URL is outside the configured queue endpoint"}
+            return {"success": False, "error": "Invalid Jenkins queue URL or outside the configured queue endpoint"}
         # Jenkins Location is response data. Never send this session's API
         # credentials to another origin or follow redirects while polling it.
         response = self.session.get(queue_url.rstrip('/') + '/api/json', timeout=20, allow_redirects=False)
@@ -110,17 +116,18 @@ class JenkinsClient:
         }
 
     def cancel_queue_item(self, queue_url: str) -> dict[str, Any]:
-        match = re.search(r"/queue/item/(\d+)(?:/|$)", str(queue_url or ""))
-        if not match:
+        try:
+            _, queue_id = self._queue_target(queue_url)
+        except ValueError:
             return {"success": False, "error": "Invalid Jenkins queue URL"}
         response = self.session.post(
             urljoin(self.base_url, "queue/cancelItem"),
-            data={"id": match.group(1)},
+            data={"id": queue_id},
             headers=self._crumb_headers(),
             timeout=20,
         )
         response.raise_for_status()
-        return {"success": True, "cancelled": True, "queue_id": match.group(1)}
+        return {"success": True, "cancelled": True, "queue_id": queue_id}
 
     def cancel_build(
         self, job_name: str, build_number: str | int

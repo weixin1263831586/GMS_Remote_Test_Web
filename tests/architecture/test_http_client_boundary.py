@@ -113,7 +113,9 @@ def _import_aliases(tree: ast.AST) -> tuple[dict[str, set[str]], set[str]]:
                         bare.add(alias.asname or alias.name)
             elif root in aliases and "." not in node.module:
                 for alias in node.names:
-                    if alias.name in _TRANSPORT_CALLS[root]:
+                    if root == "urllib" and alias.name == "request":
+                        aliases[root].add(alias.asname or alias.name)
+                    elif alias.name in _TRANSPORT_CALLS[root]:
                         bare.add(alias.asname or alias.name)
     return aliases, bare
 
@@ -129,6 +131,11 @@ def _transport_calls(tree: ast.AST) -> list[int]:
             for module, names in aliases.items():
                 if func.value.id in names and func.attr in _TRANSPORT_CALLS[module]:
                     lines.append(node.lineno)
+        elif (isinstance(func, ast.Attribute) and func.attr == "urlopen"
+              and isinstance(func.value, ast.Attribute) and func.value.attr == "request"
+              and isinstance(func.value.value, ast.Name)
+              and func.value.value.id in aliases["urllib"]):
+            lines.append(node.lineno)
         elif isinstance(func, ast.Name) and func.id in bare:
             lines.append(node.lineno)
     return sorted(set(lines))
@@ -316,6 +323,16 @@ class FrontendXhrBoundaryTests(unittest.TestCase):
 
 class BoundaryRuleSelfTests(unittest.TestCase):
     """Positive and negative examples: each rule must flag violations, not only pass on the current tree."""
+
+    def test_urllib_transport_rule(self):
+        for source in (
+            "import urllib.request\nurllib.request.urlopen(url)",
+            "import urllib.request as req\nreq.urlopen(url)",
+            "from urllib import request as req\nreq.urlopen(url)",
+            "from urllib.request import urlopen as read\nread(url)",
+        ):
+            self.assertEqual(_transport_calls(ast.parse(source)), [2], source)
+        self.assertEqual(_transport_calls(ast.parse("import urllib.parse\nurllib.parse.urlparse(url)")), [])
 
     def test_xhr_rule(self):
         self.assertEqual(

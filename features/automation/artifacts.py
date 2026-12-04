@@ -11,11 +11,12 @@ import math
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import requests
 
 from features.automation.models import RUN_STATUS_ARTIFACT_FETCHING
+from foundation.outbound import same_http_origin
 
 
 if TYPE_CHECKING:
@@ -24,6 +25,27 @@ if TYPE_CHECKING:
 
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _MAX_REDIRECTS = 5
+
+
+def validate_jenkins_artifact_url(url: str, configured_url: str):
+    """Validate initial and redirected artifact requests against one policy."""
+    parsed = urlparse(url)
+    configured = urlparse(configured_url)
+    if (
+        not parsed.hostname or not configured.hostname
+        or parsed.username is not None or parsed.password is not None
+        or configured.username is not None or configured.password is not None
+        or not same_http_origin(configured_url, url)
+    ):
+        raise ValueError("Jenkins artifact URL is outside its configured origin")
+    base_path = unquote(configured.path).rstrip("/")
+    path = unquote(parsed.path)
+    if (
+        "\\" in path or any(part in {".", ".."} for part in path.split("/"))
+        or (base_path and not (path == base_path or path.startswith(base_path + "/")))
+    ):
+        raise ValueError("Jenkins artifact URL is outside the configured Jenkins path")
+    return parsed
 
 
 def open_jenkins_artifact(
@@ -39,9 +61,9 @@ def open_jenkins_artifact(
     The returned response is still open. The caller closes it.
     """
 
-    configured = urlparse(configured_url)
     current = url
     for _hop in range(_MAX_REDIRECTS + 1):
+        validate_jenkins_artifact_url(current, configured_url)
         response = requests.get(
             current,
             auth=auth,
@@ -56,16 +78,7 @@ def open_jenkins_artifact(
         response.close()
         if not location:
             raise ValueError('Jenkins artifact redirect is missing a location')
-        nxt = urljoin(current, location)
-        parsed = urlparse(nxt)
-        if (
-            parsed.scheme != configured.scheme
-            or parsed.netloc != configured.netloc
-            or parsed.username
-            or parsed.password
-        ):
-            raise ValueError('Jenkins redirected the artifact outside its configured origin')
-        current = nxt
+        current = urljoin(current, location)
     raise ValueError('Jenkins artifact redirect limit exceeded')
 
 

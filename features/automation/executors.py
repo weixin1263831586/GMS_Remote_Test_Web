@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from features.automation.artifacts import open_jenkins_artifact
+from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
 from features.automation.executor_contract import (
     AutomationExecutor as AutomationExecutor,
 )
@@ -802,23 +802,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         try:
             jenkins = _jenkins_config_from_run(run, self.jenkins_config)
             configured_url = str(jenkins.get("base_url") or "").strip()
-            requested = urlparse(artifact_url)
-            configured = urlparse(configured_url)
-            if (
-                requested.scheme not in {"http", "https"}
-                or not configured_url
-                or requested.scheme != configured.scheme
-                or requested.netloc != configured.netloc
-                or requested.username
-                or requested.password
-            ):
-                return {"success": False, "error": "Artifact URL is outside the configured Jenkins origin"}
-            configured_path = configured.path.rstrip("/")
-            if configured_path and not (
-                requested.path == configured_path
-                or requested.path.startswith(configured_path + "/")
-            ):
-                return {"success": False, "error": "Artifact URL is outside the configured Jenkins path"}
+            requested = validate_jenkins_artifact_url(artifact_url, configured_url)
             auth = None
             if jenkins.get("username") and (jenkins.get("api_token") or jenkins.get("token")):
                 auth = (jenkins["username"], jenkins.get("api_token") or jenkins.get("token"))
