@@ -193,6 +193,12 @@ button > .ui-icon:last-child:first-child { margin-right: 0; }
     background: var(--light-bg);
     box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
 }
+.ui-more-menu--compact > .ui-more-dropdown {
+    box-sizing: border-box;
+    width: var(--ui-action-width-long);
+    min-width: 0;
+    padding: var(--ui-spacing-xs);
+}
 .ui-more-dropdown :is(button, a) {
     box-sizing: border-box;
     width: 100%;
