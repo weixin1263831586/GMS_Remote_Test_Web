@@ -35,7 +35,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_sqlite
+from foundation.database import open_write_sqlite
 from foundation.timestamps import parse_utc, register_sqlite_time_functions, utc_iso
 
 
@@ -175,7 +175,7 @@ class DailyBriefAnalysisEventStore:
         self._ready = False
 
     def _connect(self) -> sqlite3.Connection:
-        conn = open_sqlite(self.db_path)
+        conn = open_write_sqlite(self.db_path)
         register_sqlite_time_functions(conn)
         return conn
 

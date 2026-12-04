@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
-from foundation.database import open_sqlite
+from foundation.database import open_write_sqlite
 from foundation.timestamps import utc_iso_offset
 
 
@@ -36,7 +36,7 @@ class TestReportDB:
 
     def _open_connection(self) -> sqlite3.Connection:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        return open_sqlite(self.db_path)
+        return open_write_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         conn = self._open_connection()

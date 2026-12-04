@@ -9,7 +9,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.database import ensure_schema, open_memory_sqlite, open_sqlite
+from foundation.database import ensure_schema, open_memory_sqlite, open_write_sqlite
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -34,7 +34,7 @@ class DeviceClaimRegistry:
             conn.execute("PRAGMA busy_timeout=30000")
             return conn
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_sqlite(self.db_path)
+        conn = open_write_sqlite(self.db_path)
         # File-backed registries may be opened concurrently by Web, Worker and
         # CLI processes; route first-time initialisation through ensure_schema
         # so it is per-process cached and the DDL below runs under the SQLite

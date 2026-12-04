@@ -4,7 +4,15 @@ from contextlib import closing
 
 import pytest
 
-from foundation.database import connect_readonly, ensure_schema, invalidate_schema, open_sqlite, sqlite_transaction
+from foundation.database import (
+    connect_readonly,
+    ensure_schema,
+    invalidate_schema,
+    open_initialized_sqlite,
+    open_sqlite,
+    open_write_sqlite,
+    sqlite_transaction,
+)
 from foundation.error_model import sqlite_dependency_error
 
 
@@ -121,3 +129,30 @@ def test_restore_invalidation_and_external_ddl_recheck_schema(tmp_path):
         invalidate_schema(db)
         ensure_schema(conn, db, initialize)
     assert len(calls) == 3
+
+
+def test_write_policy_applies_wal_and_foreign_keys_on_every_connection(tmp_path):
+    db = tmp_path / 'policy.db'
+    with closing(open_write_sqlite(db)) as conn:
+        conn.execute('CREATE TABLE parents (id TEXT PRIMARY KEY)')
+        conn.execute('CREATE TABLE children (parent_id TEXT REFERENCES parents(id))')
+        conn.commit()
+    # Foreign-key enforcement is per connection, so every new write connection re-applies it.
+    with closing(open_write_sqlite(db)) as conn:
+        assert str(conn.execute('PRAGMA journal_mode').fetchone()[0]).lower() == 'wal'
+        assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+        with pytest.raises(sqlite3.IntegrityError, match='FOREIGN KEY'):
+            conn.execute("INSERT INTO children VALUES ('missing')")
+    # A plain connection stays neutral: it neither switches the journal nor enforces keys.
+    with closing(open_sqlite(tmp_path / 'plain.db')) as conn:
+        assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 0
+        assert str(conn.execute('PRAGMA journal_mode').fetchone()[0]).lower() != 'wal'
+    with pytest.raises(ValueError, match='read-only'):
+        open_sqlite(db, readonly=True, wal=True)
+
+
+def test_initialized_connections_carry_the_write_policy(tmp_path):
+    db = tmp_path / 'initialized.db'
+    with closing(open_initialized_sqlite(db, lambda conn: conn.execute('CREATE TABLE t (id TEXT)'))) as conn:
+        assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
+        assert str(conn.execute('PRAGMA journal_mode').fetchone()[0]).lower() == 'wal'

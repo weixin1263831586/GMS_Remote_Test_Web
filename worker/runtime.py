@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from foundation.database import ensure_schema, open_sqlite
+from foundation.database import ensure_schema, open_write_sqlite
 from foundation.job_env import filter_job_env as _filter_job_env
 from foundation.process_sync import hold_sync_lock
 from foundation.processes import run_local_command
@@ -51,7 +51,7 @@ class WorkerRuntime:
     _SCHEMA_VERSION = 1
 
     def _open_connection(self):
-        conn = open_sqlite(self.db_path)
+        conn = open_write_sqlite(self.db_path)
         try:
             conn.execute("PRAGMA foreign_keys=ON")
             if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":

@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_sqlite, sqlite_transaction
+from foundation.database import open_write_sqlite, sqlite_transaction
 
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,6 @@ class ApkTaskStore:
 
     def _initialize(self) -> None:
         with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS apk_analysis_tasks (
@@ -53,7 +52,7 @@ class ApkTaskStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        return open_sqlite(self.db_path)
+        return open_write_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         conn = self._open_connection()

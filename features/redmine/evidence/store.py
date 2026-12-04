@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from foundation.database import open_sqlite
+from foundation.database import open_write_sqlite
 from foundation.files import sha256_file
 from foundation.timestamps import (
     as_utc,
@@ -100,7 +100,7 @@ class EvidenceStore:
     # ------------------------------------------------------------------ schema
 
     def _connect(self) -> sqlite3.Connection:
-        conn = open_sqlite(self.db_path)
+        conn = open_write_sqlite(self.db_path)
         register_sqlite_time_functions(conn)
         return conn
 

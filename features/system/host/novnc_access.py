@@ -10,7 +10,7 @@ import threading
 from datetime import timedelta
 
 from features.auth import CurrentUser, auth_service
-from foundation.database import open_sqlite, sqlite_transaction
+from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -39,7 +39,7 @@ class NoVNCAccessService:
 
     def _connect(self) -> sqlite3.Connection:
         auth_service.initialize()
-        conn = open_sqlite(auth_service.db_path)
+        conn = open_write_sqlite(auth_service.db_path)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS novnc_access_grants (

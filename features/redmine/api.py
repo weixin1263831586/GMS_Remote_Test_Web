@@ -232,7 +232,9 @@ def _check_ttl_cache(
     """
     if refresh or ttl <= 0:
         return None
-    return cache.get(cache_key, max_age_seconds=ttl)
+    cached = cache.get(cache_key, max_age_seconds=ttl)
+    # Callers add response fields to the returned dict, so hand out a copy.
+    return copy.deepcopy(cached) if cached is not None else None
 
 
 def _update_ttl_cache(

@@ -38,6 +38,10 @@ ALLOWED_HANDROLLED_TTL: dict[str, tuple[str, str, str]] = {
 
 # Timestamp markers that distinguish a TTL cache from a plain lookup table.
 _TTL_KEY_MARKERS = ("cached_at_ts", "expires_at", "cached_at", "ts")
+# A cache entry carries the stored payload next to its timestamp. Business
+# records such as {"id": ..., "expires_at": ...} keep their own expiry field and
+# carry no payload key, so they are not flagged.
+_TTL_PAYLOAD_KEYS = ("data", "value", "payload", "items", "rows", "result", "entry", "entries", "observation")
 
 
 def _is_float(value: ast.AST) -> bool:
@@ -68,10 +72,10 @@ def _handrolled_ttl_assignments(tree: ast.AST) -> list[int]:
         if isinstance(node, ast.AnnAssign) and _annotation_is_ttl_tuple(node.annotation):
             lines.append(node.lineno)
         elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
-            # Any dict literal that carries a timestamp marker next to its
+            # A dict literal that carries a timestamp marker next to its
             # payload (e.g. {"ts": 0.0, "value": None}) is a TTL entry.
-            keys = [key for key in node.value.keys if isinstance(key, ast.Constant)]
-            if keys and any(key.value in _TTL_KEY_MARKERS for key in keys):
+            keys = [key.value for key in node.value.keys if isinstance(key, ast.Constant)]
+            if any(key in _TTL_KEY_MARKERS for key in keys) and any(key in _TTL_PAYLOAD_KEYS for key in keys):
                 lines.append(node.lineno)
     return sorted(set(lines))
 
@@ -94,6 +98,9 @@ class CacheBoundaryTests(unittest.TestCase):
             "lookup": '_LOOKUP: dict[str, dict[str, Any]] = {}\n',
             "config": '_DEFAULTS = {"timeout": None}\n_CACHE = {"data": []}\n',
             "row": '_ROW: dict[str, tuple[str, ...]] = {}\n',
+            # Business records keep their own expiry field and no payload key.
+            "record": '_RECORD = {"id": "1", "expires_at": 0, "name": "share"}\n',
+            "detail": '_DETAIL = {"reason": "expired", "expires_at": ""}\n',
         }
         for name, source in plain.items():
             self.assertEqual(_handrolled_ttl_assignments(ast.parse(source)), [], name)

@@ -6,7 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from foundation.database import ensure_schema, open_sqlite
+from foundation.database import ensure_schema, open_sqlite, open_write_sqlite
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.tasks import task_transition_allowed
@@ -66,7 +66,7 @@ class RadarStore:
     @contextmanager
     def connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_sqlite(self.path)
+        conn = open_write_sqlite(self.path)
         try:
             ensure_schema(conn, self.path, self._initialize)
             yield conn
@@ -74,7 +74,7 @@ class RadarStore:
             conn.close()
 
     def _initialize_for_reader(self, _reader):
-        with closing(open_sqlite(self.path)) as writer:
+        with closing(open_write_sqlite(self.path)) as writer:
             self._initialize(writer)
 
     @contextmanager

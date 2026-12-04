@@ -11,7 +11,7 @@ from typing import Any
 from typing_extensions import Unpack
 
 from foundation.cluster_port import TransferUpdate
-from foundation.database import open_sqlite
+from foundation.database import open_write_sqlite
 from foundation.device_claims import DeviceClaimRegistry
 from foundation.timestamps import utc_iso as utc_now
 
@@ -61,7 +61,7 @@ class ClusterRepository(
         # Self-heal parent dir so a runtime data/ clear-out doesn't turn
         # every cluster request into a 500 ("unable to open database file").
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = open_sqlite(self.db_path)
+        conn = open_write_sqlite(self.db_path)
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA journal_mode=WAL")
         return conn

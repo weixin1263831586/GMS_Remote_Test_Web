@@ -20,11 +20,10 @@ def sqlite_transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Conne
 
 @contextmanager
 def connect_sqlite(path: Path | str, *, timeout: float = 30) -> Iterator[sqlite3.Connection]:
+    """Managed write scope with the shared journal/foreign-key policy."""
     database_path = Path(path)
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite_transaction(open_sqlite(database_path, timeout=timeout)) as connection:
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA foreign_keys=ON")
+    with sqlite_transaction(open_write_sqlite(database_path, timeout=timeout)) as connection:
         yield connection
 
 
@@ -83,15 +82,43 @@ def _readonly_uri(path: Path | str) -> str:
     return f"{Path(path).resolve().as_uri()}?mode=ro"
 
 
-def open_sqlite(path: Path | str, *, timeout: float = 30, readonly: bool = False) -> sqlite3.Connection:
-    """Open a caller-owned connection with row mapping and a busy timeout.
+def _apply_write_pragmas(connection: sqlite3.Connection, *, foreign_keys: bool) -> None:
+    """Switch the file to WAL once, then enable per-connection FK enforcement.
+
+    ``journal_mode`` is a property of the database file that survives the
+    connection, so it is only written when the file is not in WAL yet; a PRAGMA
+    read is far cheaper than a needless journal-mode write lock.
+    """
+    try:
+        mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+        if str(mode or "").lower() != "wal":
+            connection.execute("PRAGMA journal_mode=WAL")
+        if foreign_keys:
+            connection.execute("PRAGMA foreign_keys=ON")
+    except BaseException:
+        connection.close()
+        raise
+
+
+def open_sqlite(
+    path: Path | str, *, timeout: float = 30, readonly: bool = False,
+    wal: bool = False, foreign_keys: bool = False,
+) -> sqlite3.Connection:
+    """Open a caller-owned connection with an explicit connection policy.
+
+    Every connection gets row mapping and a busy timeout. ``wal`` and
+    ``foreign_keys`` opt into the write policy: a SQLite database file that is
+    written by several processes should use WAL, and foreign-key enforcement is
+    per connection, so it must be requested on every write connection of a
+    schema that declares references.
 
     ``readonly=True`` opens the file through a ``mode=ro`` URI so a reader can
-    never create or modify the database; the caller still closes the
-    connection (wrap in :func:`contextlib.closing`). Journal and foreign-key
-    pragmas stay with :func:`connect_sqlite`, whose managed transaction scope
-    is the only place they are toggled.
+    never create or modify the database; it cannot switch journal mode, so
+    ``wal`` is rejected there. The caller still closes the connection (wrap in
+    :func:`contextlib.closing`).
     """
+    if readonly and wal:
+        raise ValueError("a read-only SQLite connection cannot change journal mode")
     if readonly:
         connection = sqlite3.connect(_readonly_uri(path), uri=True, timeout=timeout)
     else:
@@ -99,10 +126,24 @@ def open_sqlite(path: Path | str, *, timeout: float = 30, readonly: bool = False
     try:
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+        if wal or foreign_keys:
+            _apply_write_pragmas(connection, foreign_keys=foreign_keys)
     except BaseException:
         connection.close()
         raise
     return connection
+
+
+def open_write_sqlite(
+    path: Path | str, *, timeout: float = 30, foreign_keys: bool = True,
+) -> sqlite3.Connection:
+    """Caller-owned connection with the platform write policy (WAL + FK checks).
+
+    Use this instead of ``open_sqlite(path)`` inside ``sqlite_transaction`` for
+    a database this process writes, so the journal mode and foreign-key
+    enforcement are identical for Web, Worker and CLI writers.
+    """
+    return open_sqlite(path, timeout=timeout, wal=True, foreign_keys=foreign_keys)
 
 
 @contextmanager
@@ -124,13 +165,15 @@ def open_memory_sqlite() -> sqlite3.Connection:
 
 def open_initialized_sqlite(
     path: Path, initialize: Callable[[sqlite3.Connection], object], *, timeout: float = 10,
+    foreign_keys: bool = True,
 ) -> sqlite3.Connection:
-    """Open a caller-owned SQLite connection with row mapping and schema validation.
+    """Open a caller-owned connection with the write policy and a valid schema.
 
-    Preserve the caller's transaction and journal settings; connect_sqlite is
-    the separate managed WAL/foreign-key context for callers that need it.
+    These databases are written by more than one process (Web, Worker, CLI), so
+    the connection uses the shared WAL and foreign-key policy before the schema
+    check runs. The caller owns the connection and its transactions.
     """
-    connection = open_sqlite(path, timeout=timeout)
+    connection = open_write_sqlite(path, timeout=timeout, foreign_keys=foreign_keys)
     try:
         ensure_schema(connection, path, initialize)
     except BaseException:
