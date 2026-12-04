@@ -82,17 +82,15 @@ if (redmineAnalysisOnly) {
   switchCaseView(caseView, {persist: false, load: false});
   var initialTab = new URLSearchParams(window.location.search).get('tab') || (window.sessionStorage.getItem('redmineLastTab') || 'stats');
   if (!document.getElementById('tab-' + initialTab)) initialTab = 'stats';
-  var redmineInitialLoad = Promise.resolve(switchTab(initialTab));
-  try {
-    var initialQuery = new URLSearchParams(window.location.search).get('issue') || new URLSearchParams(window.location.search).get('q') || '';
-    if (initialQuery) {
-      var searchInput = document.getElementById('searchInput');
-      if (searchInput) searchInput.value = String(initialQuery).replace(/^#/, '');
-      redmineInitialLoad = Promise.resolve(switchTab('issues')).then(function() {
-        return smartSearch();
-      });
-    }
-  } catch (_) {}
+  var initialQuery = new URLSearchParams(window.location.search).get('issue') || new URLSearchParams(window.location.search).get('q') || '';
+  if (initialQuery) {
+    initialTab = 'issues';
+    var searchInput = document.getElementById('searchInput');
+    if (searchInput) searchInput.value = String(initialQuery).replace(/^#/, '');
+  }
+  var redmineInitialLoad = Promise.resolve(switchTab(initialTab)).then(function() {
+    if (initialQuery && currentTab === 'issues') return smartSearch();
+  });
   // switchTab has synchronously selected the tab, restored the toolbar and
   // mounted its loading state. Reveal the interactive layout independently
   // of the remote statistics/issue requests, as the cluster workspace does.
