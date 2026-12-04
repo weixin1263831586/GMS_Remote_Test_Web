@@ -200,7 +200,8 @@ package_web_app() {
             --exclude '.certs/' \
             --exclude '.env.production' \
             --exclude '.venv/' \
-            --exclude '.venv-pdf/' \
+            --exclude '.venv-pdf' \
+            --exclude '.venv-pdf.versions' \
             --exclude '.pytest_cache/' \
             --exclude '.ruff_cache/' \
             --exclude 'AGENTS.md' \
@@ -306,7 +307,8 @@ copy_project() {
             --exclude '.certs/' \
             --exclude '.env.production' \
             --exclude '.venv/' \
-            --exclude '.venv-pdf/' \
+            --exclude '.venv-pdf' \
+            --exclude '.venv-pdf.versions' \
             --exclude '__pycache__/' \
             --exclude '*.pyc' \
             --exclude '*.pyo' \

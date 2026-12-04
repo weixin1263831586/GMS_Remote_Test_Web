@@ -4,9 +4,63 @@ import json
 import os
 import socket
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
+
+from foundation.private_config import atomic_write_json
+
+
+# Fields the cluster UI may read and change while the Worker is running.
+RUNTIME_CONFIG_FIELDS: dict[str, Callable[[Any], Any]] = {"max_jobs": int}
+
+
+def worker_config_path() -> Path:
+    """The Worker agent's configuration file (deployment-level, may hold secrets)."""
+    return Path(os.getenv("GMS_WORKER_CONFIG", Path.home() / ".config/gms-worker/config.json"))
+
+
+def _runtime_document(path: Path) -> dict[str, Any]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # A missing or damaged file reads as empty: the runtime fields are all
+        # optional and WorkerConfig.load reports the real startup failures.
+        raw = {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def read_runtime_config(path: Path | None = None) -> dict[str, Any]:
+    """Return the runtime-configurable fields currently stored on this Worker."""
+    raw = _runtime_document(path or worker_config_path())
+    return {key: raw.get(key) for key in RUNTIME_CONFIG_FIELDS}
+
+
+def update_runtime_config(updates: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+    """Validate, persist atomically and return the fields that changed.
+
+    Unknown fields are ignored and unrelated stored fields are preserved. The
+    whole file is republished through a private 0600 temporary file in the
+    two-space format the Worker has always stored, so a crash never leaves a
+    truncated configuration. Raises ``ValueError`` for a value that does not
+    convert to its field type; nothing is written in that case.
+    """
+    target = path or worker_config_path()
+    raw = _runtime_document(target)
+    changed: dict[str, Any] = {}
+    for key, caster in RUNTIME_CONFIG_FIELDS.items():
+        if key in updates:
+            try:
+                raw[key] = caster(updates[key])
+            except (TypeError, ValueError):
+                raise ValueError(f"invalid value for {key}") from None
+            changed[key] = raw[key]
+    if changed:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(target, raw)
+    return changed
 
 
 def _is_production() -> bool:
@@ -32,7 +86,7 @@ class WorkerConfig:
 
     @classmethod
     def load(cls) -> WorkerConfig:
-        config_path = Path(os.getenv("GMS_WORKER_CONFIG", Path.home() / ".config/gms-worker/config.json"))
+        config_path = worker_config_path()
         raw = {}
         if config_path.exists():
             raw = json.loads(config_path.read_text(encoding="utf-8"))

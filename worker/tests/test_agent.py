@@ -1356,6 +1356,33 @@ def test_update_worker_config_persists_private_permissions(tmp_path):
     assert not list(tmp_path.glob("*.tmp-*"))
 
 
+def test_runtime_config_update_preserves_other_fields_and_rejects_bad_values(tmp_path):
+    """Controller 与 Worker 共用同一读写实现：保留无关字段，非法值不落盘。"""
+    import json
+    import stat as stat_module
+
+    from worker.config import read_runtime_config, update_runtime_config
+
+    config_path = tmp_path / "gms-worker" / "config.json"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(
+        '{"worker_id": "w1", "controller_url": "https://c", "max_jobs": 2}',
+        encoding="utf-8",
+    )
+    assert read_runtime_config(config_path) == {"max_jobs": 2}
+    with pytest.raises(ValueError, match="invalid value for max_jobs"):
+        update_runtime_config({"max_jobs": "many"}, config_path)
+    assert json.loads(config_path.read_text(encoding="utf-8"))["max_jobs"] == 2
+    assert update_runtime_config({"max_jobs": 3, "unknown": 1}, config_path) == {"max_jobs": 3}
+    stored = json.loads(config_path.read_text(encoding="utf-8"))
+    assert stored == {"worker_id": "w1", "controller_url": "https://c", "max_jobs": 3}
+    assert stat_module.S_IMODE(config_path.stat().st_mode) == 0o600
+    # A missing file reads as empty and is created only when a field changes.
+    assert read_runtime_config(tmp_path / "absent.json") == {"max_jobs": None}
+    assert update_runtime_config({"other": 1}, tmp_path / "absent.json") == {}
+    assert not (tmp_path / "absent.json").exists()
+
+
 def _getaddrinfo_response(address):
     import socket
 

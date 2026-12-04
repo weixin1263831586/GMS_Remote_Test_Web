@@ -526,7 +526,9 @@ def _local_execute(command_type: str, payload: dict) -> dict:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     if command_type == "get_config":
-        return _read_local_worker_config()
+        from worker.config import read_runtime_config
+
+        return read_runtime_config()
     if command_type == "update_config":
         return _update_local_worker_config(payload)
     if command_type == "adb_proxy":
@@ -560,60 +562,24 @@ def _local_execute(command_type: str, payload: dict) -> dict:
     raise HTTPException(400, f"local execution not supported for {command_type}")
 
 
-def _worker_config_path() -> Path:
-    import os
-    return Path(os.getenv("GMS_WORKER_CONFIG",
-                          Path.home() / ".config/gms-worker/config.json"))
-
-
-_CONFIG_FIELDS = {"max_jobs": int}
-
-
-def _read_local_worker_config() -> dict:
-    import json
-    path = _worker_config_path()
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        raw = {}
-    return {key: raw.get(key) for key in _CONFIG_FIELDS}
-
-
 def _update_local_worker_config(updates: dict) -> dict:
-    import json
-    import subprocess
-    path = _worker_config_path()
+    from foundation.processes import run_local_command
+    from worker.config import update_runtime_config
+
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        raw = {}
-    changed = {}
-    for key, caster in _CONFIG_FIELDS.items():
-        if key in updates:
-            try:
-                raw[key] = caster(updates[key])
-                changed[key] = raw[key]
-            except (TypeError, ValueError):
-                raise HTTPException(400, f"invalid value for {key}") from None
+        changed = update_runtime_config(updates)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     if not changed:
         return {"updated": changed, "restarted": False}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
     # 配置已落盘；重启 Worker agent 并回传真实结果，不再发后即忘地谎报成功。
     result: dict = {"updated": changed, "restarted": False}
-    try:
-        restart = subprocess.run(
-            ["systemctl", "--user", "restart", "gms-worker-agent"],
-            capture_output=True, text=True, timeout=30, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        result["restart_error"] = str(exc)
-        return result
-    result["restarted"] = restart.returncode == 0
-    if not result["restarted"]:
-        result["restart_error"] = (
-            restart.stderr or restart.stdout or "restart failed"
-        ).strip()
+    restart = run_local_command(
+        ["systemctl", "--user", "restart", "gms-worker-agent"], timeout=30,
+    )
+    result["restarted"] = restart.ok
+    if not restart.ok:
+        result["restart_error"] = restart.stderr.strip() or restart.output or "restart failed"
     return result
 
 

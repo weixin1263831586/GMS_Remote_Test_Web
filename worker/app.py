@@ -41,7 +41,7 @@ from .adb_proxy import (
 from .android_inspection import _aapt2_path, prepare_device_export
 from .client import ControllerClient
 from .command_events import CommandEventUploader
-from .config import WorkerConfig
+from .config import WorkerConfig, read_runtime_config, update_runtime_config, worker_config_path
 from .device_actions import (
     aoa_capabilities,
     browse_directory,
@@ -805,56 +805,19 @@ class WorkerAgent:
 
     # ---- 可配置参数读写（通过 Controller 远程下发） ----
 
-    _CONFIG_FIELDS = {"max_jobs": int}
-
     def _config_path(self) -> Path:
-        return Path(os.getenv("GMS_WORKER_CONFIG",
-                              Path.home() / ".config/gms-worker/config.json"))
+        return worker_config_path()
 
     def read_worker_config(self) -> dict:
         """Return the configurable fields exposed to the cluster UI."""
-        import json
-        path = self._config_path()
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            raw = {}
-        return {key: raw.get(key) for key in self._CONFIG_FIELDS}
+        return read_runtime_config(self._config_path())
 
     def update_worker_config(self, updates: dict) -> dict:
         """Persist and apply whitelisted fields without restarting the Agent."""
-        import json
-        path = self._config_path()
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            raw = {}
-        changed = {}
-        for key, caster in self._CONFIG_FIELDS.items():
-            if key in updates:
-                try:
-                    raw[key] = caster(updates[key])
-                    changed[key] = raw[key]
-                except (TypeError, ValueError):
-                    raise ValueError(f"invalid value for {key}") from None
+        changed = update_runtime_config(updates, self._config_path())
+        if "max_jobs" in changed:
+            self.config.max_jobs = changed["max_jobs"]
         if changed:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # 原子替换：写临时文件后 os.replace，进程中途崩溃不会留下
-            # 截断的 config.json（读侧虽容忍坏 JSON，启动路径未必）。
-            tmp_path = path.with_suffix(path.suffix + f".tmp-{os.getpid()}")
-            try:
-                tmp_path.write_text(
-                    json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
-                # 临时文件与正式配置同为 0600：config.json 可能含部署
-                # 级敏感字段，umask 宽松时不经世界可读窗口直接落盘。
-                os.chmod(tmp_path, 0o600)
-                os.replace(tmp_path, path)
-            finally:
-                # write/replace 抛异常（磁盘满/权限）时不残留 .tmp-pid 垃圾
-                # 文件；成功路径 replace 后文件已不存在，unlink 为 no-op。
-                tmp_path.unlink(missing_ok=True)
-            if "max_jobs" in changed:
-                self.config.max_jobs = changed["max_jobs"]
             logger.info("worker config updated and applied: %s", changed)
         return {"updated": changed, "applied": bool(changed), "restarted": False}
 
