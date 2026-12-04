@@ -1,0 +1,95 @@
+"""Read-only regression against the exact uploaded 88-page technical guide.
+
+Only aggregate counts and check names are emitted; no PDF or extracted text is
+published as an artifact. The source is located by SHA-256, not a user name.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from foundation.database import connect_readonly
+from foundation.document_parser import parse_pdf
+
+SOURCE_SHA256 = "77a69c13be143ed9ae1fb2309273eb00ce3c699005c160e7d0ad69b3c6babd57"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else _digest(stream)
+
+
+def _digest(stream):
+    sha = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        sha.update(chunk)
+    return sha.hexdigest()
+
+
+def locate(db, attachments):
+    with connect_readonly(db) as conn:
+        rows = conn.execute("""
+            SELECT d.user_id,d.doc_id,a.path
+            FROM knowledge_docs d
+            JOIN knowledge_attachments a ON a.attachment_id=d.original_attachment_id
+                AND a.doc_id=d.doc_id AND a.user_id=d.user_id
+            JOIN knowledge_nodes n ON n.node_id=d.node_id
+            WHERE d.original_sha256=? AND n.archived=0
+        """, (SOURCE_SHA256,)).fetchall()
+    for row in rows:
+        path = Path(row["path"]).resolve()
+        root = (attachments / row["user_id"] / row["doc_id"]).resolve()
+        if path.is_relative_to(root) and path.is_file() and digest(path) == SOURCE_SHA256:
+            return path
+    raise FileNotFoundError("Exact uploaded PDF not found; do not substitute a different revision")
+
+
+def audit(path):
+    if digest(path) != SOURCE_SHA256:
+        raise ValueError("Source digest mismatch")
+    result = parse_pdf(path)
+    pages = result.structure["pages"]
+    sections = {p["page"]: result.markdown[p["start"]:p["end"]]
+                for p in pages if p["status"] == "text"}
+    checks = {
+        "all_88_pages": result.structure["page_count"] == 88 and len(sections) == 88,
+        "heading_page_17": bool(re.search(r"(?m)^#{1,6} +固件基础配置\s*$", sections.get(17, ""))),
+        "commands_page_17": bool(re.search(
+            r"source build/envsetup\.sh\s*\n\s*lunch rk3588s_t-user\s*\n\s*source device/rockchip/common/scripts/check_gms_env\.sh",
+            sections.get(17, ""))),
+        "frp_page_20": "BUILD_WITH_GOOGLE_FRP := true" in sections.get(20, ""),
+        "avb_page_20": "BOARD_AVB_ENABLE := true" in sections.get(20, ""),
+        "selinux_page_21": "BOARD_SELINUX_ENFORCING ?= true" in sections.get(21, ""),
+        "test_tree_page_39": all(token in sections.get(39, "") for token in (
+            "GtsGmscoreHostTestCases",
+            "com.google.android.gts.security.AttestationRootHostTest#testRsaAttestationChainRemProvLength",
+            "com.google.android.gts.security.AttestationRootHostTest#testEcAttestationChainRemProvLengthTee")),
+        "vts_page_80": all(token in sections.get(80, "") for token in (
+            "vts_libsnapshot_test", "vts_ota_config_test", "vts_virtual_ab_test",
+            "vts_treble_vintf_vendor_test")),
+        "makefile_page_81": "PRODUCT_PACKAGES" in sections.get(81, ""),
+    }
+    print(json.dumps({"checks": checks, "pages": len(sections),
+                      "parser": result.structure["parser_revision"]}, ensure_ascii=False), flush=True)
+    if not all(checks.values()):
+        raise AssertionError("Source fidelity regression; do not mark the document accepted")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--db", type=Path, required=True)
+    cli.add_argument("--attachments", type=Path, required=True)
+    args = cli.parse_args()
+    with TemporaryDirectory(prefix="rockchip-audit-") as scratch:
+        snapshot = Path(scratch) / "original.pdf"
+        shutil.copyfile(locate(args.db, args.attachments), snapshot)
+        audit(snapshot)
+
+
+if __name__ == "__main__":
+    main()
