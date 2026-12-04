@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from foundation.error_model import ApiError
 from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
-from foundation.websocket_registry import notification_targets, send_notification, send_public
+from foundation.websocket_registry import notification_targets, send_notification
 
 from . import runtime
 from .locks import device_lock_manager
@@ -257,8 +257,7 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
     # 持久化。
     owners: dict[str, list] = {}
     for cid, socket in sockets:
-        base = cid.split(':', 1)[0] if cid else ''
-        owners.setdefault(base, []).append((cid, socket))
+        owners.setdefault(cid, []).append((cid, socket))
 
     notifications_by_owner: dict[str, Any] = {}
     if notification_title:
@@ -282,8 +281,7 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
         try:
             if socket.client_state == WebSocketState.CONNECTED:
                 client_message = dict(message)
-                owner_id = client_id.split(':', 1)[0]
-                notification = notifications_by_owner.get(owner_id)
+                notification = notifications_by_owner.get(client_id)
                 if notification is not None:
                     client_message['notification'] = notification
                 await send_notification(socket, client_message)
@@ -374,7 +372,15 @@ async def broadcast_device_lock_update(device_ids: list | None = None):
             {"devices": [item["device_id"] for item in device_updates]},
         )
 
-        await send_public(runtime.global_state, lock_msg)
+        async def send_lock_state(owner, socket):
+            visible_updates = [
+                item if item.get("locked_client_id") == owner else
+                {"device_id": item["device_id"], "locked": item["locked"]}
+                for item in device_updates
+            ]
+            await send_notification(socket, {**lock_msg, "devices": visible_updates})
+
+        await asyncio.gather(*(send_lock_state(owner, socket) for owner, socket in iter_websocket_targets()))
 
     except Exception as e:
         logger.error(f"[Broadcast Device Lock] 广播设备锁定更新失败: {e}")

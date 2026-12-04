@@ -252,3 +252,20 @@ def test_unowned_private_events_are_not_broadcast(monkeypatch):
     monkeypatch.setattr(notifications, "notification_owners", lambda _: ["alice", "bob"])
     asyncio.run(notifications.broadcast_event("job.transition", {"job_id": "private"}))
     asyncio.run(notifications.broadcast_event("future.private.event", {"secret": "private"}))
+
+
+def test_public_worker_event_only_exposes_inventory_fields(monkeypatch):
+    sent = []
+
+    async def capture(client_id, message):
+        sent.append((client_id, message["payload"]))
+
+    monkeypatch.setattr(notifications, "safe_websocket_send", capture)
+    monkeypatch.setattr(notifications, "notification_owners", lambda _: ["alice", "bob"])
+    asyncio.run(notifications.broadcast_event("worker.updated", {
+        "worker_id": "worker-1", "status": "online", "owner_id": "private", "job": {"id": "private"},
+    }))
+    assert sent == [
+        ("alice", {"worker_id": "worker-1", "status": "online"}),
+        ("bob", {"worker_id": "worker-1", "status": "online"}),
+    ]

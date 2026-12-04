@@ -48,6 +48,7 @@ class BrowserWebSocketSessionMiddleware:
         if expected_actor is not None and expected_actor != "user:" + original.actor_id:
             await send({"type": "websocket.close", "code": 4401})
             return
+        revoked = asyncio.Event()
         checked_at = time.monotonic()
         closed = False
         check_lock = asyncio.Lock()
@@ -56,7 +57,7 @@ class BrowserWebSocketSessionMiddleware:
         async def valid(*, force=False):
             nonlocal checked_at
             async with check_lock:
-                if closed:
+                if closed or revoked.is_set():
                     return False
                 if not force and time.monotonic() - checked_at < self.poll_interval:
                     return True
@@ -119,6 +120,25 @@ class BrowserWebSocketSessionMiddleware:
             finally:
                 pending_sends -= 1
 
-        with websocket_registry.track(original.actor_id, scope.get("path", "")) as connection_id:
+        with websocket_registry.track(
+            original.actor_id, scope.get("path", ""), session_key=auth_service.hash_token(token),
+            revoked=revoked,
+        ) as connection_id:
             connection.state.transport_connection_id = connection_id
-            await self.app(scope, guarded_receive, guarded_send)
+            # Revalidate once after registration to cover revocation during authentication.
+            if not await valid(force=True):
+                await close()
+                return
+            endpoint = asyncio.create_task(self.app(scope, guarded_receive, guarded_send))
+            revocation = asyncio.create_task(revoked.wait())
+            try:
+                completed, _ = await asyncio.wait({endpoint, revocation}, return_when=asyncio.FIRST_COMPLETED)
+                if endpoint in completed:
+                    await endpoint
+                else:
+                    await close()
+            finally:
+                for task in (endpoint, revocation):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(endpoint, revocation, return_exceptions=True)

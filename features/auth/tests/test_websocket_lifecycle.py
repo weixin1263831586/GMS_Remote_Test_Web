@@ -89,3 +89,33 @@ async def test_elevation_expiry_closes_privileged_socket_without_revoking_login(
     await asyncio.wait_for(task, 1)
     assert messages[-1] == {"type": "websocket.close", "code": 4401}
     assert lifecycle.auth_service.get_user_for_token("session") is user
+
+
+@pytest.mark.asyncio
+async def test_revocation_closes_endpoint_that_never_calls_receive(monkeypatch):
+    registry = lifecycle.websocket_registry
+    user = SimpleNamespace(actor_id="alice", id="alice", role="user")
+    monkeypatch.setattr(lifecycle.auth_service, "get_user_for_token", lambda *args, **kw: user)
+    entered = asyncio.Event()
+    cleaned = asyncio.Event()
+    messages = []
+
+    async def app(scope, receive, send):
+        try:
+            await send({"type": "websocket.accept"})
+            entered.set()
+            await asyncio.Event().wait()
+        finally:
+            cleaned.set()
+
+    async def send(message):
+        messages.append(message)
+
+    middleware = lifecycle.BrowserWebSocketSessionMiddleware(app, poll_interval=60)
+    scope = {"type": "websocket", "headers": [(b"cookie", b"gms_session=revoked-test")], "query_string": b""}
+    task = asyncio.create_task(middleware(scope, None, send))
+    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.to_thread(registry.revoke_sessions, (lifecycle.auth_service.hash_token("revoked-test"),))
+    await asyncio.wait_for(task, 1)
+    assert cleaned.is_set()
+    assert messages[-1] == {"type": "websocket.close", "code": 4401}

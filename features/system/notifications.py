@@ -241,9 +241,11 @@ async def safe_websocket_send(client_id: str, message: dict):
     await send_to_owner(global_state, client_id, message)
 
 
-_PUBLIC_EVENTS = frozenset({
-    EVENT_WORKER_UPDATED, EVENT_WORKER_AVAILABILITY_CHANGED, EVENT_DEVICE_LOCK_CHANGED,
-})
+_PUBLIC_EVENT_FIELDS = {
+    EVENT_WORKER_UPDATED: ("worker_id", "status"),
+    EVENT_WORKER_AVAILABILITY_CHANGED: ("worker_id", "name", "status"),
+    EVENT_DEVICE_LOCK_CHANGED: ("devices",),
+}
 
 
 async def broadcast_event(event_type: str, payload: dict[str, Any] | None = None):
@@ -254,9 +256,16 @@ async def broadcast_event(event_type: str, payload: dict[str, Any] | None = None
     if target_client_id:
         await safe_websocket_send(target_client_id, message)
         return
-    if event_type not in _PUBLIC_EVENTS:
+    if event_type not in _PUBLIC_EVENT_FIELDS:
         logger.warning("Dropped unowned WebSocket event: %s", event_type)
         return
+    allowed = {field: public_payload[field] for field in _PUBLIC_EVENT_FIELDS[event_type]
+               if isinstance(public_payload.get(field), str)}
+    if event_type == EVENT_DEVICE_LOCK_CHANGED:
+        devices = public_payload.get("devices")
+        if isinstance(devices, list):
+            allowed["devices"] = [device for device in devices if isinstance(device, str)]
+    message["payload"] = allowed
     await asyncio.gather(
         *(safe_websocket_send(client_id, message)
           for client_id in notification_owners(global_state)),
