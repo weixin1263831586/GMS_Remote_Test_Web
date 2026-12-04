@@ -759,6 +759,15 @@ body.apk-resizing {
     border-bottom: 1px solid var(--border-color);
 }
 .kb-document > h2 { color: var(--primary-light); }
+/* Keep source-page anchors addressable without rendering artificial headings. */
+.kb-document > .kb-pdf-page-marker {
+    height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
 .kb-document > h3 {
     padding-inline-start: var(--ui-spacing-sm);
     border-inline-start: 3px solid var(--primary-color);
