@@ -161,7 +161,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             doc_id = doc.json()["data"]["doc_id"]
             page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); await kbRefreshAll(); }")
             listing = page.locator("#kb-space-list")
-            expect(listing.locator('[data-click="kbDeleteSpace"][data-a0="public_knowledge"]')).to_have_count(0)
+            expect(listing.locator('[data-click="kbDeleteSpace"][data-a0="public_knowledge"]')).to_be_visible()
             listing.locator(f'[data-click="kbSelectSpace"][data-a0="{space_id}"]').click()
             page.locator(f'#kb-tree [data-click="kbOpenDoc"][data-a0="{doc_id}"]').click()
             expect(page.locator("#kb-doc-preview")).to_contain_text("Delete browser content")
@@ -221,6 +221,25 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             notice = page.locator("[data-kb-space-readonly]")
             expect(notice).to_be_visible()
             expect(notice).to_have_text("公共知识库 · 仅管理员可修改")
+            listing = page.locator("#kb-space-list")
+            shared_delete = listing.locator('[data-click="kbDeleteSpace"][data-a0="public_knowledge"]')
+            private_delete = listing.locator(f'[data-click="kbDeleteSpace"][data-a0="{private_id}"]')
+            expect(shared_delete).to_be_visible()
+            expect(shared_delete).to_be_disabled()
+            expect(private_delete).to_be_enabled()
+            for width in (1792, 1440, 960):
+                page.set_viewport_size({"width": width, "height": 856})
+                shared_row = shared_delete.locator("..")
+                private_row = private_delete.locator("..")
+                for selector in ('.kb-nav-button', '.kb-nav-count', '[data-click="kbDeleteSpace"]'):
+                    first = shared_row.locator(selector).bounding_box()
+                    second = private_row.locator(selector).bounding_box()
+                    self.assertAlmostEqual(first["x"] + first["width"],
+                                           second["x"] + second["width"], delta=1)
+                    self.assertAlmostEqual(first["height"], second["height"], delta=1)
+            # Direct handler calls also respect the capability, not just disabled HTML.
+            page.evaluate("() => kbDeleteSpace('public_knowledge')")
+            expect(page.locator("#kb-tree")).to_contain_text("Shared read-only folder")
             for action in ("kbNewFolder", "kbNewDoc", "kbOpenUpload"):
                 expect(page.locator('#page-notes [data-click="' + action + '"]')).to_be_hidden()
             expect(page.locator("#kb-tree .kb-folder-delete")).to_have_count(0)
