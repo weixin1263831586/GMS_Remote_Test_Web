@@ -330,6 +330,9 @@ def test_pdf_table_cells_keep_native_technical_tokens_and_soft_wraps():
     cases = [
         ("android-cts-xxx- arm _ 64.zip", "android-cts-xxx\ufffe\r\narm_64.zip", "android-cts-xxx-arm_64.zip"),
         ("run cts-on- gsi-soc", "run cts-on\ufffe\r\ngsi-soc", "run cts-on-gsi-soc"),
+        ("android-cts-xxx- arm _ 64.zip", "android-cts-xxx\x02arm_64.zip", "android-cts-xxx-arm_64.zip"),
+        ("run cts-on- gsi-soc", "run cts-on\x02gsi-soc", "run cts-on-gsi-soc"),
+        ("sub- license", "sub\x02license", "sub-license"),
         ("run retry -- retry 0", "run retry --\r\nretry 0", "run retry --retry 0"),
         ("run cts-on-gsi-soc -m module _ name - t case _ name",
          "run cts-on-gsi-soc -m module_name -\r\nt case_name", "run cts-on-gsi-soc -m module_name -t case_name"),
