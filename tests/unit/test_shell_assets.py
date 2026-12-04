@@ -63,7 +63,7 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     start = next(index for index, src in enumerate(old_scripts) if "/shell-client-identity.js" in src)
     end = next(index for index, src in enumerate(old_scripts) if "/shell-main.js" in src) + 1
     asset = templates.runtime_bundle.asset
-    assert end - start == 13
+    assert end - start == 14
     # 非 bundle 资源保持原始路径，但 ?v= 统一被 ShellAssetVersioner 重写为
     # 内容摘要（旧手工日期标签不再参与），因此断言仅比较 path 部分。
     expected_paths = [src.split("?")[0] for src in old_scripts]

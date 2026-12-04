@@ -1128,8 +1128,16 @@ class FrontendIntegrityTests(unittest.TestCase):
             with self.subTest(path=path):
                 text = read_text(path)
                 self.assertIn("function notifyUser", text)
-                self.assertIn("postMessage", text)
-                self.assertIn("window.location.origin", text)
+                if path == "features/gerrit/ui/page.js":
+                    self.assertIn("showDashboardToast", text)
+                    self.assertIn("gms-dashboard-notification", text)
+                    shared = read_text("web/static/js/toast.js")
+                    self.assertIn("window.parent.postMessage", shared)
+                    self.assertIn("location.origin", shared)
+                    self.assertNotIn("}, '*')", shared)
+                else:
+                    self.assertIn("postMessage", text)
+                    self.assertIn("window.location.origin", text)
                 self.assertNotIn("}, '*')", text)
                 self.assertNotIn("alert(", text)
 

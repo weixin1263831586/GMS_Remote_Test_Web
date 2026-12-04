@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from features.auth import CurrentUser
-from features.cluster import state_machine as _cluster_state_machine  # registers the production contract
+from features.cluster import state_machine
 from features.test_execution import status_api
 from features.test_execution.status_api import _normalize_log_entry
 
@@ -144,6 +144,7 @@ class _FakeDurableRepository:
 class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
     async def test_stream_bridges_to_agent_resource_owner_job(self):
         """logs/stream 对 Agent 主体同样按 resource_owner 账户解析任务。"""
+        self.assertEqual(state_machine.CLUSTER_JOB.kind, "cluster_job")
         repository = _FakeDurableRepository([{
             "id": "job-agent", "owner_id": "alice", "status": "running",
         }])

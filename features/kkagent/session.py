@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 
 from features.kkagent.errors import classify_failure
 from features.kkagent.process import read_bounded, terminate_process_tree
-from foundation.processes import start_async_process
 from features.kkagent.sandbox import restricted_runtime
+from foundation.processes import start_async_process
 
 
 logger = logging.getLogger(__name__)

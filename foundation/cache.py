@@ -111,7 +111,7 @@ class TTLCache(Generic[KeyT, ValueT]):
 
     def _expired(self, item: tuple[float, float | None, ValueT], now: float) -> bool:
         created_at, ttl, _ = item
-        return now - created_at >= (self.ttl_seconds if ttl is None else ttl)
+        return now - created_at >= (self.ttl_seconds if ttl is None else min(self.ttl_seconds, ttl))
 
     def set(self, key: KeyT, value: ValueT, *, ttl_seconds: float | None = None) -> None:
         if ttl_seconds is not None and ttl_seconds < 0:

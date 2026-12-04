@@ -7,7 +7,14 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from foundation.processes import run_local_command, run_local_stream, start_detached_process, stop_detached_process, start_async_process, terminate_process_tree
+from foundation.processes import (
+    run_local_command,
+    run_local_stream,
+    start_async_process,
+    start_detached_process,
+    stop_detached_process,
+    terminate_process_tree,
+)
 
 
 class ProcessHelperTests(unittest.TestCase):

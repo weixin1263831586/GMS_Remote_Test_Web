@@ -517,6 +517,7 @@ def test_pdf_run_continuations_survive_an_unconfirmed_native_hyphen():
 @pytest.mark.parametrize("suffix", [".txt", ".md", ".html", ".docx", ".zip", ".pdf"])
 def test_all_formats_honor_document_cancellation_before_decode(tmp_path, suffix):
     from threading import Event
+
     from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
 
     cancelled = Event()
@@ -526,8 +527,8 @@ def test_all_formats_honor_document_cancellation_before_decode(tmp_path, suffix)
 
 
 def test_html_checks_cancellation_during_traversal(tmp_path, monkeypatch):
-    from foundation.document_progress import DocumentDecodeCancelledError
     from features.knowledge import parsers
+    from foundation.document_progress import DocumentDecodeCancelledError
 
     path = tmp_path / "document.html"
     path.write_text("<html><body><p>first</p><p>second</p></body></html>", encoding="utf-8")

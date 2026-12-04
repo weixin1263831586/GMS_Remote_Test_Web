@@ -643,7 +643,7 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             auth_service.db_path = Path(auth_dir) / "platform_auth.sqlite3"
             auth_service._initialized = False
             try:
-                user = CurrentUser(id="u-agent", username="agent", role="admin")
+                user = auth_service.create_user("agent", "Fixture-password-2026!", role="admin")
                 created = auth_service.create_approval_token(
                     user=user,
                     tool="gms_rt_burn_firmware",
