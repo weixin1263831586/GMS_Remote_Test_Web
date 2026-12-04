@@ -375,12 +375,17 @@ body.modal-open {
     white-space: nowrap;
 }
 .modal-minimized-chip > .btn-primary {
-    width: 112px;
-    min-width: 112px;
+    width: 100px;
+    min-width: 100px;
+    padding-inline: var(--ui-spacing-xs);
+    gap: var(--ui-spacing-xs);
+}
+.modal-minimized-chip > .btn-primary > .ui-icon {
+    margin: 0;
 }
 .modal-minimized-chip > .btn-xxs {
-    width: 56px;
-    min-width: 56px;
+    width: var(--ui-action-width-short);
+    min-width: var(--ui-action-width-short);
 }
 .modal-minimized-title {
     flex: 1 1 0;
