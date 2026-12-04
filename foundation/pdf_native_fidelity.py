@@ -66,7 +66,7 @@ def _bounds(provenance, height):
 def _replace(document, item, source, kind, provenance):
     from docling_core.types.doc import CodeItem, SectionHeaderItem
 
-    fields = dict(self_ref="#", text=source, orig=source,
+    fields = dict(self_ref=item.self_ref, parent=item.parent, text=source, orig=source,
                   prov=[provenance.model_copy(update={"charspan": (0, len(source))})],
                   content_layer=item.content_layer)
     new_item = SectionHeaderItem(level=1, **fields) if kind == "heading" else CodeItem(**fields)
@@ -119,11 +119,14 @@ def reconcile_native_document(path, document):
                             continue
                         corrected = reconcile_text(current, source, code=label == "code")
                         if (label in {"text", "paragraph"} and _assignment(corrected)
+                                and not getattr(item, "hyperlink", None)
+                                and not getattr(item, "formatting", None)
                                 and _clean(source) and _compact(current) == _compact(source)):
                             _replace(document, item, corrected, "code", prov[0])
                         elif corrected != current:
+                            # Retain original extractor text and avoid claiming a
+                            # character span against a different-length string.
                             item.text = corrected
-                            item.orig = corrected
                             item.prov = [prov[0].model_copy(update={"charspan": (0, len(corrected))})]
                 finally:
                     textpage.close()
