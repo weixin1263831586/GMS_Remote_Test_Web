@@ -6,26 +6,52 @@ import unicodedata
 
 
 def _compact(value):
-    return re.sub(r"[\s_]+", "", value)
+    return re.sub(r"[\s_]+", "", value.replace("\ufffe", "-"))
 
 
 def _clean(value):
     return bool(value.strip()) and not any(
-        ch == "\ufffd" or unicodedata.category(ch) in {"Co", "Cs"}
+        ch in {"\ufffd", "\ufffe", "\uffff"} or unicodedata.category(ch) in {"Co", "Cs"}
         or (unicodedata.category(ch) == "Cc" and ch not in "\r\n\t")
         for ch in value
     ) and not re.search(r"\(cid:\d+\)", value, re.I)
 
 
+def _unwrap_native(source):
+    """Join source line wraps in prose and table cells, not code blocks."""
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    # A visible hyphen or underscore at a line boundary belongs to a token.
+    source = re.sub(r"(?<=[A-Za-z0-9_-])-[ \t]*\n[ \t]*(?=[A-Za-z0-9])", "-", source)
+    source = re.sub(r"(?<=\w)_[ \t]*\n[ \t]*(?=\w)", "_", source)
+    source = re.sub(r"(?<=\w)[ \t]*\n[ \t]*(?=_\w)", "", source)
+    source = re.sub(r"(?<=\s)-[ \t]*\n[ \t]*(?=[A-Za-z])", "-", source)
+    # Within an email, a domain can wrap at any character. Join only when
+    # the result is a complete address and the break is inside that address.
+    source = re.sub(
+        r"([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+)[ \t]*\n[ \t]*([A-Za-z0-9.-]+)",
+        lambda m: m[1] + m[2] if re.fullmatch(
+            r"[^@\s]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63}", m[1] + m[2])
+        else m[0], source,
+    )
+    source = re.sub(r"(?<=[\u3400-\u9fff])[ \t]*\n[ \t]*(?=[\u3400-\u9fff])", "", source)
+    return re.sub(r"\s+", " ", source).strip()
+
+
 def reconcile_text(current, source, *, code=False):
     """Only change whitespace/underscores when the same region proves the text."""
+    # PDFium uses U+FFFE for some visually rendered discretionary hyphens.
+    # Accept that mapping only if the existing layout text corroborates it.
+    if "\ufffe" in source:
+        if "-" not in current or _compact(current) != _compact(source):
+            return current
+        source = source.replace("\ufffe", "-")
     if not _clean(source) or not _compact(current) or _compact(current) != _compact(source):
         return current
     source = source.replace("\r\n", "\n").replace("\r", "\n").strip()
     if code:
-        return source
-    # Do not introduce line breaks from normal wrapped prose.
-    return re.sub(r"\s+", " ", source)
+        # Tree drawing prefix can be on a separate physical line.
+        return re.sub(r"(?m)^([├└]─)[ \t]*\n[ \t]*(?=\S)", r"\1 ", source)
+    return _unwrap_native(source)
 
 
 def _assignment(text):
@@ -53,8 +79,9 @@ def picture_text_kind(text, bounds, image_bounds):
     return None
 
 
-def _bounds(provenance, height):
-    box = provenance.bbox
+def _box_bounds(box, height):
+    if box is None:
+        return None
     origin = getattr(box.coord_origin, "value", box.coord_origin)
     if origin == "TOPLEFT":
         return box.l, height - box.b, box.r, height - box.t
@@ -63,10 +90,48 @@ def _bounds(provenance, height):
     return None
 
 
+def _bounds(provenance, height):
+    return _box_bounds(provenance.bbox, height)
+
+
+def _inside(box, width, height):
+    return box and 0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height
+
+
+def reconcile_table(table, textpage, width, height):
+    """Use each cell's own native coordinates; never move data across cells."""
+    for cell in table.data.table_cells:
+        current = getattr(cell, "text", None)
+        box = _box_bounds(getattr(cell, "bbox", None), height)
+        if not isinstance(current, str) or not current.strip() or not _inside(box, width, height):
+            continue
+        source = textpage.get_text_bounded(*box)
+        cell.text = reconcile_text(current, source)
+
+
+def _picture_children_match(document, item, source):
+    """Replacing the picture must not discard unmatched child content."""
+    children = list(document.iterate_items(root=item, traverse_pictures=True))
+    texts = []
+    for child, _ in children:
+        if child is item:
+            continue
+        value = getattr(child, "text", None)
+        if not isinstance(value, str) or getattr(child, "hyperlink", None):
+            return False
+        texts.append(value)
+    return not texts or _compact(" ".join(texts)) == _compact(source)
+
+
+def _overlap_fraction(a, b):
+    intersection = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    return intersection / min((a[2]-a[0]) * (a[3]-a[1]), (b[2]-b[0]) * (b[3]-b[1]))
+
+
 def _replace(document, item, source, kind, provenance):
     from docling_core.types.doc import CodeItem, SectionHeaderItem
 
-    fields = dict(self_ref=item.self_ref, parent=item.parent, text=source, orig=source,
+    fields = dict(self_ref="#", text=source, orig=source,
                   prov=[provenance.model_copy(update={"charspan": (0, len(source))})],
                   content_layer=item.content_layer)
     new_item = SectionHeaderItem(level=1, **fields) if kind == "heading" else CodeItem(**fields)
@@ -100,21 +165,20 @@ def reconcile_native_document(path, document):
                 textpage = page.get_textpage()
                 try:
                     images = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE])]
-                    for item, _ in list(document.iterate_items(page_no=number)):
+                    items = list(document.iterate_items(page_no=number, traverse_pictures=True))
+                    for item, _ in items:
                         prov = getattr(item, "prov", [])
                         if len(prov) != 1 or prov[0].page_no != number:
                             continue
                         box = _bounds(prov[0], height)
-                        if not box or not (0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height):
+                        if not _inside(box, width, height):
                             continue
                         source = textpage.get_text_bounded(*box).replace("\r\n", "\n").strip()
                         label = getattr(item.label, "value", item.label)
+                        if label in {"table", "document_index"} and getattr(item, "data", None):
+                            reconcile_table(item, textpage, width, height)
+                            continue
                         if label == "picture":
-                            if any(getattr(item, key, None) for key in ("children", "captions", "references", "footnotes")):
-                                continue
-                            kind = picture_text_kind(source, box, images)
-                            if kind:
-                                _replace(document, item, source, kind, prov[0])
                             continue
                         current = getattr(item, "text", None)
                         if not isinstance(current, str) or item.children:
@@ -130,6 +194,43 @@ def reconcile_native_document(path, document):
                             # character span against a different-length string.
                             item.text = corrected
                             item.prov = [prov[0].model_copy(update={"charspan": (0, len(corrected))})]
+                    # Re-read the live tree after structural edits. Text children
+                    # of pictures are now corrected as well as ordinary text.
+                    for item, _ in list(document.iterate_items(page_no=number)):
+                        if getattr(item.label, "value", item.label) != "picture":
+                            continue
+                        prov = getattr(item, "prov", [])
+                        if len(prov) != 1 or prov[0].page_no != number:
+                            continue
+                        box = _bounds(prov[0], height)
+                        if not _inside(box, width, height):
+                            continue
+                        if any(getattr(item, key, None) for key in ("captions", "references", "footnotes")):
+                            continue
+                        source = textpage.get_text_bounded(*box).replace("\r\n", "\n").strip()
+                        kind = picture_text_kind(source, box, images)
+                        if not kind or not _picture_children_match(document, item, source):
+                            continue
+                        # A matching sibling can already represent this exact region.
+                        duplicate = False
+                        for other, _ in document.iterate_items(page_no=number):
+                            other_prov = getattr(other, "prov", [])
+                            if (other is item or len(other_prov) != 1
+                                    or getattr(other, "parent", None) != item.parent
+                                    or not isinstance(getattr(other, "text", None), str)
+                                    or _compact(other.text) != _compact(source)):
+                                continue
+                            other_box = _bounds(other_prov[0], height)
+                            if _inside(other_box, width, height) and _overlap_fraction(box, other_box) >= 0.9:
+                                duplicate = True
+                                if kind == "code":
+                                    other.text = reconcile_text(other.text, source, code=True)
+                                    other.prov = [other_prov[0].model_copy(update={"charspan": (0, len(other.text))})]
+                                break
+                        if duplicate:
+                            document.delete_items(node_items=[item])
+                        else:
+                            _replace(document, item, reconcile_text(source, source, code=kind == "code"), kind, prov[0])
                 finally:
                     textpage.close()
             finally:
