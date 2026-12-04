@@ -265,7 +265,9 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             for action in ("kbCopyMarkdown", "kbDownloadMarkdown"):
                 expect(more.locator('[data-click="' + action + '"]')).to_be_visible()
             expect(more.locator("[data-kb-original]")).to_be_visible()
-            expect(more.locator('[data-click="kbDeleteCurrent"]')).to_be_hidden()
+            for action in ("kbEditMetadata", "kbDeleteCurrent"):
+                expect(more.locator('[data-click="' + action + '"]')).to_have_count(0)
+                expect(page.locator('.kb-editor-toolbar > [data-click="' + action + '"]')).to_be_hidden()
             expect(detail).to_be_hidden()
             page.evaluate("() => kbOpenUpload()")
             expect(page.locator("#kb-upload-modal")).to_be_hidden()
@@ -371,6 +373,10 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             info = page.locator("#kb-side-info")
             expect(info).to_be_hidden()
             more = toolbar.locator("[data-kb-more-menu]")
+            self.assertTrue(more.evaluate("el => el === el.parentElement.lastElementChild"))
+            for action in ("kbEditMetadata", "kbDeleteCurrent"):
+                expect(toolbar.locator(':scope > [data-click="' + action + '"]')).to_have_count(1)
+                expect(more.locator('[data-click="' + action + '"]')).to_have_count(0)
             trigger = more.locator("summary")
             toggle = more.locator("[data-kb-info-toggle]")
             expect(trigger).to_have_text("更多")
