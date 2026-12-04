@@ -808,6 +808,18 @@ body.apk-resizing {
     white-space: normal;
     overflow-wrap: anywhere;
 }
+.kb-pdf-document .markdown-table-wrap {
+    max-inline-size: 100%;
+    overflow-x: auto;
+}
+.kb-pdf-document .agent-answer-table .list-table {
+    width: 100%;
+    max-width: none;
+}
+.kb-pdf-document .agent-answer-table .list-table :is(th,td) {
+    overflow-wrap: normal;
+    word-break: normal;
+}
 #kb-editor [hidden] { display: none; }
 #kb-side-info {
     flex: 0 1 auto;
