@@ -47,6 +47,9 @@ ISSUE_COLUMNS = (
 )
 TERMINAL_RUN_STATUSES = frozenset({"completed", "partial", "failed", "cancelled"})
 JOB_KINDS = frozenset({"run", "issue"})
+# 租约过期/Worker 中断只把任务放回队列，attempt_count 在 claim 时递增。
+# 没有上限时，一个每次都让进程崩溃的问题工单会被无限重试并独占 Worker。
+MAX_JOB_ATTEMPTS = 5
 
 
 def canonical_owner_id(owner_id: str) -> str:
@@ -601,6 +604,41 @@ class DailyBriefRepository:
             )
             return bool(cursor.rowcount)
 
+    @staticmethod
+    def _fail_run_for_job(
+        conn: sqlite3.Connection, run_id: str, kind: str, issue_id: int, error: str
+    ) -> None:
+        """收敛放弃重试的 job 所属 run/issue（调用方持有写事务）。
+
+        run-job 与单号 run 的 issue-job 拥有 run 终态收敛权；批量 run 中的
+        issue-job 只收敛自身 issue 行，避免和 run-job 竞争 run 终态。
+        """
+        if kind == "run":
+            conn.execute(
+                "UPDATE redmine_daily_brief_runs SET status='failed',error=?,"
+                "finished_at=?,updated_at=? WHERE run_id=? AND status NOT IN "
+                "('completed','partial','failed','cancelled')",
+                (error[:1000], utc_iso(), utc_iso(), run_id),
+            )
+            conn.execute(
+                "UPDATE redmine_daily_brief_issues SET status='failed',finished_at=?,error=? "
+                "WHERE run_id=? AND status IN ('pending','snapshotting','analyzing','running')",
+                (utc_iso(), error[:1000], run_id),
+            )
+            return
+        conn.execute(
+            "UPDATE redmine_daily_brief_issues SET status='failed',finished_at=?,error=? "
+            "WHERE run_id=? AND issue_id=? AND status IN "
+            "('pending','snapshotting','analyzing','running')",
+            (utc_iso(), error[:1000], run_id, int(issue_id or 0)),
+        )
+        conn.execute(
+            "UPDATE redmine_daily_brief_runs SET status='failed',error=?,"
+            "finished_at=?,updated_at=? WHERE run_id=? AND status='pending' "
+            "AND mode LIKE 'issue:%'",
+            (error[:1000], utc_iso(), utc_iso(), run_id),
+        )
+
     # ------------------------------------------------------------------ cancel
 
     def request_cancel(self, run_id: str) -> bool:
@@ -933,6 +971,22 @@ class DailyBriefRepository:
                         "WHERE run_id=? AND issue_id=?",
                         (item["run_id"], item["issue_id"]),
                     )
+            # 租约过期无限重试会让一个每次都让 Worker 崩溃的 job 独占队列；
+            # 超过上限的 job 在此收敛为 failed，run 同步进入终态。
+            exhausted = conn.execute(
+                "SELECT j.job_id,j.run_id,j.kind,j.issue_id FROM redmine_daily_brief_jobs j "
+                "WHERE j.status='queued' AND j.attempt_count>=?",
+                (MAX_JOB_ATTEMPTS,),
+            ).fetchall()
+            for item in exhausted:
+                conn.execute(
+                    "UPDATE redmine_daily_brief_jobs SET status='failed',worker_id='',"
+                    "lease_token='',lease_expires_at='',finished_at=?,"
+                    "error=? WHERE job_id=?",
+                    (now, f"job exceeded {MAX_JOB_ATTEMPTS} attempts; giving up", item["job_id"]),
+                )
+                self._fail_run_for_job(conn, item["run_id"], item["kind"], item["issue_id"],
+                                       f"job exceeded {MAX_JOB_ATTEMPTS} attempts; giving up")
             # 先清理所有已被 full-run 覆盖的 issue-job，再从全局队列选取。
             # 不能只在当前候选恰好是 issue-job 时清理：requested_at 相同
             # 时 job_id 可能让 run-job 先被领取，遗留的 issue-job 会在

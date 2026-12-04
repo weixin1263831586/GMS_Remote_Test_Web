@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ import pytest
 
 from features.redmine.daily_brief.models import DailyBriefIssue, DailyBriefRun
 from features.redmine.daily_brief.repository import (
+    MAX_JOB_ATTEMPTS,
     DailyBriefIssueHistoryActiveError,
     DailyBriefRepository,
     new_run_id,
@@ -892,6 +894,71 @@ def test_settle_pending_issues_is_idempotent(repository):
     assert repository.settle_pending_issues("run-1", "failed") == 1
     # Second pass has nothing left in flight.
     assert repository.settle_pending_issues("run-1", "failed") == 0
+
+
+def _expired_claim(repository, worker_id, lease_seconds=30):
+    claimed = repository.claim_next_job(worker_id, lease_seconds=lease_seconds)
+    assert claimed is not None
+    with sqlite3.connect(repository.db_path) as conn:
+        conn.execute(
+            "UPDATE redmine_daily_brief_jobs SET lease_expires_at='2000-01-01T00:00:00Z' "
+            "WHERE job_id=?",
+            (claimed["job_id"],),
+        )
+    return claimed
+
+
+def test_exhausted_job_is_failed_instead_of_requeued_forever(repository):
+    run = make_run(status="completed", mode="issue:653167")
+    repository.create_run(run)
+    repository.upsert_issue(_issue(run.run_id, 653167, "pending"))
+    job, _ = repository.enqueue_job(run.run_id, kind="issue", issue_id=653167)
+
+    for attempt in range(MAX_JOB_ATTEMPTS):
+        claimed = _expired_claim(repository, f"worker-{attempt}")
+        assert claimed["attempt_count"] == attempt + 1
+
+    # 第六次 claim：attempt_count 已达上限，job 不再被领取而是收敛为 failed。
+    assert repository.claim_next_job("worker-final", lease_seconds=30) is None
+
+    stored = repository.get_job(job["job_id"])
+    assert stored["status"] == "failed"
+    assert "exceeded" in stored["error"]
+    # 单号 run 的 issue-job 拥有 run 终态收敛权：run 与 issue 都进入 failed。
+    assert repository.get_run(run.run_id).status == "failed"
+    assert repository.get_issue(run.run_id, 653167).status == "failed"
+
+
+def test_exhausted_run_job_fails_its_queued_issues(repository):
+    run = make_run(status="completed")
+    repository.create_run(run)
+    repository.upsert_issue(_issue(run.run_id, 101, "pending"))
+    repository.upsert_issue(_issue(run.run_id, 102, "completed"))
+    job, _ = repository.enqueue_job(run.run_id, kind="run")
+
+    for attempt in range(MAX_JOB_ATTEMPTS):
+        _expired_claim(repository, f"run-worker-{attempt}")
+
+    assert repository.claim_next_job("run-worker-final", lease_seconds=30) is None
+    assert repository.get_run(run.run_id).status == "failed"
+    # 进行中的 issue 跟随 run 收敛；已完成的结果保留。
+    assert repository.get_issue(run.run_id, 101).status == "failed"
+    assert repository.get_issue(run.run_id, 102).status == "completed"
+    assert repository.get_job(job["job_id"])["status"] == "failed"
+
+
+def test_job_below_attempt_limit_still_requeues_on_expiry(repository):
+    run = make_run(status="completed", mode="issue:653167")
+    repository.create_run(run)
+    repository.upsert_issue(_issue(run.run_id, 653167, "pending"))
+    repository.enqueue_job(run.run_id, kind="issue", issue_id=653167)
+
+    _expired_claim(repository, "worker-a")
+    claimed = repository.claim_next_job("worker-b", lease_seconds=30)
+
+    assert claimed is not None
+    assert claimed["attempt_count"] == 2
+    assert repository.get_run(run.run_id).status == "pending"
 
 if __name__ == "__main__":
     unittest.main()
