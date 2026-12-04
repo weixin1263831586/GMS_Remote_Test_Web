@@ -77,36 +77,33 @@ def initialize_runtime_data(services: AppServices) -> None:
 
 
 async def _periodic_cleanup() -> None:
-    while True:
+    async def tick() -> None:
+        global_state.cleanup_old_user_states()
+        from features.system.host.ssh import ssh_manager
+
+        await asyncio.to_thread(ssh_manager.pool.prune)
+        # 无 job 命令（device_action/flash）的实时日志事件只在
+        # delete_job 清理，终态后仍会无限累积；按保留期定期裁剪。
         try:
-            await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
-            global_state.cleanup_old_user_states()
-            from features.system.host.ssh import ssh_manager
+            from features.cluster import get_cluster_service
 
-            await asyncio.to_thread(ssh_manager.pool.prune)
-            # 无 job 命令（device_action/flash）的实时日志事件只在
-            # delete_job 清理，终态后仍会无限累积；按保留期定期裁剪。
-            try:
-                from features.cluster import get_cluster_service
-
-                get_cluster_service().repository.prune_terminal_command_events()
-            except Exception:
-                logger.debug('command event prune skipped', exc_info=True)
-            # APK 上传孤儿目录对账：无任务行且无活跃上传会话的目录
-            # 超过冷却期即清理（失败只记日志，不影响其余清理项）。
-            try:
-                from features.apk import runtime as apk_runtime
-
-                store = apk_runtime.apk_task_store
-                if store is not None:
-                    store.reconcile_orphan_uploads()
-            except Exception:
-                logger.debug('APK orphan upload reconcile skipped', exc_info=True)
-        except asyncio.CancelledError:
-            raise
+            get_cluster_service().repository.prune_terminal_command_events()
         except Exception:
-            logger.exception('Periodic cleanup failed')
-            await asyncio.sleep(300)
+            logger.debug('command event prune skipped', exc_info=True)
+        # APK 上传孤儿目录对账：无任务行且无活跃上传会话的目录
+        # 超过冷却期即清理（失败只记日志，不影响其余清理项）。
+        try:
+            from features.apk import runtime as apk_runtime
+
+            store = apk_runtime.apk_task_store
+            if store is not None:
+                store.reconcile_orphan_uploads()
+        except Exception:
+            logger.debug('APK orphan upload reconcile skipped', exc_info=True)
+
+    # Startup runs its own reconciliation; the periodic pass waits one interval first.
+    await run_periodic(tick, interval=CLEANUP_INTERVAL_SECONDS, initial_delay=CLEANUP_INTERVAL_SECONDS,
+                       error_delay=300, logger=logger, name='Periodic cleanup')
 
 
 def _sync_knowledge_sources() -> None:

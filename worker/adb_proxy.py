@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
@@ -16,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_transport, transport_result
 
 
@@ -924,18 +926,20 @@ def _ensure_log_monitor(path: Path) -> None:
             return
         _LOG_MONITORS.add(key)
 
-    def monitor() -> None:
-        while True:
-            try:
-                _rotate_log_if_needed(path)
-            except (OSError, ValueError):
-                # 非法 log 轮转环境变量（非数字）或文件系统错误不能让
-                # 监控线程静默退出，否则日志永久停止轮转。
-                pass
-            time.sleep(5)
+    def tick() -> None:
+        try:
+            _rotate_log_if_needed(path)
+        except (OSError, ValueError):
+            # 非法 log 轮转环境变量（非数字）或文件系统错误不能让
+            # 监控线程静默退出，否则日志永久停止轮转。
+            pass
 
     threading.Thread(
-        target=monitor,
+        target=run_periodic_sync,
+        kwargs={
+            'tick': tick, 'interval': 5, 'stop_event': threading.Event(),
+            'logger': logging.getLogger(__name__), 'name': f'ADB proxy log rotation {path.name}',
+        },
         name=f"ADBProxyLog-{path.stem}",
         daemon=True,
     ).start()

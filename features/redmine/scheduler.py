@@ -5,18 +5,24 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import time
 from typing import Any
 
 from features.redmine.config import config_manager
 from features.redmine.service import RedmineService
-from foundation.tasks import run_periodic
-from foundation.timestamps import local_clock
+from foundation.tasks import WallClockTrigger, run_periodic
+from foundation.timestamps import local_clock, local_zone
 
 
 logger = logging.getLogger(__name__)
 
+# A scheduled scan that cannot start (agent busy with a manual run) is retried
+# every five minutes for an hour before the occurrence is abandoned.
+_RETRY_DELAY_SECONDS = 300
+_MAX_START_ATTEMPTS = 12
+
 _task: asyncio.Task | None = None
-_last_run_day: str = ""
+_trigger: WallClockTrigger | None = None
 
 
 def _load_scheduler_config() -> dict[str, Any]:
@@ -30,24 +36,43 @@ def _load_scheduler_config() -> dict[str, Any]:
     }
 
 
+def _trigger_for(settings: dict[str, Any]) -> WallClockTrigger:
+    """Return the trigger configured from the current scheduler settings."""
+    global _trigger
+    if _trigger is None:
+        _trigger = WallClockTrigger(
+            clock=time(settings["scan_hour"], settings["scan_minute"]), zone=local_zone(),
+            retry_delay=_RETRY_DELAY_SECONDS, max_attempts=_MAX_START_ATTEMPTS,
+        )
+    else:
+        _trigger.configure(clock=time(settings["scan_hour"], settings["scan_minute"]), zone=local_zone())
+    return _trigger
+
+
 async def _loop(service: RedmineService) -> None:
     async def tick() -> None:
-        global _last_run_day
         sc = _load_scheduler_config()
         now = local_clock()
-        day = now.date().isoformat()
-        if (now.hour, now.minute) != (sc["scan_hour"], sc["scan_minute"]) or _last_run_day == day:
+        trigger = _trigger_for(sc)
+        occurrence = trigger.due(now)
+        if occurrence is None:
             return
-        _last_run_day = day
         logger.info(
-            "[RedmineAgentScheduler] starting scheduled scan (hour=%d, minute=%d, window=%dh, max=%d)",
-            sc["scan_hour"], sc["scan_minute"], sc["scan_hours_window"], sc["scan_max_issues"],
+            "[RedmineAgentScheduler] starting scheduled scan (scheduled_for=%s, window=%dh, max=%d)",
+            occurrence.astimezone(local_zone()).isoformat(timespec="minutes"),
+            sc["scan_hours_window"], sc["scan_max_issues"],
         )
         result = await service.start_run(
             hours=sc["scan_hours_window"],
             max_issues=sc["scan_max_issues"],
             mode="scheduled",
         )
+        if result.get("success"):
+            trigger.started()
+        else:
+            # The occurrence stays pending: a busy agent is retried later, and
+            # the attempt budget bounds how long the scheduler keeps trying.
+            trigger.failed(now)
         logger.info("[RedmineAgentScheduler] scan start result: %s", result)
 
     await run_periodic(tick, interval=30, error_delay=60, logger=logger,

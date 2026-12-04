@@ -15,6 +15,7 @@ from typing import Any
 from foundation.config import settings
 from foundation.host_metrics import collect_host_metrics
 from foundation.process_inventory import discover_tradefed_processes
+from foundation.tasks import run_periodic_sync
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 from worker.device_actions import aoa_capabilities, probe_devices
 from worker.suite_actions import scan_suite_roots, tradefed_launcher_families
@@ -192,20 +193,21 @@ class LocalWorkerBridge:
             self._registered = False
 
     def _loop(self) -> None:
-        if self._stop.wait(self._initial_heartbeat_delay):
-            return
-        while not self._stop.is_set():
+        def tick() -> None:
+            if self._real_agent_active():
+                return
             try:
-                if self._real_agent_active():
-                    self._stop.wait(self._heartbeat_interval)
-                    continue
                 if not self._registered:
                     self._register()
                 self._heartbeat()
             except Exception:
                 logger.exception("local worker bridge iteration failed")
                 self._registered = False
-            self._stop.wait(self._heartbeat_interval)
+
+        run_periodic_sync(
+            tick, interval=self._heartbeat_interval, initial_delay=self._initial_heartbeat_delay,
+            stop_event=self._stop, logger=logger, name='Local worker bridge',
+        )
 
     def start(self) -> None:
         with self._lifecycle_lock:

@@ -25,6 +25,7 @@ from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
 from foundation.processes import run_local_command, run_local_stream, start_detached_process
 from foundation.security import has_control_chars, quote_device_shell_arg
+from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_external_transport
 
 from .adb_suppression import adb_daemon_suppressed as _adb_daemon_suppressed
@@ -162,12 +163,11 @@ def _enrich_details_worker() -> None:
     """后台刷新详情：有界并发（4）+ 每台独立错峰刷新周期 + stale 淘汰。"""
     from concurrent.futures import ThreadPoolExecutor
 
-    while not _details_enrich_stop.is_set():
+    def tick() -> float:
         if _adb_daemon_suppressed():
             # AOA 会话期不跑 adb 详情探测（守护进程被抑制，见
             # adb_suppression）；缓存保持原值，会话结束自动恢复刷新。
-            _details_enrich_stop.wait(2.0)
-            continue
+            return 2.0
         now = time.monotonic()
         # 淘汰长期未出现在 probe_devices 清单中的设备。
         for serial in [
@@ -183,8 +183,7 @@ def _enrich_details_worker() -> None:
             if _details_refresh_at.get(serial, 0.0) <= now
         ]
         if not due:
-            _details_enrich_stop.wait(2.0)
-            continue
+            return 2.0
         # 错峰：把 next_refresh_at 展开到 TTL 区间内，避免所有设备
         # 同一时刻集体过期（cache stampede）。探测本身以并发 4 执行。
         stagger = _DEVICE_DETAILS_TTL_SECONDS / max(len(due), 1)
@@ -219,7 +218,10 @@ def _enrich_details_worker() -> None:
                         "device detail enrichment failed for a batch",
                         exc_info=True,
                     )
-        _details_enrich_stop.wait(0.5)
+        return 0.5
+
+    run_periodic_sync(tick, interval=2.0, stop_event=_details_enrich_stop,
+                      logger=logger, name='Device detail enrichment')
 
 
 def ensure_details_enrichment_started(adb_server_socket: str | None = None) -> None:
