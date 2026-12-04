@@ -382,11 +382,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const box = document.getElementById(id);
         setLoadingOrbit(box, label, true);
     }
-    loadAll(true)
-        .catch(() => {})
+    window.GmsEmbeddedWorkspace.markReady();
+    // Keep form mutation unavailable until initial inventory is populated.
+    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan');
+    createActions.forEach(button => { button.disabled = true; });
+    window.GmsEmbeddedWorkspace.trackInitialData(loadAll(true))
+        .catch(error => toast(error.message))
         .finally(() => {
             document.body.dataset.automationReady = 'true';
-            window.GmsEmbeddedWorkspace?.markReady();
+            createActions.forEach(button => { button.disabled = false; });
             focusRunFromDeepLink();
         });
 });
