@@ -658,6 +658,40 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_pdf_outline_partial_matches_keep_author_tree_and_page_fallback(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                switchPage('notes', null);
+                kbApplyDocumentMode({
+                    doc_id: 'pdf-bookmark-partial', title: 'Guide', read_only: true,
+                    source_file: 'guide.pdf', tags: [],
+                    content_md: '## PDF 第 1 页\\n\\n# Chapter\\n\\n## 操作步骤：\\n\\n'
+                        + '| Package | Command |\\n| --- | --- |\\n'
+                        + '| android-cts-xxx-arm_64.zip | run cts-on-gsi-soc -m module_name -t case_name |\\n\\n'
+                        + '## PDF 第 2 页\\n\\n## 说明：\\n\\n' + '正文\\n\\n'.repeat(60),
+                    pdf_bookmarks: [
+                        {title:'Chapter',page:1,level:1},
+                        {title:'Original subsection',page:2,level:2},
+                        {title:'Original nested entry',page:2,level:3},
+                    ],
+                });
+            }""")
+            outline = page.locator("#kb-doc-outline")
+            self.assertEqual(outline.locator("option").all_text_contents(), [
+                "文档大纲", "Chapter", "　Original subsection（第 2 页）",
+                "　　Original nested entry（第 2 页）",
+            ])
+            table = page.locator("#kb-doc-preview table")
+            expect(table.locator("tbody tr")).to_have_count(1)
+            expect(table.locator("tbody td").nth(1)).to_have_text("run cts-on-gsi-soc -m module_name -t case_name")
+            self.assertEqual(table.locator("tbody td").nth(1).evaluate("el => getComputedStyle(el).overflowWrap"), "normal")
+            outline.select_option("1")
+            self.assertGreater(page.locator("#kb-doc-preview").evaluate("el => el.scrollTop"), 0)
+        finally:
+            page.close()
+
     def test_readonly_document_outline_and_markdown_geometry(self):
         page = self.new_page()
         try:
