@@ -118,6 +118,60 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_sidebar_notification_badge_stays_inside_footer_at_all_counts(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("typeof updateNotificationBadge === 'function'")
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900),
+                                  (960, 720), (680, 800), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                samples = page.evaluate("""async () => {
+                    await document.fonts.ready;
+                    const badge = document.getElementById('notification-badge');
+                    const bell = document.getElementById('notification-toggle');
+                    const footer = bell.closest('.client-info-panel');
+                    const sidebar = bell.closest('.sidebar');
+                    const original = state.unreadNotifications;
+                    const rect = node => node.getBoundingClientRect();
+                    const contains = (outer, inner) => inner.left >= outer.left - .5 &&
+                        inner.right <= outer.right + .5 && inner.top >= outer.top - .5 &&
+                        inner.bottom <= outer.bottom + .5;
+                    try {
+                        return [0, 1, 9, 10, 99, 100, 999].map(count => {
+                            state.unreadNotifications = count;
+                            updateNotificationBadge();
+                            const box = rect(badge);
+                            const toggle = rect(bell);
+                            return {
+                                count, text: badge.textContent,
+                                hidden: getComputedStyle(badge).display === 'none',
+                                footerInside: contains(rect(footer), box),
+                                sidebarInside: contains(rect(sidebar), box),
+                                rightInside: box.right <= toggle.right + .5,
+                                textFits: badge.scrollWidth <= badge.clientWidth + 1,
+                                bellWidth: toggle.width, bellHeight: toggle.height,
+                            };
+                        });
+                    } finally {
+                        state.unreadNotifications = original;
+                        updateNotificationBadge();
+                    }
+                }""")
+                for sample in samples:
+                    with self.subTest(width=width, count=sample["count"]):
+                        self.assertAlmostEqual(sample["bellWidth"], 24, delta=.5)
+                        self.assertAlmostEqual(sample["bellHeight"], 24, delta=.5)
+                        self.assertEqual(sample["hidden"], sample["count"] == 0)
+                        if sample["count"]:
+                            self.assertEqual(sample["text"], "99+" if sample["count"] > 99 else str(sample["count"]))
+                            self.assertTrue(sample["footerInside"], sample)
+                            self.assertTrue(sample["sidebarInside"], sample)
+                            self.assertTrue(sample["rightInside"], sample)
+                            self.assertTrue(sample["textFits"], sample)
+        finally:
+            page.close()
+
     def test_sidebar_account_label_stays_on_one_line_for_each_role(self):
         page = self.new_page()
         try:
