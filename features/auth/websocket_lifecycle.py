@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+from anyio import fail_after
 from starlette.requests import HTTPConnection
 
 from foundation.websocket_registry import websocket_registry
@@ -72,6 +73,9 @@ class BrowserWebSocketSessionMiddleware:
                     grant = await asyncio.to_thread(auth_service.get_elevation_grant, token)
                     if not grant:
                         return False
+                # Revocation may have arrived while the database or grant lookup was running.
+                if closed or revoked.is_set():
+                    return False
                 checked_at = time.monotonic()
                 return True
 
@@ -80,9 +84,12 @@ class BrowserWebSocketSessionMiddleware:
             async with send_lock:
                 if not closed:
                     closed = True
-                    await asyncio.wait_for(send({"type": "websocket.close", "code": 4401}), timeout=5)
+                    with fail_after(5):
+                        await send({"type": "websocket.close", "code": 4401})
 
         async def guarded_receive():
+            if closed:
+                return {"type": "websocket.disconnect", "code": 4401}
             task = asyncio.create_task(receive())
             try:
                 while not closed:
@@ -112,11 +119,15 @@ class BrowserWebSocketSessionMiddleware:
                         return
                     if not await valid():
                         closed = True
-                        await asyncio.wait_for(send({"type": "websocket.close", "code": 4401}), timeout=5)
+                        with fail_after(5):
+                            await send({"type": "websocket.close", "code": 4401})
                         return
-                    await asyncio.wait_for(send(message), timeout=10)
                     if message["type"] == "websocket.close":
                         closed = True
+                    # Keep ASGI send in the endpoint task: a separate wait_for task
+                    # can deliver a close before the endpoint records its terminal state.
+                    with fail_after(10):
+                        await send(message)
             finally:
                 pending_sends -= 1
 

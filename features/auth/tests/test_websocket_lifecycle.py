@@ -119,3 +119,26 @@ async def test_revocation_closes_endpoint_that_never_calls_receive(monkeypatch):
     await asyncio.wait_for(task, 1)
     assert cleaned.is_set()
     assert messages[-1] == {"type": "websocket.close", "code": 4401}
+
+
+@pytest.mark.asyncio
+async def test_denied_handshake_closes_once_and_discards_late_sends(monkeypatch):
+    user = SimpleNamespace(actor_id="alice", role="user")
+    monkeypatch.setattr(lifecycle.auth_service, "get_user_for_token", lambda *args, **kw: user)
+    messages = []
+
+    async def app(scope, receive, send):
+        await send({"type": "websocket.close", "code": 4403})
+        await send({"type": "websocket.send", "text": "late"})
+        assert await receive() == {"type": "websocket.disconnect", "code": 4401}
+
+    async def receive():
+        pytest.fail("closed endpoint must not read the transport")
+
+    async def send(message):
+        messages.append(message)
+
+    middleware = lifecycle.BrowserWebSocketSessionMiddleware(app)
+    scope = {"type": "websocket", "headers": [(b"cookie", b"gms_session=denied")], "query_string": b""}
+    await middleware(scope, receive, send)
+    assert messages == [{"type": "websocket.close", "code": 4403}]
