@@ -66,8 +66,10 @@ def test_callback_throttles_intermediate_writes_but_flushes_completion(download_
 
 
 @pytest.mark.parametrize("lose_claim", [False, True])
-def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(download_run, lose_claim):
+@pytest.mark.parametrize("done", [10, 100])
+def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(download_run, lose_claim, done, monkeypatch):
     store, orchestrator = download_run
+    monkeypatch.setattr("features.automation.artifacts.time", SimpleNamespace(monotonic=lambda: 0.0))
 
     def resolve(run, *, on_progress):
         on_progress(counters(0))
@@ -77,7 +79,7 @@ def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(downl
         else:
             store.update_run_if_status(run["id"], "artifact_fetching", status="cancelled")
         with pytest.raises(RuntimeError, match="cancelled or claim lost"):
-            on_progress(counters(100))
+            on_progress(counters(done))
         return {"success": False, "error": "cancelled or claim lost"}
 
     orchestrator.executor.resolve_firmware_share = resolve

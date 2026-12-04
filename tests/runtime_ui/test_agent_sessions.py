@@ -462,7 +462,10 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             expect(page.locator("#page-notes .kb-layout")).to_be_visible()
             check("#page-notes", [".kb-layout > .ui-workspace-panel:nth-child(1) > .pane-bar",
                                   ".kb-editor-toolbar"], aligned=True)
-            self.assertEqual(page.locator("#kb-editor .kb-editor-tags").count(), 0)
+            # Tags belong to the collapsed details panel, never the toolbar.
+            expect(page.locator("#kb-editor .kb-editor-toolbar .kb-editor-tags")).to_have_count(0)
+            expect(page.locator("#kb-side-info .kb-editor-tags")).to_have_count(1)
+            expect(page.locator("#kb-side-info")).to_be_hidden()
             page.locator('#page-notes [data-kb-view="external"]').click()
             expect(page.locator("#page-notes [data-kb-source-form]")).to_be_visible()
             check("#page-notes", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)

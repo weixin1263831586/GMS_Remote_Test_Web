@@ -488,7 +488,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                                 more.querySelector('[data-kb-more-trigger]').click();
                                 toggle.click();
                             }
-                            details.querySelector('[data-kb-doc-info]').textContent = expanded ? '关联与附件详情 '.repeat(100) : '';
+                            // Force real overflow even on the widest viewport;
+                            // a short fixture can legitimately fit without scrolling.
+                            details.querySelector('[data-kb-doc-info]').textContent = expanded ? '关联与附件详情 '.repeat(400) : '';
                             const bars = [...document.querySelectorAll('#page-notes .kb-directory-heading, #page-notes .kb-editor-toolbar')];
                             const controls = bars.flatMap(bar => [...bar.querySelectorAll('button, a.ui-workspace-control, summary.ui-more-trigger')]
                                 .filter(control => control.getClientRects().length).map(control => {

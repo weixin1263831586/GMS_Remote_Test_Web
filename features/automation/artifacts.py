@@ -111,12 +111,13 @@ def artifact_progress_callback(
             return
         now = time.monotonic()
         complete = progress["downloaded_bytes"] == progress["total_bytes"]
-        if last_reported is not None and now - last_reported < 2 and not complete:
-            return
         current = store.get_run(run_id)
         if (not current or current["status"] != RUN_STATUS_ARTIFACT_FETCHING
                 or current.get("lease_owner") != lease_owner):
             raise RuntimeError("Firmware download stopped: run cancelled or claim lost")
+        # Throttle writes, never the cancellation/ownership check.
+        if last_reported is not None and now - last_reported < 2 and not complete:
+            return
         try:
             result = json.loads(current.get("result_json") or "{}")
         except (TypeError, ValueError):
