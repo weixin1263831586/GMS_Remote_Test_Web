@@ -537,3 +537,26 @@ def test_upload_progress_is_actor_scoped_and_request_bound(personal_client):
         assert client.get(path, headers={"X-Owner": "other"}).json()["data"]["phase"] == "inactive"
         assert client.get(path, headers={"X-Auth": "agent_token"}).status_code == 403
     assert client.get(path).json()["data"]["phase"] == "inactive"
+
+
+
+def test_upload_progress_reaches_parser_thread_and_is_removed_on_failure(personal_client, monkeypatch):
+    from features.knowledge import service
+    from features.knowledge.upload_progress import upload_status
+
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    upload_id = "b" * 32
+    seen = []
+
+    def fail_parse(*args, **kwargs):
+        seen.append(upload_status("owner", upload_id))
+        return {"text": "", "error": "test parser failure"}
+
+    monkeypatch.setattr(service, "parse_file", fail_parse)
+    response = client.post("/api/knowledge/upload",
+                           headers={"X-GMS-Upload-ID": upload_id},
+                           files={"file": ("guide.pdf", b"test", "application/pdf")})
+    assert response.status_code == 400
+    assert seen == [{"phase": "parsing", "percent": 30}]
+    assert upload_status("owner", upload_id) is None
