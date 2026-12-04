@@ -374,6 +374,16 @@ class ModalRedesignTests(RuntimeUiHarness):
                         return {card:rect(chip), restore:rect(chip.firstElementChild),
                                 close:rect(chip.lastElementChild), status:rect(status),
                                 ellipsis:getComputedStyle(status).textOverflow,
+                                actionWidth:parseFloat(getComputedStyle(chip).getPropertyValue('--ui-action-width-short')),
+                                denseHeight:parseFloat(getComputedStyle(chip).getPropertyValue('--ui-control-height-dense')),
+                                restoreContentFits:(() => {
+                                    const button = chip.firstElementChild;
+                                    const bounds = button.getBoundingClientRect();
+                                    const range = document.createRange();
+                                    range.selectNodeContents(button);
+                                    return [...range.getClientRects()].every(rect =>
+                                        rect.left >= bounds.left + 1 - .5 && rect.right <= bounds.right - 1 + .5);
+                                })(),
                                 padding:['Top','Right','Bottom','Left'].map(side => parseFloat(getComputedStyle(chip)['padding'+side])),
                                 border:['Top','Right','Bottom','Left'].map(side => parseFloat(getComputedStyle(chip)['border'+side+'Width'])),
                                 overflow:chip.scrollWidth - chip.clientWidth};
@@ -387,9 +397,12 @@ class ModalRedesignTests(RuntimeUiHarness):
                         self.assertLessEqual(card["right"], width)
                         self.assertLessEqual(card["bottom"], height)
                         self.assertAlmostEqual(card["x"], first["card"]["x"], delta=1)
-                        for key, expected in (("restore", 112), ("close", 56)):
+                        self.assertEqual(sample["actionWidth"], 56)
+                        self.assertEqual(sample["denseHeight"], 28)
+                        self.assertTrue(sample["restoreContentFits"], sample)
+                        for key, expected in (("restore", 100), ("close", sample["actionWidth"])):
                             self.assertAlmostEqual(sample[key]["width"], expected, delta=1)
-                            self.assertAlmostEqual(sample[key]["height"], 28, delta=1)
+                            self.assertAlmostEqual(sample[key]["height"], sample["denseHeight"], delta=1)
                             self.assertAlmostEqual(sample[key]["x"], first[key]["x"], delta=1)
                         self.assertEqual(sample["padding"], [6, 6, 6, 6])
                         top, right, bottom, left = sample["border"]
