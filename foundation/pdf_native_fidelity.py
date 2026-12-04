@@ -31,6 +31,7 @@ def _unwrap_native(source):
         r"([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+)[ \t]*\n[ \t]*([A-Za-z0-9.-]+)",
         lambda m: m[1] + m[2] if re.fullmatch(
             r"[^@\s]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63}", m[1] + m[2])
+        and ("." in m[2] or (len(m[1].rsplit(".", 1)[-1]) <= 2 and len(m[2]) <= 3))
         else m[0], source,
     )
     source = re.sub(r"(?<=[\u3400-\u9fff])[ \t]*\n[ \t]*(?=[\u3400-\u9fff])", "", source)
@@ -109,7 +110,14 @@ def reconcile_table(table, textpage, width, height):
         cell.text = reconcile_text(current, source)
 
 
-def _picture_children_match(document, item, source):
+def _picture_key(text, kind):
+    # Tree glyphs are decorative; compare the actual test identifiers verbatim.
+    if kind == "code":
+        text = re.sub(r"[├└│─]", "", text)
+    return _compact(text)
+
+
+def _picture_children_match(document, item, source, kind):
     """Replacing the picture must not discard unmatched child content."""
     children = list(document.iterate_items(root=item, traverse_pictures=True))
     texts = []
@@ -120,7 +128,7 @@ def _picture_children_match(document, item, source):
         if not isinstance(value, str) or getattr(child, "hyperlink", None):
             return False
         texts.append(value)
-    return not texts or _compact(" ".join(texts)) == _compact(source)
+    return not texts or _picture_key(" ".join(texts), kind) == _picture_key(source, kind)
 
 
 def _overlap_fraction(a, b):
@@ -209,7 +217,7 @@ def reconcile_native_document(path, document):
                             continue
                         source = textpage.get_text_bounded(*box).replace("\r\n", "\n").strip()
                         kind = picture_text_kind(source, box, images)
-                        if not kind or not _picture_children_match(document, item, source):
+                        if not kind or not _picture_children_match(document, item, source, kind):
                             continue
                         # A matching sibling can already represent this exact region.
                         duplicate = False
@@ -218,13 +226,13 @@ def reconcile_native_document(path, document):
                             if (other is item or len(other_prov) != 1
                                     or getattr(other, "parent", None) != item.parent
                                     or not isinstance(getattr(other, "text", None), str)
-                                    or _compact(other.text) != _compact(source)):
+                                    or _picture_key(other.text, kind) != _picture_key(source, kind)):
                                 continue
                             other_box = _bounds(other_prov[0], height)
                             if _inside(other_box, width, height) and _overlap_fraction(box, other_box) >= 0.9:
                                 duplicate = True
                                 if kind == "code":
-                                    other.text = reconcile_text(other.text, source, code=True)
+                                    other.text = reconcile_text(source, source, code=True)
                                     other.prov = [other_prov[0].model_copy(update={"charspan": (0, len(other.text))})]
                                 break
                         if duplicate:
