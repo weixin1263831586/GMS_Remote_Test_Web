@@ -384,7 +384,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     window.GmsEmbeddedWorkspace.markReady();
     // Keep form mutation unavailable until initial inventory is populated.
-    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan');
+    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan, #ats-plan-menu [data-click="openPlanImport"], .ats-actions [data-click="loadAll"]');
     createActions.forEach(button => { button.disabled = true; });
     window.GmsEmbeddedWorkspace.trackInitialData(loadAll(true))
         .catch(error => toast(error.message))
