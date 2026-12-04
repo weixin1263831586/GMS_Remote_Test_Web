@@ -205,6 +205,7 @@ def test_workspace_window_controls_share_geometry_and_restore_hooks():
         ("device-config.html", "minimizeDeviceConfigExplorer"),
         ("ui-control.html", "minimizeUiControl"),
         ("kb-upload.html", "kbMinimizeUpload"),
+        ("report-diagnosis.html", "minimizeReportDiagnosisWorkbench"),
     ):
         source = (DIALOGS / filename).read_text(encoding="utf-8")
         assert "modal-window-header-actions" in source
@@ -214,6 +215,11 @@ def test_workspace_window_controls_share_geometry_and_restore_hooks():
     assert 'class="modal-minimized-dock"' in shell
     assert 'data-click="restoreUiControl"' in shell
     assert 'data-click="kbRestoreUpload"' in shell
+    assert 'data-modal-for="report-diagnosis-modal"' in shell
+    diagnosis = (DIALOGS / "report-diagnosis.html").read_text(encoding="utf-8")
+    assert diagnosis.count('data-click="minimizeReportDiagnosisWorkbench"') == 1
+    assert diagnosis.count('data-click="closeReportDiagnosisWorkbench"') == 1
+    assert "report-diagnosis-actions" not in diagnosis
 
 
 def test_async_dialogs_declare_stable_height_before_open():
