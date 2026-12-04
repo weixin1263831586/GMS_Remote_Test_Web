@@ -31,6 +31,7 @@ from foundation.config_paths import certificates_path
 from foundation.error_model import ApiError, record_internal_error
 from foundation.native_tools import compiled_worker_members
 from foundation.networking import split_host_port
+from foundation.processes import run_local_command
 from foundation.ssh_connection import open_sftp_channel
 from foundation.ssh_security import (
     scan_ssh_host_keys,
@@ -127,14 +128,8 @@ def _reconfigure_local_software() -> str:
     systemctl = "/usr/bin/systemctl"
     if not Path(systemctl).is_file():
         systemctl = "/bin/systemctl"
-    unit_state = subprocess.run(
-        [systemctl, "show", unit, "--property=LoadState", "--value"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    if unit_state.returncode == 0 and unit_state.stdout.strip() == "loaded":
+    unit_state = run_local_command([systemctl, 'show', unit, '--property=LoadState', '--value'], timeout=10)
+    if unit_state.ok and unit_state.stdout.strip() == 'loaded':
         command = ["sudo", systemctl, "start", unit]
     else:
         project_root = Path(os.environ.get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
@@ -142,17 +137,10 @@ def _reconfigure_local_software() -> str:
         if not script.is_file():
             raise RuntimeError(f"local Software script is missing: {script}")
         command = ["/bin/bash", str(script), str(project_root), str(Path.home())]
-    # Both branches select a fixed executable and deployment-owned arguments.
-    completed = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-    )
-    output = (completed.stdout + completed.stderr).strip()
-    if completed.returncode:
-        raise RuntimeError(output or f"Software setup exited with {completed.returncode}")
+    completed = run_local_command(command, timeout=900)
+    output = completed.output
+    if not completed.ok:
+        raise RuntimeError(output or f'Software setup exited with {completed.code}')
     return output
 
 

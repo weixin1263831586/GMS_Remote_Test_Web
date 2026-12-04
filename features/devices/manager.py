@@ -297,7 +297,12 @@ class DeviceManager:
                     '[Device] Local adb server is blocked in kernel state; skipping rockusb loader scan',
                 )
                 return []
-            adb_raw = run_local_command([adb_binary(), 'devices'], timeout=5)
+            try:
+                adb = adb_binary()
+            except RuntimeError as exc:
+                logger.warning('[Device] ADB unavailable; treating loader scan as indeterminate: %s', exc)
+                return []
+            adb_raw = run_local_command([adb, 'devices'], timeout=5)
             if not adb_raw.ok:
                 logger.warning('[Device] ADB probe failed (rc=%s); treating loader scan as indeterminate', adb_raw.code)
                 return []

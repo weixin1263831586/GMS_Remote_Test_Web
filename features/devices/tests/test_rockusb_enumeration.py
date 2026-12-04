@@ -217,6 +217,7 @@ class RockusbManagerScanTests(unittest.TestCase):
 
         with (
             patch("features.devices.manager.has_blocked_adb_process", return_value=False),
+            patch('features.devices.manager.adb_binary', return_value='/fixture/bin/adb'),
             patch('features.devices.manager.run_local_command', side_effect=fake_run),
         ):
             serials = manager.get_rockusb_loader_devices()
@@ -226,6 +227,16 @@ class RockusbManagerScanTests(unittest.TestCase):
         # LOADER-ONLY（350d，未知 PID）通过 BootROM 产品名标记
         # （"USB download gadget"）被识别为 Loader。
         self.assertEqual(serials, ["LOADER-ONLY"])
+
+    def test_local_scan_requires_adb_for_loader_safety_check(self):
+        manager = self._local_manager()
+        with (
+            patch('features.devices.manager.has_blocked_adb_process', return_value=False),
+            patch('features.devices.manager.adb_binary', side_effect=RuntimeError('adb unavailable')),
+            patch('features.devices.manager.run_local_command') as execute,
+        ):
+            self.assertEqual(manager.get_rockusb_loader_devices(), [])
+        execute.assert_not_called()
 
     def test_local_scan_blocked_adb_returns_empty(self):
         manager = self._local_manager()

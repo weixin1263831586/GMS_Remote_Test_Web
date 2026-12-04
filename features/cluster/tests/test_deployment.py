@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import paramiko
 from fastapi import HTTPException
 
+from foundation.command_result import CommandResult
+
 
 class WorkerDeploymentTests(unittest.TestCase):
     def setUp(self):
@@ -520,10 +522,10 @@ class LocalSoftwareReconfigurationTests(unittest.TestCase):
     def test_starts_the_restricted_local_software_unit(self):
         from features.cluster.deployment.api import _reconfigure_local_software
 
-        loaded = SimpleNamespace(returncode=0, stdout="loaded\n", stderr="")
-        completed = SimpleNamespace(returncode=0, stdout="configured", stderr="")
+        loaded = CommandResult(stdout='loaded\n')
+        completed = CommandResult(stdout='configured')
         with patch(
-            "features.cluster.deployment.api.subprocess.run",
+            'features.cluster.deployment.api.run_local_command',
             side_effect=[loaded, completed],
         ) as run:
             output = _reconfigure_local_software()
@@ -536,10 +538,10 @@ class LocalSoftwareReconfigurationTests(unittest.TestCase):
     def test_runs_local_script_when_unit_is_not_installed(self):
         from features.cluster.deployment.api import _reconfigure_local_software
 
-        missing = SimpleNamespace(returncode=1, stdout="not-found\n", stderr="")
-        completed = SimpleNamespace(returncode=0, stdout="configured", stderr="")
+        missing = CommandResult(code=1, stdout='not-found\n')
+        completed = CommandResult(stdout='configured')
         with patch(
-            "features.cluster.deployment.api.subprocess.run",
+            'features.cluster.deployment.api.run_local_command',
             side_effect=[missing, completed],
         ) as run:
             output = _reconfigure_local_software()

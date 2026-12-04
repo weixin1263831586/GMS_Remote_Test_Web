@@ -23,7 +23,7 @@ from tools.scripts._common import find_repo_root
 
 ROOT = find_repo_root()
 # Pinned public-guide source revision (the working tree no longer tracks these files).
-GUIDE_COMMIT = "5b2dc3d2374c2a41b1a973249bbe6769583e1c55"
+GUIDE_COMMIT = '58092f3e2ec55f3b5cc63bcc83f8fb706853de20'
 DOCUMENTS = {
     "gms": "Android_GMS_Developer_Guide_CN.md",
     "adv": "Rockchip_Developer_Guide_Android_Package_Registration_CN.md",
