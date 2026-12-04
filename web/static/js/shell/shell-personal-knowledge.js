@@ -1818,7 +1818,8 @@
                 xhr.setRequestHeader('X-GMS-Upload-ID', uploadId);
                 xhr.upload.addEventListener('progress', event => {
                     if (event.lengthComputable && event.total > 0) {
-                        onProgress('uploading', Math.floor(20 * event.loaded / event.total));
+                        onProgress('uploading', Math.floor(20 * event.loaded / event.total),
+                            {stagePercent: Math.floor(100 * event.loaded / event.total)});
                     }
                 });
                 xhr.upload.addEventListener('load', () => onProgress('received', 20));
@@ -1910,9 +1911,9 @@
                             ? ` · 第 ${completed + 1}/${total} 页` : ` · ${completed}/${total} 页`)
                             : Number.isInteger(total) && total > 0 ? ` · 共 ${total} 页` : '';
                         const time = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
-                        const value = phase === 'uploading' ? Math.min(100, Math.floor(percent * 5)) + '%'
+                        const value = phase === 'uploading' ? (progress.stagePercent ?? 0) + '%'
                             : phase === 'complete' ? '100%'
-                            : measured && phase !== 'ocr_retry' ? Math.floor(completed * 100 / total) + '%' : '耗时 ' + time;
+                            : measured && phase !== 'ocr_retry' ? '阶段 ' + Math.floor(completed * 100 / total) + '%' : '耗时 ' + time;
                         kbSetUploadStatus(`${labels[phase] || '处理中'}${pages} · ${i + 1}/${files.length}: ${files[i].name}`, value);
                     });
                     lastDocId = doc.doc_id;
