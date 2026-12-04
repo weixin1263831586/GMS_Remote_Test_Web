@@ -713,20 +713,19 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
             async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
                 doc = await asyncio.to_thread(_service.replace_doc_from_file, user_id, doc_id,
                                               file_path=str(path), filename=name, policy_import=policy_import)
-            if doc and not doc.get("error"):
-                report_upload("finalizing", 95)
+            if not doc:
+                return error_response("文档不存在", 404)
+            if doc.get("error"):
+                return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
+            report_upload("finalizing", 95)
+            if policy_import:
+                try:
+                    await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
+                except (OSError, sqlite3.Error, ValueError):
+                    return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
+            return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
     except ImportedDocumentReadOnlyError as exc:
         return error_response(str(exc), 409)
-    if not doc:
-        return error_response("文档不存在", 404)
-    if doc.get("error"):
-        return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
-    if policy_import:
-        try:
-            await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
-        except (OSError, sqlite3.Error, ValueError):
-            return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
-    return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
 
 
 @personal_router.post("/upload")
@@ -765,18 +764,17 @@ async def upload_doc_file(
                 tags=tags,
                 policy_import=policy_import,
             )
-        if not doc.get("error"):
-            report_upload("finalizing", 95)
-    if doc.get("error"):
-        return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
-    if policy_import and doc.get("import_status") != "existing_version":
-        try:
-            await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
-        except (OSError, sqlite3.Error, ValueError):
-            return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
-    message = {"duplicate": "文件已存在，未重复导入",
-               "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
-    return success_response(data=with_access(doc, request, user_id), message=message)
+        if doc.get("error"):
+            return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
+        report_upload("finalizing", 95)
+        if policy_import and doc.get("import_status") != "existing_version":
+            try:
+                await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
+            except (OSError, sqlite3.Error, ValueError):
+                return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
+        message = {"duplicate": "文件已存在，未重复导入",
+                   "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
+        return success_response(data=with_access(doc, request, user_id), message=message)
 
 
 @personal_router.post("/ask")
