@@ -103,6 +103,17 @@ def audit(path):
             and "pdf-images/" not in sections.get(17, ""),
         "test_tree_page_39_not_duplicated": sections.get(39, "").count("GtsGmscoreHostTestCases") == 1
             and "pdf-images/" not in sections.get(39, ""),
+        "original_bookmarks": len(result.structure.get("bookmarks", [])) == 119
+            and {"title": "各测试套件说明", "level": 2, "page": 55} in result.structure["bookmarks"]
+            and {"title": "CTS-ON-GSI-SOC", "level": 3, "page": 55} in result.structure["bookmarks"],
+        "table_page_55_single_row": any(
+            all(token in line for token in ("android-cts-xxx-arm_64.zip", "run cts-on-gsi-soc",
+                "run retry --retry 0", "run cts-on-gsi-soc -m module_name -t case_name"))
+            for line in sections.get(55, "").splitlines() if line.lstrip().startswith("|")),
+        "media_command_continuations_page_60": bool(re.search(
+            r"run cts -m CtsMediaTestCases[ \t]+\\\n[ \t]*--module-arg",
+            sections.get(60, ""))) and bool(re.search(
+            r"run gts[ \t]+\\\n[ \t]*--module-arg", sections.get(60, ""))),
         "all_88_pages": result.structure["page_count"] == 88 and len(sections) == 88,
         "real_page_progress": [event.get("completed") for event in events
                                if event["phase"] == "exporting"] == list(range(89)),
