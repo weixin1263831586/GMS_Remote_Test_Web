@@ -95,12 +95,13 @@
     window.GmsApi = {
         requireActiveRequest,
         responseError,
-        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, ...init} = {}) {
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, transport = window.fetch, ...init} = {}) {
             if (timeoutMs !== undefined) {
                 const timeout = AbortSignal.timeout(timeoutMs);
                 init.signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
             }
-            const response = await window.fetch(url, init);
+            requireActiveRequest(init.signal);
+            const response = await transport(url, init);
             let result;
             try {
                 result = await response.json();
@@ -116,9 +117,10 @@
                 if (error.elevationRequired && elevation && typeof elevationOwner.requestElevatedAccess === 'function') {
                     const granted = await elevationOwner.requestElevatedAccess(elevation);
                     requireActiveRequest(init.signal);
-                    if (granted) return window.GmsApi.requestJson(url, {...init, requireSuccess});
+                    if (granted) return window.GmsApi.requestJson(url, {...init, requireSuccess, preserveUnauthorizedMessage, transport});
+                    error.elevationDeclined = true;
                 }
-                if (response.status === 401 && !result?.need_password) {
+                if (response.status === 401 && !result?.need_password && !preserveUnauthorizedMessage) {
                     error.message = '登录状态已失效，请刷新后重新登录';
                 }
                 throw error;

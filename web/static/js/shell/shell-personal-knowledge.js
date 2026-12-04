@@ -32,29 +32,22 @@
             docsRequestGeneration: 0,
         };
 
-        function kbApiData(result) {
-            if (result && result.success === false) throw new Error(result.error || '请求失败');
-            return result && result.data !== undefined ? result.data : result;
-        }
-
-        async function kbFetch(url, options, retried = false, transport = fetch) {
-            const response = await transport(url, {credentials: 'same-origin', ...(options || {})});
-            const result = await response.json().catch(() => ({}));
-            if (!retried && (url.startsWith('/api/knowledge/external/') || ((url === '/api/knowledge/upload' || url.endsWith('/versions/upload')) && kbState.policyImport)) && response.status === 403 && result.detail?.elevation_required && typeof window.requestElevatedAccess === 'function') {
-                if (await window.requestElevatedAccess('管理外部知识源')) return kbFetch(url, options, true, transport);
-                throw new Error('已取消管理员验证');
-            }
-            if (!response.ok || result.success === false) {
-                if (response.status === 403 && url.startsWith('/api/knowledge/external/')) {
-                    throw new Error('外部知识源管理需要管理员授权');
+        async function kbFetch(url, options, transport) {
+            const needsElevation = url.startsWith('/api/knowledge/external/')
+                || ((url === '/api/knowledge/upload' || url.endsWith('/versions/upload')) && kbState.policyImport);
+            try {
+                const result = await window.GmsApi.requestJson(url, {
+                    credentials: 'same-origin', ...(options || {}), transport,
+                    elevation: needsElevation ? '管理外部知识源' : undefined,
+                });
+                return result?.data !== undefined ? result.data : result;
+            } catch (error) {
+                if (error.elevationDeclined) error.message = '已取消管理员验证';
+                else if (error.status === 403 && url.startsWith('/api/knowledge/external/')) {
+                    error.message = '外部知识源管理需要管理员授权';
                 }
-                throw new Error(result.error || result.message || result.detail?.message || `HTTP ${response.status}`);
+                throw error;
             }
-            return kbApiData(result);
-        }
-
-        function kbEsc(text) {
-            return String(text == null ? '' : text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
         async function initNotesPage() {
@@ -590,10 +583,10 @@
             if (!box) return;
             box.innerHTML = kbState.spaces.map(sp => `
                 <div class="kb-space-row">
-                    <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
-                        <span class="kb-nav-label" title="${kbEsc(sp.name)}">${kbEsc(sp.name)}</span><span class="kb-nav-count">(${Number(sp.doc_count) || 0})</span>
+                    <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${escapeHtml(sp.space_id)}">
+                        <span class="kb-nav-label" title="${escapeHtml(sp.name)}">${escapeHtml(sp.name)}</span><span class="kb-nav-count">(${Number(sp.doc_count) || 0})</span>
                     </button>
-                    <button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-click="kbDeleteSpace" data-a0="${kbEsc(sp.space_id)}" aria-label="${kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库：' + kbEsc(sp.name)}" title="${kbCanDeleteSpace(sp) ? (kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库') : '无删除权限：公共知识库仅管理员可修改'}"${kbCanDeleteSpace(sp) ? '' : ' disabled'}><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>
+                    <button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-click="kbDeleteSpace" data-a0="${escapeHtml(sp.space_id)}" aria-label="${kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库：' + escapeHtml(sp.name)}" title="${kbCanDeleteSpace(sp) ? (kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库') : '无删除权限：公共知识库仅管理员可修改'}"${kbCanDeleteSpace(sp) ? '' : ' disabled'}><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>
                 </div>
             `).join('');
             kbSyncNavSelection();
@@ -616,10 +609,10 @@
         function kbDocumentNameMarkup(doc) {
             const name = kbDocumentName(doc);
             const suffix = doc.source_file && name.match(/\.[^./\\\s]+$/u);
-            if (!suffix || suffix.index === 0) return kbEsc(name);
+            if (!suffix || suffix.index === 0) return escapeHtml(name);
             return '<span class="kb-file-name"><span class="kb-file-stem">'
-                + kbEsc(name.slice(0, suffix.index)) + '</span><span class="kb-file-suffix">'
-                + kbEsc(suffix[0]) + '</span></span>';
+                + escapeHtml(name.slice(0, suffix.index)) + '</span><span class="kb-file-suffix">'
+                + escapeHtml(suffix[0]) + '</span></span>';
         }
 
         function kbRenderTree() {
@@ -659,18 +652,18 @@
                     const isDoc = n.type === 'doc';
                     const active = (isDoc && n.doc_id === kbState.currentDocId) || (!isDoc && n.node_id === kbState.currentParent);
                     const click = isDoc ? 'kbOpenDoc' : 'kbSelectFolder';
-                    const clickArg = isDoc ? kbEsc(n.doc_id) : kbEsc(n.node_id);
-                    const id = kbEsc(n.node_id);
+                    const clickArg = isDoc ? escapeHtml(n.doc_id) : escapeHtml(n.node_id);
+                    const id = escapeHtml(n.node_id);
                     const expanded = !kbState.collapsedFolders.has(n.node_id);
                     return `
                         <div class="kb-tree-node">
                             <div class="kb-tree-row" data-kb-node="${id}" style="--kb-indent:${Math.min(depth * 14, 56)}px">
-                                ${isDoc ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense kb-folder-toggle" data-kb-toggle="${id}" aria-expanded="${expanded}" aria-controls="kb-children-${id}" aria-label="${expanded ? '折叠' : '展开'}目录：${kbEsc(n.title)}"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg></button>`}
+                                ${isDoc ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense kb-folder-toggle" data-kb-toggle="${id}" aria-expanded="${expanded}" aria-controls="kb-children-${id}" aria-label="${expanded ? '折叠' : '展开'}目录：${escapeHtml(n.title)}"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg></button>`}
                                 <button type="button" class="btn-xs kb-nav-button kb-nav-node${active ? ' is-selected' : ''}" draggable="${canManage && field === 'manual'}" data-click="${click}" data-a0="${clickArg}">
-                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label" title="${kbEsc(kbDocumentName(n))}">${kbDocumentNameMarkup(n)}</span>
+                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label" title="${escapeHtml(kbDocumentName(n))}">${kbDocumentNameMarkup(n)}</span>
                                     ${isDoc ? '' : `<span class="kb-nav-count" title="含子目录的文档总数">(${countDocs(n.node_id)})</span>`}
                                 </button>
-                                ${isDoc || !canManage ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-kb-delete="${id}" aria-label="删除目录：${kbEsc(n.title)}" title="删除目录"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>`}
+                                ${isDoc || !canManage ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-kb-delete="${id}" aria-label="删除目录：${escapeHtml(n.title)}" title="删除目录"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>`}
                             </div>
                             ${isDoc ? '' : `<div id="kb-children-${id}" class="kb-tree-children"${expanded ? '' : ' hidden'}>${render(n.node_id, depth + 1)}</div>`}
                         </div>
@@ -836,8 +829,8 @@
                     return;
                 }
                 box.innerHTML = docs.map(doc => `
-                    <button type="button" class="btn-xs kb-nav-button kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${kbEsc(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${kbEsc(doc.doc_id)}">
-                        <span aria-hidden="true">📄</span><span class="kb-nav-label" title="${kbEsc(kbDocumentName(doc))}">${kbDocumentNameMarkup(doc)}</span>
+                    <button type="button" class="btn-xs kb-nav-button kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${escapeHtml(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${escapeHtml(doc.doc_id)}">
+                        <span aria-hidden="true">📄</span><span class="kb-nav-label" title="${escapeHtml(kbDocumentName(doc))}">${kbDocumentNameMarkup(doc)}</span>
                     </button>
                 `).join('');
                 kbState.docsLoaded = true;
@@ -845,7 +838,7 @@
             } catch (error) {
                 if (requestGeneration !== kbState.docsRequestGeneration) return;
                 if (hadRenderedDocs) showToast('文档列表刷新失败: ' + error.message, 'error');
-                else if (box) box.innerHTML = `<div class="ui-empty-state is-error">加载失败: ${kbEsc(error.message)}</div>`;
+                else if (box) box.innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(error.message)}</div>`;
             } finally {
                 if (requestGeneration === kbState.docsRequestGeneration) {
                     box?.setAttribute('aria-busy', 'false');
@@ -1426,13 +1419,13 @@
             const links = version ? [] : (doc.links || []);
             const attachments = shown.attachments || [];
             info.innerHTML = `
-                <div><b>更新：</b>${kbEsc(formatLocalTimestamp(version?.created_at || doc.updated_at))}</div>
-                <div><b>来源：</b>${kbEsc(doc.source || 'manual')}</div>
-                ${shown.source_file ? `<div><b>原始文件：</b>${kbEsc(shown.source_file)}</div>` : ''}
-                ${shown.original_sha256 ? `<div><b>SHA-256：</b><code>${kbEsc(shown.original_sha256)}</code></div>` : ''}
-                ${shown.summary ? `<div style="margin-top:6px;"><b>摘要：</b>${kbEsc(shown.summary)}</div>` : ''}
-                ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${kbEsc(l.target_type)}" data-link-id="${kbEsc(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${kbEsc(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
-                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" style="display:inline-block;margin:0 4px 4px 0;text-decoration:none;" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${kbEsc(a.original_name)}</a>`).join('')}</div></div>` : ''}
+                <div><b>更新：</b>${escapeHtml(formatLocalTimestamp(version?.created_at || doc.updated_at))}</div>
+                <div><b>来源：</b>${escapeHtml(doc.source || 'manual')}</div>
+                ${shown.source_file ? `<div><b>原始文件：</b>${escapeHtml(shown.source_file)}</div>` : ''}
+                ${shown.original_sha256 ? `<div><b>SHA-256：</b><code>${escapeHtml(shown.original_sha256)}</code></div>` : ''}
+                ${shown.summary ? `<div style="margin-top:6px;"><b>摘要：</b>${escapeHtml(shown.summary)}</div>` : ''}
+                ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${escapeHtml(l.target_type)}" data-link-id="${escapeHtml(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${escapeHtml(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
+                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" style="display:inline-block;margin:0 4px 4px 0;text-decoration:none;" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${escapeHtml(a.original_name)}</a>`).join('')}</div></div>` : ''}
             `;
         }
 
@@ -1563,10 +1556,10 @@
             kbSetDetailsExpanded(true);
             info.innerHTML = `<div data-ui-type-weight="semibold" class="kb-history-heading">版本历史</div>` + (versions.length
                 ? versions.map(version => `<div class="kb-history-row">
-                    <span style="flex:1;">v${version.version_no} · ${kbEsc(formatLocalTimestamp(version.created_at))}<br>${kbEsc(version.title)}</span>
-                    <button class="btn-xs" data-version-id="${kbEsc(version.version_id)}" data-click="kbViewVersion" data-r0="dataset.versionId">查看</button>
-                    ${version.original_attachment_id ? `<a class="btn-xs" download href="${kbEsc(kbOriginalUrl(docId, version.original_attachment_id))}">原文</a>` : ''}
-                    ${kbState.currentDoc?.read_only || !kbCanManageDocument() ? '' : `<button class="btn-xs" data-version-id="${kbEsc(version.version_id)}" data-click="kbRestoreVersion" data-r0="dataset.versionId">恢复</button>`}
+                    <span style="flex:1;">v${version.version_no} · ${escapeHtml(formatLocalTimestamp(version.created_at))}<br>${escapeHtml(version.title)}</span>
+                    <button class="btn-xs" data-version-id="${escapeHtml(version.version_id)}" data-click="kbViewVersion" data-r0="dataset.versionId">查看</button>
+                    ${version.original_attachment_id ? `<a class="btn-xs" download href="${escapeHtml(kbOriginalUrl(docId, version.original_attachment_id))}">原文</a>` : ''}
+                    ${kbState.currentDoc?.read_only || !kbCanManageDocument() ? '' : `<button class="btn-xs" data-version-id="${escapeHtml(version.version_id)}" data-click="kbRestoreVersion" data-r0="dataset.versionId">恢复</button>`}
                   </div>`).join('')
                 : '<div>暂无历史版本</div>');
         }
@@ -1703,6 +1696,7 @@
                 const xhr = new XMLHttpRequest();
                 await window.gmsSendXhr(xhr, options.method, url, options.body, {
                     headers: {'X-GMS-Upload-ID': uploadId},
+                    signal: options.signal,
                     onUploadProgress: event => {
                         if (!event.lengthComputable || event.total <= 0) return;
                         const stagePercent = Math.floor(100 * event.loaded / event.total);
@@ -1711,6 +1705,7 @@
                     },
                 });
                 return {status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
+                    headers: {get: name => xhr.getResponseHeader(name)},
                     json: async () => JSON.parse(xhr.responseText)};
             };
         }
@@ -1742,7 +1737,7 @@
                 }
             }, {interval: 1000, immediate: true});
             try {
-                const doc = await kbFetch(url, {method:'POST', body:form}, false, kbUploadTransport(uploadId, update));
+                const doc = await kbFetch(url, {method:'POST', body:form}, kbUploadTransport(uploadId, update));
                 update('complete', 100);
                 return doc;
             } finally {
@@ -1835,9 +1830,6 @@
                 source: payload.source || 'diagnosis',
                 links: Array.isArray(payload.links) ? payload.links : [],
             };
-            const resp = await fetch('/api/knowledge/docs', {method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body:JSON.stringify(body)});
-            const result = await resp.json().catch(() => ({}));
-            if (!resp.ok || result.success === false) throw new Error(result.error || result.message || '存入知识库失败');
-            return result.data !== undefined ? result.data : result;
+            return kbFetch('/api/knowledge/docs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
         }
         Object.assign(window, {saveToWiki});

@@ -172,12 +172,9 @@ FRONTEND_DIRECT_FETCH_FILES: dict[str, str] = {
     "web/static/js/pages/auth-elevation.js": "elevation prompt triggered by apiCall; must not recurse",
     "web/static/js/pages/device-review-login.js": "device review login runs before the Shell loads api.js",
     "web/static/js/shell/shell-client-identity.js": "client identity detection precedes authentication",
-    "web/static/js/pages/conversational-agent.js": "streaming chat responses need the raw Response body",
     "web/static/js/shell/shell-device-override.js": "config-explorer read-only probes stay silent",
-    "web/static/js/shell/shell-personal-knowledge.js": "iframe workspace posts with its own error surface",
     "web/static/js/shell/aoa-live-screen.js": "live screen stream; raw Response",
     "web/static/js/shell/shell-device-management.js": "device probes use Promise.allSettled and stay silent",
-    "web/static/js/pages/firmware-burn-share.js": "shared burn workspace with its own request helper",
     "web/static/js/pages/firmware-burn-usbip.js": "USB/IP host probe precedes the workspace",
     "web/static/js/pages/report-analysis.js": "analysis runs with its own progress surface",
     "web/static/js/pages/test-suite-browser-files.js": "log-dir analysis upload with its own progress surface",
@@ -276,6 +273,15 @@ def _frontend_xhr_violations() -> list[str]:
 
 
 class FrontendFetchBoundaryTests(unittest.TestCase):
+    def test_shared_loading_animation_has_no_redmine_copy(self):
+        common = (ROOT / 'web/static/js/utils.js').read_text(encoding='utf-8')
+        redmine = (ROOT / 'features/redmine/ui/core.js').read_text(encoding='utf-8')
+        page = (ROOT / 'features/redmine/ui/page.html').read_text(encoding='utf-8')
+        for name in ('loadingOrbitHtml', 'setLoadingOrbit'):
+            self.assertEqual(len(re.findall(r'\bfunction\s+' + name + r'\s*\(', common)), 1)
+            self.assertNotRegex(redmine, r'\bfunction\s+' + name + r'\s*\(')
+        self.assertLess(page.index('/static/js/utils.js'), page.index('/redmine-agent/assets/core.js'))
+
     def test_frontend_direct_fetch_files_are_registered(self):
         direct = set(_frontend_direct_fetch_files())
         unregistered = sorted(direct - FRONTEND_DIRECT_FETCH_FILES.keys())
