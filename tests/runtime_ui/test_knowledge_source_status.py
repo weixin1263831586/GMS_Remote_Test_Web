@@ -795,7 +795,10 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                         expect(page.locator("[data-kb-title-text]")).to_have_text(source.name)
                         expect(page.locator("[data-kb-title-text] .kb-file-suffix")).to_have_text(".pdf")
                         expect(page.locator("#kb-doc-preview")).to_contain_text("Android API Level 33")
-                        expect(page.locator("#kb-doc-preview")).to_contain_text("PDF 第 1 页")
+                        marker = page.locator("#kb-doc-preview .kb-pdf-page-marker")
+                        expect(marker).to_have_text("PDF 第 1 页")
+                        self.assertEqual(marker.bounding_box()["height"], 0)
+                        self.assertNotIn("PDF 第 1 页", page.locator("#kb-doc-outline").inner_text())
                         expect(page.locator("#kb-doc-content")).to_be_hidden()
         finally:
             page.close()
