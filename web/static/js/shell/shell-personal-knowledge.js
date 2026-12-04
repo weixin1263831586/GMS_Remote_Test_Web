@@ -2,6 +2,7 @@
         const kbState = {
             initialized: false,
             initPromise: null,
+            initSignal: null,
             policyImport: false,
             uploadDropBound: false,
             spaces: [],
@@ -51,6 +52,7 @@
         }
 
         async function initNotesPage() {
+            window.GmsPageLifecycle.onDispose('notes', kbCancelPendingDocument);
             if (kbState.initialized) return kbInitializeData();
             kbState.initialized = true;
             const content = document.getElementById('kb-doc-content');
@@ -86,8 +88,10 @@
         }
 
         function kbInitializeData() {
-            if (kbState.initPromise) return kbState.initPromise;
-            const pending = kbRefreshAll();
+            const signal = window.GmsPageLifecycle.signalFor('notes');
+            if (kbState.initPromise && !kbState.initSignal?.aborted) return kbState.initPromise;
+            kbState.initSignal = signal;
+            const pending = kbRefreshAll(signal);
             kbState.initPromise = pending;
             pending.catch(() => {
                 if (kbState.initPromise === pending) kbState.initPromise = null;
@@ -549,9 +553,11 @@
             switchView(saved === 'external' && state.elevated ? 'external' : 'personal');
         }
 
-        async function kbRefreshAll() {
-            await kbLoadSpaces();
-            await Promise.all([kbLoadTree(), kbLoadDocs()]);
+        async function kbRefreshAll(signal = window.GmsPageLifecycle.signalFor('notes')) {
+            await kbLoadSpaces(signal);
+            signal?.throwIfAborted();
+            await Promise.all([kbLoadTree(signal), kbLoadDocs(signal)]);
+            signal?.throwIfAborted();
         }
 
         function kbCanManageSpace() {
@@ -612,9 +618,10 @@
             kbSyncNavSelection();
         }
 
-        async function kbLoadSpaces() {
+        async function kbLoadSpaces(signal = window.GmsPageLifecycle.signalFor('notes')) {
             const generation = ++kbState.spacesRequestGeneration;
-            const data = await kbFetch('/api/knowledge/spaces');
+            const data = await kbFetch('/api/knowledge/spaces', {signal});
+            signal?.throwIfAborted();
             if (generation !== kbState.spacesRequestGeneration) return;
             kbState.spaces = data.spaces || [];
             if (!kbState.spaces.find(s => s.space_id === kbState.currentSpace)) kbState.currentSpace = kbState.spaces[0]?.space_id || '';
@@ -631,10 +638,11 @@
             kbSyncNavSelection();
         }
 
-        async function kbLoadTree() {
+        async function kbLoadTree(signal = window.GmsPageLifecycle.signalFor('notes')) {
             const space = kbState.currentSpace;
             const requestGeneration = ++kbState.treeRequestGeneration;
-            const data = space ? await kbFetch('/api/knowledge/tree?space_id=' + encodeURIComponent(space)) : {nodes: []};
+            const data = space ? await kbFetch('/api/knowledge/tree?space_id=' + encodeURIComponent(space), {signal}) : {nodes: []};
+            signal?.throwIfAborted();
             if (requestGeneration !== kbState.treeRequestGeneration || space !== kbState.currentSpace) return;
             kbState.treeSpace = space;
             kbState.nodes = data.nodes || [];
@@ -832,7 +840,7 @@
             });
         }
 
-        async function kbLoadDocs() {
+        async function kbLoadDocs(signal = window.GmsPageLifecycle.signalFor('notes')) {
             const box = document.getElementById('kb-doc-list');
             const requestGeneration = ++kbState.docsRequestGeneration;
             const tree = document.getElementById('kb-tree');
@@ -858,7 +866,8 @@
             const params = new URLSearchParams({q});
             const url = '/api/knowledge/search?' + params.toString();
             try {
-                const data = await kbFetch(url);
+                const data = await kbFetch(url, {signal});
+                signal?.throwIfAborted();
                 if (requestGeneration !== kbState.docsRequestGeneration) return;
                 const docs = data.docs || data.items || [];
                 if (!box) return;
@@ -875,6 +884,7 @@
                 kbState.docsLoaded = true;
                 kbSyncNavSelection();
             } catch (error) {
+                if (isApiRequestCancelled(error, signal)) throw error;
                 if (requestGeneration !== kbState.docsRequestGeneration) return;
                 if (hadRenderedDocs) showToast('文档列表刷新失败: ' + error.message, 'error');
                 else if (box) box.innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(error.message)}</div>`;
@@ -1400,8 +1410,10 @@
                 try {
                     const url = '/api/knowledge/docs/' + encodeURIComponent(docId)
                         + (revision ? '?revision=' + encodeURIComponent(revision) : '');
-                    const doc = await kbFetch(url, {signal: pending.controller.signal});
-                    if (generation !== kbState.docGeneration) return;
+                    const pageSignal = window.GmsPageLifecycle.signalFor('notes');
+                    const signal = pageSignal ? AbortSignal.any([pageSignal, pending.controller.signal]) : pending.controller.signal;
+                    const doc = await kbFetch(url, {signal});
+                    if (signal.aborted || generation !== kbState.docGeneration) return;
                     kbState.currentDocId = doc.doc_id;
                     kbState.currentSpace = doc.space_id || kbState.currentSpace;
                     kbState.currentNodeId = doc.node_id;
@@ -1416,7 +1428,7 @@
                         kbLoadTree().catch(error => showToast('目录加载失败: ' + error.message, 'error'));
                     }
                 } catch (error) {
-                    if (generation === kbState.docGeneration && !pending.controller.signal.aborted) throw error;
+                    if (generation === kbState.docGeneration && !pending.controller.signal.aborted && !isApiRequestCancelled(error)) throw error;
                 } finally {
                     if (kbState.pendingDoc === pending) {
                         kbState.pendingDoc = null;

@@ -1,4 +1,5 @@
 let atsBackgroundPane = 'runs';
+let atsInitialDataPending = true;
 let atsDialogFocus = null;
 let atsWizardStep = 1;
 let atsReturnToPlanEditor = false;
@@ -138,7 +139,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         url.searchParams.set('tab', target);
         history.replaceState({}, '', url.toString());
     }
-    if (!load) return;
+    if (!load || atsInitialDataPending) return;
     if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));
     if (target === 'plans') loadTestPlans().catch(err => toast(err.message));
@@ -323,7 +324,7 @@ function userIsEditing() {
 let automationRefreshInterval = null;
 let automationRefreshStarted = false;
 async function refreshAutomationActivity(signal) {
-    if (userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
+    if (atsInitialDataPending || userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
     try {
         const options = {signal};
         await loadWorkerStatus(options);
@@ -389,6 +390,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.GmsEmbeddedWorkspace.trackInitialData(loadAll(true))
         .catch(error => toast(error.message))
         .finally(() => {
+            atsInitialDataPending = false;
             document.body.dataset.automationReady = 'true';
             createActions.forEach(button => { button.disabled = false; });
             focusRunFromDeepLink();

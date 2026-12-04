@@ -232,12 +232,14 @@ async function loadDiskArtifactAudit(force = false) {
     if (!alreadyLoaded) {
         tbody.innerHTML = '<tr><td colspan="6" class="table-placeholder">正在扫描运行产物…</td></tr>';
     }
+    const signal = window.GmsPageLifecycle.signalFor('security-audit');
     try {
         // refresh=true bypasses the server-side 60-second snapshot cache.
         // Cache-busting timestamp prevents stale GET responses in browsers/proxies.
         const url = '/api/security-audit/disk-artifacts?refresh=' +
             (force ? 'true' : 'false') + '&_=' + Date.now();
-        const response = await apiCall(url);
+        const response = await apiCall(url, 'GET', null, {signal});
+        signal?.throwIfAborted();
         if (generation !== diskArtifactAuditState.requestGeneration) return false;
         const data = response?.data || {};
         if (!Array.isArray(data.items) || !data.summary) {
@@ -280,6 +282,7 @@ async function loadDiskArtifactAudit(force = false) {
         }
         return true;
     } catch (error) {
+        if (isApiRequestCancelled(error, signal)) return false;
         if (generation !== diskArtifactAuditState.requestGeneration) return false;
         setDiskAuditRefreshState(false, '刷新失败 · ' + (error?.message || '未知错误'));
         if (Number(error?.status) === 403) {

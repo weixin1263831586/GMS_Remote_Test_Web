@@ -1479,12 +1479,12 @@ function initAgentPage() {
         }
     }
 
-    if (!agentModelStatusLoaded) loadAgentModelStatus(true, true);
-    refreshAgentSessionDirectory();
-
+    const tasks = [refreshAgentSessionDirectory()];
+    if (!agentModelStatusLoaded) tasks.push(loadAgentModelStatus(true, true));
     if (agentSessionId) {
-        fetchAgentSession();
+        tasks.push(fetchAgentSession());
     } else {
         renderAgentSession({ status: 'idle', messages: [], steps: [] });
     }
+    return Promise.all(tasks);
 }

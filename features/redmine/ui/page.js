@@ -133,11 +133,10 @@ function syncRedmineStatusRefresh(event) {
     return;
   }
   redmineStatusRefreshInterval ??= window.gmsStartPolling(refreshRedmineAgentStatus, {interval: 10000, immediate: true});
-  // The embedded iframe stays mounted across navigation. Refresh the
-  // Daily Brief and standalone Agent analysis history on re-entry.
-  if (becameVisible && currentTab === 'daily-brief') {
-    loadDailyBrief().catch(function(error) {
-      console.warn('[Redmine] Daily Brief re-entry refresh failed:', error);
+  // A hidden iframe cancels view reads, not server-side analysis jobs.
+  if (becameVisible) {
+    Promise.resolve(switchTab(currentTab)).catch(function(error) {
+      if (error.name !== 'AbortError') console.warn('[Redmine] Re-entry refresh failed:', error);
     });
   }
 }

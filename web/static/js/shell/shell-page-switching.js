@@ -864,7 +864,7 @@
                 await ensureDesktopInitialized();
             }
             if (pageName === 'websites') {
-                await loadToolsList();
+                await loadToolsList(signal);
             }
             if (pageName === 'tools') {
                 await ut_loadToolsList();

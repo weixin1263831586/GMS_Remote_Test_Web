@@ -25,9 +25,10 @@ async function syncToolsToServer() {
     }
 }
 
-async function loadToolsFromServer() {
+async function loadToolsFromServer(signal = window.GmsPageLifecycle.signalFor('websites')) {
     try {
-        const result = await window.GmsApi.requestJson('/api/websites/load');
+        const result = await window.GmsApi.requestJson('/api/websites/load', {signal});
+        signal?.throwIfAborted();
 
         if (result.success && result.tools) {
             debugLog('[ToolsSync] Data loaded from server:', result.last_updated);
@@ -39,6 +40,7 @@ async function loadToolsFromServer() {
             }
         }
     } catch (error) {
+        if (isApiRequestCancelled(error, signal)) throw error;
         console.error('[ToolsSync] Error loading data from server:', error);
     }
 }
