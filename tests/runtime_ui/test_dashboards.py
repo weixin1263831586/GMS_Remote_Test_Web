@@ -958,6 +958,10 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                     expect(frame.locator(tab_selector)).to_be_visible()
                     frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
                     frame.wait_for_function("document.documentElement.dataset.initialDataState === 'loading'")
+                    for _ in range(50):
+                        if pending:
+                            break
+                        page.wait_for_timeout(100)
                     self.assertTrue(pending, "The business request must remain unresolved")
                     header = frame.locator(tab_selector)
                     before = header.bounding_box()
