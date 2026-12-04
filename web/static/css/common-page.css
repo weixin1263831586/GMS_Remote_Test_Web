@@ -734,9 +734,17 @@ body.apk-resizing {
     background: var(--card-bg);
     color: var(--text-primary);
 }
+.kb-editor-toolbar {
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-xs);
+}
+.kb-editor-toolbar > :is(button, a, [data-kb-doc-status]) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
 .kb-editor-toolbar [data-kb-title-text] {
-    flex: 1 1 0;
-    min-width: 0;
+    flex: 1 1 160px;
+    min-width: min(160px, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
