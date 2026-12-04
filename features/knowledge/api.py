@@ -197,12 +197,13 @@ async def create_space(request: Request):
 @handle_api_errors
 async def delete_space(request: Request, space_id: str):
     owner = _user(request)
-    if space_id == PUBLIC_KNOWLEDGE_SPACE:
-        return error_response("公共知识库不允许整体删除", 403)
-    # Exact IDs only: never resolve a legacy alias or create a default space on DELETE.
+    shared = space_id == PUBLIC_KNOWLEDGE_SPACE
+    if shared:
+        owner, _ = storage_scope(_service.store, request, space_id, write=True)
+    # Exact private IDs only: never resolve a legacy alias or create a default space on DELETE.
     if not await asyncio.to_thread(_service.store.delete_space, owner, space_id):
         return error_response("知识库不存在", 404)
-    return success_response(message="知识库已删除")
+    return success_response(message="公共知识库已清空" if shared else "知识库已删除")
 
 
 @personal_router.get("/tree")
