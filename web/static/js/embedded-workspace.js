@@ -45,8 +45,37 @@
     function markReady() {
         if (surfaceReadySent) return;
         surfaceReadySent = true;
+        document.documentElement.dataset.layoutState = 'ready';
         send('embedded-surface-ready');
     }
+
+    // Data settlement is observational; it never gates revealing the layout.
+    // Business loaders keep their own errors, cancellation and retry semantics.
+    let initialDataGeneration = 0;
+    let disposed = false;
+    function trackInitialData(task) {
+        const generation = ++initialDataGeneration;
+        const root = document.documentElement;
+        if (!disposed) root.dataset.initialDataState = 'loading';
+        const finish = state => {
+            if (!disposed && generation === initialDataGeneration) {
+                root.dataset.initialDataState = state;
+            }
+        };
+        return Promise.resolve(task).then(value => {
+            finish('settled');
+            return value;
+        }, error => {
+            finish(error?.name === 'AbortError' ? 'cancelled' : 'error');
+            throw error;
+        });
+    }
+    window.addEventListener('pagehide', event => {
+        if (event.persisted) return;
+        disposed = true;
+        document.documentElement.dataset.layoutState = 'disposed';
+        document.documentElement.dataset.initialDataState = 'disposed';
+    }, {once: false});
 
     function isVisible() {
         return parentSurfaceVisible && !document.hidden;
@@ -98,7 +127,7 @@
     document.addEventListener('visibilitychange', dispatchVisibility);
 
     window.GmsEmbeddedWorkspace = Object.freeze({
-        ready, get: snapshot, update, navigate, markReady, isVisible
+        ready, get: snapshot, update, navigate, markReady, trackInitialData, isVisible
     });
     send('workspace-context-request');
     window.addEventListener('DOMContentLoaded', () => send('workspace-context-request'), {once: true});
