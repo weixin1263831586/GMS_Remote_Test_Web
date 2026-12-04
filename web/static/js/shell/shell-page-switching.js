@@ -883,6 +883,9 @@
 
             // 显示目标页面
             pageEl.classList.add('active');
+            // Non-embedded pages already have their fixed layout in the shell.
+            // data-init-state remains the independent business initialization status.
+            if (!pageEl.querySelector('.embedded-frame-shell')) pageEl.dataset.layoutState = 'ready';
             ensureLazyFrameLoaded(pageName);
             window.GmsWorkspace?.setActivePage(pageName);
             window.GmsWorkspace?.update({origin_page: pageName}, {source: 'navigation'});
