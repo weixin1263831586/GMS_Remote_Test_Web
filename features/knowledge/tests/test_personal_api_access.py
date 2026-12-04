@@ -502,8 +502,8 @@ def test_delete_private_space_cascades_and_preserves_other_corpora(personal_clie
     url = f"/api/knowledge/spaces/{space}"
     for role in ("user", "admin"):
         assert client.delete(url, headers={"X-Owner": "other", "X-Role": role}).status_code == 404
-        assert client.delete("/api/knowledge/spaces/public_knowledge",
-                             headers={"X-Role": role}).status_code == 403
+    assert client.delete("/api/knowledge/spaces/public_knowledge",
+                         headers={"X-Role": "user"}).status_code == 403
     assert client.delete("/api/knowledge/spaces/gms").status_code == 404
     assert client.delete(url).status_code == 200
     assert client.delete(url).status_code == 404
@@ -564,3 +564,43 @@ def test_upload_progress_reaches_parser_thread_and_is_removed_on_failure(persona
     assert response.status_code == 400
     assert seen == [{"phase": "parsing", "percent": 30}]
     assert upload_status("owner", upload_id) is None
+
+
+def test_public_library_clear_requires_admin_and_keeps_fixed_entry(personal_client, monkeypatch):
+    from pathlib import Path
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+
+    client, store, private = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    public = PUBLIC_KNOWLEDGE_SPACE
+    admin = {"X-Role": "admin"}
+    store.ensure_default_spaces(PUBLIC_KNOWLEDGE_OWNER)
+    folder = store.create_folder(PUBLIC_KNOWLEDGE_OWNER, public, "Shared folder")
+    doc = store.create_doc(PUBLIC_KNOWLEDGE_OWNER, space_id=public, parent_id=folder["node_id"],
+                           title="Shared", content_md="shared-clear-token")
+    endpoint = f"/api/knowledge/docs/{doc['doc_id']}"
+    upload = client.post(endpoint + "/attachments", headers=admin,
+                         files={"file": ("shared.txt", b"shared")})
+    assert upload.status_code == 200, upload.text
+    aid = upload.json()["data"]["attachment_id"]
+    original = Path(store.get_attachment(PUBLIC_KNOWLEDGE_OWNER, doc["doc_id"], aid)["path"])
+    version = client.get(endpoint + "/versions").json()["data"]["versions"][0]["version_id"]
+    url = f"/api/knowledge/spaces/{public}"
+    assert client.delete(url).status_code == 403
+    assert client.delete(url, headers={"X-Auth": "agent_token", "X-Scopes": "knowledge.read"}).status_code == 403
+    assert store.get_doc(PUBLIC_KNOWLEDGE_OWNER, doc["doc_id"])
+    assert original.exists()
+    assert client.delete(url, headers=admin).status_code == 200
+    assert not store.list_tree(PUBLIC_KNOWLEDGE_OWNER, public)
+    assert not store.search(PUBLIC_KNOWLEDGE_OWNER, "shared-clear-token")
+    assert not original.exists()
+    assert client.get(endpoint).status_code == 404
+    assert client.get(endpoint + f"/versions/{version}").status_code == 404
+    assert client.get(endpoint + f"/attachments/{aid}/download").status_code == 404
+    assert store.get_doc("owner", private["doc_id"])
+    for headers in ({}, admin):
+        first = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"][0]
+        assert first["space_id"] == public and first["doc_count"] == 0
+    assert client.delete(url, headers=admin).status_code == 200
+    assert client.post("/api/knowledge/docs", headers=admin,
+                       json={"space_id": public, "title": "New shared", "content_md": "new"}).status_code == 200
