@@ -38,6 +38,19 @@ def _unwrap_native(source):
     return re.sub(r"\s+", " ", source).strip()
 
 
+def restore_code_lines(source):
+    """Keep explicit command continuations and join wrapped technical tokens."""
+    source = source.replace("\r\n", "\n").replace("\r", "\n")
+    source = re.sub(r"(?<=[A-Za-z0-9_-])-[ \t]*\n[ \t]*(?=[A-Za-z0-9])", "-", source)
+    source = re.sub(r"(?<=\w)_[ \t]*\n[ \t]*(?=\w)", "_", source)
+    source = re.sub(r"(?m)^([├└]─)[ \t]*\n[ \t]*(?=\S)", r"\1 ", source)
+    if re.match(r"^\s*(?:\$\s+)?run\s+[A-Za-z0-9_-]+(?:\s|$)", source):
+        # Only restore explicit unquoted continuations before options.
+        source = re.sub(r"(?m)(?<!\\)[ \t]+\\[ \t]+(?=--[A-Za-z])", lambda _: " \\\n    ", source)
+        source = re.sub(r"\\[ \t]+\n", lambda _: "\\\n", source)
+    return source
+
+
 def reconcile_text(current, source, *, code=False):
     """Only change whitespace/underscores when the same region proves the text."""
     # PDFium uses U+FFFE in full-page text and U+0002 in bounded text
@@ -52,7 +65,7 @@ def reconcile_text(current, source, *, code=False):
     source = source.replace("\r\n", "\n").replace("\r", "\n").strip()
     if code:
         # Tree drawing prefix can be on a separate physical line.
-        return re.sub(r"(?m)^([├└]─)[ \t]*\n[ \t]*(?=\S)", r"\1 ", source)
+        return restore_code_lines(source)
     return _unwrap_native(source)
 
 
@@ -98,6 +111,97 @@ def _bounds(provenance, height):
 
 def _inside(box, width, height):
     return box and 0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height
+
+
+def _horizontal_rules(paths, box):
+    """Detect native rules spanning most of a table, including segmented lines."""
+    l, b, r, t = box
+    groups = []
+    for x1, y1, x2, y2 in paths:
+        if y2-y1 > 1.5 or y2 < b-3 or y1 > t+3 or x2 <= l or x1 >= r:
+            continue
+        y = (y1+y2)/2
+        group = next((g for g in groups if abs(g[0]-y) <= 1.5), None)
+        if group is None:
+            group = [y, []]
+            groups.append(group)
+        group[1].append((max(l,x1), min(r,x2)))
+    rules = []
+    for y, intervals in groups:
+        end, coverage = l, 0
+        for left, right in sorted(intervals):
+            coverage += max(0, right-max(left,end))
+            end = max(end,right)
+        if coverage >= 0.9*(r-l):
+            rules.append(y)
+    return sorted(rules, reverse=True)
+
+
+def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
+    """Merge inferred rows only within the same native ruled band.
+
+    Unruled, merged-cell or ambiguous tables retain their original structure.
+    """
+    data = table.data
+    cells = list(data.table_cells)
+    nrows, ncols = data.num_rows, data.num_cols
+    if not (2 <= nrows <= 200 and 1 <= ncols <= 40) or len(cells) != nrows*ncols:
+        return
+    grid = {}
+    for cell in cells:
+        row, col = cell.start_row_offset_idx, cell.start_col_offset_idx
+        bounds = _box_bounds(cell.bbox, height)
+        if (not _inside(bounds,width,height) or cell.row_span != 1 or cell.col_span != 1
+                or (row,col) in grid or not (0 <= row < nrows and 0 <= col < ncols)):
+            return
+        grid[row,col] = (cell,bounds)
+    rules = _horizontal_rules(paths, box)
+    if len(rules) < 3:
+        return
+    bands = []
+    for row in range(nrows):
+        centers = [(bounds[1]+bounds[3])/2 for col in range(ncols)
+                   for cell,bounds in [grid[row,col]] if cell.text.strip()]
+        candidates = {i for center in centers for i in range(len(rules)-1)
+                      if rules[i+1]+0.5 < center < rules[i]-0.5}
+        if not centers or len(candidates) != 1:
+            return
+        band = candidates.pop()
+        if any(not rules[band+1]+0.5 < center < rules[band]-0.5 for center in centers):
+            return
+        bands.append(band)
+    if bands != sorted(bands) or len(set(bands)) == nrows:
+        return
+    new_cells = []
+    for idx, band in enumerate(dict.fromkeys(bands)):
+        rows = [row for row,value in enumerate(bands) if value == band]
+        for col in range(ncols):
+            parts = [grid[row,col] for row in rows]
+            cell = parts[0][0]
+            if len(parts) > 1:
+                if any(p[0].column_header != cell.column_header or p[0].row_header != cell.row_header for p in parts):
+                    return
+                nonempty = [p for p in parts if p[0].text.strip()]
+                # Blank inferred cells need not have a meaningful bbox.
+                regions = nonempty or parts
+                left = min(p[1][0] for p in regions)
+                right = max(p[1][2] for p in regions)
+                bottom = min(p[1][1] for p in regions)
+                top = max(p[1][3] for p in regions)
+                current = " ".join(p[0].text.strip() for p in nonempty)
+                source = textpage.get_text_bounded(left,bottom,right,top)
+                if _compact(source) != _compact(current):
+                    return
+                corrected = reconcile_text(current,source) if current else ""
+                bbox = cell.bbox
+                origin = getattr(bbox.coord_origin,"value",bbox.coord_origin)
+                bbox = bbox.model_copy(update={"l":left,"r":right,
+                    "t":height-top if origin == "TOPLEFT" else top,
+                    "b":height-bottom if origin == "TOPLEFT" else bottom})
+                cell = cell.model_copy(update={"text":corrected,"bbox":bbox})
+            new_cells.append(cell.model_copy(update={"start_row_offset_idx":idx,"end_row_offset_idx":idx+1}))
+    data.table_cells = new_cells
+    data.num_rows = len(set(bands))
 
 
 def reconcile_table(table, textpage, width, height):
@@ -174,6 +278,7 @@ def reconcile_native_document(path, document):
                 textpage = page.get_textpage()
                 try:
                     images = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE])]
+                    paths = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH])]
                     items = list(document.iterate_items(page_no=number, traverse_pictures=True))
                     for item, _ in items:
                         prov = getattr(item, "prov", [])
@@ -185,6 +290,7 @@ def reconcile_native_document(path, document):
                         source = textpage.get_text_bounded(*box).replace("\r\n", "\n").strip()
                         label = getattr(item.label, "value", item.label)
                         if label in {"table", "document_index"} and getattr(item, "data", None):
+                            reconcile_wrapped_rows(item, textpage, width, height, paths, box)
                             reconcile_table(item, textpage, width, height)
                             continue
                         if label == "picture":
