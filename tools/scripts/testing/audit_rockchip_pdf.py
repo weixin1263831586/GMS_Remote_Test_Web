@@ -92,6 +92,17 @@ def audit(path):
     coverage = native_coverage(path, sections)
     checks = {
         "native_identifier_coverage_complete": coverage["missing_identifiers"] == 0,
+        "table_page_9": all(token in sections.get(9, "") for token in (
+            "sub-license", "APE_API_KEY", "android-partner-api@company.com")),
+        "table_page_39": all(token in sections.get(39, "") for token in (
+            "android-partner-api@company.com", "/vendor/bin/rockchip_rkp_factory_extraction_tool")),
+        "table_page_55": all(token in sections.get(55, "") for token in (
+            "android-cts-xxx-arm_64.zip", "run retry --retry 0",
+            "run cts-on-gsi-soc -m module_name -t case_name")),
+        "heading_page_17_not_duplicated": sections.get(17, "").count("固件基础配置") == 1
+            and "pdf-images/" not in sections.get(17, ""),
+        "test_tree_page_39_not_duplicated": sections.get(39, "").count("GtsGmscoreHostTestCases") == 1
+            and "pdf-images/" not in sections.get(39, ""),
         "all_88_pages": result.structure["page_count"] == 88 and len(sections) == 88,
         "real_page_progress": [event.get("completed") for event in events
                                if event["phase"] == "exporting"] == list(range(89)),
