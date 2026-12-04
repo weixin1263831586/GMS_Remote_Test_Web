@@ -43,6 +43,9 @@ KINDS = {
 
 # (file, function) -> (kind, why it is not a periodic scheduler, regression test)
 ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
+    ("foundation/document_parser.py", "_parse_isolated"): (
+        OPERATION_POLL, "forwards decoder progress while one isolated PDF parse is in flight", "features/knowledge/tests",
+    ),
     ("foundation/fastboot_workflow.py", "_wait_for_mode"): (CONDITION, "polls adb/fastboot until the device reaches a mode", "features/firmware/tests"),
     ("foundation/loop_watchdog.py", "_watch"): (WATCHDOG, "measures event-loop lag around its own sleep", "tests/unit/test_loop_watchdog.py"),
     ("foundation/ssh_executor.py", "run"): (PUMP, "drains a Paramiko channel until exit and deadline", "features/system/tests/test_ssh_executor.py"),
