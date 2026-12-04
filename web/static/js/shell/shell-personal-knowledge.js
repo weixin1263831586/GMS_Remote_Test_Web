@@ -1683,6 +1683,27 @@
 
         function kbSearch() { kbLoadDocs(); }
 
+        function kbSetUploadStatus(message = '', percent = null) {
+            const status = document.getElementById('kb-upload-status');
+            if (!status) return;
+            if (percent === null) {
+                status.textContent = message;
+                return;
+            }
+            let label = status.querySelector('.kb-upload-label');
+            let value = status.querySelector('.kb-upload-percent');
+            if (!label || !value) {
+                label = document.createElement('span');
+                label.className = 'kb-upload-label';
+                value = document.createElement('span');
+                value.className = 'kb-upload-percent';
+                status.replaceChildren(label, value);
+            }
+            label.textContent = message;
+            label.title = message;
+            value.textContent = `${percent}%`;
+        }
+
         function kbBindUploadDropZone() {
             if (kbState.uploadDropBound) return;
             const zone = document.getElementById('kb-upload-drop-zone');
@@ -1698,7 +1719,7 @@
                 const files = Array.from(event.dataTransfer?.files || []);
                 if (!files.length) return;
                 if (kbState.policyImport && files.some(file => !/\.(pdf|html?)$/i.test(file.name))) {
-                    document.getElementById('kb-upload-status').textContent = '外部规范仅支持 PDF / HTML 文件。';
+                    kbSetUploadStatus('外部规范仅支持 PDF / HTML 文件。');
                     return;
                 }
                 void kbHandleFileSelect({files});
@@ -1730,7 +1751,7 @@
                 document.querySelector('#kb-upload-modal .tech-intro').textContent += ' 当前为公共知识库，文件及历史版本将向所有登录用户开放，请确认有共享授权且不含私人凭据。';
             }
             input.value = '';
-            document.getElementById('kb-upload-status').textContent = '';
+            kbSetUploadStatus();
             ModalManager.open('kb-upload-modal');
         }
         function kbCloseUpload() { ModalManager.close('kb-upload-modal'); }
@@ -1791,15 +1812,14 @@
 
         async function kbHandleFileSelect(input) {
             const files = Array.from(input.files || []);
-            const status = document.getElementById('kb-upload-status');
             if (!files.length || kbState.uploadBusy || kbState.treeBusy) return;
             const target = kbState.versionUploadId;
             if (target ? !kbCanManageDocument() || kbState.currentDocId !== target
                 : kbState.policyImport ? state.currentUser?.role !== 'admin' || !state.elevated : !kbCanManageSpace()) {
-                if (status) status.textContent = '当前知识库只读，无法上传文件。';
+                kbSetUploadStatus('当前知识库只读，无法上传文件。');
                 return;
             }
-            if (target && files.length !== 1) { status.textContent = '更新版本时仅可上传一个文件。'; return; }
+            if (target && files.length !== 1) { kbSetUploadStatus('更新版本时仅可上传一个文件。'); return; }
             const space = kbState.policyImport ? 'gms' : kbState.currentSpace;
             const parent = kbState.policyImport ? '' : kbState.currentParent;
             const generation = kbState.docGeneration;
@@ -1819,7 +1839,7 @@
                         saving: '保存及索引', finalizing: '正在完成', complete: '已完成'};
                     const doc = await kbUploadWithProgress(url, form, (phase, percent) => {
                         const overall = Math.floor((i * 100 + percent) / files.length);
-                        if (status) status.textContent = `${labels[phase] || '处理中'} ${i + 1}/${files.length} · ${overall}%: ${files[i].name}`;
+                        kbSetUploadStatus(`${labels[phase] || '处理中'} ${i + 1}/${files.length}: ${files[i].name}`, overall);
                     });
                     lastDocId = doc.doc_id;
                     if (doc.import_status === 'duplicate') duplicates++;
@@ -1832,7 +1852,7 @@
                 await kbRefreshAll();
                 if (lastDocId && generation === kbState.docGeneration) await kbOpenDoc(lastDocId);
             } catch (e) {
-                if (status) status.textContent = e.message;
+                kbSetUploadStatus(e.message || '上传失败');
             } finally {
                 kbState.uploadBusy = false;
             }
