@@ -85,6 +85,10 @@ def test_import_readonly_version_upload_and_original_integrity(personal_client, 
     assert first.status_code == 200, first.text
     doc = first.json()["data"]
     assert doc["read_only"] and len(doc["original_sha256"]) == 64
+    tree = client.get("/api/knowledge/tree", params={"space_id": doc["space_id"]}).json()["data"]["nodes"]
+    imported = next(node for node in tree if node.get("doc_id") == doc["doc_id"])
+    assert imported["source_file"] == "guide.md"
+    assert imported["title"] == doc["title"]
     path = f"/api/knowledge/docs/{doc['doc_id']}"
     original = path + f"/attachments/{doc['original_attachment_id']}/download"
     assert client.get(original).content == b"# Guide\n\noldtoken"
