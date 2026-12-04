@@ -41,10 +41,15 @@
         send('workspace-navigate', {page, context: patch});
     }
 
+    const headerScript = document.currentScript;
+    const earlyHeader = headerScript?.hasAttribute('data-embedded-header')
+        ? headerScript.previousElementSibling : null;
+
     let surfaceReadySent = false;
     function markReady() {
         if (surfaceReadySent) return;
         surfaceReadySent = true;
+        if (earlyHeader) earlyHeader.inert = false;
         document.documentElement.dataset.layoutState = 'ready';
         send('embedded-surface-ready');
     }
@@ -154,6 +159,21 @@
     window.GmsEmbeddedWorkspace = Object.freeze({
         ready, get: snapshot, update, navigate, markReady, trackInitialData, activateView, beginViewRequest, isVisible
     });
+    if (earlyHeader) {
+        if (window.gmsForceFirstTab) {
+            const tabs = earlyHeader.querySelectorAll('[role="tab"]');
+            tabs.forEach((tab, index) => {
+                const active = index === 0;
+                tab.classList.toggle('active', active);
+                tab.setAttribute('aria-selected', String(active));
+                tab.tabIndex = active ? 0 : -1;
+            });
+        }
+        // Paint the parsed header while the controls await their handlers.
+        earlyHeader.inert = true;
+        document.documentElement.dataset.layoutState = 'painted';
+        send('embedded-header-painted');
+    }
     send('workspace-context-request');
     window.addEventListener('DOMContentLoaded', () => send('workspace-context-request'), {once: true});
 })();

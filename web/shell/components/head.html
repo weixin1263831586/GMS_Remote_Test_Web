@@ -4,7 +4,7 @@
     <meta name="gms-document-actor" content="{{ document_actor | default('anonymous') }}">
     <title>{{ initial_title | default('测试界面 - GMS远程测试') }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-    <link rel="preload" as="script" href="/static/js/browser-session.js?v=3">
+    <link rel="preload" as="script" href="/static/js/browser-session.js?v=4">
     <link rel="preload" as="script" href="/static/js/shell/shell-early-boot.js" fetchpriority="high">
     <link rel="stylesheet" href="/static/css/common.css?v=20261203-auth-upload-compact" data-shell-styles>
     <link rel="stylesheet" href="/static/css/markdown.css?v=20261203-code-metadata" data-shell-styles>
@@ -69,7 +69,7 @@
     <script src="/static/js/shell/shell-device-uiaction.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-config-viewer.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-override.js?v=20261130-click-feedback" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-page-switching.js?v=20261204-lifecycle-retry" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-page-switching.js?v=20261204-header-paint" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-knowledge-outline.js?v=20261204-pdf-bookmarks" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-personal-knowledge.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-main.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
@@ -92,7 +92,7 @@
     <!-- 加载全局状态 - 通知中心与页面脚本依赖，须先于其执行 -->
     <script src="/static/js/state.js?v=20261203-identity-closure" defer></script>
     <!-- 用户级 Worker/设备/套件/任务上下文，供主页面与各 iframe 共用。 -->
-    <script src="/static/js/workspace-context.js?v=20261204-lifecycle-retry" defer></script>
+    <script src="/static/js/workspace-context.js?v=20261204-header-paint" defer></script>
     <!-- Shell 模块（自 navigation.js 拆分）：日志/轮询/通用 UI 反馈，
          依赖 state.js 与 api.js，必须在 navigation.js 之前加载 -->
     <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
@@ -159,7 +159,7 @@
     <script src="/static/js/navigation.js?v=20261204-lifecycle-closure" defer crossorigin="anonymous"></script>
 
     <!-- 立即执行脚本，防止页面闪屏和导航栏跳转 -->
-<script src="/static/js/browser-session.js?v=3"></script>
+<script src="/static/js/browser-session.js?v=4"></script>
 <script src="/static/js/shell/shell-early-boot.js" fetchpriority="high"></script>
     <style>
         .sidebar-brand { cursor: pointer; user-select: none; }

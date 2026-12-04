@@ -247,7 +247,7 @@ function setStatusFilter(status, {persist = true, load = true} = {}) {
 
 // page.html 先绘制默认骨架；脚本加载后、首批 API 请求前恢复当前标签页状态，
 // 避免刷新时先触发错误面板的额外请求或覆盖已保存筛选。
-switchWorkflowPane(activeWorkflowPane, {persist: false, load: false});
+switchWorkflowPane(activeWorkflowPane, {persist: window.gmsForceFirstTab, load: false});
 setStatusFilter(atsStatus, {persist: false, load: false});
 restoreRunHistoryControls();
 
@@ -428,7 +428,7 @@ function focusRunFromDeepLink() {
     } catch (_error) { return; }
     const runId = String(stashed?.id || '').trim();
     const age = Date.now() - Number(stashed?.ts || 0);
-    if (!runId || age < 0 || age > 60000) return;
+    if (window.gmsForceFirstTab || !runId || age < 0 || age > 60000) return;
     loadEvents(runId).catch(() => {});
 }
 

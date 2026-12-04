@@ -406,6 +406,18 @@
             else reveal();
         }
 
+        function markLazyFrameHeaderPainted(frame) {
+            const shell = frame?.closest('.embedded-frame-shell');
+            if (shell?.dataset.frameState !== 'loading' || !canLoadLazyFrame()
+                    || frame.contentDocument?.documentElement?.dataset.layoutState !== 'painted') return;
+            // Paint the real header before the rest of the iframe scripts settle.
+            // Focus and final layout readiness still use embedded-surface-ready.
+            shell.dataset.frameHasContent = 'true';
+            const page = frame.closest('.page-content');
+            if (page) page.dataset.layoutState = 'painted';
+        }
+        window.markLazyFrameHeaderPainted = markLazyFrameHeaderPainted;
+
         function markLazyFrameReady(frame) {
             if (!frame) return;
             frame.dataset.surfaceReadyReceived = 'true';

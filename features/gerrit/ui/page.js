@@ -543,6 +543,10 @@ async function checkGerritRoute() {
   }
 }
 restoreGerritProfileState();
+if (window.gmsForceFirstTab) {
+  currentTab = 'department';
+  saveGerritProfileState();
+}
 if (!['personal', 'department', 'query'].includes(currentTab)) currentTab = 'personal';
 renderGerritTabSelection();
 renderHeaderTabControls();

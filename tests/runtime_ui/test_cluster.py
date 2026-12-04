@@ -322,8 +322,8 @@ class RuntimeClusterTests(RuntimeUiHarness):
                 })
             )""")
             self.assertEqual(cluster.evaluate(
-                "sessionStorage.getItem('gms_cluster_force_dashboard_once')"
-            ), "1")
+                "gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"
+            ), "cluster")
             page.reload(wait_until="domcontentloaded")
             self.close_initial_modals(page)
             cluster = self.frame_for(page, "#cluster-frame")
@@ -333,7 +333,7 @@ class RuntimeClusterTests(RuntimeUiHarness):
             expect(cluster.locator("#tab-dashboard")).to_be_visible()
             expect(cluster.locator("#tab-management")).to_be_hidden()
             self.assertEqual(cluster.evaluate(
-                "sessionStorage.getItem('gms_cluster_force_dashboard_once')"
+                "gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"
             ), None)
             self.assertNotIn("tab=management", cluster.evaluate("location.search"))
 

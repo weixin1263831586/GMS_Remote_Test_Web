@@ -274,7 +274,9 @@
         }
         const page = sourcePageForWindow(event.source);
         if (!page) return;
-        if (event.data.type === 'embedded-surface-ready') {
+        if (event.data.type === 'embedded-header-painted') {
+            window.markLazyFrameHeaderPainted?.(frameForPage(page));
+        } else if (event.data.type === 'embedded-surface-ready') {
             window.markLazyFrameReady?.(frameForPage(page));
         } else if (event.data.type === 'workspace-context-request') {
             postToFrame(page);

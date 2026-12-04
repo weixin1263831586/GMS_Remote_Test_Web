@@ -927,6 +927,7 @@
     async function initialize() {
         bindEvents();
         const initialWorkspace = readWorkspace();
+        if (window.gmsForceFirstTab) initialWorkspace.activeView = 'ports';
         window.GmsEmbeddedWorkspace.markReady();
         await window.GmsEmbeddedWorkspace.trackInitialData((async () => {
             await loadAuthStatus();

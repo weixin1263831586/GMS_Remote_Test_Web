@@ -80,7 +80,8 @@ if (redmineAnalysisOnly) {
   });
   restoreRedmineProfileState();
   switchCaseView(caseView, {persist: false, load: false});
-  var initialTab = new URLSearchParams(window.location.search).get('tab') || (window.sessionStorage.getItem('redmineLastTab') || 'stats');
+  var initialTab = window.gmsForceFirstTab ? 'department' :
+    new URLSearchParams(window.location.search).get('tab') || (window.sessionStorage.getItem('redmineLastTab') || 'stats');
   if (!document.getElementById('tab-' + initialTab)) initialTab = 'stats';
   var initialQuery = new URLSearchParams(window.location.search).get('issue') || new URLSearchParams(window.location.search).get('q') || '';
   if (initialQuery) {

@@ -960,6 +960,80 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_hard_reload_renders_first_workspace_tab_before_page_script(self):
+        for workspace, script_path, key, saved, private in (
+            ("redmine-agent", "/redmine-agent/assets/page.js", "redmineLastTab", "issues", False),
+            ("cluster", "/cluster/page.js", "gms_cluster_active_tab", "management", False),
+            ("gerrit-dashboard", "/gerrit-dashboard/page.js", "gerritCurrentTab", "query", True),
+            ("automation", "/automation/page.js", "gms_automation_workflow_pane", "plans", True),
+            ("devices-console", "/devices-console/page.js", "gms_serial_console_workspace_v1", json.dumps({
+                "portKeys": ["ttyUSB0"], "activeView": "console", "activeKey": "ttyUSB0",
+            }), True),
+        ):
+            with self.subTest(workspace=workspace):
+                page = self.new_page()
+                held_dialog = []
+                held_page = []
+                try:
+                    self.goto_shell(page)
+                    if workspace == "devices-console":
+                        page.route("**/api/devices/console/ports", lambda route: route.fulfill(json={
+                            "success": True, "data": {"ports": [{
+                                "port_key": "ttyUSB0", "devname": "/dev/ttyUSB0", "online": True,
+                                "binding": {"label": "Test serial port", "baudrate": 115200},
+                            }]},
+                        }))
+                    selector = f"#{workspace}-frame"
+                    page.evaluate("name => switchPage(name)", workspace)
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame = self.frame_for(page, selector)
+                    if workspace == "devices-console":
+                        frame.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+                    frame.evaluate("""args => {
+                        const [key, value, privateKey] = args;
+                        (privateKey ? gmsPrivateSessionStorage : sessionStorage).setItem(key, value);
+                    }""", [key, saved, private])
+                    shortcut_target = frame if private else page
+                    shortcut_target.evaluate("""() => window.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'R', ctrlKey: true, shiftKey: true, bubbles: true
+                    }))""")
+                    page.route(
+                        "**/static/js/modal-lifecycle.js?*",
+                        lambda route, _request, held_dialog=held_dialog: (
+                            held_dialog.append(route) if route.request.frame.parent_frame else route.fallback()
+                        ),
+                    )
+                    page.route(
+                        "**" + script_path + "?*",
+                        lambda route, _request, held_page=held_page: held_page.append(route),
+                    )
+                    page.reload(wait_until="domcontentloaded")
+
+                    tabs = page.frame_locator(selector).locator("header .workspace-tabs")
+                    first = tabs.locator('[role="tab"]').first
+                    expect(tabs).to_be_visible()
+                    expect(first).to_have_attribute("aria-selected", "true")
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "loading")
+                    expect(page.locator(f"#page-{workspace}")).to_have_attribute("data-layout-state", "painted")
+                    for routes in (held_dialog, held_page):
+                        for _ in range(50):
+                            if routes:
+                                break
+                            page.wait_for_timeout(100)
+                        self.assertTrue(routes, "The iframe script must still be intercepted")
+                        expect(tabs).to_be_visible()
+                        for route in routes:
+                            route.continue_()
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame = self.frame_for(page, selector)
+                    self.assertTrue(frame.evaluate("window.gmsForceFirstTab"))
+                    expect(first).to_have_attribute("aria-selected", "true")
+                    if workspace == "devices-console":
+                        expect(frame.locator(".console-tab")).to_have_count(1)
+                        expect(first).to_have_attribute("aria-selected", "true")
+                finally:
+                    page.close()
+
     def test_embedded_layout_ready_while_initial_business_requests_are_pending(self):
         """Fixed headers must not depend on a successful business response."""
         for workspace, api_path, tab_selector in (

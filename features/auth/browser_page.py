@@ -17,5 +17,5 @@ def browser_session_page(request: Request, html: str) -> HTMLResponse:
     """Attach the shared browser session runtime before workspace scripts."""
     actor = escape(browser_actor_key(get_authenticated_user(request)), quote=True)
     head = (f'<head><meta name="gms-document-actor" content="{actor}">\n'
-            '<script src="/static/js/browser-session.js?v=3"></script>\n')
+            '<script src="/static/js/browser-session.js?v=4"></script>\n')
     return HTMLResponse(html.replace("<head>", head, 1), headers={"Cache-Control": "private, no-store"})

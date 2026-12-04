@@ -25,7 +25,7 @@ let buildPasswordCache = {};
 let testSuites = [];
 let connectedDevices = [];
 let selectedBuildJobId = '';
-let activeWorkflowPane = restoreAutomationViewValue(
+let activeWorkflowPane = window.gmsForceFirstTab ? 'runs' : restoreAutomationViewValue(
     'tab', AUTOMATION_WORKFLOW_STORAGE_KEY, AUTOMATION_WORKFLOW_PANES, 'runs'
 );
 if (activeWorkflowPane === 'events') activeWorkflowPane = 'runs';

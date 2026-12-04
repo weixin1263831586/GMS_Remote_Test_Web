@@ -342,5 +342,46 @@
         removeItem: key => window.gmsRemovePrivateStorage(key, true),
     });
 
+    const workspaceRefreshParams = {
+        'redmine-agent': ['tab', 'issue', 'q'],
+        cluster: ['tab'],
+        'gerrit-dashboard': ['tab'],
+        automation: ['tab', 'run'],
+        'devices-console': [],
+    };
+    const workspaceName = location.pathname.replace(/^\/|\/$/g, '');
+    const isWorkspace = Object.hasOwn(workspaceRefreshParams, workspaceName);
+    const firstTabKey = 'gms_workspace_first_tab';
+    const forceFirstTab = isWorkspace
+        && window.gmsPrivateSessionStorage.getItem(firstTabKey) === workspaceName;
+    window.gmsForceFirstTab = forceFirstTab;
+    if (forceFirstTab) {
+        window.gmsPrivateSessionStorage.removeItem(firstTabKey);
+        const url = new URL(location.href);
+        for (const parameter of workspaceRefreshParams[workspaceName]) {
+            url.searchParams.delete(parameter);
+        }
+        history.replaceState(history.state, '', url);
+    }
+
+    const isShell = document.documentElement.dataset.uiTypeRoot === 'shell';
+    if (isShell || isWorkspace) window.addEventListener('keydown', event => {
+        const key = String(event.key || '').toLowerCase();
+        const hardRefresh = ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'r')
+            || (event.ctrlKey && key === 'f5');
+        if (!hardRefresh) return;
+        const page = isShell
+            ? document.querySelector('.page-content.active')?.id.slice(5) || window.__targetPage
+            : workspaceName;
+        try {
+            for (const key of ['gms_devices_view', 'gms_users_view', 'gms_audit_view', 'gms_knowledge_view']) {
+                sessionStorage.removeItem(key);
+            }
+        } catch (_) {}
+        if (Object.hasOwn(workspaceRefreshParams, page)) {
+            window.gmsPrivateSessionStorage.setItem(firstTabKey, page);
+        }
+    }, true);
+
     if (actor !== documentActor) reloadIdentity();
 })();
