@@ -292,7 +292,8 @@ def _bundle_document(user_id: str, doc_id: str, document: dict) -> dict:
     if suffix == ".pdf":
         artifact = _service.store.get_pdf_artifact(user_id, doc_id, version_id=document.get("version_id"),
                                                    expected_markdown=document.get("content_md"))
-        return {**document, "bundle_assets": pdf_assets(artifact)}
+        return {**document, "bundle_assets": pdf_assets(artifact),
+                "pdf_bookmarks": (artifact or {}).get("bookmarks", [])}
     if suffix != ".zip":
         return document
     attachment_id = document.get("original_attachment_id")
