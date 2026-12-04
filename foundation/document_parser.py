@@ -26,7 +26,7 @@ MAX_PDF_PAGES = 500
 MAX_PDF_BYTES = 100 * 1024 * 1024
 MAX_PDF_CHARS = 5_000_000
 MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v3"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v4"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
@@ -111,7 +111,7 @@ def _convert(path: Path, *, full_page: bool = False, page_range=None):
 def _markdown(document, number: int) -> str:
     # Preserve original identifiers, e.g. PRODUCT_SHIPPING_API_LEVEL.
     return document.export_to_markdown(
-        page_no=number, escape_underscores=False,
+        page_no=number, escape_underscores=False, traverse_pictures=True,
     ).strip()
 
 
@@ -125,7 +125,7 @@ def _picture_markdown(document, number, assets):
     from docling_core.types.doc import ImageRefMode
 
     markdown = document.export_to_markdown(page_no=number, escape_underscores=False,
-                                           image_mode=ImageRefMode.EMBEDDED).strip()
+                                           image_mode=ImageRefMode.EMBEDDED, traverse_pictures=True).strip()
 
     def replace(match):
         alt, kind, encoded = match.groups()
@@ -213,6 +213,9 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             document = _convert(path)
             if set(document.pages) != set(range(1, count + 1)):
                 raise PdfParseError("PDF 解析页码不完整")
+            from foundation.pdf_native_fidelity import reconcile_native_document
+
+            reconcile_native_document(path, document)
             parts = []
             page_map = []
             # Native Docling JSON retains layout, provenance, table cells and
