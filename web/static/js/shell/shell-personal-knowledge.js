@@ -1009,7 +1009,6 @@
                 preview.append(empty);
             }
             kbRenderOutline(preview, reading, shown.title, shown.pdf_bookmarks);
-            root.querySelector('[data-kb-readonly]').hidden = !readonly;
             root.querySelector('[data-click="kbSaveDoc"]').hidden = !editing;
             root.querySelector('[data-click="kbStartEdit"]').hidden = !reading || readonly;
             root.querySelector('[data-click="kbCancelEdit"]').hidden = !editing;
@@ -1036,18 +1035,31 @@
                     originalPreview.hidden = false;
                 }
             }
-            const label = root.querySelector('[data-kb-readonly]');
-            label.textContent = version ? '历史版本 v' + version.version_no : doc?.visibility === 'public' ? '公共 · 只读' : '只读';
-            kbUpdateDocumentFooter();
+            kbUpdateDocumentStatus();
         }
 
-        function kbUpdateDocumentFooter() {
-            const footer = document.querySelector('[data-kb-doc-footer]');
-            if (!footer || !kbState.currentDoc) return;
+        function kbUpdateDocumentStatus() {
+            const status = document.querySelector('[data-kb-doc-status]');
+            if (!status) return;
             const doc = kbState.currentDoc;
-            footer.textContent = !kbCanManageDocument(doc) ? '公共知识库 · 只读' : kbState.historyVersion ? '历史版本 · 正文只读'
+            status.hidden = !doc;
+            if (!doc) {
+                status.textContent = '';
+                status.removeAttribute('title');
+                return;
+            }
+            const version = kbState.historyVersion;
+            const publicDoc = doc.visibility === 'public' || doc.space_id === 'public_knowledge';
+            const readOnly = !kbCanManageDocument(doc) || doc.read_only;
+            const detail = version ? '历史版本 v' + version.version_no + ' · 正文只读'
+                : !kbCanManageDocument(doc) ? (publicDoc ? '公共知识库 · 只读' : '文档 · 只读')
                 : doc.read_only ? (doc.original_sha256 ? '导入文档 · 正文只读' : '导入文档 · 正文只读 · 原件版本待核验')
                 : '自建文档 · ' + (kbState.editing ? (kbState.draftPreview ? '编辑预览' : '编辑模式') : '阅读模式');
+            status.textContent = version ? 'v' + version.version_no + ' · 只读'
+                : readOnly ? (publicDoc ? '公共 · 只读' : '只读')
+                : kbState.editing ? (kbState.draftPreview ? '预览' : '编辑中') : '阅读';
+            status.title = detail;
+            status.setAttribute('aria-label', detail);
         }
 
         function kbConfirmDiscard() {
@@ -1089,7 +1101,7 @@
                 editor.focus();
             }
             document.querySelector('#kb-editor [data-click="kbToggleDraftPreview"]').textContent = kbState.draftPreview ? '继续编辑' : '预览';
-            kbUpdateDocumentFooter();
+            kbUpdateDocumentStatus();
         }
 
         function kbReadableMarkdown(shown) {
@@ -1225,7 +1237,7 @@
             kbState.currentNodeId = '';
             kbState.dirty = false;
             kbSyncNavSelection();
-            kbSetInfoStatus('选择或新建一篇文档。', false);
+            kbSetInfoAvailable(false);
             document.querySelector('[data-kb-doc-info]')?.replaceChildren();
             const history = document.querySelector('[data-kb-doc-history]');
             if (history) {
@@ -1389,13 +1401,13 @@
             if (info) info.hidden = !expanded;
             if (toggle) {
                 toggle.setAttribute('aria-expanded', String(expanded));
-                toggle.textContent = expanded ? '收起' : '展开';
+                toggle.textContent = expanded ? '收起' : '详情';
+                toggle.title = expanded ? '收起文档详情' : '展开文档详情';
             }
         }
 
-        function kbSetInfoStatus(message, available = true) {
-            const footer = document.querySelector('[data-kb-doc-footer]');
-            if (footer) footer.textContent = message;
+        function kbSetInfoAvailable(available = true) {
+            kbUpdateDocumentStatus();
             for (const control of document.querySelectorAll('#page-notes [data-kb-info-toggle], #page-notes [data-click="kbShowHistory"]')) {
                 control.hidden = !available;
             }
@@ -1405,10 +1417,7 @@
         function kbRenderInfo(doc) {
             const version = kbState.historyVersion;
             const shown = version || doc;
-            kbSetInfoStatus(version ? '历史版本 · 正文只读' : doc.read_only
-                ? (doc.original_sha256 ? '导入文档 · 正文只读' : '导入文档 · 正文只读 · 原件版本待核验')
-                : '自建文档 · 阅读模式');
-            kbUpdateDocumentFooter();
+            kbSetInfoAvailable();
             const info = document.querySelector('[data-kb-doc-info]');
             const history = document.querySelector('[data-kb-doc-history]');
             if (history && !version) {
