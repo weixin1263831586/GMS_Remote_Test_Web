@@ -29,7 +29,7 @@ MAX_PDF_PAGES = 500
 MAX_PDF_BYTES = 100 * 1024 * 1024
 MAX_PDF_CHARS = 5_000_000
 MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v5"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v6"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
@@ -96,6 +96,38 @@ def _page_count(path: Path) -> int:
     if not 0 < count <= MAX_PDF_PAGES:
         raise PdfParseError("PDF 页数超出限制")
     return count
+
+
+def _pdf_bookmarks(path: Path, page_count: int) -> list[dict]:
+    """Read embedded author bookmarks; never derive an outline from OCR labels."""
+    if not path.is_file():
+        return []
+    from pypdf import PdfReader
+
+    result = []
+    try:
+        with path.open("rb") as stream:
+            reader = PdfReader(stream)
+            def visit(entries, level):
+                if level > 32:
+                    return
+                for entry in entries:
+                    if len(result) >= 2000:
+                        return
+                    if isinstance(entry, list):
+                        visit(entry, level + 1)
+                        continue
+                    title = getattr(entry, "title", "")
+                    if not isinstance(title, str) or not title.strip() or len(title) > 1000 or has_broken_text(title):
+                        continue
+                    page = reader.get_destination_page_number(entry)
+                    if isinstance(page, int) and 0 <= page < page_count:
+                        result.append({"title": title.strip(), "level": level, "page": page + 1})
+            visit(reader.outline, 1)
+    except Exception as exc:
+        logger.warning("PDF bookmark extraction unavailable: %s", type(exc).__name__)
+        return []
+    return result
 
 
 def _convert(path: Path, *, full_page: bool = False, page_range=None):
@@ -312,7 +344,8 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
             if not any(page["status"] == "text" for page in page_map):
                 raise PdfParseError("PDF OCR 后仍无可检索文本")
             structure = {"parser_revision": PDF_PARSER_REVISION, "page_count": count,
-                         "pages": page_map, "native": native, "ocr_overrides": overrides, "assets": assets}
+                         "pages": page_map, "native": native, "ocr_overrides": overrides, "assets": assets,
+                         "bookmarks": _pdf_bookmarks(path, count) if include_structure else []}
             if include_structure and len(json.dumps(structure, ensure_ascii=False).encode("utf-8")) > MAX_STRUCTURE_BYTES:
                 raise PdfParseError("PDF 结构化解析产物超过大小限制")
             return ParsedPdf("\n\n".join(parts), structure if include_structure else {})
