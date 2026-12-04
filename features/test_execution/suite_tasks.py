@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.processes import settle_reader_future, start_async_process, terminate_process_tree
 from foundation.task_lifecycle import (
     TaskKindContract,
     TaskPhase,
@@ -262,7 +263,7 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
 
     process = None
     try:
-        process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        process = await start_async_process(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         buffer = ""
         while True:
             chunk = await process.stderr.read(4096)
@@ -308,12 +309,11 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
         update_suite_task(task_id, status="completed", progress=100, downloaded_size=file_size, archive_path=archive_path, speed_bps=0, message=f"Download complete: {filename}")
     except asyncio.CancelledError:
         if process and process.returncode is None:
-            process.terminate()
+            draining = asyncio.create_task(process.communicate())
             try:
-                await asyncio.wait_for(process.wait(), timeout=5)
-            except asyncio.TimeoutError:
-                process.kill()
-                await process.wait()
+                await terminate_process_tree(process)
+            finally:
+                await settle_reader_future(draining)
         update_suite_task(
             task_id,
             status="recovering",
@@ -323,8 +323,11 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
         raise
     except Exception as e:
         if process and process.returncode is None:
-            process.kill()
-            await process.wait()
+            draining = asyncio.create_task(process.communicate())
+            try:
+                await terminate_process_tree(process, grace=0.1)
+            finally:
+                await settle_reader_future(draining)
         # 任务 error 会随任务状态接口回传给所有者：原文只进日志。
         logger.error(f"[Suite Download] Failed: {e}", exc_info=True)
         update_suite_task(

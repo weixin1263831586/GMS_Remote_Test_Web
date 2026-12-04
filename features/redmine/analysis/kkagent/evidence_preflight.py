@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from features.kkagent import child_env, settle_reader_future, terminate_process_tree
+from foundation.processes import start_async_process
 
 from .preflight import GMS_SELFCHECK_SCRIPT
 
@@ -116,12 +117,11 @@ async def _run_readonly_command(
     communicate: asyncio.Future | None = None
     cancel_watch: asyncio.Future | None = None
     try:
-        process = await asyncio.create_subprocess_exec(
+        process = await start_async_process(
             *command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=child_env(env_extra),
-            start_new_session=os.name == "posix",
         )
         communicate = asyncio.ensure_future(process.communicate())
         if should_cancel is not None:

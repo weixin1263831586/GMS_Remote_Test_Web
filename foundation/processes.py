@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
@@ -9,6 +10,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 
 from foundation.command_result import CommandResult
 from foundation.redaction import redact_sensitive_text
@@ -414,3 +416,68 @@ def stop_detached_process(process: subprocess.Popen, *, timeout: float = 3.0) ->
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=timeout)
+
+
+PROCESS_STOP_GRACE_SECONDS = 5.0
+
+
+async def terminate_process_tree(process: asyncio.subprocess.Process, *, grace: float = PROCESS_STOP_GRACE_SECONDS) -> None:
+    """TERM→grace→KILL 并回收独立进程组。"""
+    if process.returncode is not None:
+        return
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    else:  # pragma: no cover - Windows fallback
+        process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), timeout=grace)
+        return
+    except asyncio.TimeoutError:
+        pass
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:  # pragma: no cover - Windows fallback
+        process.kill()
+    await process.wait()
+
+
+async def settle_reader_future(reader: asyncio.Future[Any]) -> None:
+    """回收 communicate/gather，避免其异常在 event loop 关闭后泄漏。"""
+    if not reader.done():
+        # 子进程已在调用前收敛；此时取消仅剩的 pipe reader
+        # 比无界等待更稳健，也不会遗留孤儿子进程。
+        reader.cancel()
+    try:
+        await reader
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        # 与正常 cancel 区分：reader 自身异常（pipe 损坏/解码失败等）
+        # 直接影响实时分析轨迹与 session replay 的故障定位，必须可观测。
+        logger.debug("Subprocess stream reader failed", exc_info=True)
+
+
+async def start_async_process(*argv: str, **options: Any) -> asyncio.subprocess.Process:
+    """Create an independent argv-only subprocess; reclaim cancelled startups."""
+    options["start_new_session"] = os.name == "posix"
+    pending = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **options))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        try:
+            process = await pending
+        except Exception:
+            logger.debug("Cancelled subprocess startup failed", exc_info=True)
+        else:
+            draining = asyncio.create_task(process.communicate())
+            try:
+                await terminate_process_tree(process)
+            finally:
+                await settle_reader_future(draining)
+        raise

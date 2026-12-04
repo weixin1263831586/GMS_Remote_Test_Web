@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import tempfile
@@ -6,7 +7,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from foundation.processes import run_local_command, run_local_stream, start_detached_process, stop_detached_process
+from foundation.processes import run_local_command, run_local_stream, start_detached_process, stop_detached_process, start_async_process, terminate_process_tree
 
 
 class ProcessHelperTests(unittest.TestCase):
@@ -200,3 +201,48 @@ class ProcessHelperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AsyncProcessHelperTests(unittest.IsolatedAsyncioTestCase):
+    async def test_async_process_uses_group_and_reaps_on_stop(self):
+        process = await start_async_process(sys.executable, "-c", "import time; time.sleep(300)")
+        try:
+            if os.name == "posix":
+                self.assertEqual(os.getpgid(process.pid), process.pid)
+            await terminate_process_tree(process)
+            self.assertIsNotNone(process.returncode)
+            await terminate_process_tree(process)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+    async def test_cancellation_during_start_reaps_late_child(self):
+        launched = asyncio.Event()
+        release = asyncio.Event()
+        original = asyncio.create_subprocess_exec
+        children = []
+
+        async def delayed(*args, **kwargs):
+            process = await original(*args, **kwargs)
+            children.append(process)
+            launched.set()
+            await release.wait()
+            return process
+
+        with patch("asyncio.create_subprocess_exec", side_effect=delayed):
+            task = asyncio.create_task(start_async_process(
+                sys.executable, "-c", "import time; time.sleep(300)"))
+            try:
+                await asyncio.wait_for(launched.wait(), 5)
+                task.cancel()
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 10)
+                self.assertIsNotNone(children[0].returncode)
+            finally:
+                release.set()
+                for child in children:
+                    if child.returncode is None:
+                        child.kill()
+                        await child.wait()

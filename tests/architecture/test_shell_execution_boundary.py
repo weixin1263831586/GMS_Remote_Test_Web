@@ -117,6 +117,20 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
                             and isinstance(node.value, ast.Name) and node.value.id == "run_periodic_sync"
                             for node in ast.walk(tree)))
 
+    def test_migrated_async_process_consumers_use_foundation(self):
+        for relative in (
+            "features/kkagent/session.py",
+            "features/redmine/analysis/kkagent/analyzer.py",
+            "features/redmine/analysis/kkagent/evidence_preflight.py",
+            "features/test_execution/suite_tasks.py",
+        ):
+            tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
+            calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
+            self.assertFalse(any(isinstance(func, ast.Attribute) and
+                                 func.attr == "create_subprocess_exec" for func in calls), relative)
+            self.assertTrue(any(isinstance(func, ast.Name) and
+                                func.id == "start_async_process" for func in calls), relative)
+
     def test_shell_true_only_in_audited_boundaries(self):
         violations: list[str] = []
         parse_errors: list[str] = []
