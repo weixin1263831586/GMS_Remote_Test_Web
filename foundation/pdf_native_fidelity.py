@@ -82,6 +82,18 @@ def _restore_run_continuations(source):
     return "".join(out)
 
 
+def _restore_corroborated_continuations(current, source):
+    """Restore line breaks when both views contain the same explicit run continuations."""
+    prefix = re.compile(r"^\s*(?:\$\s+)?run[ \t]+[^\\\r\n]+(?=[ \t]\\)")
+    decoded, native = prefix.match(current), prefix.match(source)
+    if not decoded or not native or _compact(decoded[0]) != _compact(native[0]):
+        return current
+    restored = _restore_run_continuations(current)
+    native_breaks = re.findall(r"\\[ \t]*\r?\n[ \t]*(?=--[A-Za-z])", source)
+    restored_breaks = re.findall(r"\\[ \t]*\n[ \t]*(?=--[A-Za-z])", restored)
+    return restored if native_breaks and len(native_breaks) == len(restored_breaks) else current
+
+
 def reconcile_text(current, source, *, code=False):
     """Only change whitespace/underscores when the same region proves the text."""
     # PDFium uses U+FFFE in full-page text and U+0002 in bounded text
@@ -89,10 +101,10 @@ def reconcile_text(current, source, *, code=False):
     # only if the existing layout text corroborates the literal hyphen.
     if "\ufffe" in source or "\x02" in source:
         if "-" not in current or _compact(current) != _compact(source):
-            return current
+            return _restore_corroborated_continuations(current, source) if code else current
         source = source.replace("\ufffe", "-").replace("\x02", "-")
     if not _clean(source) or not _compact(current) or _compact(current) != _compact(source):
-        return current
+        return _restore_corroborated_continuations(current, source) if code else current
     source = source.replace("\r\n", "\n").replace("\r", "\n").strip()
     if code:
         return restore_code_lines(source)
@@ -164,24 +176,24 @@ def _inside(box, width, height):
 
 def _horizontal_rules(paths, box):
     """Detect native rules spanning most of a table, including segmented lines."""
-    l, b, r, t = box
+    left_edge, bottom, right_edge, top = box
     groups = []
     for x1, y1, x2, y2 in paths:
-        if y2-y1 > 1.5 or y2 < b-12 or y1 > t+12 or x2 <= l or x1 >= r:
+        if y2-y1 > 1.5 or y2 < bottom-12 or y1 > top+12 or x2 <= left_edge or x1 >= right_edge:
             continue
         y = (y1+y2)/2
         group = next((g for g in groups if abs(g[0]-y) <= 1.5), None)
         if group is None:
             group = [y, []]
             groups.append(group)
-        group[1].append((max(l,x1), min(r,x2)))
+        group[1].append((max(left_edge, x1), min(right_edge, x2)))
     rules = []
     for y, intervals in groups:
-        end, coverage = l, 0
+        end, coverage = left_edge, 0
         for left, right in sorted(intervals):
             coverage += max(0, right-max(left,end))
             end = max(end,right)
-        if coverage >= 0.9*(r-l):
+        if coverage >= 0.9*(right_edge-left_edge):
             rules.append(y)
     return sorted(rules, reverse=True)
 
@@ -194,7 +206,7 @@ def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
     data = table.data
     cells = list(data.table_cells)
     nrows, ncols = data.num_rows, data.num_cols
-    if not (2 <= nrows <= 200 and 1 <= ncols <= 40) or len(cells) != nrows*ncols:
+    if not (2 <= nrows <= 200 and 1 <= ncols <= 40) or not cells or len(cells) > nrows*ncols:
         return
     grid = {}
     for cell in cells:
@@ -210,7 +222,7 @@ def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
     bands = []
     for row in range(nrows):
         centers = [(bounds[1]+bounds[3])/2 for col in range(ncols)
-                   for cell,bounds in [grid[row,col]] if cell.text.strip()]
+                   if (row, col) in grid for cell,bounds in [grid[row,col]] if cell.text.strip()]
         candidates = {i for center in centers for i in range(len(rules)-1)
                       if rules[i+1]+0.5 < center < rules[i]-0.5}
         if not centers or len(candidates) != 1:
@@ -225,7 +237,9 @@ def reconcile_wrapped_rows(table, textpage, width, height, paths, box):
     for idx, band in enumerate(dict.fromkeys(bands)):
         rows = [row for row,value in enumerate(bands) if value == band]
         for col in range(ncols):
-            parts = [grid[row,col] for row in rows]
+            parts = [grid[row,col] for row in rows if (row, col) in grid]
+            if not parts:
+                return
             cell = parts[0][0]
             if len(parts) > 1:
                 nonempty = [p for p in parts if p[0].text.strip()]
@@ -269,62 +283,6 @@ def reconcile_table(table, textpage, width, height):
             continue
         source = textpage.get_text_bounded(*box)
         cell.text = reconcile_text(current, source)
-    _merge_wrapped_table_row(table.data, textpage, width, height)
-
-
-def _merge_wrapped_table_row(data, textpage, width, height):
-    """Join a trailing row split at a hyphen in every column of a simple table."""
-    if getattr(data, "num_rows", 0) < 3 or data.num_cols < 2:
-        return
-    first_row = data.num_rows - 2
-    last_row = first_row + 1
-    rows = ({}, {})
-    for cell in data.table_cells:
-        row = cell.start_row_offset_idx
-        if row < first_row:
-            if cell.end_row_offset_idx > first_row:
-                return
-            continue
-        column = cell.start_col_offset_idx
-        if (row > last_row or cell.row_span != 1 or cell.col_span != 1
-                or column in rows[row - first_row]):
-            return
-        rows[row - first_row][column] = cell
-    first_cells, last_cells = rows
-    columns = set(range(data.num_cols))
-    if first_cells.keys() != columns or last_cells.keys() != columns:
-        return
-
-    changes = []
-    for column, first in first_cells.items():
-        last = last_cells[column]
-        left_box, right_box = (_box_bounds(cell.bbox, height) for cell in (first, last))
-        if not all(_inside(box, width, height) for box in (left_box, right_box)):
-            return
-        if not first.text.rstrip().endswith("-") or not re.match(r"[A-Za-z0-9]", last.text.lstrip()):
-            return
-        left, bottom, right, top = left_box
-        other_left, other_bottom, other_right, other_top = right_box
-        gap = bottom - other_top
-        if not 0 <= gap <= max(top - bottom, other_top - other_bottom) or abs(left - other_left) > 4:
-            return
-        merged = (min(left, other_left), other_bottom, max(right, other_right), top)
-        source = textpage.get_text_bounded(*merged)
-        current = first.text.rstrip() + last.text.lstrip()
-        if _compact(current) != _compact(source):
-            return
-        corrected = reconcile_text(current, source)
-        if not _clean(corrected):
-            return
-        changes.append((first, last, corrected))
-
-    for first, last, corrected in changes:
-        first.text = corrected
-        first.bbox = type(first.bbox).enclosing_bbox([
-            first.bbox.to_bottom_left_origin(height), last.bbox.to_bottom_left_origin(height),
-        ])
-    data.table_cells = [cell for cell in data.table_cells if cell.start_row_offset_idx != last_row]
-    data.num_rows -= 1
 
 
 def _picture_key(text, kind):

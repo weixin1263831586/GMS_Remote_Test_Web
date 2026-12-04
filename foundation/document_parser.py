@@ -32,7 +32,7 @@ MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
 STANDARD_CONVERSION_TIMEOUT = 600
 LONG_CONVERSION_TIMEOUT = 1800
 LONG_DOCUMENT_PAGES = 40
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v7"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v8"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)

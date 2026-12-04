@@ -378,98 +378,6 @@ def test_pdf_duplicate_text_picture_requires_matching_children():
     assert reconcile_text(native, native, code=True).splitlines()[-1] == "└─ com.example.Test#second"
 
 
-
-
-def test_pdf_bookmarks_preserve_author_hierarchy(tmp_path):
-    from pypdf import PdfWriter
-    from foundation.document_parser import _pdf_bookmarks
-
-    path = tmp_path / "bookmarks.pdf"
-    writer = PdfWriter()
-    writer.add_blank_page(width=200, height=300)
-    writer.add_blank_page(width=200, height=300)
-    root = writer.add_outline_item("Chapter", 0)
-    writer.add_outline_item("Subsection", 1, parent=root)
-    writer.write(path)
-    assert _pdf_bookmarks(path, 2) == [
-        {"title": "Chapter", "level": 1, "page": 1},
-        {"title": "Subsection", "level": 2, "page": 2},
-    ]
-
-
-def test_pdf_run_command_explicit_continuations_and_soft_wraps():
-    from foundation.pdf_native_fidelity import reconcile_text, restore_code_lines
-
-    current = "run gts \\ --module-arg Example:config-url:https://example.org/test-media.json \\ --module-arg Example:flag:true"
-    source = "run gts \\\n--module-arg Example:config-url:https://example.org/test-\nmedia.json \\\n--module-arg Example:flag:true"
-    expected = "run gts \\\n--module-arg Example:config-url:https://example.org/test-media.json \\\n--module-arg Example:flag:true"
-    assert reconcile_text(current, source, code=True) == expected
-    assert restore_code_lines(current).count("\\\n") == 2
-    assert restore_code_lines(r"echo C:\path\file") == r"echo C:\path\file"
-
-
-def test_pdf_table_row_merge_requires_native_ruling_and_matching_cell_text():
-    from types import SimpleNamespace
-    from dataclasses import dataclass, replace
-    from foundation.pdf_native_fidelity import reconcile_wrapped_rows
-
-    @dataclass
-    class Box:
-        l: float
-        b: float
-        r: float
-        t: float
-        coord_origin: str = "BOTTOMLEFT"
-
-        def model_copy(self, update):
-            return replace(self, **update)
-
-    @dataclass
-    class Cell:
-        text: str
-        bbox: Box
-        start_row_offset_idx: int
-        end_row_offset_idx: int
-        start_col_offset_idx: int = 0
-        row_span: int = 1
-        col_span: int = 1
-        column_header: bool = False
-        row_header: bool = False
-
-        def model_copy(self, update):
-            return replace(self, **update)
-
-    cells = [
-        Cell("命令", Box(10, 82, 90, 95), 0, 1, column_header=True),
-        Cell("run cts-on-", Box(10, 52, 90, 65), 1, 2),
-        Cell("gsi-soc", Box(10, 32, 90, 45), 2, 3),
-    ]
-    table = SimpleNamespace(data=SimpleNamespace(table_cells=cells, num_rows=3, num_cols=1))
-    page = SimpleNamespace(get_text_bounded=lambda *args: "run cts-on-\ngsi-soc")
-    box = (10, 20, 90, 100)
-    reconcile_wrapped_rows(table, page, 100, 100, [], box)
-    assert table.data.num_rows == 3
-    paths = [(10, y, 90, y + .5) for y in (20, 75, 99.5)]
-    reconcile_wrapped_rows(table, page, 100, 100, paths, box)
-    assert table.data.num_rows == 2
-    assert table.data.table_cells[1].text == "run cts-on-gsi-soc"
-    assert table.data.table_cells[1].end_row_offset_idx == 2
-
-
-
-def test_pdf_run_continuations_do_not_rewrite_quoted_or_escaped_arguments():
-    from foundation.pdf_native_fidelity import restore_code_lines
-
-    quoted = r'run gts --module-arg "Example:flag: \ --literal" \ --module-arg Example:flag:true'
-    actual = restore_code_lines(quoted)
-    assert r'"Example:flag: \ --literal"' in actual
-    assert actual.count("\\\n") == 1
-    escaped = r"run gts --module-arg Example:literal:\\ --module-arg Example:flag:true"
-    assert restore_code_lines(escaped) == escaped
-    explicit = "run gts \\\n--module-arg Example:flag:true"
-    assert restore_code_lines(explicit) == explicit
-
-
 @pytest.mark.parametrize("pages, timeout", [(40, 600), (41, 1800)])
 def test_document_conversion_budget_follows_page_count(tmp_path, monkeypatch, pages, timeout):
     from foundation import document_parser
@@ -499,3 +407,109 @@ def test_pdf_identifier_fallback_requires_unique_source_and_keeps_surrounding_te
     from foundation.pdf_native_fidelity import reconcile_text
 
     assert reconcile_text(command, command, code=True) == command
+
+def test_pdf_bookmarks_preserve_author_hierarchy(tmp_path):
+    from pypdf import PdfWriter
+
+    from foundation.document_parser import _pdf_bookmarks
+
+    path = tmp_path / "bookmarks.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=300)
+    writer.add_blank_page(width=200, height=300)
+    root = writer.add_outline_item("Chapter", 0)
+    writer.add_outline_item("Subsection", 1, parent=root)
+    writer.write(path)
+    assert _pdf_bookmarks(path, 2) == [
+        {"title": "Chapter", "level": 1, "page": 1},
+        {"title": "Subsection", "level": 2, "page": 2},
+    ]
+
+
+def test_pdf_run_command_explicit_continuations_and_soft_wraps():
+    from foundation.pdf_native_fidelity import reconcile_text, restore_code_lines
+
+    current = "run gts \\ --module-arg Example:config-url:https://example.org/test-media.json \\ --module-arg Example:flag:true"
+    source = "run gts \\\n--module-arg Example:config-url:https://example.org/test-\nmedia.json \\\n--module-arg Example:flag:true"
+    expected = "run gts \\\n--module-arg Example:config-url:https://example.org/test-media.json \\\n--module-arg Example:flag:true"
+    assert reconcile_text(current, source, code=True) == expected
+    assert restore_code_lines(current).count("\\\n") == 2
+    assert restore_code_lines(r"echo C:\path\file") == r"echo C:\path\file"
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_pdf_table_row_merge_requires_native_ruling_and_matching_cell_text(sparse):
+    from dataclasses import dataclass, replace
+    from types import SimpleNamespace
+
+    from foundation.pdf_native_fidelity import reconcile_wrapped_rows
+
+    @dataclass
+    class Box:
+        l: float  # noqa: E741 - Docling bounding box field
+        b: float
+        r: float
+        t: float
+        coord_origin: str = "BOTTOMLEFT"
+
+        def model_copy(self, update):
+            return replace(self, **update)
+
+    @dataclass
+    class Cell:
+        text: str
+        bbox: Box
+        start_row_offset_idx: int
+        end_row_offset_idx: int
+        start_col_offset_idx: int = 0
+        row_span: int = 1
+        col_span: int = 1
+        column_header: bool = False
+        row_header: bool = False
+
+        def model_copy(self, update):
+            return replace(self, **update)
+
+    cells = [
+        Cell("命令", Box(10, 82, 45, 95), 0, 1, column_header=True),
+        Cell("run cts-on-", Box(10, 52, 45, 65), 1, 2),
+        Cell("gsi-soc", Box(10, 32, 45, 45), 2, 3),
+        Cell("参数", Box(55, 82, 90, 95), 0, 1, start_col_offset_idx=1, column_header=True),
+        Cell("unchanged", Box(55, 52, 90, 65), 1, 2, start_col_offset_idx=1),
+    ]
+    if not sparse:
+        cells.append(Cell("", None, 2, 3, start_col_offset_idx=1))
+    table = SimpleNamespace(data=SimpleNamespace(table_cells=cells, num_rows=3, num_cols=2))
+    page = SimpleNamespace(get_text_bounded=lambda left, *_: "run cts-on-\ngsi-soc" if left < 50 else "unchanged")
+    box = (10, 20, 90, 100)
+    reconcile_wrapped_rows(table, page, 100, 100, [], box)
+    assert table.data.num_rows == 3
+    paths = [(10, y, 90, y + .5) for y in (20, 75, 99.5)]
+    reconcile_wrapped_rows(table, page, 100, 100, paths, box)
+    assert table.data.num_rows == 2
+    assert table.data.table_cells[2].text == "run cts-on-gsi-soc"
+    assert table.data.table_cells[2].end_row_offset_idx == 2
+    assert table.data.table_cells[3].text == "unchanged"
+
+
+
+def test_pdf_run_continuations_do_not_rewrite_quoted_or_escaped_arguments():
+    from foundation.pdf_native_fidelity import restore_code_lines
+
+    quoted = r'run gts --module-arg "Example:flag: \ --literal" \ --module-arg Example:flag:true'
+    actual = restore_code_lines(quoted)
+    assert r'"Example:flag: \ --literal"' in actual
+    assert actual.count("\\\n") == 1
+    escaped = r"run gts --module-arg Example:literal:\\ --module-arg Example:flag:true"
+    assert restore_code_lines(escaped) == escaped
+    explicit = "run gts \\\n--module-arg Example:flag:true"
+    assert restore_code_lines(explicit) == explicit
+
+
+def test_pdf_run_continuations_survive_an_unconfirmed_native_hyphen():
+    from foundation.pdf_native_fidelity import reconcile_text
+
+    current = "run cts -m Media \\ --module-arg Media:configurl:fixture"
+    native = "run cts -m Media \\\r\n--module-arg Media:config\x02url:fixture"
+    assert reconcile_text(current, native, code=True) == "run cts -m Media \\\n    --module-arg Media:configurl:fixture"
+    assert reconcile_text(current, native.replace("run cts", "run gts"), code=True) == current
