@@ -79,7 +79,7 @@ class RuntimeAutomationResourceTests(RuntimeUiHarness):
         self.mock_api(page)
         try:
             page.goto(self.base_url + '/automation?tab=runs', wait_until='domcontentloaded')
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             page.locator('#automation-runs').get_by_role('button', name='详情', exact=True).click()
             expect(page.locator('#automation-live-progress')).to_contain_text('<img src=x onerror=alert(1)>')
             expect(page.locator('#automation-live-progress')).to_contain_text('启用 Wi-Fi')

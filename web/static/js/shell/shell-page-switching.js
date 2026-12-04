@@ -850,6 +850,11 @@
             if (pageName === 'test-suites') {
                 await initTestSuiteBrowserPage(signal);
             }
+            if (pageName === 'report-analysis') {
+                initReportAnalysis();
+                resumeReportAnalysisClock();
+                window.GmsPageLifecycle.onDispose(pageName, pauseReportAnalysisClock);
+            }
             if (pageName === 'apk-analysis') {
                 if (typeof window.initApkAnalysisPage === 'function') await window.initApkAnalysisPage();
             }

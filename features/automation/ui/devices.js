@@ -43,7 +43,7 @@ async function loadDevices(forceRefresh = false) {
         handleFlashModeChange({invalidate: false});
         updateStepIndicators();
         return true;
-    } catch (err) { toast(err.message); }
+    } catch (err) { toast(err.message); return false; }
 }
 
 async function loadTestSuitesForAutomation() {
@@ -63,7 +63,7 @@ async function loadTestSuitesForAutomation() {
             .map(type => `<option value="${type}">${type}</option>`).join('');
         setSelectValue('automation-test-type', TEST_TYPE_OPTIONS.includes(previousType) ? previousType : 'CTS');
         renderSuiteOptions(atsWorkspaceContext.suite_path || previousSuite);
-    } catch (err) { toast(err.message); }
+    } catch (err) { toast(err.message); return false; }
 }
 
 function renderSuiteOptions(preferredSuite = '') {

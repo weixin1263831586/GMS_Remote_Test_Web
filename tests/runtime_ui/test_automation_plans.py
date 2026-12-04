@@ -54,7 +54,7 @@ class RuntimeAutomationPlanTests(RuntimeUiHarness):
         calls, _ = self.mock_plans(page)
         try:
             page.goto(f'{self.base_url}/automation?tab=create', wait_until='domcontentloaded')
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             page.locator('#automation-flash-mode').select_option('skip')
             page.locator('#task-wizard-next').click()
             page.evaluate("""() => {
@@ -138,7 +138,7 @@ class RuntimeAutomationPlanTests(RuntimeUiHarness):
                 with page.expect_response(lambda response: response.url.endswith('/api/automation/plans')):
                     page.locator('[data-workflow="plans"]').click()
             page.reload(wait_until='domcontentloaded')
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             expect(page.locator('#test-plan-list')).to_contain_text('每夜兼容性回归')
             self.assertEqual(len([item for item in calls if item[0] != 'GET']), before)
             page.get_by_role('button', name='暂停调度', exact=True).click()

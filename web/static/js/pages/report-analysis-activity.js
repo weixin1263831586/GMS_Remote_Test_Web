@@ -71,8 +71,20 @@ function beginReportAnalysisActivity(title, detail) {
     reportAnalysisActivityStarted = Date.now();
     setReportAnalysisActivityPhase(token, title, detail);
     updateReportAnalysisElapsed();
-    reportAnalysisActivityTimer = setInterval(updateReportAnalysisElapsed, 1000);
+    resumeReportAnalysisClock();
     return token;
+}
+
+function pauseReportAnalysisClock() {
+    if (reportAnalysisActivityTimer !== null) clearInterval(reportAnalysisActivityTimer);
+    reportAnalysisActivityTimer = null;
+}
+
+function resumeReportAnalysisClock() {
+    if (currentPage !== 'report-analysis' || !$('report-upload-zone')?.classList.contains('report-analysis-busy')) return;
+    if (reportAnalysisActivityTimer !== null) return;
+    updateReportAnalysisElapsed();
+    reportAnalysisActivityTimer = setInterval(updateReportAnalysisElapsed, 1000);
 }
 
 function finishReportAnalysisActivity(token, error = '') {

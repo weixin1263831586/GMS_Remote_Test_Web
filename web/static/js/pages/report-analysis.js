@@ -152,6 +152,8 @@ function initReportAnalysis() {
 
     if (!uploadZone || !fileInput || !folderInput) return;
 
+    if (uploadZone.dataset.analysisBound === 'true') return;
+    uploadZone.dataset.analysisBound = 'true';
     // 初始化时添加上传空状态类（占满屏幕）
     uploadZone.classList.add('upload-empty');
 
@@ -893,7 +895,9 @@ function renderReportDiagnosisLoading(failure, classNames, errorMessage) {
     }
 }
 
+let reportDiagnosisGeneration = 0;
 async function runReportDiagnosis(failureIndex = 0) {
+    const generation = ++reportDiagnosisGeneration;
     const report = window.currentReportAnalysisData;
     if (!report) {
         showToast('请先加载一份报告', 'warning');
@@ -911,6 +915,7 @@ async function runReportDiagnosis(failureIndex = 0) {
     const moduleName = failure.module || '';
     const classNames = extractClassNames(testName, errorMessage);
     renderReportDiagnosisLoading(failure, classNames, errorMessage);
+    const current = () => generation === reportDiagnosisGeneration && window.currentReportAnalysisData === report;
 
     try {
         const result = await apiCall('/api/reports/diagnose', 'POST', {
@@ -926,6 +931,7 @@ async function runReportDiagnosis(failureIndex = 0) {
             android_version: report.details?.android_version || '',
             source_path: failure.source_path || failure.file_path || report.source_path || ''
         });
+        if (!current()) return;
         if (!result.success) {
             throw new Error(result.error || result.message || '诊断失败');
         }
@@ -946,6 +952,7 @@ async function runReportDiagnosis(failureIndex = 0) {
             failure_index: failureIndex
         });
     } catch (error) {
+        if (!current()) return;
         debugLog('[Report Diagnosis] Error:', error);
         const diagnosticResult = $('report-diagnostic-result');
         if (diagnosticResult) {

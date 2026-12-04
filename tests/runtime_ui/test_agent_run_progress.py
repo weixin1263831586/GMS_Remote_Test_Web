@@ -357,7 +357,7 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
         try:
             for _ in range(2):
                 page.goto(self.base_url + '/automation?tab=runs', wait_until='domcontentloaded')
-                page.wait_for_function("document.body.dataset.automationReady === 'true'")
+                page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
                 result = page.evaluate("""() => {
                     const download = {total_bytes: 4 * 1024**3, downloaded_bytes: 2 * 1024**3,
                         bytes_per_second: 20 * 1024**2};

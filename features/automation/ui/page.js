@@ -1,5 +1,5 @@
 let atsBackgroundPane = 'runs';
-let atsInitialDataPending = true;
+let atsInitialFlight = null;
 let atsDialogFocus = null;
 let atsWizardStep = 1;
 let atsReturnToPlanEditor = false;
@@ -139,7 +139,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         url.searchParams.set('tab', target);
         history.replaceState({}, '', url.toString());
     }
-    if (!load || atsInitialDataPending) return;
+    if (!load || atsInitialFlight) return;
     if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));
     if (target === 'plans') loadTestPlans().catch(err => toast(err.message));
@@ -274,13 +274,20 @@ async function loadAll(silent = false) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', () => loadAll(silent));
     }
+    if (document.documentElement.dataset.initialDataState !== 'settled') {
+        return startAtsInitialData();
+    }
+    return loadAtsData(silent, false);
+}
+
+async function loadAtsData(silent, initial) {
     const failures = [];
     async function settle(tasks) {
         for (const result of await Promise.allSettled(tasks)) {
             if (result.status === 'rejected') failures.push(result.reason?.message || String(result.reason));
+            else if (result.value === false) failures.push('部分数据读取失败');
         }
     }
-    const initial = document.body.dataset.automationReady !== 'true';
     if (initial) {
         await settle([loadDashboard(), loadBuildConfig(), loadClusterWorkers(), loadWorkerStatus(), loadOpsStatus()]);
         await settle([loadTestSuitesForAutomation()]);
@@ -308,8 +315,10 @@ async function loadAll(silent = false) {
     }
     if (activeWorkflowPane === 'plans') await settle([loadTestPlans()]);
     if (activeWorkflowPane === 'ops') await settle([loadOpsEvents(), loadOpsDisk()]);
-    if (failures.length) toast(failures.join('；'));
-    else if (!silent) toast('已刷新');
+    if (failures.length) {
+        if (initial) throw new Error(failures.join('；'));
+        toast(failures.join('；'));
+    } else if (!silent) toast('已刷新');
 }
 
 function userIsEditing() {
@@ -324,7 +333,7 @@ function userIsEditing() {
 let automationRefreshInterval = null;
 let automationRefreshStarted = false;
 async function refreshAutomationActivity(signal) {
-    if (atsInitialDataPending || userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
+    if (atsInitialFlight || document.documentElement.dataset.initialDataState !== 'settled' || userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
     try {
         const options = {signal};
         await loadWorkerStatus(options);
@@ -372,9 +381,6 @@ window.addEventListener('gms:embedded-visibility', syncAutomationAutoRefresh);
 syncAutomationAutoRefresh();
 
 document.addEventListener('DOMContentLoaded', () => {
-    // E2E 以 automationReady 为就绪信号：必须在首轮 loadAll 完成（成功或
-    // 失败）后置位，否则测试会在首轮 API 重绘表单前操作，丢失草稿状态
-    // 。
     // 首屏区域占位：整页级容器渲染超新星动画，数据到达后被各自 load 覆盖。
     for (const [id, label] of [
         ['dashboard-stats', '正在加载任务统计...'],
@@ -384,18 +390,29 @@ document.addEventListener('DOMContentLoaded', () => {
         setLoadingOrbit(box, label, true);
     }
     window.GmsEmbeddedWorkspace.markReady();
-    // Keep form mutation unavailable until initial inventory is populated.
-    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan, #ats-plan-menu [data-click="openPlanImport"], .ats-actions [data-click="loadAll"]');
-    createActions.forEach(button => { button.disabled = true; });
-    window.GmsEmbeddedWorkspace.trackInitialData(loadAll(true))
-        .catch(error => toast(error.message))
-        .finally(() => {
-            atsInitialDataPending = false;
-            document.body.dataset.automationReady = 'true';
-            createActions.forEach(button => { button.disabled = false; });
-            focusRunFromDeepLink();
-        });
+    startAtsInitialData();
+
 });
+
+// A failed initial load can be retried through the existing Refresh action.
+function startAtsInitialData() {
+    if (atsInitialFlight) return atsInitialFlight;
+    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan, #ats-plan-menu [data-click="openPlanImport"]');
+    const refresh = document.querySelector('.ats-actions [data-click="loadAll"]');
+    createActions.forEach(button => { button.disabled = true; });
+    if (refresh) refresh.disabled = true;
+    const pending = window.GmsEmbeddedWorkspace.trackInitialData(loadAtsData(true, true));
+    atsInitialFlight = pending.then(() => {
+        createActions.forEach(button => { button.disabled = false; });
+        focusRunFromDeepLink();
+    }, error => {
+        toast('初始化未完成，请刷新重试：' + error.message);
+    }).finally(() => {
+        atsInitialFlight = null;
+        if (refresh) refresh.disabled = false;
+    });
+    return atsInitialFlight;
+}
 
 // 深链直达：shell 侧把 #automation?run=<id> 解析为 sessionStorage 暂存，
 // iframe 首帧加载后消费并打开该 run 的全链路时间线。60 秒新鲜度防止
