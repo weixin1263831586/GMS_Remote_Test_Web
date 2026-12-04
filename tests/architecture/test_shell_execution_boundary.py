@@ -112,7 +112,10 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
         self.assertEqual(direct, [])
         calls = {node.func.id for node in ast.walk(tree)
                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
-        self.assertTrue({"run_local_command", "start_detached_process", "stop_detached_process", "run_periodic_sync"} <= calls)
+        self.assertTrue({"run_local_command", "start_detached_process", "stop_detached_process"} <= calls)
+        self.assertTrue(any(isinstance(node, ast.keyword) and node.arg == "target"
+                            and isinstance(node.value, ast.Name) and node.value.id == "run_periodic_sync"
+                            for node in ast.walk(tree)))
 
     def test_shell_true_only_in_audited_boundaries(self):
         violations: list[str] = []

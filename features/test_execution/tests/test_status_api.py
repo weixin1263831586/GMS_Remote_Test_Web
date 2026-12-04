@@ -108,13 +108,14 @@ class TestStatusApiPolling(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(status_api.runtime.get_runtime(), "generate_help_or_continue", return_value=None),
             patch.object(status_api.runtime.get_runtime(), "get_client_id_from_request", return_value="agent:token-1"),
-            patch.object(status_api, "get_or_create_user_state", return_value={"logs": []}),
+            patch.object(status_api, "get_or_create_user_state", return_value={"logs": []}) as local_state,
             patch.object(status_api, "get_usb_monitor", return_value=None),
             patch.object(status_api, "_active_durable_jobs", return_value=[]) as active,
         ):
             await status_api.get_status(request)
 
         active.assert_called_once_with("alice")
+        local_state.assert_called_once_with("alice")
 
 
 class _FakeDurableRepository:

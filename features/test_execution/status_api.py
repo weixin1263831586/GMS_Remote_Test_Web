@@ -115,17 +115,16 @@ async def get_status(
     # 消费（队列单消费者），状态轮询只读，不在这里 drain。
 
     try:
-        client_id = runtime.get_client_id_from_request(request)
-        user_state = get_or_create_user_state(client_id)
-        # 持久化任务按资源属主账户过滤（ADR 0010）：Agent 主体跟随
-        # resource_owner_id，本地日志 user_state 仍按浏览器 client_id 存储。
-        active_jobs = _active_durable_jobs(_durable_jobs_owner_id(request))
-        # 本地日志按浏览器 client_id 存储（集群 job 日志由
-        # /api/cluster/jobs/{id}/events 按 job 维度提供）；响应中声明
+        owner_id = _durable_jobs_owner_id(request)
+        user_state = get_or_create_user_state(owner_id)
+        # 状态、已保存的本地日志与持久化任务均使用资源属主账户
+        # （ADR 0010）；Agent actor id 不是私有数据的归属。
+        active_jobs = _active_durable_jobs(owner_id)
+        # 集群 job 日志由 /api/cluster/jobs/{id}/events 按 job 维度提供；
         # scope 供前端区分本地与远端 Worker 日志流。
         requested_worker = str(request.query_params.get("worker_id") or "").strip()
 
-        logger.info(f"[Status] Client {client_id} running={user_state.get('running', False)}")
+        logger.info("[Status] Owner %s running=%s", owner_id, bool(active_jobs))
 
         since = request.query_params.get("since")
         include_logs = request.query_params.get("logs", "true").lower() == "true"
