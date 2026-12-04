@@ -398,6 +398,10 @@ class KnowledgeStore(KnowledgeVersionMixin):
         parent_id = parent_id or ""
         if (user_id == PUBLIC_KNOWLEDGE_OWNER) != (space_id == PUBLIC_KNOWLEDGE_SPACE):
             raise ValueError("无效的公共知识库归属")
+        if space_id not in {item[0] for item in LEGACY_DEFAULT_SPACES} and not conn.execute(
+            "SELECT 1 FROM knowledge_spaces WHERE user_id=? AND space_id=?", (user_id, space_id)
+        ).fetchone():
+            raise ValueError("知识库不存在")
         self._validate_node_parent(conn, user_id, space_id, parent_id)
         sort_order = conn.execute("""
             SELECT COALESCE(MIN(sort_order), 1010)-10 FROM knowledge_nodes
@@ -724,50 +728,68 @@ class KnowledgeStore(KnowledgeVersionMixin):
             conn.commit()
             return cur.rowcount > 0
 
+    @staticmethod
+    def _delete_documents(conn, user_id: str, doc_ids: list[str]) -> None:
+        """Shared transactional cleanup for document, directory and space deletion."""
+        for doc_id in doc_ids:
+            conn.execute("DELETE FROM knowledge_doc_tags WHERE doc_id=?", (doc_id,))
+            for table in ("knowledge_fts", "knowledge_attachments", "knowledge_links",
+                          "knowledge_doc_versions", "knowledge_docs"):
+                conn.execute(f"DELETE FROM {table} WHERE user_id=? AND doc_id=?", (user_id, doc_id))
+
+    def delete_space(self, user_id: str, space_id: str) -> bool:
+        """Delete exactly one owned private space, including all its documents."""
+        if user_id == PUBLIC_KNOWLEDGE_OWNER or space_id == PUBLIC_KNOWLEDGE_SPACE:
+            return False
+        with sqlite_transaction(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute(
+                "SELECT 1 FROM knowledge_spaces WHERE user_id=? AND space_id=?", (user_id, space_id)
+            ).fetchone():
+                return False
+            doc_ids = [row[0] for row in conn.execute(
+                "SELECT doc_id FROM knowledge_docs WHERE user_id=? AND space_id=?", (user_id, space_id)
+            )]
+            self._delete_documents(conn, user_id, doc_ids)
+            conn.execute("DELETE FROM knowledge_nodes WHERE user_id=? AND space_id=?", (user_id, space_id))
+            conn.execute("DELETE FROM knowledge_spaces WHERE user_id=? AND space_id=?", (user_id, space_id))
+            conn.commit()
+        for doc_id in doc_ids:
+            self._delete_doc_files(user_id, doc_id)
+        return True
+
     def delete_node(self, user_id: str, node_id: str) -> bool:
         with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                """WITH RECURSIVE descendants(node_id, type) AS (
-                       SELECT node_id, type FROM knowledge_nodes
+                """WITH RECURSIVE descendants(node_id, space_id) AS (
+                       SELECT node_id, space_id FROM knowledge_nodes
                        WHERE user_id=? AND node_id=?
-                       UNION ALL
-                       SELECT child.node_id, child.type
+                       UNION
+                       SELECT child.node_id, child.space_id
                        FROM knowledge_nodes child
                        JOIN descendants parent ON child.parent_id=parent.node_id
+                           AND child.space_id=parent.space_id
                        WHERE child.user_id=?
                    )
-                   SELECT node_id, type FROM descendants""",
+                   SELECT node_id FROM descendants""",
                 (user_id, node_id, user_id),
             ).fetchall()
-            ids = {r["node_id"] for r in rows}
+            ids = [r["node_id"] for r in rows]
             if not ids:
                 return False
-            doc_ids = [
-                r["doc_id"]
-                for r in conn.execute(
-                    f"SELECT doc_id FROM knowledge_docs WHERE node_id IN ({','.join('?' for _ in ids)})",
-                    list(ids),
-                ).fetchall()
-            ]
-            for did in doc_ids:
-                for tbl in (
-                    "knowledge_fts",
-                    "knowledge_doc_tags",
-                    "knowledge_attachments",
-                    "knowledge_links",
-                    "knowledge_doc_versions",
-                    "knowledge_docs",
-                ):
-                    conn.execute(f"DELETE FROM {tbl} WHERE doc_id=?", (did,))
-            cur = conn.execute(
-                f"DELETE FROM knowledge_nodes WHERE user_id=? AND node_id IN ({','.join('?' for _ in ids)})",
-                [user_id, *list(ids)],
-            )
+            doc_ids = []
+            for nid in ids:
+                doc_ids.extend(row[0] for row in conn.execute(
+                    "SELECT doc_id FROM knowledge_docs WHERE user_id=? AND node_id=?", (user_id, nid)
+                ))
+            self._delete_documents(conn, user_id, doc_ids)
+            conn.executemany("DELETE FROM knowledge_nodes WHERE user_id=? AND node_id=?",
+                             [(user_id, nid) for nid in ids])
             conn.commit()
-            for did in doc_ids:
-                self._delete_doc_files(user_id, did)
-            return cur.rowcount > 0
+        for doc_id in doc_ids:
+            self._delete_doc_files(user_id, doc_id)
+        return True
 
     def list_doc_ids(self, user_id: str, *, space_id: str = "", tag: str = "", limit: int = 12) -> list[str]:
         """Bounded owner-scoped inventory without loading document bodies."""
