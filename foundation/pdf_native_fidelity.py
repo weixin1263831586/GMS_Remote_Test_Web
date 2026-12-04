@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from itertools import pairwise
+
+
+_TECHNICAL_IDENTIFIER = re.compile(r"\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b")
 
 
 def _compact(value):
@@ -93,6 +97,25 @@ def reconcile_text(current, source, *, code=False):
     if code:
         return restore_code_lines(source)
     return _unwrap_native(source)
+
+
+def _reconcile_identifiers(current, source):
+    """Repair a unique technical identifier present in both forms of a region."""
+    if not _clean(source):
+        return current
+    spellings = {}
+    for token in _TECHNICAL_IDENTIFIER.findall(source):
+        spellings.setdefault(token.replace("_", ""), set()).add(token)
+    for tokens in spellings.values():
+        if len(tokens) != 1:
+            continue
+        token = next(iter(tokens))
+        pattern = r"\b" + r"[ _\t]*".join(token.split("_")) + r"\b"
+        matches = list(re.finditer(pattern, current))
+        if len(matches) == 1:
+            start, end = matches[0].span()
+            current = current[:start] + token + current[end:]
+    return current
 
 
 def _assignment(text):
@@ -246,6 +269,62 @@ def reconcile_table(table, textpage, width, height):
             continue
         source = textpage.get_text_bounded(*box)
         cell.text = reconcile_text(current, source)
+    _merge_wrapped_table_row(table.data, textpage, width, height)
+
+
+def _merge_wrapped_table_row(data, textpage, width, height):
+    """Join a trailing row split at a hyphen in every column of a simple table."""
+    if getattr(data, "num_rows", 0) < 3 or data.num_cols < 2:
+        return
+    first_row = data.num_rows - 2
+    last_row = first_row + 1
+    rows = ({}, {})
+    for cell in data.table_cells:
+        row = cell.start_row_offset_idx
+        if row < first_row:
+            if cell.end_row_offset_idx > first_row:
+                return
+            continue
+        column = cell.start_col_offset_idx
+        if (row > last_row or cell.row_span != 1 or cell.col_span != 1
+                or column in rows[row - first_row]):
+            return
+        rows[row - first_row][column] = cell
+    first_cells, last_cells = rows
+    columns = set(range(data.num_cols))
+    if first_cells.keys() != columns or last_cells.keys() != columns:
+        return
+
+    changes = []
+    for column, first in first_cells.items():
+        last = last_cells[column]
+        left_box, right_box = (_box_bounds(cell.bbox, height) for cell in (first, last))
+        if not all(_inside(box, width, height) for box in (left_box, right_box)):
+            return
+        if not first.text.rstrip().endswith("-") or not re.match(r"[A-Za-z0-9]", last.text.lstrip()):
+            return
+        left, bottom, right, top = left_box
+        other_left, other_bottom, other_right, other_top = right_box
+        gap = bottom - other_top
+        if not 0 <= gap <= max(top - bottom, other_top - other_bottom) or abs(left - other_left) > 4:
+            return
+        merged = (min(left, other_left), other_bottom, max(right, other_right), top)
+        source = textpage.get_text_bounded(*merged)
+        current = first.text.rstrip() + last.text.lstrip()
+        if _compact(current) != _compact(source):
+            return
+        corrected = reconcile_text(current, source)
+        if not _clean(corrected):
+            return
+        changes.append((first, last, corrected))
+
+    for first, last, corrected in changes:
+        first.text = corrected
+        first.bbox = type(first.bbox).enclosing_bbox([
+            first.bbox.to_bottom_left_origin(height), last.bbox.to_bottom_left_origin(height),
+        ])
+    data.table_cells = [cell for cell in data.table_cells if cell.start_row_offset_idx != last_row]
+    data.num_rows -= 1
 
 
 def _picture_key(text, kind):
@@ -284,6 +363,39 @@ def _replace(document, item, source, kind, provenance):
     document.replace_item(new_item=new_item, old_item=item)
 
 
+def _merge_one_split_code(document, number, textpage, width, height):
+    """Rejoin overlapping, adjacent code items only when their union proves every character."""
+    items = list(document.iterate_items(page_no=number, traverse_pictures=True))
+    for (item, _), (next_item, _) in pairwise(items):
+        if (item.label != "code" or next_item.label != "code" or item.parent != next_item.parent
+                or item.children or next_item.children or len(item.prov) != 1 or len(next_item.prov) != 1
+                or item.code_language != next_item.code_language
+                or item.prov[0].page_no != number or next_item.prov[0].page_no != number):
+            continue
+        first, last = item.prov[0], next_item.prov[0]
+        left_box, right_box = _bounds(first, height), _bounds(last, height)
+        if not all(_inside(box, width, height) for box in (left_box, right_box)):
+            continue
+        left, bottom, right, top = left_box
+        next_left, next_bottom, next_right, next_top = right_box
+        if not (left < next_left < right < next_right and bottom < next_top <= top and next_bottom < top):
+            continue
+        merged = (left, min(bottom, next_bottom), next_right, top)
+        source = textpage.get_text_bounded(*merged)
+        if not _clean(source) or _compact(item.text + next_item.text) != _compact(source):
+            continue
+        bbox = type(first.bbox).enclosing_bbox([
+            first.bbox.to_bottom_left_origin(height), last.bbox.to_bottom_left_origin(height),
+        ])
+        corrected = reconcile_text(source, source, code=True)
+        item.text = corrected
+        item.orig = corrected
+        item.prov = [first.model_copy(update={"bbox": bbox, "charspan": (0, len(corrected))})]
+        document.delete_items(node_items=[next_item])
+        return True
+    return False
+
+
 def reconcile_native_document(path, document):
     """Use Docling's reading order and bbox; PDFium supplies native characters.
 
@@ -313,6 +425,8 @@ def reconcile_native_document(path, document):
                 try:
                     images = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE])]
                     paths = [obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH])]
+                    while _merge_one_split_code(document, number, textpage, width, height):
+                        pass
                     items = list(document.iterate_items(page_no=number, traverse_pictures=True))
                     for item, _ in items:
                         prov = getattr(item, "prov", [])
@@ -332,7 +446,14 @@ def reconcile_native_document(path, document):
                         current = getattr(item, "text", None)
                         if not isinstance(current, str) or item.children:
                             continue
+                        left, bottom, right, top = box
+                        descenders = textpage.get_text_bounded(left, max(0, bottom - 1.5), right, top)
+                        if (descenders.count("_") > source.count("_") and _clean(descenders)
+                                and _compact(descenders) == _compact(current)):
+                            source = descenders
                         corrected = reconcile_text(current, source, code=label == "code")
+                        if corrected == current:
+                            corrected = _reconcile_identifiers(current, source)
                         if (label in {"text", "paragraph"} and _assignment(corrected)
                                 and not getattr(item, "hyperlink", None)
                                 and not getattr(item, "formatting", None)

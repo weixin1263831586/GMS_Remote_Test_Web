@@ -485,3 +485,17 @@ def test_document_conversion_budget_follows_page_count(tmp_path, monkeypatch, pa
     with pytest.raises(document_parser.PdfParseError, match="conversion budget"):
         document_parser.parse_pdf(tmp_path / "source.pdf")
     assert calls == [timeout]
+
+
+def test_pdf_identifier_fallback_requires_unique_source_and_keeps_surrounding_text():
+    from foundation.pdf_native_fidelity import _reconcile_identifiers
+
+    current = '$(ANDROID _ PARTNER _ GMS _ HOME)/products'
+    source = '-$(ANDROID_PARTNER_GMS_HOME)/products'
+    assert _reconcile_identifiers(current, source) == '$(ANDROID_PARTNER_GMS_HOME)/products'
+    assert _reconcile_identifiers(current, source + ' ANDROID_PARTNER_GMSHOME') == current
+    assert _reconcile_identifiers(current + ' ' + current, source) == current + ' ' + current
+    command = 'getprop ro.vendor.api_level\ngetprop ro.vendor.build_date'
+    from foundation.pdf_native_fidelity import reconcile_text
+
+    assert reconcile_text(command, command, code=True) == command
