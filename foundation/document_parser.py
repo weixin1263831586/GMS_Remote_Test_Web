@@ -337,8 +337,12 @@ def _decoder_main():
     def publish(event):
         # Atomic replacement prevents the parent from observing partial JSON.
         temporary = progress.with_suffix(".tmp")
-        temporary.write_text(json.dumps(event), encoding="utf-8")
-        temporary.replace(progress)
+        try:
+            temporary.write_text(json.dumps(event), encoding="utf-8")
+            temporary.replace(progress)
+        except OSError:
+            # Telemetry is optional; failure to write it must not corrupt a valid import.
+            logger.debug("PDF decoder progress sidecar unavailable")
 
     try:
         with document_progress(publish):
