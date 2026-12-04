@@ -16,7 +16,7 @@
         refreshTimer: null,
         noticeTimer: null,
         activeView: 'ports',
-        canManageDevices: true,
+        canManageDevices: false,
         modalReturnFocus: null,
     };
 
@@ -155,8 +155,7 @@
             const status = await api('/api/auth/status');
             state.canManageDevices = computeManagePermission(status);
         } catch {
-            // 状态读取失败时保持完整视图：可见性只是体验优化，
-            // 越权操作由服务端 403 兜底。
+            // 权限状态未确认时不开放管理操作；服务端仍独立校验。
         }
     }
 
@@ -847,8 +846,7 @@
         persistWorkspace();
     }
 
-    function restoreWorkspace() {
-        const workspace = readWorkspace();
+    function restoreWorkspace(workspace = readWorkspace()) {
         workspace.portKeys.forEach(portKey => {
             const port = state.ports.find(item => item.port_key === portKey && item.binding);
             if (port) openConsole(port);
@@ -928,11 +926,12 @@
 
     async function initialize() {
         bindEvents();
+        const initialWorkspace = readWorkspace();
         window.GmsEmbeddedWorkspace.markReady();
         await window.GmsEmbeddedWorkspace.trackInitialData((async () => {
             await loadAuthStatus();
             await loadPorts();
-            restoreWorkspace();
+            if (!state.sessions.length) restoreWorkspace(initialWorkspace);
         })());
         syncPortAutoRefresh(window.GmsEmbeddedWorkspace.isVisible());
     }
