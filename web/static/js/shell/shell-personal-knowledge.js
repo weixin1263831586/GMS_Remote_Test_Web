@@ -589,9 +589,12 @@
             const box = document.getElementById('kb-space-list');
             if (!box) return;
             box.innerHTML = kbState.spaces.map(sp => `
-                <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
-                    <span class="kb-nav-label" title="${kbEsc(sp.name)}">${kbEsc(sp.name)}</span><span class="kb-nav-count">(${sp.doc_count || 0})</span>
-                </button>
+                <div class="kb-space-row">
+                    <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
+                        <span class="kb-nav-label" title="${kbEsc(sp.name)}">${kbEsc(sp.name)}</span><span class="kb-nav-count">(${Number(sp.doc_count) || 0})</span>
+                    </button>
+                    ${kbCanDeleteSpace(sp) ? `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-click="kbDeleteSpace" data-a0="${kbEsc(sp.space_id)}" aria-label="删除知识库：${kbEsc(sp.name)}" title="删除知识库"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>` : ''}
+                </div>
             `).join('');
             kbSyncNavSelection();
         }
@@ -834,6 +837,45 @@
                     box?.setAttribute('aria-busy', 'false');
                     setActionButtonBusy(searchButton, false);
                 }
+            }
+        }
+
+        function kbCanDeleteSpace(space) {
+            return Boolean(space && space.space_id !== 'public_knowledge'
+                && space.visibility !== 'public' && space.can_manage !== false);
+        }
+
+        async function kbDeleteSpace(spaceId) {
+            const space = kbState.spaces.find(item => item.space_id === spaceId);
+            if (!kbCanDeleteSpace(space) || kbState.treeBusy || kbState.saving || kbState.uploadBusy || kbState.pendingDoc) return;
+            const selected = kbState.currentSpace === spaceId;
+            kbState.treeBusy = true;
+            try {
+                if (selected && !await kbConfirmDiscard()) return;
+                if (!await showConfirmDialog('删除知识库', '确定删除知识库「' + space.name + '」？\\n将同时删除其中的所有目录、文档（当前 ' + (Number(space.doc_count) || 0) + ' 篇）、附件和历史版本。\\n此操作不可恢复。')) return;
+                if (kbState.saving || kbState.uploadBusy || kbState.pendingDoc) return;
+                await kbFetch('/api/knowledge/spaces/' + encodeURIComponent(spaceId), {method:'DELETE'});
+                kbState.spaces = kbState.spaces.filter(item => item.space_id !== spaceId);
+                kbState.renderedDocuments.clear();
+                if (selected) {
+                    kbState.currentSpace = '';
+                    kbState.currentParent = '';
+                    kbState.treeSpace = '';
+                    kbState.treeRequestGeneration++;
+                    kbState.docsRequestGeneration++;
+                    kbState.collapsedFolders.clear();
+                    kbState.nodes = [];
+                    document.getElementById('kb-tree')?.replaceChildren();
+                    document.getElementById('kb-doc-list')?.replaceChildren();
+                    document.getElementById('kb-search-input').value = '';
+                    kbClearEditor();
+                }
+                await kbRefreshAll();
+                showToast('知识库已删除', 'success');
+            } catch (error) {
+                showToast('删除或刷新知识库失败：' + error.message, 'error');
+            } finally {
+                kbState.treeBusy = false;
             }
         }
 
@@ -1490,7 +1532,7 @@
         }
 
         async function kbNewSpace() {
-            if (kbState.saving || !await kbConfirmDiscard()) return;
+            if (kbState.saving || kbState.treeBusy || !await kbConfirmDiscard()) return;
             const result = await GmsDialogs.form('知识库名称', [{name: 'value', label: '知识库名称', required: true}]);
             const name = result?.value;
             if (!name || !name.trim()) return;
@@ -1536,7 +1578,7 @@
         }
 
         async function kbSaveDoc() {
-            if (!kbState.editing || kbState.saving || !kbCanManageDocument() || kbState.currentDoc?.read_only || kbState.historyVersion) return;
+            if (!kbState.editing || kbState.saving || kbState.treeBusy || !kbCanManageDocument() || kbState.currentDoc?.read_only || kbState.historyVersion) return;
             const title = (document.getElementById('kb-doc-title') || {}).value || '';
             const tags = (document.getElementById('kb-doc-tags') || {}).value || '';
             const content = (document.getElementById('kb-doc-content') || {}).value || '';
@@ -1737,7 +1779,7 @@
             }
         }
 
-        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbOpenUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
+        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbDeleteSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbOpenUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
 
         async function saveToWiki(payload) {
             const notebookSpaces = {
