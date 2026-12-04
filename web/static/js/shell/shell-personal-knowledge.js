@@ -593,7 +593,7 @@
                     <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
                         <span class="kb-nav-label" title="${kbEsc(sp.name)}">${kbEsc(sp.name)}</span><span class="kb-nav-count">(${Number(sp.doc_count) || 0})</span>
                     </button>
-                    ${kbCanDeleteSpace(sp) ? `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-click="kbDeleteSpace" data-a0="${kbEsc(sp.space_id)}" aria-label="删除知识库：${kbEsc(sp.name)}" title="删除知识库"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>` : ''}
+                    <button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-click="kbDeleteSpace" data-a0="${kbEsc(sp.space_id)}" aria-label="${kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库：' + kbEsc(sp.name)}" title="${kbCanDeleteSpace(sp) ? (kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库') : '无删除权限：公共知识库仅管理员可修改'}"${kbCanDeleteSpace(sp) ? '' : ' disabled'}><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>
                 </div>
             `).join('');
             kbSyncNavSelection();
@@ -854,25 +854,36 @@
             }
         }
 
+        function kbIsPublicSpace(space) {
+            return space?.space_id === 'public_knowledge' || space?.visibility === 'public';
+        }
+
         function kbCanDeleteSpace(space) {
-            return Boolean(space && space.space_id !== 'public_knowledge'
-                && space.visibility !== 'public' && space.can_manage !== false);
+            return Boolean(space && (kbIsPublicSpace(space)
+                ? space.can_manage === true : space.can_manage !== false));
         }
 
         async function kbDeleteSpace(spaceId) {
             const space = kbState.spaces.find(item => item.space_id === spaceId);
             if (!kbCanDeleteSpace(space) || kbState.treeBusy || kbState.saving || kbState.uploadBusy || kbState.pendingDoc) return;
             const selected = kbState.currentSpace === spaceId;
+            const shared = kbIsPublicSpace(space);
             kbState.treeBusy = true;
             try {
                 if (selected && !await kbConfirmDiscard()) return;
-                if (!await showConfirmDialog('删除知识库', '确定删除知识库「' + space.name + '」？\\n将同时删除其中的所有目录、文档（当前 ' + (Number(space.doc_count) || 0) + ' 篇）、附件和历史版本。\\n此操作不可恢复。')) return;
-                if (kbState.saving || kbState.uploadBusy || kbState.pendingDoc) return;
+                const action = shared ? '清空公共知识库' : '删除知识库';
+                const warning = shared
+                    ? '确定清空公共知识库？所有用户将无法再访问其中的内容，系统公共知识库入口会保留。'
+                    : '确定删除知识库「' + space.name + '」？';
+                if (!await showConfirmDialog(action, warning + '\n将同时删除其中的所有目录、文档（当前 ' + (Number(space.doc_count) || 0) + ' 篇）、附件和历史版本。\n此操作不可恢复。')) return;
+                if (!kbCanDeleteSpace(kbState.spaces.find(item => item.space_id === spaceId)) ||
+                    kbState.saving || kbState.uploadBusy || kbState.pendingDoc) return;
                 await kbFetch('/api/knowledge/spaces/' + encodeURIComponent(spaceId), {method:'DELETE'});
-                kbState.spaces = kbState.spaces.filter(item => item.space_id !== spaceId);
+                if (shared) space.doc_count = 0;
+                else kbState.spaces = kbState.spaces.filter(item => item.space_id !== spaceId);
                 kbState.renderedDocuments.clear();
                 if (selected) {
-                    kbState.currentSpace = '';
+                    kbState.currentSpace = shared ? spaceId : '';
                     kbState.currentParent = '';
                     kbState.treeSpace = '';
                     kbState.treeRequestGeneration++;
@@ -885,7 +896,7 @@
                     kbClearEditor();
                 }
                 await kbRefreshAll();
-                showToast('知识库已删除', 'success');
+                showToast(shared ? '公共知识库已清空' : '知识库已删除', 'success');
             } catch (error) {
                 showToast('删除或刷新知识库失败：' + error.message, 'error');
             } finally {
