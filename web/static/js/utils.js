@@ -248,3 +248,11 @@ async function withActionButtonBusy(button, label, task) {
         }
     }
 }
+
+// Presentation only: offset and opaque-cursor pages retain their own data contracts.
+function renderPagerControls({first, previous, next, label, canPrevious, canNext, text, busy = false}) {
+    if (first) first.disabled = busy || !canPrevious;
+    if (previous) previous.disabled = busy || !canPrevious;
+    if (next) next.disabled = busy || !canNext;
+    if (label && text !== undefined) label.textContent = text;
+}

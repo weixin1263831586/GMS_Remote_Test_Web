@@ -1128,16 +1128,20 @@ class FrontendIntegrityTests(unittest.TestCase):
             with self.subTest(path=path):
                 text = read_text(path)
                 self.assertIn("function notifyUser", text)
-                if path == "features/gerrit/ui/page.js":
+                shared = read_text("web/static/js/toast.js")
+                if path == "features/redmine/ui/page.js":
+                    text += read_text("features/redmine/ui/core.js")
+                    self.assertIn("showDashboardToast", text)
+                    self.assertIn("redmine-agent-notification", text)
+                elif path == "features/gerrit/ui/page.js":
                     self.assertIn("showDashboardToast", text)
                     self.assertIn("gms-dashboard-notification", text)
-                    shared = read_text("web/static/js/toast.js")
-                    self.assertIn("window.parent.postMessage", shared)
-                    self.assertIn("location.origin", shared)
-                    self.assertNotIn("}, '*')", shared)
                 else:
-                    self.assertIn("postMessage", text)
-                    self.assertIn("window.location.origin", text)
+                    self.assertIn("publishWorkspaceNotification", text)
+                    self.assertIn("gms-update-monitor-notification", text)
+                self.assertIn("window.parent.postMessage", shared)
+                self.assertIn("location.origin", shared)
+                self.assertNotIn("}, '*')", shared)
                 self.assertNotIn("}, '*')", text)
                 self.assertNotIn("alert(", text)
 

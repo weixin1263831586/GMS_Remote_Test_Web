@@ -224,7 +224,8 @@
             await new Promise(resolve => window.addEventListener('gms:auth-ready', resolve, {once: true}));
         }
         try {
-            const [payload, clusterStatus] = await Promise.all([
+            let payload;
+            [payload, clusterStatus] = await Promise.all([
                 window.GmsApi.requestJson('/api/users/workspace-context', {cache: 'no-store'}),
                 window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store'}).catch(() => null),
             ]);

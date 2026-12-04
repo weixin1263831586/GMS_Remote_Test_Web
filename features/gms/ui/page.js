@@ -12,7 +12,7 @@
     const limit = 100;
     let total = 0;
     let queryGeneration = 0;
-    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const esc = escapeHtml;
     // External bulletin / suite URLs originate in indexed upstream documents.
     // HTML escaping does not prevent javascript: or data: navigation.
     const safeExternalHref = value => {
@@ -897,11 +897,7 @@
     }
     function notifyUser(title, message, level, data = {}) {
       level = level || 'info';
-      try {
-        if (window.parent && window.parent !== window) {
-          window.parent.postMessage({type:'gms-update-monitor-notification', title:title, message:message, level:level, data}, window.location.origin);
-        }
-      } catch (_) {}
+      window.publishWorkspaceNotification('gms-update-monitor-notification', title, message, level, data);
       showToast(title + (message ? ': ' + message : ''), level);
     }
     function startSuiteDownload(url) {
@@ -976,9 +972,14 @@
     }
 
     function updatePager() {
-      document.getElementById('pageinfo').textContent=total ? (offset+1)+'-'+Math.min(offset+limit,total)+' / '+total : '0 / 0';
-      document.querySelector('.pager [data-a0="-1"]').disabled=offset<=0;
-      document.querySelector('.pager [data-a0="1"]').disabled=offset+limit>=total;
+      renderPagerControls({
+        label: document.getElementById('pageinfo'),
+        previous: document.querySelector('.pager [data-a0="-1"]'),
+        next: document.querySelector('.pager [data-a0="1"]'),
+        canPrevious: offset > 0,
+        canNext: offset + limit < total,
+        text: total ? (offset + 1) + '-' + Math.min(offset + limit, total) + ' / ' + total : '0 / 0',
+      });
     }
     function page(delta) {
       if (globalSearchActive) return;

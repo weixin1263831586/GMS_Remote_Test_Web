@@ -151,16 +151,16 @@ async function clearRunHistoryFilters(view) {
     await applyRunHistoryFilters(view);
 }
 
-function renderRunHistoryPager(view) {
+function renderRunHistoryPager(view, busy = false) {
     const state = atsHistoryViews[view];
     const previous = qs(`history-previous-${view}`);
     const next = qs(`history-next-${view}`);
     const first = qs(`history-first-${view}`);
-    if (first) first.disabled = state.index === 0;
-    if (previous) previous.disabled = state.index === 0;
-    if (next) next.disabled = !state.hasMore;
-    const label = qs(`history-page-${view}`);
-    if (label) label.textContent = `第 ${state.index + 1} 页 · 每页 ${state.limit} 条`;
+    renderPagerControls({
+        first, previous, next, label: qs(`history-page-${view}`),
+        canPrevious: state.index > 0, canNext: state.hasMore, busy,
+        text: `第 ${state.index + 1} 页 · 每页 ${state.limit} 条`,
+    });
 }
 
 async function changeRunHistoryPage(view, direction) {
@@ -169,9 +169,7 @@ async function changeRunHistoryPage(view, direction) {
     const previousIndex = state.index;
     if (direction > 0) state.cursors[state.index + 1] = state.nextCursor;
     state.index = direction === 0 ? 0 : state.index + direction;
-    qs(`history-first-${view}`).disabled = true;
-    qs(`history-next-${view}`).disabled = true;
-    qs(`history-previous-${view}`).disabled = true;
+    renderRunHistoryPager(view, true);
     try { await loadRuns(); } catch (error) { state.index = previousIndex; toast(error.message); }
     renderRunHistoryPager(view);
 }

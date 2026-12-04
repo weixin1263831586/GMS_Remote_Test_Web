@@ -17,13 +17,17 @@
         toast.className = `toast ${type} show`;
 
     };
-    // Preserve the existing dashboard geometry and parent notification protocol.
-    window.showDashboardToast = (title, message, level = 'info', {id, notificationType}) => {
+    // Keep notification routing separate from the local toast geometry.
+    window.publishWorkspaceNotification = (notificationType, title, message, level, data) => {
         try {
             if (window.parent !== window) {
-                window.parent.postMessage({type: notificationType, title, message, level}, location.origin);
+                window.parent.postMessage({type: notificationType, title, message, level,
+                    ...(data === undefined ? {} : {data})}, location.origin);
             }
         } catch (_) {}
+    };
+    window.showDashboardToast = (title, message, level = 'info', {id, notificationType}) => {
+        window.publishWorkspaceNotification(notificationType, title, message, level);
         const toast = document.createElement('div');
         toast.id = id;
         toast.className = 'ui-dashboard-local-toast';

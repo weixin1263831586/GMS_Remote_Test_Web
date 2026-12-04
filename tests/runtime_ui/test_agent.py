@@ -268,36 +268,32 @@ class RuntimeAgentTests(RuntimeUiHarness):
         - 真实登录 + 真实 /api/auth/agent-scopes 契约（{scope: 描述} 对象）：
           权限复选框按对象键渲染并保留默认勾选集。
         """
-        page = self.browser.new_page(
-            viewport={"width": 1440, "height": 960},
-            bypass_csp=True,
-        )
-        page.set_default_timeout(8000)
-        page.set_default_navigation_timeout(15000)
+        page = self.new_page()
         page_errors = []
         page.on("pageerror", lambda error: page_errors.append(error))
         try:
-            # 非管理员登录态恢复时也保留入口；点击后必须先走管理员验证。
+            # Use a real ordinary account, not a fabricated state.currentUser
+            # that can be replaced by the in-flight authenticated status request.
+            username = "agent-access-" + os.urandom(4).hex()
+            password = "Fixture-password-2026!"
+            account = page.request.post(f"{self.base_url}/api/auth/users", data={
+                "username": username, "password": password, "role": "user",
+            })
+            self.assertTrue(account.ok, account.text())
+            login = page.request.post(f"{self.base_url}/api/auth/login", data={
+                "username": username, "password": password,
+            })
+            self.assertTrue(login.ok, login.text())
             page.goto(self.base_url, wait_until="domcontentloaded")
-            expect(page.locator("#auth-gate")).to_be_visible()
+            page.wait_for_function("state.authReady && state.currentUser?.role === 'user'")
+            page.evaluate("switchPage('users', null)")
+            self.close_initial_modals(page)
             entry = page.locator("#agent-access-entry")
-            page.evaluate(
-                """
-                () => {
-                  state.currentUser = {role: 'user', is_admin: false};
-                  state.authReady = true;
-                  state.elevated = false;
-                  window.dispatchEvent(new CustomEvent('gms:auth-ready'));
-                  switchPage('users', null);
-                }
-                """
-            )
             expect(entry).to_be_visible()
-            # 认证恢复后必须先收起登录层，再进入独立的管理员验证流程。
-            page.evaluate("hideAuthGate()")
-            page.click("#agent-access-entry button", force=True)
+            page.click("#agent-access-entry button")
             expect(page.locator("#elevate-modal")).to_have_class(re.compile(r"show"))
             page.evaluate("() => cancelElevate()")
+            expect(page.locator("#agent-access-panel")).to_be_hidden()
 
             # 真实登录（cookie 落到同一浏览器上下文）后重载，走真实 API。
             # 该页面跳过了 new_page() 的预登录，这里按同一约定先确保

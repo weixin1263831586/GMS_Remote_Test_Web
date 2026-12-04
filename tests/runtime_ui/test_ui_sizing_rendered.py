@@ -461,13 +461,20 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_shared_workspace_footers_align_with_document_details(self):
+    def test_shared_workspace_toolbars_and_document_details(self):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            page.evaluate("switchPage('notes', null)")
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); }")
             page.locator('#page-notes [data-kb-view="personal"]').click()
-            page.locator('#page-notes .kb-layout').wait_for(state="visible")
+            imported = page.request.post(self.base_url + "/api/knowledge/upload", multipart={
+                "file": {"name": "geometry.md", "mimeType": "text/markdown",
+                         "buffer": b"# Geometry\n\nToolbar document"},
+            })
+            self.assertTrue(imported.ok, imported.text())
+            doc = imported.json()["data"]
+            page.evaluate("async doc => { await kbSelectSpace(doc.space_id); await kbOpenDoc(doc.doc_id); }", doc)
+            page.locator('[data-kb-info-toggle]').wait_for(state="visible")
             for width in (1920, 1792, 1440):
                 page.set_viewport_size({"width": width, "height": 856})
                 for expanded in (False, True):
@@ -475,30 +482,42 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         geometry = page.evaluate("""async expanded => {
                             await document.fonts.ready;
                             const details = document.getElementById('kb-side-info');
-                            details.hidden = !expanded;
+                            const toggle = document.querySelector('[data-kb-info-toggle]');
+                            if (details.hidden === expanded) toggle.click();
                             details.querySelector('[data-kb-doc-info]').textContent = expanded ? '关联与附件详情 '.repeat(100) : '';
-                            const footers = [...document.querySelectorAll('#page-notes .kb-layout .ui-workspace-footer')];
-                            const rects = footers.map(node => node.getBoundingClientRect());
+                            const bars = [...document.querySelectorAll('#page-notes .kb-directory-heading, #page-notes .kb-editor-toolbar')];
+                            const controlBars = [...bars, ...document.querySelectorAll('#kb-side-info .kb-detail-actions')];
+                            const controls = controlBars.flatMap(bar => [...bar.querySelectorAll('button, a.ui-workspace-control')]
+                                .filter(control => control.getClientRects().length).map(control => {
+                                    const rect = control.getBoundingClientRect(), parent = bar.getBoundingClientRect();
+                                    return {height: rect.height, contained: rect.left >= parent.left - 1 &&
+                                        rect.right <= parent.right + 1 && rect.top >= parent.top - 1 && rect.bottom <= parent.bottom + 1};
+                                }));
+                            const panel = details.closest('.ui-workspace-panel').getBoundingClientRect();
                             return {
-                                heights: rects.map(r => r.height),
-                                tops: rects.map(r => r.top),
-                                bottoms: rects.map(r => r.bottom),
-                                buttons: footers.flatMap(node => [...node.querySelectorAll('button')].filter(button => button.getClientRects().length))
-                                    .map(node => node.getBoundingClientRect().height),
+                                toolbarHeights: bars.map(bar => bar.getBoundingClientRect().height),
+                                footers: document.querySelectorAll('#page-notes .kb-layout .ui-workspace-footer').length,
+                                controls,
                                 detailsVisible: details.getBoundingClientRect().height > 0,
                                 detailsBottom: details.getBoundingClientRect().bottom,
+                                previewTop: document.getElementById('kb-doc-preview').getBoundingClientRect().top,
+                                panelBottom: panel.bottom,
+                                overflow: details.scrollHeight > details.clientHeight,
                             };
                         }""", expanded)
-                        self.assertEqual(len(geometry["heights"]), 2, geometry)
-                        for height in geometry["heights"]:
-                            self.assertAlmostEqual(height, 36, delta=.5)
-                        for key in ("tops", "bottoms"):
-                            self.assertLessEqual(max(geometry[key]) - min(geometry[key]), 1, geometry)
-                        for height in geometry["buttons"]:
-                            self.assertAlmostEqual(height, 28, delta=.5)
+                        self.assertEqual(geometry["footers"], 0, geometry)
+                        self.assertEqual(len(geometry["toolbarHeights"]), 2, geometry)
+                        self.assertAlmostEqual(geometry["toolbarHeights"][0], 36, delta=1)
+                        self.assertGreaterEqual(geometry["toolbarHeights"][1], 35)
+                        self.assertTrue(geometry["controls"], geometry)
+                        for control in geometry["controls"]:
+                            self.assertAlmostEqual(control["height"], 28, delta=1)
+                            self.assertTrue(control["contained"], geometry)
                         self.assertEqual(geometry["detailsVisible"], expanded, geometry)
                         if expanded:
-                            self.assertAlmostEqual(geometry["detailsBottom"], geometry["tops"][1], delta=1)
+                            self.assertLessEqual(geometry["detailsBottom"], geometry["panelBottom"] + 1)
+                            self.assertTrue(geometry["overflow"], geometry)
+                            self.assertLessEqual(geometry["detailsBottom"], geometry["previewTop"] + 1)
             page.evaluate("switchPage('test-suites', null)")
             footer = page.locator('#page-test-suites .suite-sidebar-footer.ui-workspace-footer')
             footer.wait_for(state="visible")

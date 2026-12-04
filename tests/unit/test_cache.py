@@ -34,6 +34,18 @@ def test_per_entry_ttl_cannot_exceed_instance_ttl(monkeypatch):
     assert cache.get('key') is None
 
 
+def test_shortened_instance_ttl_expires_existing_entries(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    cache = TTLCache(900)
+    cache.set('previous', 1)
+    now[0] = 2
+    cache.ttl_seconds = 1
+    cache.set('fresh', 2)
+    assert 'previous' not in cache
+    assert list(cache) == ['fresh']
+
+
 @pytest.mark.asyncio
 async def test_forced_refresh_bypasses_fresh_value_and_shares_one_load():
     cache = TTLCache(10)

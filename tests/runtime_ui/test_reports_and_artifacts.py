@@ -511,16 +511,15 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                     const immediately = status();
                     await new Promise(resolve => setTimeout(resolve, 370));
                     const waiting = status();
-                    requests[0].resolve({
-                        ok: true,
-                        json: async () => ({success: true, data: {
+                    requests[0].resolve(new Response(JSON.stringify({success: true, data: {
                             report_name: '2026.10.14_15.28.47.806_5426',
                             summary: {total: 3038784, pass: 3036568, fail: 2216,
                                 pass_rate: '99.93%'},
                             details: {suite_version: '17_r2'}, failures: []
-                        }})
-                    });
-                    await new Promise(resolve => setTimeout(resolve, 80));
+                        }}), {status: 200, headers: {'Content-Type': 'application/json'}}));
+                    for (let i = 0; i < 100 && status().visible; i++) {
+                        await new Promise(resolve => setTimeout(resolve, 20));
+                    }
                     const finished = status();
 
                     await analyzeReport('2026.10.15_15.28.47.806_5426');
