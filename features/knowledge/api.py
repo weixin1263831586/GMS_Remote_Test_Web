@@ -42,6 +42,7 @@ from .storage import (
     LEGACY_DEFAULT_SPACES,
     POLICY_IMPORT_SOURCE,
     PUBLIC_KNOWLEDGE_OWNER,
+    PUBLIC_KNOWLEDGE_SPACE,
     ImportedDocumentReadOnlyError,
     file_sha256,
 )
@@ -189,6 +190,18 @@ async def create_space(request: Request):
     if not name:
         return error_response("知识库名称不能为空", 400)
     return success_response(data=_service.store.create_space(_user(request), name, str(data.get("icon") or "")))
+
+
+@personal_router.delete("/spaces/{space_id}")
+@handle_api_errors
+async def delete_space(request: Request, space_id: str):
+    owner = _user(request)
+    if space_id == PUBLIC_KNOWLEDGE_SPACE:
+        return error_response("公共知识库不允许整体删除", 403)
+    # Exact IDs only: never resolve a legacy alias or create a default space on DELETE.
+    if not await asyncio.to_thread(_service.store.delete_space, owner, space_id):
+        return error_response("知识库不存在", 404)
+    return success_response(message="知识库已删除")
 
 
 @personal_router.get("/tree")
