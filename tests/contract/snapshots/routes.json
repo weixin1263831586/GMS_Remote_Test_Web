@@ -2271,6 +2271,12 @@
     "methods": [
       "GET"
     ],
+    "path": "/api/knowledge/upload/progress/{upload_id}"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/api/knowledgebase/search"
   },
   {
