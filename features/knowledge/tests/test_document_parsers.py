@@ -232,3 +232,91 @@ def test_pdf_picture_recovery_preserves_raster_figures_and_ambiguous_regions():
     text = "GtsExampleTestCases\n├─ com.example.Test#first\n└─ com.example.Test#second"
     assert picture_text_kind(text, (10, 10, 400, 100), []) == "code"
     assert picture_text_kind(text, (10, 10, 400, 100), [(20, 20, 30, 30)]) is None
+
+
+def test_pdf_reports_measured_page_progress_without_changing_conversion(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from foundation import document_parser
+    from foundation.document_progress import document_progress
+
+    def convert(path, *, full_page=False, page_range=None):
+        pages = {2: "Recovered"} if full_page else {1: "First", 2: "Broken�", 3: ""}
+        if full_page and page_range == (3, 3):
+            pages = {3: ""}
+        return SimpleNamespace(pages=pages, export_to_dict=lambda: {},
+                               export_to_markdown=lambda page_no, **kwargs: pages[page_no])
+
+    monkeypatch.setattr(document_parser, "_page_count", lambda _: 3)
+    monkeypatch.setattr(document_parser, "_convert", convert)
+    events = []
+    with document_progress(events.append):
+        result = parse_file(str(tmp_path / "source.pdf"))
+    assert "Recovered" in result["text"]
+    assert {"phase": "converting", "total": 3} in events
+    assert [event["completed"] for event in events if event["phase"] == "exporting"] == [0, 1, 2, 3]
+    assert [event["completed"] for event in events if event["phase"] == "ocr_retry"] == [1, 2]
+    assert events[-1] == {"phase": "serializing"}
+
+
+def test_isolated_decoder_relays_progress_before_process_exit(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from pathlib import Path
+    from foundation import document_parser
+    from foundation.document_progress import document_progress
+
+    events = []
+
+    class FakeProcess:
+        returncode = None
+
+        def __init__(self, args, **kwargs):
+            self.args = args
+            self.output = Path(args[-2])
+            self.progress = self.output.with_name("progress.json")
+            self.calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            self.calls += 1
+            if self.calls == 1:
+                self.progress.write_text(json.dumps({"phase": "converting", "total": 8}))
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            if self.calls == 2:
+                assert {"phase": "converting", "total": 8} in events
+                self.progress.write_text(json.dumps({"phase": "exporting", "completed": 4, "total": 8}))
+                raise subprocess.TimeoutExpired(self.args, timeout)
+            assert {"phase": "exporting", "completed": 4, "total": 8} in events
+            self.output.write_text(json.dumps({"markdown": "decoded", "structure": {}}))
+            self.returncode = 0
+            return 0
+
+    monkeypatch.setattr(document_parser.subprocess, "Popen", FakeProcess)
+    with document_progress(events.append):
+        result = document_parser._parse_isolated(tmp_path, sys.executable, tmp_path / "source.pdf", True)
+    assert result.markdown == "decoded"
+    assert events[0]["phase"] == "waiting_decoder"
+
+
+def test_document_progress_scope_and_invalid_counters():
+    from foundation.document_progress import document_progress, emit_document_progress
+
+    outer, inner = [], []
+    with document_progress(outer.append):
+        emit_document_progress("converting", total=3)
+        with document_progress(inner.append):
+            emit_document_progress("exporting", completed=2, total=3)
+            emit_document_progress("exporting", completed=9, total=3)
+            emit_document_progress("invalid", completed=2, total=3)
+        emit_document_progress("serializing")
+    emit_document_progress("preflight")
+    assert outer == [{"phase": "converting", "total": 3}, {"phase": "serializing"}]
+    assert inner == [{"phase": "exporting", "total": 3, "completed": 2}, {"phase": "exporting", "total": 3}]
