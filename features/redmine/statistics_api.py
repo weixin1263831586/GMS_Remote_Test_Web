@@ -207,7 +207,7 @@ async def get_workload_statistics(
     stats_cfg = _get_redmine_stats_config(request)
     stale_days = bounded_stale_days(stale_days, stats_cfg["stale_days"])
     freshness_days = int(stats_cfg.get("freshness_days") or 180)
-    cache_key = f"{_request_user_id(request)}:{stale_days}:{list_limit}:{name}"
+    cache_key = (_request_user_id(request), stale_days, list_limit, name)
 
     async def load():
         # 解析目标用户：指定姓名或当前登录用户。映射到 user_map 时拉取实时数据
@@ -492,9 +492,8 @@ async def get_department_overdue_statistics(
     effective_list_limit = int(list_limit or profile.get("list_limit") or dashboard_cfg["defaults"]["list_limit"])
     effective_issue_limit = int(issue_limit or profile.get("issue_limit") or dashboard_cfg["defaults"]["issue_limit"])
     cache_key = (
-        f"{profile.get('id')}:{effective_stale_days}:{effective_list_limit}:{effective_issue_limit}:"
-        f"{_user_map_mtime_for_request(request)}:"
-        f"{_request_user_id(request)}"
+        _request_user_id(request), profile.get("id"), effective_stale_days, effective_list_limit,
+        effective_issue_limit, _user_map_mtime_for_request(request),
     )
 
     async def load():
@@ -582,7 +581,7 @@ async def get_project_statistics(
     project_id = str(profile.get("project_id") or profile.get("id") or "").strip()
     issue_limit = int(profile.get("issue_limit") or dashboard_cfg["defaults"]["issue_limit"])
     list_limit = int(profile.get("list_limit") or dashboard_cfg["defaults"]["list_limit"])
-    cache_key = f"{_request_user_id(request)}:{project_id}:{issue_limit}:{list_limit}"
+    cache_key = (_request_user_id(request), profile.get("id"), project_id, issue_limit, list_limit)
 
     async def load():
         client = None

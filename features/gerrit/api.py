@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 # applies its own ``cache_ttl`` on read (_get_cache), so one instance whose
 # upper bound is the largest configurable TTL serves every dashboard config.
 _STATS_CACHE_MAX_ENTRIES = 256
-_STATS_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(
+_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(
     MAX_CACHE_TTL_SECONDS, max_entries=_STATS_CACHE_MAX_ENTRIES,
 )
 
@@ -297,7 +297,7 @@ async def get_review_queue(
     owner_text = str(owner or cfg.get("default_owner") or "").strip()
     if not owner_text:
         return {"success": False, "error": "owner is required"}
-    cache_key = f"{_request_user_id(request)}:review:{owner_text}"
+    cache_key = (_request_user_id(request), "review", owner_text)
 
     async def load():
         query = f"reviewer:{owner_text} status:open"
@@ -569,7 +569,9 @@ async def get_gerrit_personal_statistics(
     list_limit = int(profile.get("list_limit") or cfg["defaults"]["list_limit"])
     query_limit = _effective_history_limit(profile, cfg["defaults"])
     page_size = int(profile.get("query_page_size") or cfg["defaults"].get("query_page_size") or 500)
-    cache_key = f"{_request_user_id(request)}:personal:{profile.get('id')}:{owner_text}:{list_limit}:{query_limit}:{page_size}"
+    cache_key = (
+        _request_user_id(request), "personal", profile.get("id"), owner_text, list_limit, query_limit, page_size,
+    )
 
     async def load():
         query = _gerrit_history_query(owner_text)
@@ -615,7 +617,9 @@ async def get_gerrit_department_statistics(
     list_limit = int(profile.get("list_limit") or cfg["defaults"]["list_limit"])
     query_limit = _effective_history_limit(profile, cfg["defaults"])
     page_size = int(profile.get("query_page_size") or cfg["defaults"].get("query_page_size") or 500)
-    cache_key = f"{_request_user_id(request)}:department:{profile.get('id')}:{','.join(owners)}:{list_limit}:{query_limit}:{page_size}"
+    cache_key = (
+        _request_user_id(request), "department", profile.get("id"), tuple(owners), list_limit, query_limit, page_size,
+    )
 
     async def load():
         semaphore = asyncio.Semaphore(4)

@@ -65,9 +65,9 @@ redmine_service = RedmineService(
 # requesting user id and the query parameters). The bound only defends against
 # unbounded key growth (name is free text) within the TTL window.
 _TTL_CACHE_MAX_ENTRIES = 256
-_DEPARTMENT_OVERDUE_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
-_WORKLOAD_STATS_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
-_PROJECT_STATS_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
+_DEPARTMENT_OVERDUE_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
+_WORKLOAD_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
+_PROJECT_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
 _USER_REDMINE_SERVICES: dict[str, RedmineService] = {}
 _USER_REDMINE_SERVICE_LOCK = threading.Lock()
 
