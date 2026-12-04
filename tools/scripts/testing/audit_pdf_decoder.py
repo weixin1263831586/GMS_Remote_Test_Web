@@ -7,6 +7,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from foundation.document_parser import parse_pdf
+from foundation.document_progress import document_progress
 
 
 def write_native_pdf(path):
@@ -35,7 +36,10 @@ def main():
         root = Path(directory)
         native = root / "native.pdf"
         write_native_pdf(native)
-        result = parse_pdf(native)
+        events = []
+        with document_progress(events.append):
+            result = parse_pdf(native)
+        assert events[-1] == {"phase": "serializing"}
         assert "Android API Level 33" in result.markdown
         assert result.structure["page_count"] == 1
         assert result.structure["native"]["pages"]
@@ -43,7 +47,10 @@ def main():
 
         scanned = root / "scanned.pdf"
         write_scanned_pdf(scanned)
-        result = parse_pdf(scanned)
+        events = []
+        with document_progress(events.append):
+            result = parse_pdf(scanned)
+        assert events[-1] == {"phase": "serializing"}
         assert "Android API Level 33" in result.markdown
         assert result.structure["page_count"] == 1
         print("PDF_RAPIDOCR=passed", flush=True)
