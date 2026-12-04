@@ -209,6 +209,8 @@
     color: var(--primary-light);
 }
 #page-notes #kb-space-list { overflow-x: hidden; }
+#page-notes .kb-space-row { display:flex; align-items:center; gap:var(--ui-spacing-xs); margin-block-end:var(--ui-spacing-xs); }
+#page-notes .kb-space-row .kb-nav-button { flex:1 1 0; min-width:0; margin:0; }
 
 /* 知识空间编辑区。 */
 #page-notes.page-ui-rework #kb-doc-content {
