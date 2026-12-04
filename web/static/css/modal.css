@@ -345,7 +345,7 @@ body.modal-open {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    width: min(380px, calc(100vw - 36px));
+    width: min(350px, calc(100vw - 36px));
     gap: var(--ui-spacing-sm);
     pointer-events: none;
 }
@@ -355,8 +355,8 @@ body.modal-open {
     align-items: center;
     gap: var(--ui-spacing-sm);
     width: 100%;
-    height: calc(var(--ui-control-height-dense) + 22px);
-    padding: 10px 12px;
+    height: calc(var(--ui-control-height-dense) + 14px);
+    padding: 6px;
     background: var(--bg-color, var(--light-bg));
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
