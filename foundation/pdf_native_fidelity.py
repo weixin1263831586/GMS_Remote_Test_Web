@@ -108,7 +108,7 @@ def reconcile_native_document(path, document):
                         source = textpage.get_text_bounded(*box).replace("\r\n", "\n").strip()
                         label = getattr(item.label, "value", item.label)
                         if label == "picture":
-                            if item.children or item.captions or item.references or item.footnotes:
+                            if any(getattr(item, key, None) for key in ("children", "captions", "references", "footnotes")):
                                 continue
                             kind = picture_text_kind(source, box, images)
                             if kind:
@@ -118,7 +118,8 @@ def reconcile_native_document(path, document):
                         if not isinstance(current, str) or item.children:
                             continue
                         corrected = reconcile_text(current, source, code=label == "code")
-                        if label in {"text", "paragraph"} and _assignment(corrected) and _clean(source):
+                        if (label in {"text", "paragraph"} and _assignment(corrected)
+                                and _clean(source) and _compact(current) == _compact(source)):
                             _replace(document, item, corrected, "code", prov[0])
                         elif corrected != current:
                             item.text = corrected
