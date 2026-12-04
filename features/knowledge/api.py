@@ -712,7 +712,8 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
             async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
                 doc = await asyncio.to_thread(_service.replace_doc_from_file, user_id, doc_id,
                                               file_path=str(path), filename=name, policy_import=policy_import)
-            report_upload("finalizing", 95)
+            if doc and not doc.get("error"):
+                report_upload("finalizing", 95)
     except ImportedDocumentReadOnlyError as exc:
         return error_response(str(exc), 409)
     if not doc:
@@ -763,7 +764,8 @@ async def upload_doc_file(
                 tags=tags,
                 policy_import=policy_import,
             )
-        report_upload("finalizing", 95)
+        if not doc.get("error"):
+            report_upload("finalizing", 95)
     if doc.get("error"):
         return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
     if policy_import and doc.get("import_status") != "existing_version":
