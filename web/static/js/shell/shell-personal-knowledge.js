@@ -37,11 +37,11 @@
             return result && result.data !== undefined ? result.data : result;
         }
 
-        async function kbFetch(url, options, retried = false) {
-            const response = await fetch(url, {credentials: 'same-origin', ...(options || {})});
+        async function kbFetch(url, options, retried = false, transport = fetch) {
+            const response = await transport(url, {credentials: 'same-origin', ...(options || {})});
             const result = await response.json().catch(() => ({}));
             if (!retried && (url.startsWith('/api/knowledge/external/') || ((url === '/api/knowledge/upload' || url.endsWith('/versions/upload')) && kbState.policyImport)) && response.status === 403 && result.detail?.elevation_required && typeof window.requestElevatedAccess === 'function') {
-                if (await window.requestElevatedAccess('管理外部知识源')) return kbFetch(url, options, true);
+                if (await window.requestElevatedAccess('管理外部知识源')) return kbFetch(url, options, true, transport);
                 throw new Error('已取消管理员验证');
             }
             if (!response.ok || result.success === false) {
@@ -1735,6 +1735,60 @@
         }
         function kbCloseUpload() { ModalManager.close('kb-upload-modal'); }
 
+        function kbUploadTransport(uploadId, onProgress) {
+            return (url, options) => new Promise((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                const signal = window.GmsDocumentAbort.signal;
+                const abort = () => xhr.abort();
+                const cleanup = () => signal.removeEventListener('abort', abort);
+                window.GmsApi.requireActiveRequest(signal);
+                window.gmsOpenApiXhr(xhr, options.method, url);
+                xhr.setRequestHeader('X-GMS-Upload-ID', uploadId);
+                xhr.upload.addEventListener('progress', event => {
+                    if (event.lengthComputable && event.total > 0) {
+                        onProgress('uploading', Math.floor(20 * event.loaded / event.total));
+                    }
+                });
+                xhr.upload.addEventListener('load', () => onProgress('received', 20));
+                xhr.addEventListener('load', () => {
+                    cleanup();
+                    try {
+                        window.GmsApi.requireActiveRequest(signal);
+                        resolve({status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
+                            json: async () => JSON.parse(xhr.responseText)});
+                    } catch (error) { reject(error); }
+                });
+                xhr.addEventListener('error', () => { cleanup(); reject(new Error('上传连接失败')); });
+                xhr.addEventListener('abort', () => { cleanup(); reject(new DOMException('上传请求已取消', 'AbortError')); });
+                signal.addEventListener('abort', abort, {once: true});
+                try { xhr.send(options.body); } catch (error) { cleanup(); reject(error); }
+            });
+        }
+
+        async function kbUploadWithProgress(url, form, onProgress) {
+            const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                byte => byte.toString(16).padStart(2, '0')).join('');
+            let percent = 0;
+            const update = (phase, value) => {
+                if (Number.isFinite(value) && value >= percent) {
+                    percent = Math.min(100, value);
+                    onProgress(phase, percent);
+                }
+            };
+            update('uploading', 0);
+            const polling = window.gmsStartPolling(async signal => {
+                const progress = await kbFetch('/api/knowledge/upload/progress/' + uploadId, {signal});
+                if (progress?.phase !== 'inactive') update(progress.phase, progress.percent);
+            }, {interval: 1000, immediate: true});
+            try {
+                const doc = await kbFetch(url, {method:'POST', body:form}, false, kbUploadTransport(uploadId, update));
+                update('complete', 100);
+                return doc;
+            } finally {
+                polling.stop();
+            }
+        }
+
         async function kbHandleFileSelect(input) {
             const files = Array.from(input.files || []);
             const status = document.getElementById('kb-upload-status');
@@ -1754,14 +1808,19 @@
             let duplicates = 0, historical = 0;
             try {
                 for (let i = 0; i < files.length; i++) {
-                    if (status) status.textContent = `上传解析中 ${i + 1}/${files.length}: ${files[i].name}`;
+
                     const form = new FormData();
                     form.append('file', files[i]);
                     form.append('space_id', space);
                     form.append('parent_id', parent);
                     if (kbState.policyImport) form.append('tags', 'external-policy-ai-approved');
                     const url = target ? '/api/knowledge/docs/' + encodeURIComponent(target) + '/versions/upload' : '/api/knowledge/upload';
-                    const doc = await kbFetch(url, {method:'POST', body:form});
+                    const labels = {uploading: '上传中', received: '等待解析', parsing: '解析中',
+                        saving: '保存及索引', finalizing: '正在完成', complete: '已完成'};
+                    const doc = await kbUploadWithProgress(url, form, (phase, percent) => {
+                        const overall = Math.floor((i * 100 + percent) / files.length);
+                        if (status) status.textContent = `${labels[phase] || '处理中'} ${i + 1}/${files.length} · ${overall}%: ${files[i].name}`;
+                    });
                     lastDocId = doc.doc_id;
                     if (doc.import_status === 'duplicate') duplicates++;
                     if (doc.import_status === 'existing_version') historical++;
