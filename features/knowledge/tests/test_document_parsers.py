@@ -368,3 +368,80 @@ def test_pdf_duplicate_text_picture_requires_matching_children():
     native = "GtsExampleTestCases\n├─ com.example.Test#first\n└─\ncom.example.Test#second"
     assert _picture_children_match(document, picture, native, "code")
     assert reconcile_text(native, native, code=True).splitlines()[-1] == "└─ com.example.Test#second"
+
+
+
+def test_pdf_bookmarks_preserve_author_hierarchy(tmp_path):
+    from pypdf import PdfWriter
+    from foundation.document_parser import _pdf_bookmarks
+
+    path = tmp_path / "bookmarks.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=300)
+    writer.add_blank_page(width=200, height=300)
+    root = writer.add_outline_item("Chapter", 0)
+    writer.add_outline_item("Subsection", 1, parent=root)
+    writer.write(path)
+    assert _pdf_bookmarks(path, 2) == [
+        {"title": "Chapter", "level": 1, "page": 1},
+        {"title": "Subsection", "level": 2, "page": 2},
+    ]
+
+
+def test_pdf_run_command_explicit_continuations_and_soft_wraps():
+    from foundation.pdf_native_fidelity import reconcile_text, restore_code_lines
+
+    current = "run gts \\ --module-arg Example:config-url:https://example.org/test-media.json \\ --module-arg Example:flag:true"
+    source = "run gts \\\n--module-arg Example:config-url:https://example.org/test-\nmedia.json \\\n--module-arg Example:flag:true"
+    expected = "run gts \\\n--module-arg Example:config-url:https://example.org/test-media.json \\\n--module-arg Example:flag:true"
+    assert reconcile_text(current, source, code=True) == expected
+    assert restore_code_lines(current).count("\\\n") == 2
+    assert restore_code_lines(r"echo C:\path\file") == r"echo C:\path\file"
+
+
+def test_pdf_table_row_merge_requires_native_ruling_and_matching_cell_text():
+    from types import SimpleNamespace
+    from dataclasses import dataclass, replace
+    from foundation.pdf_native_fidelity import reconcile_wrapped_rows
+
+    @dataclass
+    class Box:
+        l: float
+        b: float
+        r: float
+        t: float
+        coord_origin: str = "BOTTOMLEFT"
+
+        def model_copy(self, update):
+            return replace(self, **update)
+
+    @dataclass
+    class Cell:
+        text: str
+        bbox: Box
+        start_row_offset_idx: int
+        end_row_offset_idx: int
+        start_col_offset_idx: int = 0
+        row_span: int = 1
+        col_span: int = 1
+        column_header: bool = False
+        row_header: bool = False
+
+        def model_copy(self, update):
+            return replace(self, **update)
+
+    cells = [
+        Cell("命令", Box(10, 82, 90, 95), 0, 1, column_header=True),
+        Cell("run cts-on-", Box(10, 52, 90, 65), 1, 2),
+        Cell("gsi-soc", Box(10, 32, 90, 45), 2, 3),
+    ]
+    table = SimpleNamespace(data=SimpleNamespace(table_cells=cells, num_rows=3, num_cols=1))
+    page = SimpleNamespace(get_text_bounded=lambda *args: "run cts-on-\ngsi-soc")
+    box = (10, 20, 90, 100)
+    reconcile_wrapped_rows(table, page, 100, 100, [], box)
+    assert table.data.num_rows == 3
+    paths = [(10, y, 90, y + .5) for y in (20, 75, 99.5)]
+    reconcile_wrapped_rows(table, page, 100, 100, paths, box)
+    assert table.data.num_rows == 2
+    assert table.data.table_cells[1].text == "run cts-on-gsi-soc"
+    assert table.data.table_cells[1].end_row_offset_idx == 2
