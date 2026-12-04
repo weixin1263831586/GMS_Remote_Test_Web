@@ -27,11 +27,13 @@ def document_progress(sink):
 
 
 def emit_document_progress(phase, *, completed=None, total=None):
-    if phase not in PHASES:
+    if not isinstance(phase, str) or phase not in PHASES:
         return
     event = {"phase": phase}
-    if type(total) is int and 0 < total and type(completed) is int and 0 <= completed <= total:
-        event.update(completed=completed, total=total)
+    if type(total) is int and total > 0:
+        event["total"] = total
+        if type(completed) is int and 0 <= completed <= total:
+            event["completed"] = completed
     sink = _sink.get()
     if sink is not None:
         sink(event)
