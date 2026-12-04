@@ -1157,6 +1157,7 @@
                 resolveResource: kbDocumentResourceResolver(doc, version)
             });
             if (/\.pdf$/i.test((version || doc)?.source_file || '')) {
+                preview.firstElementChild?.classList.add('kb-pdf-document');
                 // Physical page boundaries remain in stored Markdown and evidence
                 // offsets, but must not interrupt reading or become outline chapters.
                 for (const node of preview.querySelectorAll('h2')) {
@@ -1256,34 +1257,40 @@
                 .replace(/^\s*\d+(?:[.．]\d+)*(?:[.．、]\s*|\s+)/u, '')
                 .replace(/[\s\p{P}]+/gu, '').toLowerCase();
             const byPage = new Map();
+            const markers = new Map();
             let page = 0;
-            for (const node of preview.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+            for (const node of preview.querySelectorAll('h1,h2,h3,h4,h5,h6,p')) {
                 if (node.classList.contains('kb-pdf-page-marker')) {
                     page = Number(node.textContent.match(/\d+/)?.[0] || 0);
+                    markers.set(page, node);
                     continue;
                 }
                 if (!byPage.has(page)) byPage.set(page, []);
                 byPage.get(page).push(node);
             }
-            const matched = [];
+            const entries = [];
             const used = new Set();
             for (const mark of bookmarks) {
                 const key = normalize(mark.title);
                 if (!key) continue;
-                const matches = (byPage.get(mark.page) || []).filter(node =>
+                const candidates = (byPage.get(mark.page) || []).filter(node =>
                     !used.has(node) && normalize(node.textContent) === key);
-                if (matches.length !== 1) continue;
-                const node = matches[0];
-                used.add(node);
-                matched.push({node, level: Math.min(32, Math.max(1, Number(mark.level) || 1))});
+                const headingMatches = candidates.filter(node => /^H[1-6]$/.test(node.tagName));
+                const matches = headingMatches.length ? headingMatches : candidates;
+                const exact = matches.length === 1;
+                const node = exact ? matches[0] : markers.get(mark.page);
+                if (exact) used.add(node);
+                // Do not fabricate a heading location. Unmatched author entries
+                // can still navigate to their real physical page, if retained.
+                entries.push({node, exact, page: mark.page, title: mark.title,
+                    level: Math.min(32, Math.max(1, Number(mark.level) || 1))});
             }
-            // Use author bookmarks only when the imported headings can be
-            // matched reliably. Keep reading-order navigation for unbookmarked PDFs.
-            if (!matched.length || matched.length / bookmarks.length < 0.7) return null;
-            const levels = new Map(matched.map(entry => [entry.node, entry.level]));
-            const headings = Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+            if (!entries.length) return null;
+            const levels = new Map(entries.filter(entry => entry.exact)
+                .map(entry => [entry.node, entry.level]));
+            const headings = Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6,p'))
                 .filter(node => levels.has(node));
-            return {headings, levels};
+            return {headings, levels, entries};
         }
 
         function kbRenderOutline(preview, readonly, documentTitle, bookmarks) {
@@ -1294,20 +1301,26 @@
             const headings = author ? author.headings : allHeadings;
             const levelOf = node => author ? author.levels.get(node) : Number(node.tagName[1]);
             outline.replaceChildren(new Option('文档大纲', ''));
-            outline.hidden = !headings.length;
+            const entries = author ? author.entries : headings.map(node => ({
+                node, exact: true, level: levelOf(node), title: node.textContent.trim().replace(/\s+/g, ' ')
+            }));
+            outline.hidden = !entries.length;
             if (!author) kbNumberHeadings(headings, documentTitle);
-            const base = headings.reduce((level, node) => Math.min(level, levelOf(node)), 32);
+            const base = entries.reduce((level, entry) => Math.min(level, entry.level), 32);
             const explicit = new Map();
             for (const node of preview.querySelectorAll('[data-markdown-anchor-target]')) {
                 const key = node.dataset.markdownAnchorTarget.normalize('NFC').toLowerCase();
                 if (key) explicit.set(key, explicit.has(key) ? null : node);
             }
             const options = document.createDocumentFragment();
-            headings.forEach((node, index) => {
-                const indent = '　'.repeat(Math.max(0, levelOf(node) - base));
-                const title = node.textContent.trim().replace(/\s+/g, ' ');
-                const number = author ? '' : node.dataset.kbSectionNumber;
-                options.append(new Option(indent + (number ? number + '  ' : '') + title, String(index)));
+            entries.forEach((entry, index) => {
+                const indent = '　'.repeat(Math.max(0, entry.level - base));
+                const title = author && entry.exact ? entry.node.textContent.trim().replace(/\s+/g, ' ') : entry.title;
+                const number = author ? '' : entry.node.dataset.kbSectionNumber;
+                const suffix = author && !entry.exact ? '（第 ' + entry.page + ' 页）' : '';
+                const option = new Option(indent + (number ? number + '  ' : '') + title + suffix, String(index));
+                option.disabled = !entry.node;
+                options.append(option);
             });
             outline.append(options);
             // Explicit Markdown anchors must still work for local subsections
@@ -1324,7 +1337,7 @@
                 localAnchors.set(key, node);
             }
             function navigate(index) {
-                const target = headings[index];
+                const target = entries[index]?.node;
                 if (!target || !preview.contains(target)) return;
                 kbScrollPreviewHeading(preview, target);
                 outline.value = String(index);
@@ -1345,7 +1358,7 @@
                     else showToast('文档锚点重复，无法准确定位。', 'warning');
                 } else if (localAnchors.has(anchor)) {
                     const target = localAnchors.get(anchor);
-                    const index = headings.indexOf(target);
+                    const index = entries.findIndex(entry => entry.exact && entry.node === target);
                     if (index >= 0) navigate(index);
                     else kbScrollPreviewHeading(preview, target);
                 } else showToast('当前文档中未找到该章节。', 'warning');
@@ -1368,7 +1381,9 @@
                         if (headings[middle].getBoundingClientRect().top <= top) low = middle + 1;
                         else high = middle;
                     }
-                    const value = low ? String(low - 1) : '';
+                    const active = low ? headings[low - 1] : null;
+                    const index = active ? entries.findIndex(entry => entry.exact && entry.node === active) : -1;
+                    const value = index >= 0 ? String(index) : '';
                     if (outline.value !== value) outline.value = value;
                 });
                 preview._kbOutlineFrame = frame;
