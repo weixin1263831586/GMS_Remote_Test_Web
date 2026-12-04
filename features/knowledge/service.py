@@ -17,7 +17,8 @@ from .intelligent import (
     wiki_source,
 )
 from .parsers import parse_file
-from .upload_progress import report_upload
+from foundation.document_progress import document_progress
+from .upload_progress import report_parser_progress, report_upload
 from .storage import POLICY_IMPORT_SOURCE, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, KnowledgeStore
 
 
@@ -142,7 +143,8 @@ class KnowledgeService:
         policy_import: bool = False,
     ) -> dict[str, Any]:
         report_upload("parsing", 30)
-        parsed = parse_file(file_path, filename, policy_import=policy_import)
+        with document_progress(report_parser_progress):
+            parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
         if not text:
             return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
@@ -167,7 +169,8 @@ class KnowledgeService:
 
     def replace_doc_from_file(self, user_id, doc_id, *, file_path, filename, policy_import=False):
         report_upload("parsing", 30)
-        parsed = parse_file(file_path, filename, policy_import=policy_import)
+        with document_progress(report_parser_progress):
+            parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
         if not text:
             return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
