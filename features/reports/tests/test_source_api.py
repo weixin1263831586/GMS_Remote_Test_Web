@@ -237,5 +237,159 @@ class ReportSourceApiTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ReportDownloadRedirectTests(unittest.IsolatedAsyncioTestCase):
+    """A report mirror may redirect; each hop must pass the outbound policy again."""
+
+    def _build(self, source_api, routes, base_url="https://mirror.example.test"):
+        requests = []
+        session_headers = []
+
+        class FakeResponse:
+            def __init__(self, url):
+                self.url = url
+                self.status, self.headers = routes[url]
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            @property
+            def content(self):
+                return self
+
+            async def iter_chunked(self, _size):
+                yield b"PK\x03\x04test report"
+
+        class FakeSession:
+            def __init__(self, **kwargs):
+                self.connector = kwargs["connector"]
+                session_headers.append(dict(kwargs.get("headers") or {}))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                await self.connector.close()
+
+            def get(self, url, **_kwargs):
+                requests.append(url)
+                return FakeResponse(url)
+
+        class FakeRequest:
+            state = SimpleNamespace(current_user=CurrentUser(id="owner", username="u", role="user"))
+            headers = {}
+            cookies = {}
+
+            async def json(self):
+                return {"url": f"{base_url}/report.zip"}
+
+        class FakeConfig:
+            def get_redmine_config(self):
+                return {"base_url": base_url, "domain": "mirror.example.test"}
+
+            def get_redmine_base_url(self, config=None):
+                return base_url
+
+            def redmine_credentials_error_message(self):
+                return "Credentials required"
+
+        return requests, session_headers, FakeRequest(), FakeConfig(), FakeSession
+
+    async def _run(self, routes, *, base_url="https://mirror.example.test", addrinfo=None):
+        from features.reports import source_api
+
+        requests, session_headers, request, config, fake_session = self._build(
+            source_api, routes, base_url
+        )
+        analyze = AsyncMock(return_value={"failures": []})
+        resolve = addrinfo or (lambda *_args, **_kwargs: [(2, 1, 6, "", ("93.184.216.34", 443))])
+        with patch.object(source_api, "_redmine_config_manager_for_request", return_value=config), \
+                patch.object(source_api, "_load_redmine_credentials",
+                             AsyncMock(return_value={"username": "u", "password": "p"})), \
+                patch.object(source_api, "_save_redmine_credentials", AsyncMock()), \
+                patch.object(source_api, "_analyze_report_file", analyze), \
+                patch.object(aiohttp, "ClientSession", fake_session), \
+                patch("foundation.outbound.socket.getaddrinfo", side_effect=resolve):
+            result = await source_api.analyze_report_from_url(request)
+        return result, requests, session_headers, analyze
+
+    async def test_redirect_to_a_validated_url_is_followed(self):
+        routes = {
+            "https://mirror.example.test/report.zip": (
+                302, {"Location": "https://mirror.example.test/files/report.zip"}
+            ),
+            "https://mirror.example.test/files/report.zip": (200, {"Content-Type": "application/zip"}),
+        }
+        result, requests, _headers, analyze = await self._run(routes)
+
+        self.assertEqual(result.status_code, 200, result.body)
+        self.assertEqual(requests, [
+            "https://mirror.example.test/report.zip",
+            "https://mirror.example.test/files/report.zip",
+        ])
+        analyze.assert_awaited_once()
+
+    async def test_redirect_without_location_is_rejected(self):
+        routes = {"https://mirror.example.test/report.zip": (302, {})}
+        result, requests, _headers, analyze = await self._run(routes)
+
+        self.assertEqual(result.status_code, 400, result.body)
+        self.assertEqual(len(requests), 1)
+        analyze.assert_not_awaited()
+
+    async def test_redirect_loop_stops_at_the_hop_limit(self):
+        from features.reports import source_api
+
+        loop_url = "https://mirror.example.test/report.zip"
+        routes = {loop_url: (302, {"Location": loop_url})}
+        result, requests, _headers, _analyze = await self._run(routes)
+
+        self.assertEqual(result.status_code, 400, result.body)
+        self.assertIn(b"redirects exceeded", result.body)
+        self.assertEqual(len(requests), source_api.MAX_REPORT_DOWNLOAD_REDIRECTS + 1)
+
+    async def test_redmine_same_origin_redirect_keeps_credentials(self):
+        base = "https://redmine.example.test"
+        routes = {
+            f"{base}/report.zip": (302, {"Location": f"{base}/attachments/report.zip"}),
+            f"{base}/attachments/report.zip": (200, {"Content-Type": "application/zip"}),
+        }
+        result, requests, session_headers, _analyze = await self._run(routes, base_url=base)
+
+        self.assertEqual(result.status_code, 200, result.body)
+        self.assertEqual(requests, [f"{base}/report.zip", f"{base}/attachments/report.zip"])
+        self.assertTrue(all("Authorization" in headers for headers in session_headers))
+
+    async def test_redmine_redirect_to_another_origin_is_rejected(self):
+
+        base = "https://redmine.example.test"
+        routes = {f"{base}/report.zip": (302, {"Location": "https://evil.example.test/report.zip"})}
+        result, requests, _headers, analyze = await self._run(routes, base_url=base)
+
+        self.assertEqual(result.status_code, 400, result.body)
+        self.assertIn(b"unauthorized origin", result.body)
+        self.assertEqual(requests, [f"{base}/report.zip"])
+        analyze.assert_not_awaited()
+
+    async def test_redirect_to_a_private_address_is_rejected(self):
+        base = "https://mirror.example.test"
+
+        def addrinfo(host, *_args, **_kwargs):
+            address = "127.0.0.1" if str(host).startswith("internal") else "93.184.216.34"
+            return [(2, 1, 6, "", (address, 443))]
+
+        routes = {
+            f"{base}/report.zip": (302, {"Location": "https://internal.example.test/report.zip"}),
+        }
+        result, requests, _headers, _analyze = await self._run(
+            routes, base_url=base, addrinfo=addrinfo
+        )
+
+        self.assertEqual(result.status_code, 400, result.body)
+        self.assertEqual(requests, [f"{base}/report.zip"])
+
+
 if __name__ == "__main__":
     unittest.main()

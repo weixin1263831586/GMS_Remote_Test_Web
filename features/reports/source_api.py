@@ -2,7 +2,7 @@ import asyncio
 import os
 import re
 import tempfile
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -48,6 +48,10 @@ from .api_helpers import (
 
 router = APIRouter()
 MAX_REPORT_URL_DOWNLOAD_BYTES = 512 * 1024 * 1024
+# Report mirrors and http→https upgrades redirect at most a few times; a longer
+# chain is a loop or a misconfigured host, not a legitimate download.
+MAX_REPORT_DOWNLOAD_REDIRECTS = 5
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
 def _url_log_target(value: str) -> str:
@@ -258,17 +262,53 @@ async def analyze_report_from_url(request: Request):
                             is_redmine=True,
                         )
 
-            async with (
-                pinned_http_session(target, timeout=120, headers=headers) as session,
-                session.get(url, allow_redirects=False) as response,
-            ):
+            # A report server may redirect (http→https, a CDN or a mirror). Each
+            # hop is fetched from its own DNS-pinned session after the new URL
+            # passes the same outbound policy, so following it cannot reach a
+            # host the original request was not allowed to touch.
+            for hop in range(MAX_REPORT_DOWNLOAD_REDIRECTS + 1):
+                async with (
+                    pinned_http_session(target, timeout=120, headers=headers) as session,
+                    session.get(url, allow_redirects=False) as response,
+                ):
+                    if response.status in _REDIRECT_STATUSES:
+                        location = str(response.headers.get("Location") or "").strip()
+                        if not location:
+                            return error_response("Download redirect has no Location header", 400)
+                        next_url = urljoin(url, location)
+                        if is_redmine and not same_http_origin(next_url, redmine_base_url):
+                            return error_response(
+                                "Redmine attachment URL changed to an unauthorized origin",
+                                400,
+                            )
+                        try:
+                            next_target = await asyncio.to_thread(
+                                resolve_outbound_target,
+                                next_url,
+                                allowed_private_hosts=allowed_private_hosts,
+                            )
+                        except UnsafeOutboundURL as exc:
+                            return error_response(str(exc), 400)
+                        if hop >= MAX_REPORT_DOWNLOAD_REDIRECTS:
+                            return error_response(
+                                f"Download redirects exceeded {MAX_REPORT_DOWNLOAD_REDIRECTS} hops",
+                                400,
+                            )
+                        # Redmine downloads already reject another origin above,
+                        # so credentials never travel to a different host.
+                        logger.info(
+                            "[Report Analysis] Following download redirect %s -> %s",
+                            hop + 1,
+                            _url_log_target(next_target.url),
+                        )
+                        target, url = next_target, next_target.url
+                        continue
+
                     if response.status == 401 or response.status == 403:
                         if is_redmine:
                             return error_response("Redmine auth failed", status_code=403, requires_auth=True, is_redmine=True)
                         else:
                             return error_response(f"Download failed, HTTP {response.status}", 400)
-                    elif 300 <= response.status < 400:
-                        return error_response("Download redirects are not allowed", 400)
                     elif response.status != 200:
                         return error_response(f"Download failed, HTTP {response.status}", 400)
 
@@ -301,6 +341,8 @@ async def analyze_report_from_url(request: Request):
 
                     logger.info(f"[Report Analysis] Download complete: {downloaded_size} bytes")
                     temp_file_path, filename = _rename_downloaded_report_if_needed(temp_file_path, real_filename, content_type)
+                    # The body is streamed and closed; this hop finished the download.
+                    break
 
             logger.info("[Report Analysis] Analyzing staged report")
             result = await _analyze_report_file(temp_file_path, temp_dir)
