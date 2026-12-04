@@ -183,6 +183,25 @@
 /* Upload is a real drop target, never a decorative image of one. */
 
 .tech-dialog--kb-upload #kb-upload-status:empty { display: none; }
+.tech-dialog--kb-upload #kb-upload-status:has(.kb-upload-percent) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.tech-dialog--kb-upload .kb-upload-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tech-dialog--kb-upload .kb-upload-percent {
+    flex: 0 0 auto;
+    min-width: 4ch;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
 .tech-dialog--kb-upload .upload-emblem { width: 56px; height: 56px; margin: 0 auto 14px; color: var(--primary-light); }
 .tech-dialog--mainline-sync .modal-body .modal-info-text { padding: 20px; border: 1px solid var(--tech-edge-soft); border-radius: 10px; }
 .tech-dialog--install-guide :is(pre,code),
