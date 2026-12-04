@@ -60,7 +60,7 @@ class ControllerStateContract(UserStateContract, ApkStateContract, Protocol):
     usbip_devices_source_lock: AbstractContextManager[bool]
 
     def device_ssh_pool_get(
-        self, pool_key: str, config: dict[str, Any], pool_size: int = 3,
+        self, pool_key: str, config: dict[str, Any],
     ) -> SSHClient | None: ...
 
     def device_ssh_pool_return(self, pool_key: str, ssh: SSHClient) -> None: ...

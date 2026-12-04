@@ -23,6 +23,7 @@ from foundation.config import (
     USER_STATE_STALE_RUNNING_HOURS,
 )
 from foundation.networking import split_host_port
+from foundation.ssh_pool import close_ssh
 from foundation.timestamps import parse_utc, utc_now
 from foundation.websocket_registry import WebSocketRegistry, websocket_registry
 
@@ -58,14 +59,6 @@ class GlobalState:
         self.apk_upload_locks = {}
         self.apk_upload_locks_lock = threading.Lock()
         self.background_tasks = set()
-
-    def _close_ssh_safely(self, ssh):
-        """安全关闭SSH连接"""
-        try:
-            if ssh and ssh.get_transport() is not None:
-                ssh.close()
-        except Exception:
-            pass
 
     @staticmethod
     def _cleanup_expired(data_dict, lock, max_age_seconds):
@@ -131,7 +124,7 @@ class GlobalState:
                     if ws is None or (hasattr(ws, 'client_state') and ws.client_state == WebSocketState.DISCONNECTED):
                         expired_sessions.append(self.terminal_ssh_sessions.pop(sid))
             for session in expired_sessions:
-                self._close_ssh_safely(session.get('ssh'))
+                close_ssh(session.get('ssh'))
                 channel = session.get('channel')
                 if channel:
                     try:
@@ -154,7 +147,7 @@ class GlobalState:
         except Exception as e:
             logger.error(f"Error cleaning up user states: {e}")
 
-    def device_ssh_pool_get(self, pool_key: str, config: dict, pool_size: int = 3):
+    def device_ssh_pool_get(self, pool_key: str, config: dict):
         """Resolve the device host and use the same SSH lease service."""
         from features.system.host.ssh import ssh_manager
 

@@ -44,6 +44,7 @@ from foundation.device_locks import device_lock_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.files import FileUtils
 from foundation.responses import error_response
+from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 
 
@@ -420,7 +421,7 @@ async def handle_tradefed_list_results(
             resolve_tradefed_target, config, str(data.get("suite_path") or ""),
             str(data.get("tradefed_bin") or ""),
         )
-        ssh = await asyncio.to_thread(ssh_manager.get_connection, config)
+        ssh = await acquire_ssh_async(ssh_manager.get_connection, config)
         if not ssh:
             await websocket.send_json(
                 {"type": "tradefed_list_results_error", "error": "SSH 连接失败"}

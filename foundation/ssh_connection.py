@@ -7,6 +7,7 @@ from contextlib import contextmanager, suppress
 
 import paramiko
 
+from foundation.ssh_pool import close_ssh as close_ssh_resources
 from foundation.ssh_security import configure_strict_host_keys
 
 
@@ -29,12 +30,6 @@ def open_ssh_connection(*args, **kwargs) -> paramiko.SSHClient:
         raise
 
 
-def close_ssh_resources(resource):
-    if resource is not None:
-        with suppress(Exception):
-            resource.close()
-
-
 async def acquire_ssh_async(acquire, *args, dispose=close_ssh_resources, **kwargs):
     """Dispose a connection that finishes after the async caller is cancelled."""
     lock = threading.Lock()
@@ -45,11 +40,11 @@ async def acquire_ssh_async(acquire, *args, dispose=close_ssh_resources, **kwarg
         nonlocal opened
         client = acquire(*args, **kwargs)
         with lock:
-            if cancelled:
-                dispose(client)
-                return None
-            opened = client
-        return client
+            if not cancelled:
+                opened = client
+                return client
+        dispose(client)
+        return None
 
     task = asyncio.create_task(asyncio.to_thread(connect))
     try:
@@ -57,12 +52,16 @@ async def acquire_ssh_async(acquire, *args, dispose=close_ssh_resources, **kwarg
     except asyncio.CancelledError:
         with lock:
             cancelled = True
-            if opened is not None:
-                dispose(opened)
+            late = opened
+
         def consume(completed):
             if not completed.cancelled():
                 completed.exception()
         task.add_done_callback(consume)
+        if late is not None:
+            cleanup = asyncio.create_task(asyncio.to_thread(dispose, late))
+            cleanup.add_done_callback(consume)
+            await asyncio.shield(cleanup)
         raise
 
 
@@ -83,8 +82,7 @@ def open_ssh_terminal(client, *, term="xterm-256color", resize=True):
         if channel is not None:
             with suppress(Exception):
                 channel.close()
-        with suppress(Exception):
-            client.close()
+        close_ssh_resources(client)
         raise
 
 

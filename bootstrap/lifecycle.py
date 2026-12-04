@@ -267,6 +267,9 @@ def create_lifespan(services: AppServices):
             cluster = get_cluster_service()
             start_local_bridge(cluster.repository, cluster.config)
             event_loop = bind_event_bus_loop()
+            from features.system.host.ssh import ssh_manager
+
+            ssh_manager.start_pool()
             cleanup_task = asyncio.create_task(_periodic_cleanup())
             knowledge_sync_task = asyncio.create_task(_periodic_knowledge_sync())
             # 事件循环卡死观测：卡死 >30s 时由 C 级定时器 dump 全部线程栈
@@ -354,8 +357,6 @@ def create_lifespan(services: AppServices):
                     pass
                 stop_usbip_reconnect_tasks()
                 stop_usb_monitor()
-                from features.system.host.ssh import ssh_manager
-
                 await asyncio.to_thread(ssh_manager.pool.close)
                 await novnc_session.close()
                 app.state.novnc_client_session = None

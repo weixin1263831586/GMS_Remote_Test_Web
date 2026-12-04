@@ -94,8 +94,10 @@ class SSHManager:
             password = config.get('password') or config.get('ubuntu_pswd', '')
             timeout = int(config.get('connect_timeout') or config.get('timeout') or 10)
 
+            pool_key = connection_pool_key(host, port, username, config)
             if config.get('use_key_auth', False):
-                key = self._load_ssh_key(config.get('private_key_path', '~/.ssh/id_rsa'))
+                key_path = config.get('private_key_path', '~/.ssh/id_rsa')
+                key = self._load_ssh_key(key_path)
                 if key:
                     ssh = open_ssh_connection(
                         host,
@@ -107,10 +109,14 @@ class SSHManager:
                         timeout=timeout
                     )
                 else:
-                    # 安装目录可能从另一台机器恢复，导致 runtime 配置仍指向
-                    # 已不存在的专用密钥。use_key_auth 表示使用密钥认证，不应
-                    # 因单个显式路径失效而禁止 Paramiko 的标准 Agent/default-key
-                    # 发现；否则本机已有可用 ~/.ssh/id_rsa 也会被误报为 SSH 失败。
+                    try:
+                        os.lstat(os.path.expanduser(key_path))
+                    except FileNotFoundError:
+                        if pool_key is not None:
+                            raise paramiko.SSHException("Configured SSH private key changed while loading") from None
+                    else:
+                        raise paramiko.SSHException("Configured SSH private key could not be loaded")
+                    pool_key = None
                     logger.warning(
                         "[SSH] Configured private key is unavailable; "
                         "trying SSH agent and default key files"
@@ -141,7 +147,7 @@ class SSHManager:
 
             logger.info(f"[SSH] Connected to {host}")
             # 保存目标身份，防止跨主机复用连接。
-            ssh._gms_pool_key = connection_pool_key(host, port, username, config)
+            ssh._gms_pool_key = pool_key if pool_key == connection_pool_key(host, port, username, config) else None
             return ssh
 
         except Exception as e:
@@ -179,6 +185,7 @@ class SSHManager:
     def get_connection(self, config: dict) -> paramiko.SSHClient | None:
         """Check out one authorized, credential-versioned SSH lease."""
         try:
+            config = dict(config)
             host, port, username = _connection_identity(config)
             key = connection_pool_key(host, port, username, config)
         except (TypeError, ValueError):
@@ -186,10 +193,19 @@ class SSHManager:
             return None
         probe = config.get("health_probe", "true")
         return self.pool.checkout(key, lambda: self.create_connection(config),
-                                  lambda client: self._healthy(client, probe))
+                                  lambda client: (self._healthy(client, probe)
+                                                  and key == connection_pool_key(host, port, username, config)),
+                                  target=(host, port, username))
+
+    def start_pool(self):
+        if self.pool.closed:
+            self.pool = SSHConnectionPool(
+                capacity=self.pool.capacity, per_target=self.pool.per_target, idle_seconds=self.pool.idle_seconds,
+            )
 
     def return_connection(self, ssh: paramiko.SSHClient):
-        self.pool.release(ssh)
+        origin = getattr(ssh, "_gms_lease_pool", None)
+        (origin if isinstance(origin, SSHConnectionPool) else self.pool).release(ssh)
 
     def execute_command(
         self,

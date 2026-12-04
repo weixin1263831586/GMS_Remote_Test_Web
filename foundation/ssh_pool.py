@@ -1,4 +1,4 @@
-"""Bounded idle SSH leases keyed by target, authorization and credentials."""
+"""Bounded SSH leases keyed by target, authorization and credentials."""
 from __future__ import annotations
 
 import hashlib
@@ -6,9 +6,10 @@ import hmac
 import secrets
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from contextlib import suppress
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 from foundation.ssh_security import known_hosts_path
 
@@ -52,12 +53,15 @@ def connection_pool_key(host, port, username, config):
 
 def close_ssh(client):
     if client is not None:
+        pool = getattr(client, "_gms_lease_pool", None)
+        if isinstance(pool, SSHConnectionPool):
+            pool.forget(client)
         with suppress(Exception):
             client.close()
 
 
 class SSHConnectionPool:
-    """Only idle clients live in this pool; every checkout is exclusive."""
+    """Bound concurrent checkouts and exclusive, credential-scoped idle leases."""
 
     def __init__(self, capacity=64, per_target=5, idle_seconds=120):
         if min(capacity, per_target, idle_seconds) <= 0:
@@ -67,6 +71,9 @@ class SSHConnectionPool:
         self.idle_seconds = idle_seconds
         self._lock = threading.Lock()
         self._idle = OrderedDict()
+        self._active = WeakKeyDictionary()
+        self._connecting = Counter()
+        self._closed = False
 
     def _expired_locked(self, now):
         clients = []
@@ -82,33 +89,69 @@ class SSHConnectionPool:
         for client in clients:
             close_ssh(client)
 
-    def checkout(self, key, create, healthy):
-        while key is not None:
+    def checkout(self, key, create, healthy, *, target=None):
+        target = target if target is not None else (key[:3] if key else None)
+        with self._lock:
+            if self._closed:
+                return None
+            active = Counter(self._active.values()) + self._connecting
+            if sum(active.values()) >= self.capacity or active[target] >= self.per_target:
+                return None
+            self._connecting[target] += 1
+        client = None
+        try:
             self.prune()
             with self._lock:
+                if self._closed:
+                    return None
                 match = next((i for i, entry in reversed(self._idle.items())
-                              if entry[0] == key), None)
-                if match is None:
-                    break
-                _, client, _ = self._idle.pop(match)
-            try:
-                if healthy(client):
+                              if key is not None and entry[0] == key), None)
+                if match is not None:
+                    _, client, _ = self._idle.pop(match)
+            if client is not None:
+                try:
+                    usable = healthy(client)
+                except Exception:
+                    usable = False
+                if not usable:
+                    close_ssh(client)
+                    client = None
+            if client is None:
+                client = create()
+            with self._lock:
+                if client is not None and not self._closed:
+                    self._active[client] = target
+                    client._gms_lease_pool = self
                     return client
-            except Exception:
-                pass
             close_ssh(client)
-        return create()
+            return None
+        except BaseException:
+            close_ssh(client)
+            raise
+        finally:
+            with self._lock:
+                self._connecting[target] -= 1
+                if not self._connecting[target]:
+                    del self._connecting[target]
+
+    def forget(self, client):
+        """Discard checkout accounting when a caller closes a failed lease."""
+        with self._lock:
+            self._active.pop(client, None)
+            self._idle.pop(id(client), None)
 
     def release(self, client):
-        key = getattr(client, "_gms_pool_key", None)
-        if not isinstance(key, tuple):
-            close_ssh(client)
+        if client is None:
             return
+        key = getattr(client, "_gms_pool_key", None)
         now = time.monotonic()
         with self._lock:
+            self._active.pop(client, None)
             expired = self._expired_locked(now)
             identity = id(client)
-            if identity not in self._idle:
+            if self._closed or not isinstance(key, tuple):
+                expired.append(client)
+            elif identity not in self._idle:
                 same = [i for i, entry in self._idle.items() if entry[0] == key]
                 while len(same) >= self.per_target:
                     _, old, _ = self._idle.pop(same.pop(0))
@@ -122,10 +165,16 @@ class SSHConnectionPool:
 
     def close(self):
         with self._lock:
+            self._closed = True
             clients = [entry[1] for entry in self._idle.values()]
             self._idle.clear()
         for client in clients:
             close_ssh(client)
+
+    @property
+    def closed(self):
+        with self._lock:
+            return self._closed
 
     @property
     def idle_count(self):

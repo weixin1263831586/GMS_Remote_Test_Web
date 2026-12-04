@@ -442,3 +442,43 @@ def test_pool_capacity_and_idle_expiry():
         pool.prune()
     second.close.assert_called_once()
     assert pool.idle_count == 0
+
+
+def test_unreadable_explicit_key_does_not_fall_back_to_agent(tmp_path):
+    path = tmp_path / "private_key"
+    path.write_text("invalid SSH private key")
+    manager = SSHManager()
+    with patch("features.system.host.ssh.open_ssh_connection") as open_connection:
+        result = manager.get_connection({
+            "host": "host-a", "username": "tester", "use_key_auth": True, "private_key_path": str(path),
+        })
+    assert result is None
+    open_connection.assert_not_called()
+
+
+def test_pool_counts_connecting_leases_and_closes_late_results_after_shutdown():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from foundation.ssh_pool import SSHConnectionPool
+
+    pool = SSHConnectionPool(capacity=1, per_target=1)
+    ready, proceed = Event(), Event()
+    client = MagicMock()
+
+    def connect():
+        ready.set()
+        assert proceed.wait(3)
+        return client
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(pool.checkout, None, connect, lambda _: True, target=("host", 22, "user"))
+        assert ready.wait(3)
+        unexpected = MagicMock()
+        assert pool.checkout(None, unexpected, lambda _: True, target=("other", 22, "user")) is None
+        pool.close()
+        proceed.set()
+        assert pending.result(timeout=3) is None
+    unexpected.assert_not_called()
+    client.close.assert_called_once()
+    assert pool.idle_count == 0

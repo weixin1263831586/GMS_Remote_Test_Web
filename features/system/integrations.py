@@ -42,6 +42,7 @@ from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
 from foundation.responses import error_response
+from foundation.ssh_connection import acquire_ssh_async
 
 
 logger = logging.getLogger(__name__)
@@ -364,7 +365,7 @@ async def get_vpn_connections():
         if not config_manager.is_config_host_local(config):
             # 阻塞建连移出事件循环（对齐 get_vpn_status 的
             # async_optional_connection 语义，此处保留手工归还结构）。
-            ssh = await asyncio.to_thread(ssh_manager.get_connection, config)
+            ssh = await acquire_ssh_async(ssh_manager.get_connection, config)
         if not config_manager.is_config_host_local(config) and not ssh:
             return ApiError.upstream_failure(
                 "VPN 主机 SSH 连接失败",
@@ -468,7 +469,7 @@ async def connect_vpn(
         ssh = None
         is_local = config_manager.is_config_host_local(config)
         if not is_local:
-            ssh = await asyncio.to_thread(ssh_manager.get_connection, config)
+            ssh = await acquire_ssh_async(ssh_manager.get_connection, config)
 
         if not is_local and not ssh:
             return ApiError.upstream_failure(
@@ -574,7 +575,7 @@ async def disconnect_vpn():
         ssh = None
         is_local = config_manager.is_config_host_local(config)
         if not is_local:
-            ssh = await asyncio.to_thread(ssh_manager.get_connection, config)
+            ssh = await acquire_ssh_async(ssh_manager.get_connection, config)
 
         if not is_local and not ssh:
             return ApiError.upstream_failure(

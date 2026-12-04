@@ -30,7 +30,7 @@ from features.devices import ssh_connection_failed_response
 from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.responses import ApiResponse
-from foundation.ssh_connection import open_sftp_channel
+from foundation.ssh_connection import acquire_ssh_async, open_sftp_channel
 
 from . import runtime
 from .models import SuiteApkAnalyzeRequest, SuiteDiagnosisTargetRequest
@@ -520,7 +520,7 @@ async def download_suite_directory(suite_path: str = Query(...), path: str = Que
 
     # 同步 SSH 连接获取（默认 20s 超时）同样可能阻塞事件循环；与上方
     # 文件下载分支的 prepare 一致，移入 worker 线程执行。
-    ssh = await run_in_threadpool(runtime.ssh_manager.get_connection, config)
+    ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
     if not ssh:
         return ssh_connection_failed_response()
 
@@ -704,7 +704,7 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
 
     # 同步 SSH 连接获取与 info 脚本（默认 20s 超时）必须在 worker 线程执行，
     # 否则慢主机会阻塞事件循环（与 download_suite_directory 同一规则）。
-    ssh = await run_in_threadpool(runtime.ssh_manager.get_connection, config)
+    ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
     if not ssh:
         return ssh_connection_failed_response()
 

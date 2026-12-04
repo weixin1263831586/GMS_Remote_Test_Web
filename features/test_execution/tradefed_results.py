@@ -11,6 +11,8 @@ import shlex
 import time
 from typing import Any
 
+from foundation.ssh_connection import acquire_ssh_async
+
 from . import runtime
 from .suites import get_default_suites_path, is_config_host_local
 from .tradefed import (
@@ -303,7 +305,7 @@ async def collect_tradefed_results(
             execute_tradefed_command_local, suite_path, launcher
         )
     else:
-        ssh = await asyncio.to_thread(runtime.ssh_manager.get_connection, config)
+        ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
         if not ssh:
             return {"success": False, "status_code": 500, "error": "SSH connection failed"}
         try:
@@ -335,7 +337,7 @@ async def collect_tradefed_results(
         if is_local:
             _enrich_local_results(results, suite_path)
         else:
-            ssh2 = await asyncio.to_thread(runtime.ssh_manager.get_connection, config)
+            ssh2 = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
             try:
                 if ssh2:
                     _enrich_remote_results(results, ssh2, suite_path)

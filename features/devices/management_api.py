@@ -13,6 +13,7 @@ from features.auth import CurrentUser, require_authenticated_user_when_auth_requ
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.networking import is_local_host
+from foundation.ssh_connection import acquire_ssh_async
 
 from . import runtime
 from .inventory.management import local_management_inventory
@@ -556,7 +557,7 @@ async def devices_management(request: Request):
             payload.update({"success": True, "source": "local"})
             return response(payload)
 
-        ssh = await asyncio.to_thread(runtime.ssh_manager.get_connection, config)
+        ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
         if not ssh:
             cached = _cached_management_payload(client_id)
             if cached:
