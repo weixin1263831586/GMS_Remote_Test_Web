@@ -834,23 +834,21 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.close()
 
     def test_redmine_tab_loading_stage_center_matches_shell_skeleton(self):
-        """根滚动条预留带不能改变整页加载动画的视口中心。"""
+        """首帧布局不等待业务接口，交接时加载动画圆心保持一致。"""
         page = self.new_page()
         try:
-            page.route("**/api/redmine-agent/**", lambda route: None)
+            pending_api = []
+            pending_document = []
+            page.route("**/api/redmine-agent/**", lambda route: pending_api.append(route))
+            page.route(re.compile(r"/redmine-agent(?:\?.*)?$"), lambda route: pending_document.append(route))
             self.goto_shell(page)
             page.evaluate("switchPage('redmine-agent', null)")
-
-            frame = None
+            expect(page.locator("#redmine-agent-frame")).to_be_attached()
             for _ in range(60):
-                try:
-                    frame = self.frame_for(page, "#redmine-agent-frame")
-                except AssertionError:
-                    frame = None
-                if frame and frame.query_selector(".loading-orbit--stage .loading-orbit-bar"):
+                if pending_document:
                     break
                 page.wait_for_timeout(100)
-            self.assertIsNotNone(frame, "iframe 文档未出现 Tab 加载舞台")
+            self.assertTrue(pending_document, "Redmine iframe document request missing")
 
             shell_geometry = page.evaluate(
                 """() => {
@@ -869,7 +867,17 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 }"""
             )
             self.assertEqual(shell_geometry["frameState"], "loading", shell_geometry)
-
+            for route in pending_document:
+                route.continue_()
+            expect(page.locator("#redmine-agent-frame").locator("..")).to_have_attribute("data-frame-state", "ready")
+            frame = self.frame_for(page, "#redmine-agent-frame")
+            expect(frame.locator(".workspace-tabs")).to_be_visible()
+            expect(frame.locator("#refreshBtn")).to_be_visible()
+            expect(frame.locator(".loading-orbit--stage .loading-orbit-bar")).to_be_visible()
+            self.assertTrue(pending_api, "Business requests must still be pending")
+            # Exercise another fixed tab before any initial statistics response.
+            frame.get_by_role("tab", name="部门看板").click()
+            expect(frame.get_by_role("tab", name="部门看板")).to_have_attribute("aria-selected", "true")
             stage_box = frame.query_selector(
                 ".loading-orbit--stage .loading-orbit-bar"
             ).bounding_box()
