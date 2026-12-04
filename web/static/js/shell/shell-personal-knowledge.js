@@ -1402,7 +1402,7 @@
             if (toggle) {
                 toggle.setAttribute('aria-expanded', String(expanded));
                 toggle.textContent = expanded ? '收起' : '详情';
-                toggle.title = expanded ? '收起文档详情' : '展开文档详情';
+                toggle.title = expanded ? '收起文档详情及更多操作' : '展开文档详情及更多操作';
             }
         }
 
