@@ -335,6 +335,10 @@ def test_modal_form_and_minimized_dock_have_shared_css_owner():
                      ".modal-hint-text", ".modal-fieldset"):
         assert selector + " {" in base, selector
         assert selector + " {" not in common, selector
+    assert re.search(
+        r"\.modal-minimized-chip > \.btn-xxs\s*\{\s*width: var\(--ui-action-width-short\);"
+        r"\s*min-width: var\(--ui-action-width-short\);", base
+    )
     assert shell.count('class="modal-minimized-chip"') == 5
     assert shell.count('class="modal-minimized-title"') == 5
     assert 'class="dcfg-minimized"' not in shell
