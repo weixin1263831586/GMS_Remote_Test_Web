@@ -17,6 +17,7 @@ from .intelligent import (
     wiki_source,
 )
 from .parsers import parse_file
+from .upload_progress import report_upload
 from .storage import POLICY_IMPORT_SOURCE, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, KnowledgeStore
 
 
@@ -140,11 +141,13 @@ class KnowledgeService:
         tags: Any = None,
         policy_import: bool = False,
     ) -> dict[str, Any]:
+        report_upload("parsing", 30)
         parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
         if not text:
             return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
                     **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
+        report_upload("saving", 85)
         doc = self.store.create_doc(
             user_id,
             space_id=space_id,
@@ -163,11 +166,13 @@ class KnowledgeService:
         return doc
 
     def replace_doc_from_file(self, user_id, doc_id, *, file_path, filename, policy_import=False):
+        report_upload("parsing", 30)
         parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
         if not text:
             return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
                     **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
+        report_upload("saving", 85)
         return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
                                          text=text, summary=_summary(text),
                                          source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
