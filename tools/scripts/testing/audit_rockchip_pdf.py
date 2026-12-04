@@ -106,10 +106,16 @@ def audit(path):
         "original_bookmarks": len(result.structure.get("bookmarks", [])) == 119
             and {"title": "各测试套件说明", "level": 2, "page": 55} in result.structure["bookmarks"]
             and {"title": "CTS-ON-GSI-SOC", "level": 3, "page": 55} in result.structure["bookmarks"],
-        "table_page_55_single_row": any(
-            all(token in line for token in ("android-cts-xxx-arm_64.zip", "run cts-on-gsi-soc",
-                "run retry --retry 0", "run cts-on-gsi-soc -m module_name -t case_name"))
-            for line in sections.get(55, "").splitlines() if line.lstrip().startswith("|")),
+        "table_page_55_single_row": all(
+            any(all(token in line for token in (
+                archive, command, "run retry --retry 0",
+                command + " -m module_name -t case_name"))
+                for line in sections.get(55, "").splitlines() if line.lstrip().startswith("|"))
+            for archive, command in (
+                ("android-cts-xxx-linux_x86-arm.zip", "run cts"),
+                ("android-cts-xxx-arm_64.zip", "run cts-on-gsi"),
+                ("android-cts-xxx-arm_64.zip", "run cts-on-gsi-soc"),
+            )),
         "media_command_continuations_page_60": bool(re.search(
             r"run cts -m CtsMediaTestCases[ \t]+\\\n[ \t]*--module-arg",
             sections.get(60, ""))) and bool(re.search(
