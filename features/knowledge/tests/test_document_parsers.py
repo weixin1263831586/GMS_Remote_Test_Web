@@ -208,3 +208,27 @@ def test_pdf_explicit_decoder_selected_on_any_controller_version(tmp_path, monke
     path = tmp_path / "source.pdf"
     assert document_parser.parse_pdf_markdown(path) == "decoded"
     assert calls == [(executable, path, False)]
+
+
+
+def test_pdf_native_reconciliation_only_changes_proven_whitespace_and_identifiers():
+    from foundation.pdf_native_fidelity import reconcile_text
+
+    assert reconcile_text("BUILD WITH GOOGLE FRP := true", "BUILD_WITH_GOOGLE_FRP := true") == "BUILD_WITH_GOOGLE_FRP := true"
+    assert reconcile_text("BOARD _ SELINUX _ ENFORCING ?= true", "BOARD_SELINUX_ENFORCING ?= true", code=True) == "BOARD_SELINUX_ENFORCING ?= true"
+    assert reconcile_text("source build/envsetup.sh lunch rk3588s _ t-user", "source build/envsetup.sh\r\nlunch rk3588s_t-user", code=True) == "source build/envsetup.sh\nlunch rk3588s_t-user"
+    assert reconcile_text("API_LEVEL := 33", "API_LEVEL := 34", code=True) == "API_LEVEL := 33"
+    assert reconcile_text("a _ b", "a\ufffdb") == "a _ b"
+    assert reconcile_text("Android GMS", "Android\nGMS") == "Android GMS"
+
+
+def test_pdf_picture_recovery_preserves_raster_figures_and_ambiguous_regions():
+    from foundation.pdf_native_fidelity import picture_text_kind
+
+    box = (10, 10, 200, 35)
+    assert picture_text_kind("固件基础配置", box, []) == "heading"
+    assert picture_text_kind("固件基础配置", box, [box]) is None
+    assert picture_text_kind("A diagram with labels", box, []) is None
+    text = "GtsExampleTestCases\n├─ com.example.Test#first\n└─ com.example.Test#second"
+    assert picture_text_kind(text, (10, 10, 400, 100), []) == "code"
+    assert picture_text_kind(text, (10, 10, 400, 100), [(20, 20, 30, 30)]) is None
