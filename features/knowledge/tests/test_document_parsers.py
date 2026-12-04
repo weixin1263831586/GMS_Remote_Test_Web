@@ -445,3 +445,17 @@ def test_pdf_table_row_merge_requires_native_ruling_and_matching_cell_text():
     assert table.data.num_rows == 2
     assert table.data.table_cells[1].text == "run cts-on-gsi-soc"
     assert table.data.table_cells[1].end_row_offset_idx == 2
+
+
+
+def test_pdf_run_continuations_do_not_rewrite_quoted_or_escaped_arguments():
+    from foundation.pdf_native_fidelity import restore_code_lines
+
+    quoted = r'run gts --module-arg "Example:flag: \ --literal" \ --module-arg Example:flag:true'
+    actual = restore_code_lines(quoted)
+    assert r'"Example:flag: \ --literal"' in actual
+    assert actual.count("\\\n") == 1
+    escaped = r"run gts --module-arg Example:literal:\\ --module-arg Example:flag:true"
+    assert restore_code_lines(escaped) == escaped
+    explicit = "run gts \\\n--module-arg Example:flag:true"
+    assert restore_code_lines(explicit) == explicit
