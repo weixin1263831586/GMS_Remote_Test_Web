@@ -609,6 +609,19 @@
             kbRenderTree();
         }
 
+        function kbDocumentName(doc) {
+            return doc.source_file || doc.title || '无标题';
+        }
+
+        function kbDocumentNameMarkup(doc) {
+            const name = kbDocumentName(doc);
+            const suffix = doc.source_file && name.match(/\.[^./\\\s]+$/u);
+            if (!suffix || suffix.index === 0) return kbEsc(name);
+            return '<span class="kb-file-name"><span class="kb-file-stem">'
+                + kbEsc(name.slice(0, suffix.index)) + '</span><span class="kb-file-suffix">'
+                + kbEsc(suffix[0]) + '</span></span>';
+        }
+
         function kbRenderTree() {
             const tree = document.getElementById('kb-tree');
             if (!tree) return;
@@ -634,9 +647,10 @@
             const collator = new Intl.Collator('zh-CN', {numeric:true, sensitivity:'base'});
             const compare = (a, b) => {
                 if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
-                const delta = field === 'name' ? collator.compare(a.title, b.title)
+                const nameOrder = collator.compare(kbDocumentName(a), kbDocumentName(b));
+                const delta = field === 'name' ? nameOrder
                     : (Date.parse(a[field + '_at']) || 0) - (Date.parse(b[field + '_at']) || 0);
-                return (direction === 'desc' ? -delta : delta) || collator.compare(a.title, b.title) || a.node_id.localeCompare(b.node_id);
+                return (direction === 'desc' ? -delta : delta) || nameOrder || a.node_id.localeCompare(b.node_id);
             };
             function render(pid, depth) {
                 const siblings = children[pid] || [];
@@ -653,7 +667,7 @@
                             <div class="kb-tree-row" data-kb-node="${id}" style="--kb-indent:${Math.min(depth * 14, 56)}px">
                                 ${isDoc ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense kb-folder-toggle" data-kb-toggle="${id}" aria-expanded="${expanded}" aria-controls="kb-children-${id}" aria-label="${expanded ? '折叠' : '展开'}目录：${kbEsc(n.title)}"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg></button>`}
                                 <button type="button" class="btn-xs kb-nav-button kb-nav-node${active ? ' is-selected' : ''}" draggable="${canManage && field === 'manual'}" data-click="${click}" data-a0="${clickArg}">
-                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label" title="${kbEsc(n.title)}">${kbEsc(n.title)}</span>
+                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label" title="${kbEsc(kbDocumentName(n))}">${kbDocumentNameMarkup(n)}</span>
                                     ${isDoc ? '' : `<span class="kb-nav-count" title="含子目录的文档总数">(${countDocs(n.node_id)})</span>`}
                                 </button>
                                 ${isDoc || !canManage ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-kb-delete="${id}" aria-label="删除目录：${kbEsc(n.title)}" title="删除目录"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>`}
@@ -823,7 +837,7 @@
                 }
                 box.innerHTML = docs.map(doc => `
                     <button type="button" class="btn-xs kb-nav-button kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${kbEsc(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${kbEsc(doc.doc_id)}">
-                        <span aria-hidden="true">📄</span><span class="kb-nav-label" title="${kbEsc(doc.title || '无标题')}">${kbEsc(doc.title || '无标题')}</span>
+                        <span aria-hidden="true">📄</span><span class="kb-nav-label" title="${kbEsc(kbDocumentName(doc))}">${kbDocumentNameMarkup(doc)}</span>
                     </button>
                 `).join('');
                 kbState.docsLoaded = true;
@@ -971,8 +985,8 @@
             title.hidden = !editing;
             const titleText = root.querySelector('[data-kb-title-text]');
             titleText.hidden = editing;
-            titleText.textContent = shown.title || '';
-            titleText.title = shown.title || '';
+            titleText.innerHTML = doc ? kbDocumentNameMarkup(shown) : '';
+            titleText.title = doc ? kbDocumentName(shown) : '';
             tags.readOnly = !editing;
             tags.value = (doc?.tags || []).join(', ');
             editor.readOnly = !editing;
