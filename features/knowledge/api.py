@@ -36,6 +36,7 @@ from .policy_imports import (
     policy_import_filter,
 )
 from .service import KnowledgeService
+from .upload_progress import track_upload, upload_status, report_upload
 from .sharing import private_owner, public_reader, readable_scopes, resource_owner, storage_scope, with_access
 from .storage import (
     ATTACHMENT_DIR,
@@ -680,6 +681,12 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
                         headers=headers)
 
 
+@personal_router.get("/upload/progress/{upload_id}")
+@handle_api_errors
+async def get_upload_progress(request: Request, upload_id: str):
+    return success_response(data=upload_status(_user(request), upload_id) or {"phase": "inactive"})
+
+
 @personal_router.post("/docs/{doc_id}/versions/upload")
 @handle_api_errors
 async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | None = File(None)):
@@ -701,9 +708,11 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
         if not catalog:
             return error_response("当前模型目录无法验证", 422)
     try:
-        async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
-            doc = await asyncio.to_thread(_service.replace_doc_from_file, user_id, doc_id,
-                                          file_path=str(path), filename=name, policy_import=policy_import)
+        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
+            async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
+                doc = await asyncio.to_thread(_service.replace_doc_from_file, user_id, doc_id,
+                                              file_path=str(path), filename=name, policy_import=policy_import)
+            report_upload("finalizing", 95)
     except ImportedDocumentReadOnlyError as exc:
         return error_response(str(exc), 409)
     if not doc:
@@ -742,17 +751,19 @@ async def upload_doc_file(
         if not model_catalog_hash:
             return error_response('当前模型目录无法验证', 422)
     limit = MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE
-    async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
-        doc = await asyncio.to_thread(
-            _service.create_doc_from_file,
-            user_id,
-            space_id=resolved,
-            parent_id=parent_id,
-            file_path=str(tmp_path),
-            filename=safe_name,
-            tags=tags,
-            policy_import=policy_import,
-        )
+    with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
+        async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
+            doc = await asyncio.to_thread(
+                _service.create_doc_from_file,
+                user_id,
+                space_id=resolved,
+                parent_id=parent_id,
+                file_path=str(tmp_path),
+                filename=safe_name,
+                tags=tags,
+                policy_import=policy_import,
+            )
+        report_upload("finalizing", 95)
     if doc.get("error"):
         return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
     if policy_import and doc.get("import_status") != "existing_version":
