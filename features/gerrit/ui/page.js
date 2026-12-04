@@ -9,6 +9,7 @@ let currentTab = 'personal';
 let currentPersonalProfileId = '';
 let currentDepartmentProfileId = '';
 let requestedOwner = '';
+let gerritConfigLoading = true;
 // 趋势明细点击上下文：当前看板作用的 owner（个人）或 owners（部门）
 let trendOwner = '';
 let trendOwners = [];
@@ -27,14 +28,21 @@ async function api(url, options) {
   return result.data || result;
 }
 async function init() {
-  config = await api('/api/gerrit-dashboard/config');
+  try {
+    config = await api('/api/gerrit-dashboard/config');
+  } finally {
+    gerritConfigLoading = false;
+    const actions = document.querySelector('.workspace-actions');
+    if (actions) actions.inert = false;
+  }
   fillSelect('profile', config.dashboard_profiles || []);
   fillSelect('personalProfile', config.personal_profiles || []);
   fillSelect('departmentProfile', config.department_profiles || []);
+  const selectedTab = currentTab;
   restoreGerritProfileState();
-  var validTabs = {'personal':1,'department':1,'query':1};
-  if (!validTabs[currentTab]) currentTab = 'personal';
+  currentTab = selectedTab;
   renderGerritTabSelection();
+  renderHeaderTabControls();
   const first = (config.dashboard_profiles || [])[0] || {};
   var queryInput = document.getElementById('query');
   if (queryInput && !queryInput.value) queryInput.value = first.query || 'status:open';
@@ -181,6 +189,7 @@ function switchTab(tab, force) {
   // 顶部 Tab 行控件跟随（Redmine 同构）：显隐与内容统一由
   // renderHeaderTabControls 管理，异步加载完成后也会重进这里。
   renderHeaderTabControls();
+  if (gerritConfigLoading) return gerritInitPromise;
   saveGerritProfileState();
   // force=true 供成员跳转等场景绕过缓存直达目标数据；返回加载
   // promise 供调用方（act-bridge / viewMemberInPersonal）跟踪完成。
@@ -529,9 +538,15 @@ async function checkGerritRoute() {
     if (msg) msg.textContent = '⚠️ 探测失败: ' + e.message;
   }
 }
-const gerritInitPromise = init().finally(function() {
-  window.GmsEmbeddedWorkspace && window.GmsEmbeddedWorkspace.markReady();
-});
+restoreGerritProfileState();
+if (!['personal', 'department', 'query'].includes(currentTab)) currentTab = 'personal';
+renderGerritTabSelection();
+renderHeaderTabControls();
+const gerritActions = document.querySelector('.workspace-actions');
+if (gerritActions) gerritActions.inert = true;
+window.GmsEmbeddedWorkspace.markReady();
+const gerritInitPromise = window.GmsEmbeddedWorkspace.trackInitialData(init());
+gerritInitPromise.catch(error => notifyUser('Gerrit 初始化失败', error.message, 'error'));
 resolveGerritEntryReady();
 async function saveChangeToWiki(changeId) {
   const item = (window.__changeCache || {})[String(changeId)];
