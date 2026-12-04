@@ -6,17 +6,24 @@ only bounded transfer counters and cannot outlive the owning run lease.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
+import ssl
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+from urllib.error import HTTPError
 from urllib.parse import unquote, urljoin, urlparse
-
-import requests
+from urllib.request import Request
 
 from features.automation.models import RUN_STATUS_ARTIFACT_FETCHING
-from foundation.outbound import same_http_origin
+from foundation.outbound import (
+    open_outbound,
+    resolve_outbound_target,
+    same_http_origin,
+    url_hostname,
+)
 
 
 if TYPE_CHECKING:
@@ -25,6 +32,7 @@ if TYPE_CHECKING:
 
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _MAX_REDIRECTS = 5
+_CHUNK_BYTES = 4 * 1024 * 1024
 
 
 def validate_jenkins_artifact_url(url: str, configured_url: str):
@@ -48,6 +56,51 @@ def validate_jenkins_artifact_url(url: str, configured_url: str):
     return parsed
 
 
+class PinnedArtifactStream:
+    """Streaming response view over a DNS-pinned urllib connection.
+
+    The transfer stays on ``foundation.outbound`` so a Jenkins artifact cannot
+    be fetched through a second, unpinned HTTP stack. The surface matches what
+    the artifact stager already consumes: status, headers, chunk iteration and
+    an explicit close.
+    """
+
+    def __init__(self, response):
+        self._response = response
+        self.status_code = int(getattr(response, "status", 0) or 0)
+        self.headers = response.headers
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise ValueError(f"Jenkins artifact request failed with HTTP {self.status_code}")
+
+    def iter_content(self, chunk_size: int = _CHUNK_BYTES):
+        while True:
+            chunk = self._response.read(chunk_size)
+            if not chunk:
+                return
+            yield chunk
+
+    def close(self) -> None:
+        self._response.close()
+
+
+def _authorization_header(auth) -> dict[str, str]:
+    if not auth:
+        return {}
+    username, secret = auth
+    token = base64.b64encode(f"{username}:{secret}".encode()).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
+def _tls_context(verify: bool) -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    if not verify:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
 def open_jenkins_artifact(
     url: str,
     *,
@@ -58,28 +111,54 @@ def open_jenkins_artifact(
 ):
     """GET ``url`` without leaving the configured Jenkins origin.
 
-    The returned response is still open. The caller closes it.
+    Each hop is revalidated and resolved, then fetched from the DNS-pinned
+    outbound transport: redirects are never followed by the HTTP stack itself,
+    and credentials only reach the configured Jenkins host. The returned
+    stream is still open; the caller closes it.
     """
+
+    # The configured Jenkins host is authorized at any port and may resolve to
+    # a private address: it is an explicitly configured destination, not a
+    # public URL.
+    configured_host = url_hostname(configured_url)
+    allowed_private_hosts = {configured_host} if configured_host else set()
+    connect_timeout, read_timeout = timeout
+    context = _tls_context(verify)
+    headers = {"Accept": "*/*", "Connection": "close", **_authorization_header(auth)}
 
     current = url
     for _hop in range(_MAX_REDIRECTS + 1):
         validate_jenkins_artifact_url(current, configured_url)
-        response = requests.get(
-            current,
-            auth=auth,
-            verify=verify,
-            stream=True,
-            timeout=timeout,
-            allow_redirects=False,
-        )
-        if response.status_code not in _REDIRECT_STATUSES:
-            return response
-        location = str(response.headers.get('Location') or '')
-        response.close()
+        target = resolve_outbound_target(current, allowed_private_hosts=allowed_private_hosts)
+        request = Request(target.url, headers=headers, method="GET")
+        try:
+            response = open_outbound(
+                request,
+                target,
+                timeout=read_timeout,
+                connect_timeout=connect_timeout,
+                context=context,
+            )
+        except HTTPError as exc:
+            # The pinned opener refuses to follow redirects itself, so urllib
+            # reports every non-2xx (including 3xx) as an HTTPError.
+            if exc.code not in _REDIRECT_STATUSES:
+                with exc:
+                    raise ValueError(
+                        f"Jenkins artifact request failed with HTTP {exc.code}"
+                    ) from exc
+            location = str(exc.headers.get("Location") or "") if exc.headers is not None else ""
+            exc.close()
+        else:
+            status = int(getattr(response, "status", 0) or 0)
+            location = str(response.headers.get("Location") or "")
+            if status not in _REDIRECT_STATUSES:
+                return PinnedArtifactStream(response)
+            response.close()
         if not location:
-            raise ValueError('Jenkins artifact redirect is missing a location')
+            raise ValueError("Jenkins artifact redirect is missing a location")
         current = urljoin(current, location)
-    raise ValueError('Jenkins artifact redirect limit exceeded')
+    raise ValueError("Jenkins artifact redirect limit exceeded")
 
 
 def _normalize_progress(value: Any) -> dict[str, Any]:

@@ -155,8 +155,15 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def open_outbound(request, target, *, timeout=60, context=None):
-    """Connect to a prevalidated address while retaining Host and TLS SNI."""
+def open_outbound(request, target, *, timeout=60, connect_timeout=None, context=None):
+    """Connect to a prevalidated address while retaining Host and TLS SNI.
+
+    ``timeout`` bounds a socket read once connected; ``connect_timeout``
+    bounds reaching each authorized address so a dead address cannot consume
+    the whole read deadline.
+    """
+    connect_limit = timeout if connect_timeout is None else connect_timeout
+
     def connection(host, *, secure=False, **kwargs):
         if secure:
             conn = http.client.HTTPSConnection(host, context=context, **kwargs)
@@ -165,7 +172,7 @@ def open_outbound(request, target, *, timeout=60, context=None):
         if normalized_hostname(conn.host) != normalized_hostname(target.hostname) or conn.port != target.port:
             raise UnsafeOutboundURL("Connection differs from the authorized target")
 
-        def connect(_address, connect_timeout=timeout, source_address=None):
+        def connect(_address, connect_timeout=connect_limit, source_address=None):
             last_error = None
             for ip in target.addresses:
                 try:

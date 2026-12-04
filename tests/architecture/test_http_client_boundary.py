@@ -34,9 +34,6 @@ REGISTERED_TRANSPORTS: dict[str, tuple[str, str, str]] = {
     "features/redmine/evidence/fetch.py": (
         "requests", "admin-configured Redmine base_url, same-origin attachments", "features/redmine/tests",
     ),
-    "features/redmine/analysis/ai.py": (
-        "requests", "admin-configured AI provider base_url via features.kkagent", "features/redmine/tests",
-    ),
     "features/gms/fetching.py": (
         "requests.Session", "fixed Google update-center URLs (SOURCE url constants)", "features/gms/tests",
     ),
@@ -45,9 +42,6 @@ REGISTERED_TRANSPORTS: dict[str, tuple[str, str, str]] = {
     ),
     "features/automation/executors.py": (
         "requests", "admin-configured Jenkins base_url via JenkinsClient", "features/automation/tests",
-    ),
-    "features/automation/artifacts.py": (
-        "requests", "artifact URLs must share the configured Jenkins origin", "features/automation/tests",
     ),
     "features/kkagent/http_client.py": (
         "requests", "admin-configured model provider base_url; trust_env=False for local endpoints",
