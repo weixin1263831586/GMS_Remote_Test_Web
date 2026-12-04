@@ -1,9 +1,10 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from features.auth import CurrentUser
+from features.cluster import state_machine as _cluster_state_machine  # registers the production contract
 from features.test_execution import status_api
 from features.test_execution.status_api import _normalize_log_entry
 
@@ -165,8 +166,47 @@ class TestLogStreamOwnerResolution(unittest.IsolatedAsyncioTestCase):
             chunk.decode("utf-8") if isinstance(chunk, bytes) else str(chunk)
             for chunk in chunks
         )
-        self.assertIn("worker log line", text)
+        self.assertEqual(text.count("worker log line"), 1)
         self.assertIn("=== Test complete ===", text)
+
+
+    async def test_stream_never_reads_legacy_state_or_another_owner(self):
+        repository = _FakeDurableRepository([{
+            "id": "private-job", "owner_id": "bob", "status": "running",
+        }])
+        request = SimpleNamespace(
+            query_params={"job_id": "private-job"},
+            state=SimpleNamespace(current_user=_agent_principal("alice")),
+        )
+        with (
+            patch("foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(repository=repository)),
+            patch.object(status_api, "get_or_create_user_state") as legacy,
+        ):
+            response = await status_api.stream_test_logs(request)
+            self.assertEqual(response.status_code, 404)
+            request.query_params = {}
+            response = await status_api.stream_test_logs(request)
+            self.assertEqual([part async for part in response.body_iterator], ["=== Test complete ===\n"])
+            legacy.assert_not_called()
+
+    async def test_stream_sequence_zero_is_not_replayed_before_completion(self):
+        repository = _FakeDurableRepository([{
+            "id": "job", "owner_id": "alice", "status": "running",
+        }])
+        running = {"id": "job", "owner_id": "alice", "status": "running"}
+        finished = {**running, "status": "completed"}
+        request = SimpleNamespace(
+            query_params={},
+            state=SimpleNamespace(current_user=_agent_principal("alice")),
+        )
+        with (
+            patch("foundation.cluster_port.get_cluster_service", return_value=SimpleNamespace(repository=repository)),
+            patch.object(repository, "get_job", side_effect=[running, finished]),
+            patch.object(status_api.asyncio, "sleep", new_callable=AsyncMock),
+        ):
+            response = await status_api.stream_test_logs(request)
+            chunks = [part async for part in response.body_iterator]
+        self.assertEqual(chunks, ["worker log line\n", "=== Test complete ===\n"])
 
 
 if __name__ == "__main__":

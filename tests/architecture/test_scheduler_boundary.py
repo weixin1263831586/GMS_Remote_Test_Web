@@ -74,8 +74,7 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("features/system/host/ssh.py", "_healthy"): (CONDITION, "probes one SSH connection with a deadline", "features/system/tests"),
     ("features/system/host/terminal/output.py", "_terminate_child"): (CONDITION, "waits for a terminal child to exit after SIGTERM", "features/system/tests"),
     ("features/system/host/terminal/output.py", "run"): (PUMP, "terminal output pump of one session", "features/system/tests"),
-    ("features/test_execution/status_api.py", "log_stream"): (PUMP, "tails one test log file until it ends", "features/test_execution/tests"),
-    ("features/test_execution/status_api.py", "stream_test_logs"): (PUMP, "streams one test log over SSE", "features/test_execution/tests"),
+    ("features/test_execution/status_api.py", "log_stream"): (PUMP, "streams one owner-bound durable job event cursor until terminal", "features/test_execution/tests"),
     ("worker/adb_proxy.py", "_wait_for_devices_gone"): (CONDITION, "waits for proxied devices to disappear", "worker/tests"),
     ("worker/aoa_actions.py", "_wait_adb_state"): (CONDITION, "waits for one adb state", "worker/tests"),
     ("worker/aoa_semantics.py", "run_semantic_sequence"): (CONDITION, "runs one semantic step until its condition holds", "worker/tests"),
@@ -89,13 +88,8 @@ ALLOWED_LOOPS: dict[tuple[str, str], tuple[str, str, str]] = {
 }
 
 
-# Registered functions that legitimately hold more than one loop (alternative
-# branches of the same stream, one per source) with the reason.
-ALLOWED_LOOP_COUNTS: dict[tuple[str, str], tuple[int, str]] = {
-    ("features/test_execution/status_api.py", "log_stream"): (
-        2, "one tail loop per event source: durable job events, or the legacy in-process stream",
-    ),
-}
+# Additional loop counts require a distinct, documented protocol reason.
+ALLOWED_LOOP_COUNTS: dict[tuple[str, str], tuple[int, str]] = {}
 
 
 def _is_wait_call(node: ast.AST) -> bool:

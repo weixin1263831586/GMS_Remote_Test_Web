@@ -11,6 +11,7 @@ from features.auth import require_identity_context
 from features.devices import get_or_create_user_state, get_usb_monitor
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.responses import error_response
+from foundation.task_lifecycle import is_terminal
 
 from . import runtime
 
@@ -202,13 +203,10 @@ def _active_durable_job_for_owner(owner_id: str):
 
 
 def _resolve_stream_job(request: Request, owner_id: str):
-    """Resolve the durable job this legacy stream should bridge to.
+    """Resolve an explicit owned job or the owner's most recent active job.
 
-    Precedence: explicit ``job_id`` query parameter, then the owner's most
-    recent active job. A recently finished explicit job is still streamed
-    (drained) so CLI invocations started right before completion do not
-    fall back to the empty legacy user_state stream. ``owner_id`` is the
-    resource-owner account (ADR 0010), matching how the job was created.
+    Recently completed explicit jobs remain readable so callers can drain
+    their last events. The stream never falls back to process-local logs.
     """
     requested_job = str(request.query_params.get("job_id") or "").strip()
     try:
@@ -231,82 +229,52 @@ def _resolve_stream_job(request: Request, owner_id: str):
 @router.get("/api/test/logs/stream")
 async def stream_test_logs(request: Request):
     """Stream test logs (plain text format)."""
-    client_id = runtime.get_client_id_from_request(request)
+    owner_id = _durable_jobs_owner_id(request)
+    stream_job = _resolve_stream_job(request, owner_id)
+    if stream_job is None and str(request.query_params.get("job_id") or "").strip():
+        return error_response("Test job not found", status_code=404)
 
     async def log_stream():
         try:
-            last_log_count = 0
-            # Bridge to the durable job event source when a job is
-            # resolved (explicit job_id or the owner's active job); fall
-            # back to the legacy in-process user_state stream for
-            # process-local runs that predate durable jobs.
-            stream_job = _resolve_stream_job(request, _durable_jobs_owner_id(request))
-            if stream_job is not None:
-                job_id = str(stream_job.get("id") or "")
-                event_sequence = -1
-                idle_ticks = 0
-                while True:
-                    from foundation.cluster_port import get_cluster_service
-
-                    repository = get_cluster_service().repository
-                    current = repository.get_job(job_id)
-                    if current is None:
-                        break
-                    terminal = current.get("status") in {
-                        "completed", "failed", "cancelled", "stopped",
-                    }
-                    # Drain ALL pages before exiting on a terminal status:
-                    # list_events is paginated (default 1000); stopping at
-                    # the first page truncated the log tail.
-                    while True:
-                        events = repository.list_events(
-                            job_id, after=event_sequence, limit=1000,
-                        )
-                        for event in events:
-                            text = str(event.get("message") or "").strip()
-                            if text:
-                                yield text + "\n"
-                        if not events:
-                            break
-                        event_sequence = max(
-                            int(item.get("sequence") or event_sequence)
-                            for item in events
-                        )
-                        if len(events) < 1000:
-                            break
-                    if events:
-                        idle_ticks = 0
-                    else:
-                        idle_ticks += 1
-                    if terminal:
-                        yield "=== Test complete ===\n"
-                        break
-                    if idle_ticks > 7200:  # ~1h without events
-                        yield "=== Stream timeout ===\n"
-                        break
-                    if not terminal:
-                        await asyncio.sleep(0.5)
+            if stream_job is None:
+                yield "=== Test complete ===\n"
                 return
+            from foundation.cluster_port import get_cluster_service
+
+            repository = get_cluster_service().repository
+            job_id = str(stream_job["id"])
+            event_sequence = -1
+            idle_ticks = 0
             while True:
-                user_state = get_or_create_user_state(client_id)
-                running = user_state.get("running", False)
-                logs = user_state.get("logs", [])
-                current_log_count = len(logs)
-
-                if current_log_count > last_log_count:
-                    for i in range(last_log_count, current_log_count):
-                        log_entry = _normalize_log_entry(logs[i])
-                        yield f"{log_entry['t']} {log_entry['msg']}\n".strip() + "\n"
-                    last_log_count = current_log_count
-
-                if not running and last_log_count > 0:
+                current = repository.get_job(job_id)
+                if current is None or str(current.get("owner_id") or "") != owner_id:
+                    return
+                terminal = is_terminal("cluster_job", current.get("status", ""))
+                emitted = False
+                # Drain all pages, including sequence zero, before a terminal
+                # marker. The cursor must advance even for empty messages.
+                while True:
+                    events = repository.list_events(job_id, after=event_sequence, limit=1000)
+                    if not events:
+                        break
+                    next_sequence = max(int(item["sequence"]) for item in events)
+                    if next_sequence <= event_sequence:
+                        raise RuntimeError("Test log event cursor did not advance")
+                    for event in events:
+                        message = str(event.get("message") or "").strip()
+                        if message:
+                            yield message + "\n"
+                    emitted = True
+                    event_sequence = next_sequence
+                    if len(events) < 1000:
+                        break
+                idle_ticks = 0 if emitted else idle_ticks + 1
+                if terminal:
                     yield "=== Test complete ===\n"
-                    break
-
-                # Terminate the stream when the local run completes, even without logs.
-                if not running:
-                    yield "=== Test complete ===\n"
-                    break
+                    return
+                if idle_ticks > 7200:
+                    yield "=== Stream timeout ===\n"
+                    return
                 await asyncio.sleep(0.5)
         except Exception as e:
             logger.error(f"Error in stream: {e}", exc_info=True)

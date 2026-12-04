@@ -193,6 +193,52 @@ class AccountIsolationTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_shared_json_transport_preserves_trace_and_cancellation(self):
+        page = self.new_page()
+        try:
+            page.route("**/*.js*", lambda route: route.continue_()
+                       if route.request.url.split("?", 1)[0].endswith("/static/js/browser-session.js")
+                       else route.abort())
+            page.route("**/api/auth/status?json_transport_probe=1", lambda route: route.fulfill(
+                status=401, content_type="application/json",
+                headers={"X-Request-ID": "request-probe", "X-Trace-ID": "trace-probe"},
+                body='{"detail":{"message":"remote credential rejected","code":"REMOTE_AUTH"}}'))
+            page.goto(f"{self.base_url}/cluster", wait_until="domcontentloaded")
+            result = page.evaluate(r"""async () => {
+                const url = '/api/auth/status?json_transport_probe=1';
+                const errors = [];
+                const transport = async (path, options) => {
+                    const xhr = new XMLHttpRequest();
+                    await gmsSendXhr(xhr, 'GET', path, undefined, {signal: options.signal});
+                    return {
+                        status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
+                        headers: {get: name => xhr.getResponseHeader(name)},
+                        json: async () => JSON.parse(xhr.responseText),
+                    };
+                };
+                for (const options of [{}, {transport}]) {
+                    try {
+                        await GmsApi.requestJson(url, {...options, preserveUnauthorizedMessage: true});
+                    } catch (error) {
+                        errors.push([error.status, error.message, error.code, error.requestId, error.traceId]);
+                    }
+                }
+                let calls = 0;
+                const controller = new AbortController();
+                controller.abort();
+                let cancel;
+                try {
+                    await GmsApi.requestJson(url, {signal: controller.signal, transport: async () => { calls++; }});
+                } catch (error) { cancel = error.name; }
+                return {errors, calls, cancel};
+            }""")
+            expected = [401, "remote credential rejected", "REMOTE_AUTH", "request-probe", "trace-probe"]
+            self.assertEqual(result["errors"], [expected, expected])
+            self.assertEqual(result["calls"], 0)
+            self.assertEqual(result["cancel"], "AbortError")
+        finally:
+            page.close()
+
     def test_three_accounts_same_browser_private_shortcuts_and_revoked_socket(self):
         page = self.new_page()
         try:
