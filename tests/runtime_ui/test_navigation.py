@@ -1,7 +1,9 @@
 """Shell startup, page navigation and refresh lifecycle."""
 
 import json
+import os
 import re
+from pathlib import Path
 
 from tests.runtime_ui.harness import REPO_ROOT, RuntimeUiHarness, expect
 
@@ -505,6 +507,72 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             }""")
             self.assertEqual(result, {"pages": 15, "scopes": 100, "disposed": 100, "allCancelled": True})
         finally:
+            page.close()
+
+    def test_all_22_pages_hard_reload_layout_measurements(self):
+        """Record real Chromium cold-cache layout timing, without inventing LAN results."""
+        page = self.new_page()
+        evidence = []
+        try:
+            self.goto_shell(page)
+            pages = self.visible_sidebar_pages(page)
+            self.assertEqual(len(set(pages)), 22)
+            cdp = page.context.new_cdp_session(page)
+            page.add_init_script("""() => {
+                const record = () => {
+                    const root = document.querySelector('.page-content.active[data-layout-state="ready"]');
+                    if (!root || window.__layoutMeasurement) return;
+                    requestAnimationFrame(() => {
+                        if (window.__layoutMeasurement || !root.classList.contains('active')) return;
+                        const rect = (root.querySelector('.page-header-row') || root).getBoundingClientRect();
+                        if (!rect.width || !rect.height) return;
+                        window.__layoutMeasurement = {page: root.id.slice(5),
+                            elapsedMs: performance.now(),
+                            fixed: {x: rect.x, y: rect.y, width: rect.width, height: rect.height}};
+                    });
+                };
+                const observer = new MutationObserver(record);
+                observer.observe(document, {subtree: true, childList: true,
+                    attributes: true, attributeFilter: ['class', 'data-layout-state']});
+                document.addEventListener('DOMContentLoaded', record, {once: true});
+            }""")
+            for name in pages:
+                with self.subTest(page=name):
+                    self.show_all_sidebar_pages(page)
+                    page.evaluate("name => switchPage(name)", name)
+                    with page.expect_event("domcontentloaded"):
+                        cdp.send("Page.reload", {"ignoreCache": True})
+                    page.wait_for_function(
+                        "name => window.__layoutMeasurement?.page === name", arg=name
+                    )
+                    sample = page.evaluate("window.__layoutMeasurement")
+                    sample["targetMs"] = 500
+                    sample["withinTarget"] = sample["elapsedMs"] <= sample["targetMs"]
+                    self.close_initial_modals(page)
+                    page.wait_for_timeout(500)
+                    sample["after"] = page.evaluate("""name => {
+                        const root = document.getElementById('page-' + name);
+                        const rect = (root.querySelector('.page-header-row') || root).getBoundingClientRect();
+                        return {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
+                    }""", name)
+                    sample["initState"] = page.locator("#page-" + name).get_attribute("data-init-state")
+                    sample["fixedDeltaPx"] = max(
+                        abs(sample["fixed"][key] - sample["after"][key])
+                        for key in ("x", "y", "width", "height")
+                    )
+                    evidence.append(sample)
+                    self.assertGreater(sample["fixed"]["width"], 0)
+                    self.assertLessEqual(sample["fixedDeltaPx"], 1, sample)
+            self.assertEqual(len(evidence), 22)
+        finally:
+            print("PAGE_LAYOUT_MEASUREMENTS=" + json.dumps(evidence, ensure_ascii=False))
+            target = os.environ.get("GMS_UI_PREVIEW_DIR")
+            if target:
+                folder = Path(target)
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "page-load-lifecycle.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
             page.close()
 
     def test_sidebar_pages_switch_without_runtime_errors(self):

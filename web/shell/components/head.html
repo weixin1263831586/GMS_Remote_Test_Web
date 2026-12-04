@@ -69,7 +69,7 @@
     <script src="/static/js/shell/shell-device-uiaction.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-config-viewer.js?v=20261130-click-feedback" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-device-override.js?v=20261130-click-feedback" defer data-shell-runtime></script>
-    <script src="/static/js/shell/shell-page-switching.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
+    <script src="/static/js/shell/shell-page-switching.js?v=20261204-lifecycle-retry" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-knowledge-outline.js?v=20261204-pdf-bookmarks" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-personal-knowledge.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-main.js?v=20261204-lifecycle-closure" defer data-shell-runtime></script>
@@ -92,7 +92,7 @@
     <!-- 加载全局状态 - 通知中心与页面脚本依赖，须先于其执行 -->
     <script src="/static/js/state.js?v=20261203-identity-closure" defer></script>
     <!-- 用户级 Worker/设备/套件/任务上下文，供主页面与各 iframe 共用。 -->
-    <script src="/static/js/workspace-context.js?v=20261204-lifecycle-closure" defer></script>
+    <script src="/static/js/workspace-context.js?v=20261204-lifecycle-retry" defer></script>
     <!-- Shell 模块（自 navigation.js 拆分）：日志/轮询/通用 UI 反馈，
          依赖 state.js 与 api.js，必须在 navigation.js 之前加载 -->
     <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
@@ -144,16 +144,16 @@
     <script src="/static/js/pages/test-control.js?v=20261203-identity-context" defer></script>
     <script src="/static/js/shell/system-settings.js?v=20261128-button-convergence" defer></script>
     <script src="/static/js/pages/test-reports.js?v=20261203" defer></script>
-    <script src="/static/js/pages/report-analysis.js?v=20261202-runtime-audit" defer></script>
-    <script src="/static/js/pages/report-analysis-activity.js?v=20261119-shared-status-v2" defer></script>
+    <script src="/static/js/pages/report-analysis.js?v=20261204-lifecycle-retry" defer></script>
+    <script src="/static/js/pages/report-analysis-activity.js?v=20261204-lifecycle-retry" defer></script>
     <script src="/static/js/pages/report-failure-workbench.js?v=20261119-hostlog-source" defer></script>
     <script src="/static/js/pages/agent-policy-evidence.js?v=20261202-answer-evidence" defer></script>
     <script src="/static/js/pages/conversational-agent.js?v=20261204-lifecycle-closure" defer></script>
     <script src="/static/js/pages/agent-access.js?v=20261202-agent-token-refresh" defer></script>
     <script src="/static/js/pages/sdk-config.js?v=20261130-functional-review" defer></script>
     <script src="/static/js/pages/api-docs.js?v=20261204-lifecycle-closure" defer></script>
-    <script src="/static/js/pages/apk-analysis.js?v=20261203" defer></script>
-    <script src="/static/js/pages/security-audit.js?v=20261204-lifecycle-closure" defer></script>
+    <script src="/static/js/pages/apk-analysis.js?v=20261204-lifecycle-retry" defer></script>
+    <script src="/static/js/pages/security-audit.js?v=20261204-lifecycle-retry" defer></script>
     <script src="/static/js/pages/audit-disk.js?v=20261204-lifecycle-closure" defer></script>
     <!-- 加载主导航模块 - 使用 defer 异步加载，不阻塞页面渲染 -->
     <script src="/static/js/navigation.js?v=20261204-lifecycle-closure" defer crossorigin="anonymous"></script>

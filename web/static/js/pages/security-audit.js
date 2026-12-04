@@ -581,10 +581,6 @@ async function switchSecurityAuditView(view) {
     if (selected === 'logs' && !securityAuditState.loaded) await loadSecurityAudit(true);
 }
 
-// Backward-compatible entry for code that used the earlier two-tab page.
-async function auditOutboxToggle(show) {
-    return switchSecurityAuditView(show ? 'outbox' : 'logs');
-}
 
 function getAuditOutboxFilterParams(reset = false) {
     const params = new URLSearchParams();
@@ -916,7 +912,7 @@ function auditViewTabsEnsureVisible() {
 runAfterAuthReady(auditViewTabsEnsureVisible);
 window.addEventListener('gms:auth-ready', auditViewTabsEnsureVisible);
 
-window.auditOutboxToggle = auditOutboxToggle;
+
 window.loadAuditOutbox = loadAuditOutbox;
 window.loadAuditOutboxMore = loadAuditOutboxMore;
 

@@ -643,9 +643,23 @@
                 const element = document.getElementById('page-' + context.page);
                 if (element) element.dataset.initState = 'cancelled';
             },
+            activateView(pageName, view) {
+                const context = pageInitialization;
+                if (context?.page !== pageName || context.signal.aborted) return;
+                if (context.view === view) return;
+                context.viewController?.abort();
+                context.view = view;
+                context.viewController = new AbortController();
+            },
+            viewSignalFor(pageName, view) {
+                const context = pageInitialization;
+                if (context?.page !== pageName) return this.signalFor(pageName);
+                if (context.view !== view) return AbortSignal.abort();
+                return AbortSignal.any([context.signal, context.viewController.signal]);
+            },
             onDispose(pageName, cleanup) {
                 const context = pageInitialization;
-                if (!context || context.page !== pageName || context.controller.signal.aborted) {
+                if (!context || context.page !== pageName || context.signal.aborted) {
                     cleanup();
                     return;
                 }

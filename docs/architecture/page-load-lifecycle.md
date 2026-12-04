@@ -18,7 +18,7 @@ flowchart TD
   I --> J
 ```
 
-Shell 的 layoutState 与 initState 分开；内嵌页通过 markReady 报告固定布局，通过 trackInitialData 记录首轮任务是否结束。settled 不等同每个接口成功。等待子页信号超时后只标记 degraded，不能伪造 surfaceReadyReceived。外部 GMS 助手仍由代理及实际文档加载状态决定，不声称掌握上游 SPA 的内部生命周期。
+Shell 的 layoutState 与 initState 分开；内嵌页通过 markReady 报告固定布局，通过 trackInitialData 记录首轮任务是否结束。settled 不等同每个接口成功。等待子页信号超时后只标记 degraded，不能伪造 surfaceReadyReceived。GMS 助手先由同源本地启动壳报告布局就绪，再通过独立 iframe 导航至配置的原始 BrowserRouter 路径。上游加载失败或超时进入 error 并允许重试，不将文档加载等同于 SPA 内部所有接口已就绪。
 
 GmsPageLifecycle 的页面信号组合文档身份取消信号；onDispose 可登记页面专属资源。EmbeddedWorkspace 的 activateView / beginViewRequest 用于明确归属当前视图的读取请求（目前主要 Gerrit 与 Redmine 看板、工单列表）。视图替换、iframe 隐藏及文档离开取消这些读取，不取消服务端测试、上传、解析、SSH/VNC 或其他明确归属于任务和会话的资源。原有业务层 generation 校验仍负责各自的结果归属。
 
@@ -26,3 +26,5 @@ GmsPageLifecycle 的页面信号组合文档身份取消信号；onDispose 可�
 
 浏览器回归覆盖配置阻塞时的硬刷新、15 个 Shell 页面 100 次激活与取消、内嵌页的视图请求替换与隐藏，以及五个业务 iframe 接口阻塞时的固定布局。上述测试是接入和回归门禁，不等同全 22 页在真实局域网环境达到 500ms，亦不等同所有资源、业务 Tab 和错误路径均完成验收。真实性能、资源长时间增长、外部助手代理、剩余独立业务请求需要专项实测。
 
+
+ATS 使用公共 initialDataState；首轮读取失败保留错误状态及刷新重试入口，创建操作保持禁用。APK 权限、源码读取使用视图信号及任务身份检查，报告诊断使用结果代数检查，等待计时器随页面暂停与恢复。新增 22 页 Chromium 禁用缓存重载测量记录（500ms 为目标，实际值由 Runner 输出），并比较固定标题栏坐标。该测量不是所有动态子区域或长时间泄漏的完整证明。

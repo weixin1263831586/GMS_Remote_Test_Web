@@ -517,7 +517,7 @@ async function loadApkManifest() {
 async function loadApkPermissions() {
     if (!window.apkCurrentTaskId) return false;
     const taskId = window.apkCurrentTaskId;
-    const signal = window.GmsPageLifecycle?.signalFor('apk-analysis');
+    const signal = window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'permissions');
     const stale = () => signal?.aborted || taskId !== window.apkCurrentTaskId;
 
     try {
@@ -557,7 +557,7 @@ async function loadApkPermissions() {
 async function loadApkSourceTree(path = '') {
     if (!window.apkCurrentTaskId) return false;
     const taskId = window.apkCurrentTaskId;
-    const signal = window.GmsPageLifecycle?.signalFor('apk-analysis');
+    const signal = window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'source');
     const stale = () => signal?.aborted || taskId !== window.apkCurrentTaskId;
 
     try {
@@ -816,7 +816,7 @@ async function viewApkFileAt(filePath, targetLine = null) {
     }
 
     const taskId = window.apkCurrentTaskId;
-    const signal = window.GmsPageLifecycle?.signalFor('apk-analysis');
+    const signal = window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'source');
     const pending = { loading: true };
     window.apkOpenFiles.set(filePath, pending);
     const stale = () => signal?.aborted || taskId !== window.apkCurrentTaskId || window.apkOpenFiles.get(filePath) !== pending;
@@ -824,7 +824,7 @@ async function viewApkFileAt(filePath, targetLine = null) {
 
     try {
         const data = await apiCall(`/api/apk/source/${taskId}?path=${encodeURIComponent(filePath)}&view=true`, 'GET', null, {signal, silentToast: true});
-        if (stale()) return;
+        if (stale()) { if (window.apkOpenFiles.get(filePath) === pending) window.apkOpenFiles.delete(filePath); return; }
 
         if (data.success) {
             window.apkOpenFiles.set(filePath, {
@@ -839,7 +839,7 @@ async function viewApkFileAt(filePath, targetLine = null) {
             });
         }
     } catch (e) {
-        if (stale() || isApiRequestCancelled(e, signal)) return;
+        if (stale() || isApiRequestCancelled(e, signal)) { if (window.apkOpenFiles.get(filePath) === pending) window.apkOpenFiles.delete(filePath); return; }
         window.apkOpenFiles.set(filePath, {
             loading: false,
             error: `加载失败: ${e.message}`
@@ -920,6 +920,7 @@ function closeApkFileViewer() {
 
 function switchApkTab(tabName, {persist = true} = {}) {
     const target = APK_ANALYSIS_TABS.has(tabName) ? tabName : 'manifest';
+    window.GmsPageLifecycle?.activateView('apk-analysis', target);
     if (persist) {
         window.gmsWritePrivateStorage(APK_ANALYSIS_TAB_STORAGE_KEY, target, true);
     }

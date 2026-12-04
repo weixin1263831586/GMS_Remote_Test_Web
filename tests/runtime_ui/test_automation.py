@@ -16,6 +16,33 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             folder.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(folder / (name + ".png")))
 
+    def test_initial_inventory_failure_keeps_create_disabled_and_refresh_retries(self):
+        page = self.new_page()
+        blocked = [True]
+        requests = []
+        def suites(route):
+            requests.append(route.request.url)
+            if blocked[0]:
+                route.fulfill(status=503, json={"success": False, "error": "inventory unavailable"})
+            else:
+                route.fulfill(json={"success": True, "suites": [], "data": {"suites": []}})
+        page.route("**/api/test/suites*", suites)
+        page.route("**/api/cluster/suites*", suites)
+        try:
+            page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'error'")
+            self.assertTrue(requests)
+            expect(page.locator('.ats-actions [data-workflow="create"]')).to_be_disabled()
+            refresh = page.locator('.ats-actions [data-click="loadAll"]')
+            expect(refresh).to_be_enabled()
+            blocked[0] = False
+            refresh.click()
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+            expect(page.locator('.ats-actions [data-workflow="create"]')).to_be_enabled()
+            self.assertGreaterEqual(len(requests), 2)
+        finally:
+            page.close()
+
     def test_automation_workflow_and_status_filter_survive_refresh(self):
         page = self.new_page()
         try:
