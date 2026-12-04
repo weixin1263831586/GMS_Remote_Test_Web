@@ -45,7 +45,18 @@
                             <span class="pane-title" data-kb-title-text hidden></span>
                             <select id="kb-doc-outline" class="combo-box ui-workspace-control" aria-label="文档大纲" title="跳转到文档章节" hidden></select>
                             <span class="ui-meta" data-kb-doc-status role="status" hidden></span>
-                            <button type="button" class="btn-xs ui-workspace-control" data-kb-info-toggle aria-controls="kb-side-info" aria-expanded="false" title="展开文档详情及更多操作" hidden>详情</button>
+                            <details class="ui-more-menu" data-kb-more-menu hidden>
+                                <summary class="ui-more-trigger" data-kb-more-trigger>更多</summary>
+                                <div class="ui-more-dropdown" role="group" aria-label="文档更多操作">
+                                    <button type="button" class="btn-xs ui-workspace-control" data-kb-info-toggle aria-controls="kb-side-info" aria-expanded="false" hidden>文档详情</button>
+                                    <button type="button" class="btn-xs ui-workspace-control" data-click="kbShowHistory" hidden>版本历史</button>
+                                    <button class="btn-xs ui-workspace-control" data-click="kbEditMetadata" title="编辑文档标题和标签" hidden>编辑信息</button>
+                                    <a class="btn-xs ui-workspace-control" data-kb-original hidden download>下载原文</a>
+                                    <button class="btn-xs ui-workspace-control" data-click="kbCopyMarkdown" hidden>复制MD</button>
+                                    <button class="btn-xs ui-workspace-control" data-click="kbDownloadMarkdown" hidden>下载MD</button>
+                                    <button class="btn-xs btn-danger-quiet ui-workspace-control" data-click="kbDeleteCurrent" hidden>删除</button>
+                                </div>
+                            </details>
                             <a class="btn-xs ui-workspace-control" data-kb-original-preview hidden target="_blank" rel="noopener noreferrer">查看原文</a>
                             <button class="btn-xs btn-primary ui-workspace-control" data-click="kbOpenVersionUpload" hidden>更新版本</button>
                             <button class="btn-xs ui-workspace-control" data-click="kbReturnCurrent" hidden>返回当前</button>
@@ -55,14 +66,6 @@
                             <button class="btn-xs ui-workspace-control" data-click="kbCancelEdit" hidden>取消</button>
                         </div>
                         <div id="kb-side-info" hidden>
-                            <div class="ui-workspace-toolbar kb-detail-actions" role="group" aria-label="文档其他操作">
-                                <button type="button" class="btn-xs ui-workspace-control" data-click="kbShowHistory" hidden>版本历史</button>
-                                <button class="btn-xs ui-workspace-control" data-click="kbEditMetadata" title="编辑文档标题和标签" hidden>编辑信息</button>
-                                <a class="btn-xs ui-workspace-control" data-kb-original hidden download>下载原文</a>
-                                <button class="btn-xs ui-workspace-control" data-click="kbCopyMarkdown" hidden>复制MD</button>
-                                <button class="btn-xs ui-workspace-control" data-click="kbDownloadMarkdown" hidden>下载MD</button>
-                                <button class="btn-xs btn-danger-quiet ui-workspace-control" data-click="kbDeleteCurrent" hidden>删除</button>
-                            </div>
                             <div class="kb-editor-tags pane-bar">
                                 <label for="kb-doc-tags">标签</label>
                                 <input id="kb-doc-tags" class="combo-box pane-grow ui-workspace-control" placeholder="标签，逗号分隔" />
