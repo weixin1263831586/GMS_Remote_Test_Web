@@ -29,7 +29,7 @@ MAX_PDF_PAGES = 500
 MAX_PDF_BYTES = 100 * 1024 * 1024
 MAX_PDF_CHARS = 5_000_000
 MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
-PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v6"
+PDF_PARSER_REVISION = "docling-2.154.0-rapidocr-v7"
 # Reuse heavyweight models and serialize access to their mutable pipelines.
 _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
