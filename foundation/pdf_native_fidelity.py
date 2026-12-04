@@ -6,7 +6,7 @@ import unicodedata
 
 
 def _compact(value):
-    return re.sub(r"[\s_]+", "", value.replace("\ufffe", "-"))
+    return re.sub(r"[\s_]+", "", value.replace("\ufffe", "-").replace("\x02", "-"))
 
 
 def _clean(value):
@@ -40,12 +40,13 @@ def _unwrap_native(source):
 
 def reconcile_text(current, source, *, code=False):
     """Only change whitespace/underscores when the same region proves the text."""
-    # PDFium uses U+FFFE for some visually rendered discretionary hyphens.
-    # Accept that mapping only if the existing layout text corroborates it.
-    if "\ufffe" in source:
+    # PDFium uses U+FFFE in full-page text and U+0002 in bounded text
+    # for some visually rendered discretionary hyphens. Accept the mapping
+    # only if the existing layout text corroborates the literal hyphen.
+    if "\ufffe" in source or "\x02" in source:
         if "-" not in current or _compact(current) != _compact(source):
             return current
-        source = source.replace("\ufffe", "-")
+        source = source.replace("\ufffe", "-").replace("\x02", "-")
     if not _clean(source) or not _compact(current) or _compact(current) != _compact(source):
         return current
     source = source.replace("\r\n", "\n").replace("\r", "\n").strip()
