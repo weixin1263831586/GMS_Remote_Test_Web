@@ -678,20 +678,14 @@
 #page-users :is(.agent-token-table,.sdk-source-table) .agent-access-empty {
     white-space:normal;overflow:visible;text-overflow:clip;
 }
-/* At the 1470px floor, keep 340px for categories and compact status/count/actions.
-   Distribute every extra pixel across seven identity, scope and time columns
-   (12/14/14/12/24/10/14 percent), not just one text column. */
+/* Leave the remaining columns flexible after reserving space for identifiers,
+   categories and compact status/count/actions. */
 #page-users .agent-token-table {width:100%;min-width:1470px;table-layout:fixed}
-#page-users .agent-token-table th:nth-child(1) {width:calc(12% - 56.4px)}
-#page-users .agent-token-table th:nth-child(2) {width:calc(14% - 25.8px)}
+#page-users .agent-token-table th:nth-child(2) {width:180px}
 #page-users .agent-token-table th:nth-child(3) {width:76px}
 #page-users .agent-token-table th:nth-child(4) {width:88px}
 #page-users .agent-token-table th:nth-child(5) {width:340px}
-#page-users .agent-token-table th:nth-child(6) {width:calc(14% - 95.8px)}
-#page-users .agent-token-table th:nth-child(7) {width:calc(12% - 76.4px)}
-#page-users .agent-token-table th:nth-child(8) {width:calc(24% - 202.8px)}
-#page-users .agent-token-table th:nth-child(9) {width:calc(10% - 47px)}
-#page-users .agent-token-table th:nth-child(10) {width:calc(14% - 93.8px)}
+#page-users .agent-token-table th:nth-child(8) {width:152px}
 #page-users .agent-token-table th:nth-child(11) {width:94px}
 #page-users .agent-token-table :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(9),:nth-child(10)) {text-align:center}
 #page-users .agent-token-id,#page-users .agent-token-cell-name strong {

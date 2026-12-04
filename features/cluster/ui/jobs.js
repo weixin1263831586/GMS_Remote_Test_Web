@@ -72,8 +72,10 @@ async function refresh(showBusy=false,signal){
    render();
    await applyClusterWorkspace(clusterWorkspace);
    if(errors.length)toast(`部分数据刷新失败：${errors.join('；')}`);
-   await Promise.all([checkLocalVpn(signal),checkWorkerVpn(signal)]);
-   if(!signal?.aborted)render();
+   const vpnRefresh=Promise.all([checkLocalVpn(signal),checkWorkerVpn(signal)]).then(()=>{
+    if(!signal?.aborted)render();
+   }).catch(()=>{});
+   if(signal)await vpnRefresh;
   })().finally(()=>{refreshPromise=null});
   return await refreshPromise;
  }finally{

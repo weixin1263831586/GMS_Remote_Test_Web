@@ -654,9 +654,6 @@
             cancel() { pageInitialization?.controller.abort(); }
         };
         window.addEventListener('pagehide', () => window.GmsPageLifecycle.cancel());
-        window.addEventListener('pageshow', event => {
-            if (event.persisted) initializePageSafely(currentPage);
-        });
 
         function initializePageSafely(pageName) {
             window.GmsPageLifecycle.cancel();

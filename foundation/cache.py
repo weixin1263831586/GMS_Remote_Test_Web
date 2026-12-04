@@ -29,6 +29,10 @@ class TTLCache(Generic[KeyT, ValueT]):
     overwrite a newer load's stored value, so mixing ``get_or_load`` and
     ``get_or_load_async`` on one key degrades to "newest load wins" instead of
     stale-over-fresh.
+
+    The instance TTL is an upper bound for every entry; ``set(ttl_seconds=)``
+    shortens one entry and ``get(max_age_seconds=)`` lets a reader apply a
+    shorter TTL of its own.
     """
 
     def __init__(self, ttl_seconds: float, *, max_entries: int | None = None, retain_expired: bool = False):
@@ -74,17 +78,34 @@ class TTLCache(Generic[KeyT, ValueT]):
             ):
                 self._put(key, value)
 
-    def get(self, key: KeyT, default: ValueT | None = None, *, allow_expired: bool = False) -> ValueT | None:
+    def get(
+        self, key: KeyT, default: ValueT | None = None, *, allow_expired: bool = False,
+        max_age_seconds: float | None = None,
+    ) -> ValueT | None:
+        """Return the entry stored for ``key`` unless it is stale.
+
+        ``max_age_seconds`` applies the caller's own TTL on top of the entry's:
+        an entry older than that is a miss for this caller even while its
+        stored TTL still has time left, so readers whose configuration was
+        shortened stop seeing it without one cache instance per configuration.
+        Such an entry stays available to callers with a longer TTL until its
+        own expiry evicts it.
+        """
+        if max_age_seconds is not None and max_age_seconds < 0:
+            raise ValueError('max_age_seconds must be non-negative')
         with self._lock:
             item = self._items.get(key)
             if item is None:
                 return default
-            if self._expired(item, time.monotonic()):
+            now = time.monotonic()
+            if self._expired(item, now):
                 if not self._retain_expired:
                     self._items.pop(key)
                     return default
                 if not allow_expired:
                     return default
+            elif max_age_seconds is not None and now - item[0] >= max_age_seconds:
+                return default
             self._items.move_to_end(key)
             return item[2]
 

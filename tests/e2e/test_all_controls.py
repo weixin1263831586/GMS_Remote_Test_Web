@@ -682,46 +682,46 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
         try:
             self.goto_shell(page)
             self.wait_for_shell_scripts(page)
-            page.evaluate("""() => {
-                const original = window.fetch;
-                window.fetch = (url, options = {}) => {
-                    if (String(url) !== '/api/test/suites' || !window.__pauseNextSuiteFetch) {
-                        return original(url, options);
-                    }
-                    window.__pauseNextSuiteFetch = false;
-                    window.__suitePending = true;
-                    return new Promise((resolve, reject) => {
-                        options.signal.addEventListener('abort', () => {
-                            reject(new DOMException('Page hidden', 'AbortError'));
-                        }, {once: true});
-                    });
-                };
-            }""")
             for cycle in range(2):
                 with self.subTest(cycle=cycle):
                     page.evaluate("""() => {
+                        const original = window.fetch;
+                        window.fetch = (url, options = {}) => {
+                            if (String(url) !== '/api/test/suites' || !window.__pauseNextSuiteFetch) {
+                                return original(url, options);
+                            }
+                            window.__pauseNextSuiteFetch = false;
+                            window.__suitePending = true;
+                            return new Promise((resolve, reject) => {
+                                options.signal.addEventListener('abort', () => {
+                                    reject(new DOMException('Page hidden', 'AbortError'));
+                                }, {once: true});
+                            });
+                        };
                         _browserSuitesCache = [];
                         window.__suitePending = false;
                         window.__pauseNextSuiteFetch = true;
                         window.__hiddenDocumentSignal = GmsDocumentAbort.signal;
                         switchPage('test-suites');
                         window.__hiddenPageSignal = GmsPageLifecycle.signalFor('test-suites');
-                        window.__hiddenInitialization = GmsPageLifecycle.ready;
                     }""")
                     page.wait_for_function("window.__suitePending === true")
                     # Deterministically exercise the browser's cache lifecycle
                     # even when WebSockets make this test page ineligible for it.
-                    page.evaluate("""() => {
+                    aborted = page.evaluate("""() => {
                         window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
-                        window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+                        return [window.__hiddenDocumentSignal.aborted, window.__hiddenPageSignal.aborted];
                     }""")
+                    self.assertEqual(aborted, [True, True])
+                    with page.expect_navigation(wait_until='domcontentloaded'):
+                        page.evaluate("""() => {
+                            setTimeout(() => window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})), 0);
+                        }""")
+                    self.wait_for_shell_scripts(page)
+                    page.wait_for_function("currentPage === 'test-suites' && GmsPageLifecycle.status === 'ready'")
                     restored = page.evaluate("""async () => {
-                        await window.__hiddenInitialization;
-                        await GmsPageLifecycle.ready;
                         const health = await apiCall('/api/system/health');
                         return {
-                            oldDocumentAborted: window.__hiddenDocumentSignal.aborted,
-                            oldPageAborted: window.__hiddenPageSignal.aborted,
                             newDocumentAborted: GmsDocumentAbort.signal.aborted,
                             newPageAborted: GmsPageLifecycle.signalFor('test-suites').aborted,
                             status: GmsPageLifecycle.status,
@@ -730,7 +730,6 @@ class AllControlsE2ETests(runtime_ui_smoke.RuntimeUiHarness):
                         };
                     }""")
                     self.assertEqual(restored, {
-                        'oldDocumentAborted': True, 'oldPageAborted': True,
                         'newDocumentAborted': False, 'newPageAborted': False,
                         'status': 'ready', 'state': 'ready', 'healthy': True,
                     })

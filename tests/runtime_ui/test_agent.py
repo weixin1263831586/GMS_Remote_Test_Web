@@ -839,6 +839,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.wait_for_function("typeof openAgentPageAction === 'function'")
             page_edge = page.evaluate("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-page-edge'))")
+            card_radius = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ui-radius-card').trim()")
             test_page_frame = page.locator("#page-test").evaluate(
                 """container => ({
                     borderTopWidth: getComputedStyle(container).borderTopWidth,
@@ -1008,7 +1009,7 @@ class RuntimeAgentTests(RuntimeUiHarness):
                             self.assertGreater(upload_geometry["bottom"], page_edge)
                             self.assertEqual(upload_geometry["borderStyle"], "solid")
                             self.assertEqual(upload_geometry["borderWidth"], "1px")
-                            self.assertEqual(upload_geometry["borderRadius"], "8px")
+                            self.assertEqual(upload_geometry["borderRadius"], card_radius)
                             self.assertEqual(
                                 upload_geometry["minHeight"],
                                 "200px",

@@ -375,24 +375,24 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             ),
         )
         try:
+            auth = f'{self.base_url}/api/auth'
+            ordinary = {'username': 'desktop-fixture', 'password': 'Fixture-Desktop-2026!'}
+            created = page.request.post(f'{auth}/users', data={**ordinary, 'role': 'user'})
+            self.assertTrue(created.ok, created.text())
+            login = page.request.post(f'{auth}/login', data=ordinary)
+            self.assertTrue(login.ok, login.text())
             self.goto_shell(page)
-            # The signed-in administrator is already privileged by design.
-            # Exercise an ordinary session, with an explicit unelevated server status.
-            page.route("**/api/auth/status", lambda route: route.fulfill(json={
-                "authenticated": True, "elevated": False, "auth_required": True,
-                "default_admin_username": "ui-smoke-admin",
-            }))
-            page.evaluate("""() => {
-                state.currentUser = {...state.currentUser, role: 'user'};
-                state.elevated = false; state.elevatedUntil = null;
-            }""")
             page.evaluate("switchPage('desktop', null)")
             expect(page.locator("#elevate-modal")).to_have_class(re.compile(r"show"))
+            self.assertEqual(protected_responses, [])
             page.locator("#elevate-password").fill("UiSmokeAdmin-2026!")
             page.locator("#elevate-modal .btn-primary").click()
             expect(page.locator("#host-workspace-grid iframe")).to_have_count(1)
             self.assertTrue(protected_responses)
             self.assertNotIn(403, protected_responses)
+            status = page.request.get(f'{auth}/status').json()
+            self.assertTrue(status['elevated'])
+            self.assertEqual(status['user']['id'], login.json()['user']['id'])
         finally:
             page.close()
 

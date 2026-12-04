@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -15,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from features.auth import browser_session_page, require_elevated_admin
 from features.gerrit.config import (
+    MAX_CACHE_TTL_SECONDS,
     add_gerrit_department_profile,
     add_gerrit_personal_profile,
     assign_owner_to_gerrit_department,
@@ -37,6 +37,7 @@ from features.gerrit.service import (
 )
 from features.redmine import load_redmine_user_map_for_owner
 from features.users import owner_id_from_request
+from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.outbound import UnsafeOutboundURL
 from foundation.timestamps import utc_iso
@@ -45,7 +46,13 @@ from foundation.timestamps import utc_iso
 router = APIRouter(prefix="/api/gerrit-dashboard")
 page_router = APIRouter()
 logger = logging.getLogger(__name__)
-_STATS_CACHE: dict[str, Any] = {}
+# Keys carry the requesting user id and the query parameters. Each reader
+# applies its own ``cache_ttl`` on read (_get_cache), so one instance whose
+# upper bound is the largest configurable TTL serves every dashboard config.
+_STATS_CACHE_MAX_ENTRIES = 256
+_STATS_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(
+    MAX_CACHE_TTL_SECONDS, max_entries=_STATS_CACHE_MAX_ENTRIES,
+)
 
 
 def _request_user_id(request: Request) -> str:
@@ -694,18 +701,15 @@ def _ensure_gerrit_department_profile(cfg: dict[str, Any], department_id: str, d
 
 
 def _get_cache(cache_key: str, ttl: int, refresh: bool) -> dict[str, Any] | None:
+    """Return an entry only while it is younger than this request's TTL."""
     if refresh or ttl <= 0:
         return None
-    cached = _STATS_CACHE.get(cache_key)
-    now = time.monotonic()
-    if cached and now - cached.get("cached_at_ts", 0) < ttl:
-        return cached.get("data")
-    return None
+    return _STATS_CACHE.get(cache_key, max_age_seconds=ttl)
 
 
 def _set_cache(cache_key: str, data: dict[str, Any]) -> None:
     # 仅更新当前键，避免清除其他用户缓存。
-    _STATS_CACHE[cache_key] = {"cached_at_ts": time.monotonic(), "data": data}
+    _STATS_CACHE.set(cache_key, data)
 
 
 @page_router.get("/gerrit-dashboard", response_class=HTMLResponse)

@@ -194,6 +194,24 @@ def test_disabled_cache_does_not_retain_values():
     assert not cache._items
 
 
+def test_reader_ttl_hides_entry_without_dropping_it_for_longer_ttl_readers(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    cache = TTLCache(600)
+    cache.set('stats', {'count': 1}, ttl_seconds=600)
+    now[0] = 20
+    assert cache.get('stats', max_age_seconds=600) == {'count': 1}
+    # A configuration shortened to 10 seconds no longer sees the 20 second old entry.
+    assert cache.get('stats', max_age_seconds=10) is None
+    # The stricter reader did not evict it, and it still expires by its own TTL.
+    assert cache.get('stats', max_age_seconds=600) == {'count': 1}
+    now[0] = 600
+    assert cache.get('stats', max_age_seconds=600) is None
+    assert 'stats' not in cache
+    with pytest.raises(ValueError):
+        cache.get('stats', max_age_seconds=-1)
+
+
 def test_invalidating_another_key_keeps_sync_load_cacheable():
     cache = TTLCache(10)
     started, release = Event(), Event()

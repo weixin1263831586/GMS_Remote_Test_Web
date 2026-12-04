@@ -11,6 +11,9 @@ from foundation.dashboard_config import (
 )
 
 
+# Upper bound of the statistics ``cache_ttl`` and of the shared stats caches.
+MAX_CACHE_TTL_SECONDS = 3600
+
 DEFAULT_REDMINE_STATS = {
     "stale_days": 3,
     "window_days": 60,
@@ -52,7 +55,7 @@ def normalize_redmine_stats_config(raw: dict[str, Any] | None) -> dict[str, int]
     return {
         "stale_days": _bounded_int(raw.get("stale_days"), DEFAULT_REDMINE_STATS["stale_days"], 1, 30),
         "window_days": _bounded_int(raw.get("window_days"), DEFAULT_REDMINE_STATS["window_days"], 0, 365),
-        "cache_ttl": _bounded_int(raw.get("cache_ttl"), DEFAULT_REDMINE_STATS["cache_ttl"], 0, 3600),
+        "cache_ttl": _bounded_int(raw.get("cache_ttl"), DEFAULT_REDMINE_STATS["cache_ttl"], 0, MAX_CACHE_TTL_SECONDS),
         "freshness_days": _bounded_int(raw.get("freshness_days"), DEFAULT_REDMINE_STATS["freshness_days"], 1, 3650),
         "chart_date_ranges": chart_date_ranges,
     }

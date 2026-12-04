@@ -2,10 +2,7 @@
 
 import json
 import time
-from unittest.mock import patch
 
-from features.devices.debug.api import review_session
-from features.devices.deployment.api import review_deployment
 from tests.runtime_ui.harness import RuntimeUiHarness
 
 
@@ -17,17 +14,11 @@ class ReviewRecoveryBrowserTests(RuntimeUiHarness):
                     page = self.new_page()
                     page.clock.install()
                     path = "/api/devices/" + kind + "/" + "a" * 32
-                    if kind == "deployments":
-                        with patch("features.devices.deployment.api.deployment_status"):
-                            html = review_deployment(None, "a" * 32).body.decode()
-                    else:
-                        with patch("features.devices.debug.api.service.read"):
-                            html = review_session(None, "a" * 32).body.decode()
                     state = {"reads": 0, "mutations": 0}
 
-                    def handle(route, _request, *, html=html, state=state, failure=failure, kind=kind):
+                    def handle(route, _request, *, state=state, failure=failure, kind=kind):
                         if route.request.url.endswith("/review"):
-                            route.fulfill(content_type="text/html", body=html)
+                            route.continue_()
                             return
                         if route.request.method != "GET":
                             state["mutations"] += 1

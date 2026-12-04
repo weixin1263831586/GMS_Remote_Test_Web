@@ -22,6 +22,8 @@ from foundation.timestamps import try_parse_utc, utc_iso
 # Gerrit 分页查询每页大小上限（配置默认每页 500，可调高至该值以减少翻页）。
 # 历史总量上限 max_history_changes=0 表示无上限（拉取全部历史）。
 MAX_QUERY_PAGE_SIZE = 2000
+# Upper bound of the dashboard ``cache_ttl`` and of the shared stats cache.
+MAX_CACHE_TTL_SECONDS = 3600
 
 DEFAULT_GERRIT_DASHBOARD = {
     "base_url": "",
@@ -137,7 +139,7 @@ def normalize_gerrit_dashboard_config(raw: dict[str, Any] | None) -> dict[str, A
         "ssh_port": _bounded_int(raw.get("ssh_port"), DEFAULT_GERRIT_DASHBOARD["ssh_port"], 1, 65535),
         "ssh_identity_file": str(raw.get("ssh_identity_file") or DEFAULT_GERRIT_DASHBOARD["ssh_identity_file"]).strip(),
         "query_limit": _bounded_int(raw.get("query_limit"), DEFAULT_GERRIT_DASHBOARD["query_limit"], 1, 500),
-        "cache_ttl": _bounded_int(raw.get("cache_ttl"), DEFAULT_GERRIT_DASHBOARD["cache_ttl"], 0, 3600),
+        "cache_ttl": _bounded_int(raw.get("cache_ttl"), DEFAULT_GERRIT_DASHBOARD["cache_ttl"], 0, MAX_CACHE_TTL_SECONDS),
         "default_owner": str(raw.get("default_owner") or DEFAULT_GERRIT_DASHBOARD["default_owner"]).strip(),
         "chart_date_ranges": chart_date_ranges,
         "defaults": defaults,

@@ -18,6 +18,7 @@ from features.redmine.agent import RedmineAgent
 from features.redmine.analysis.reporting import IssueReporting
 from features.redmine.config import config_manager
 from features.redmine.dashboard import (
+    MAX_CACHE_TTL_SECONDS,
     add_department_profile,
     add_project_profile,
     denormalize_redmine_dashboard_config,
@@ -41,6 +42,7 @@ from features.redmine.scheduler import get_scheduler_config
 from features.redmine.service import RedmineService
 from features.redmine.utils import attachment_content_disposition, sanitize_attachment_filename
 from features.users import owner_id_from_request
+from foundation.cache import TTLCache
 from foundation.config import settings
 from foundation.error_model import record_internal_error
 from foundation.secrets import encrypt_secret
@@ -59,10 +61,13 @@ redmine_service = RedmineService(
         docs_dir=settings.data_root / "redmine/docs",
     )
 )
-_DEPARTMENT_OVERDUE_CACHE: dict[str, Any] = {}
-_WORKLOAD_STATS_CACHE: dict[str, Any] = {}
-_PROJECT_STATS_CACHE: dict[str, Any] = {}
-_STATS_CACHE_LOCK = threading.RLock()
+# Same caches are shared by many user / parameter combinations (keys carry the
+# requesting user id and the query parameters). The bound only defends against
+# unbounded key growth (name is free text) within the TTL window.
+_TTL_CACHE_MAX_ENTRIES = 256
+_DEPARTMENT_OVERDUE_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
+_WORKLOAD_STATS_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
+_PROJECT_STATS_CACHE: TTLCache[str, dict[str, Any]] = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
 _USER_REDMINE_SERVICES: dict[str, RedmineService] = {}
 _USER_REDMINE_SERVICE_LOCK = threading.Lock()
 
@@ -176,10 +181,9 @@ def _get_redmine_stats_config(request: Request | None = None) -> dict[str, Any]:
 
 
 def _clear_stats_caches() -> None:
-    with _STATS_CACHE_LOCK:
-        _DEPARTMENT_OVERDUE_CACHE.clear()
-        _WORKLOAD_STATS_CACHE.clear()
-        _PROJECT_STATS_CACHE.clear()
+    _DEPARTMENT_OVERDUE_CACHE.clear()
+    _WORKLOAD_STATS_CACHE.clear()
+    _PROJECT_STATS_CACHE.clear()
 
 
 def _clear_historical_trend_cache() -> None:
@@ -218,42 +222,31 @@ def _department_from_profiles(profile_ids: list[str]) -> dict[str, str]:
     return {"department_id": profile_ids[0], "department": ""}
 
 
-def _check_ttl_cache(cache_dict: dict, cache_key: str, ttl: int, now_ts: float, refresh: bool = False) -> dict | None:
-    """Check a TTL cache dict. Returns cached data on hit, None on miss."""
-    if refresh:
+def _check_ttl_cache(
+    cache: TTLCache[str, dict[str, Any]], cache_key: str, ttl: int, refresh: bool = False,
+) -> dict[str, Any] | None:
+    """Return cached statistics on a hit, None on a miss.
+
+    The entry is a hit only while it is younger than the TTL in force for this
+    request, so a runtime TTL shortening applies to entries already stored.
+    """
+    if refresh or ttl <= 0:
         return None
-    with _STATS_CACHE_LOCK:
-        cached = cache_dict.get(cache_key)
-        if cached and ttl > 0 and now_ts < min(
-            cached["expires_at"], cached["cached_at_ts"] + ttl,
-        ):
-            return copy.deepcopy(cached["data"])
-        cache_dict.pop(cache_key, None)
-        return None
+    return cache.get(cache_key, max_age_seconds=ttl)
 
 
-# 同一缓存由多用户/多参数组合共享（键含 request user id 与查询参数）。
-# 上限只防御 TTL 窗口内的无界键增长（name 为自由文本），正常负载远达不到。
-_TTL_CACHE_MAX_ENTRIES = 256
+def _update_ttl_cache(
+    cache: TTLCache[str, dict[str, Any]], cache_key: str, data: Any, ttl: int = 0,
+) -> None:
+    """Store the statistics under the TTL in force when they were computed.
 
-
-def _update_ttl_cache(cache_dict: dict, cache_key: str, now_ts: float, data: Any, ttl: int = 0) -> None:
-    """Expire each owner's entry using the TTL in force when it was stored."""
-    with _STATS_CACHE_LOCK:
-        stale_keys = [key for key, value in cache_dict.items() if now_ts >= value["expires_at"]]
-        for key in stale_keys:
-            del cache_dict[key]
-        if ttl <= 0:
-            cache_dict.pop(cache_key, None)
-            return
-        cache_dict[cache_key] = {
-            "cached_at_ts": now_ts, "expires_at": now_ts + ttl, "data": copy.deepcopy(data),
-        }
-        if len(cache_dict) > _TTL_CACHE_MAX_ENTRIES:
-            overflow = len(cache_dict) - _TTL_CACHE_MAX_ENTRIES
-            oldest = sorted(cache_dict, key=lambda key: cache_dict[key]["cached_at_ts"])
-            for key in oldest[:overflow]:
-                del cache_dict[key]
+    ``ttl <= 0`` disables caching for this entry: it is not stored and an
+    older entry for the same key is dropped.
+    """
+    if ttl <= 0:
+        cache.invalidate(cache_key)
+        return
+    cache.set(cache_key, copy.deepcopy(data), ttl_seconds=ttl)
 
 
 async def start_redmine_agent_run(request: Request, hours: int = 24, max_issues: int = 20, mode: str = "manual") -> dict:

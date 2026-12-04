@@ -237,6 +237,7 @@ class AccountIsolationTests(RuntimeUiHarness):
             switch_order = ("isolation-bob", "ui-admin", "isolation-alice")
             for switch in range(20):
                 username = switch_order[switch % len(switch_order)]
+                page.goto('about:blank')
                 login(username)
                 spaces = page.request.get(f"{self.base_url}/api/knowledge/spaces")
                 self.assertTrue(spaces.ok, spaces.text())

@@ -1,12 +1,17 @@
 """Architecture rule: TTL caches come only from foundation.cache.TTLCache.
 
-A module-level dict that stores ``(monotonic_timestamp, value)`` tuples, or
-entries carrying ``cached_at_ts``/``expires_at`` keys, is a hand-rolled TTL
-cache. Those drift (no capacity bound, no lock, stale-over-fresh writes) and
-bypass the shared contract, so new ones fail this test.
+A module-level dict that stores ``(monotonic_timestamp, value)`` tuples, a
+``dict[...]`` annotated with a timestamp-prefixed tuple, or a dict literal that
+carries a timestamp marker key (``cached_at_ts``/``expires_at``/``cached_at``/
+``ts``) next to its payload, is a hand-rolled TTL cache. Those drift (no
+capacity bound, no lock, stale-over-fresh writes) and bypass the shared
+contract, so new ones fail this test.
+
+The shared cache covers the former reasons for staying hand-rolled: a per
+entry TTL (``set(ttl_seconds=)``) and a per-reader TTL (``get(max_age_seconds=)``).
 
 Exceptions are registered per file with the reason that makes the shared
-fixed-TTL model a poor fit and the test that pins the behaviour.
+model a poor fit and the test that pins the behaviour.
 """
 
 from __future__ import annotations
@@ -23,20 +28,6 @@ SKIP_FILES = {"foundation/cache.py"}
 
 # file -> (reason, safety constraint, regression test)
 ALLOWED_HANDROLLED_TTL: dict[str, tuple[str, str, str]] = {
-    "features/gerrit/api.py": (
-        "TTL is read per request from the user's dashboard config (cache_ttl), "
-        "so one fixed-TTL instance cannot serve mixed-TTL readers",
-        "stats are read-only aggregates; _STATS_CACHE.clear() runs on every config write; "
-        "keys include the requesting user id",
-        "features/gerrit/tests",
-    ),
-    "features/redmine/api.py": (
-        "_check_ttl_cache/_update_ttl_cache apply a per-call TTL and honour a "
-        "runtime TTL shortening (min(expires_at, cached_at+ttl))",
-        "bounded by _TTL_CACHE_MAX_ENTRIES under _STATS_CACHE_LOCK; values deep-copied; "
-        "keys include the requesting user id",
-        "features/redmine/tests",
-    ),
     "worker/device_actions.py": (
         "device detail cache doubles as a staggered refresh schedule "
         "(_details_refresh_at / _details_last_seen_at) with its own eviction",
@@ -77,9 +68,10 @@ def _handrolled_ttl_assignments(tree: ast.AST) -> list[int]:
         if isinstance(node, ast.AnnAssign) and _annotation_is_ttl_tuple(node.annotation):
             lines.append(node.lineno)
         elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
-            # dict literal whose keys are timestamp markers, e.g. {"ts": 0.0, "value": None}
+            # Any dict literal that carries a timestamp marker next to its
+            # payload (e.g. {"ts": 0.0, "value": None}) is a TTL entry.
             keys = [key for key in node.value.keys if isinstance(key, ast.Constant)]
-            if keys and all(key.value in _TTL_KEY_MARKERS for key in keys):
+            if keys and any(key.value in _TTL_KEY_MARKERS for key in keys):
                 lines.append(node.lineno)
     return sorted(set(lines))
 
@@ -88,6 +80,23 @@ class CacheBoundaryTests(unittest.TestCase):
     def test_whitelist_entries_exist(self):
         stale = sorted(path for path in ALLOWED_HANDROLLED_TTL if not (ROOT / path).exists())
         self.assertEqual(stale, [], "stale hand-rolled TTL whitelist entries; remove them")
+
+    def test_detector_flags_handrolled_caches_and_spares_plain_tables(self):
+        flagged = {
+            "mixed": '_CACHE: dict[str, Any] = {}\n_CACHE["k"] = {"cached_at": 1.0, "data": []}\n',
+            "annotated": '_CACHE: dict[str, tuple[float, dict]] = {}\n',
+            "marker_only": '_CACHE = {"ts": 0.0, "value": None}\n',
+            "expires": '_CACHE = {"expires_at": 0, "rows": []}\n',
+        }
+        for name, source in flagged.items():
+            self.assertTrue(_handrolled_ttl_assignments(ast.parse(source)), name)
+        plain = {
+            "lookup": '_LOOKUP: dict[str, dict[str, Any]] = {}\n',
+            "config": '_DEFAULTS = {"timeout": None}\n_CACHE = {"data": []}\n',
+            "row": '_ROW: dict[str, tuple[str, ...]] = {}\n',
+        }
+        for name, source in plain.items():
+            self.assertEqual(_handrolled_ttl_assignments(ast.parse(source)), [], name)
 
     def test_no_handrolled_ttl_caches_outside_whitelist(self):
         violations: list[str] = []
