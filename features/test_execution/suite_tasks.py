@@ -14,6 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    register_task_kind,
+    task_identity,
+    validate_transition,
+)
 
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
@@ -25,8 +32,32 @@ from .suite_download_security import (
 )
 
 
+SUITE_TRANSFER = register_task_kind(TaskKindContract(
+    kind="suite_transfer",
+    transitions={
+        "queued": {"downloading", "extracting", "recovering", "completed", "error", "interrupted"},
+        "downloading": {"downloading", "recovering", "completed", "error"},
+        "extracting": {"extracting", "completed", "error", "interrupted"},
+        "recovering": {"recovering", "downloading", "completed", "error"},
+    },
+    phases={
+        "queued": TaskPhase.QUEUED,
+        "downloading": TaskPhase.RUNNING,
+        "extracting": TaskPhase.RUNNING,
+        "recovering": TaskPhase.QUEUED,
+        "completed": TaskPhase.SUCCEEDED,
+        "error": TaskPhase.FAILED,
+        "interrupted": TaskPhase.FAILED,
+    },
+    terminal=frozenset({"completed", "error", "interrupted"}),
+    resumable=frozenset({"queued", "downloading", "recovering"}),
+    progress_field="progress",
+    owner_required=True,
+))
+
+
 class SuiteTaskStore:
-    ACTIVE_STATES = {"queued", "downloading", "extracting", "recovering"}
+    ACTIVE_STATES = frozenset(SUITE_TRANSFER.transitions)
 
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
@@ -76,13 +107,13 @@ class SuiteTaskStore:
         return json.loads(str(row["payload_json"])) if row else None
 
     def create(self, task: dict[str, Any]) -> None:
-        owner_id = str(task.get("owner_id") or "").strip()
-        task_id = str(task.get("task_id") or "").strip()
+        identity = task_identity("suite_transfer", task)
+        task_id, owner_id = identity.task_id, identity.owner_id
         kind = str(task.get("kind") or "").strip()
-        if not owner_id or not task_id or kind not in {"download", "extract"}:
-            raise ValueError("suite task_id, owner_id and kind are required")
+        if kind not in {"download", "extract"}:
+            raise ValueError("suite transfer kind must be download or extract")
         created_at = float(task.get("created_at") or time.time())
-        payload = dict(task)
+        payload = {**task, "task_id": task_id, "owner_id": owner_id, "kind": kind}
         payload["created_at"] = created_at
         payload["updated_at"] = float(payload.get("updated_at") or created_at)
         with sqlite_transaction(self._connect()) as connection:
@@ -112,6 +143,11 @@ class SuiteTaskStore:
             if task is None:
                 connection.rollback()
                 return None
+            current = str(task.get("status") or "queued")
+            if current in SUITE_TRANSFER.terminal or (
+                "status" in updates and not validate_transition("suite_transfer", current, updates["status"])
+            ):
+                return task
             task.update(updates)
             task["updated_at"] = time.time()
             connection.execute(
@@ -155,12 +191,14 @@ class SuiteTaskStore:
         return None
 
     def delete_finished_before(self, cutoff: float) -> int:
+        terminal = tuple(sorted(SUITE_TRANSFER.terminal))
+        placeholders = ",".join("?" for _ in terminal)
         with sqlite_transaction(self._connect()) as connection:
             cursor = connection.execute(
-                """DELETE FROM suite_tasks
-                   WHERE status IN ('completed', 'error', 'interrupted')
+                f"""DELETE FROM suite_tasks
+                   WHERE status IN ({placeholders})
                      AND updated_at < ?""",
-                (float(cutoff),),
+                (*terminal, float(cutoff)),
             )
         return int(cursor.rowcount)
 
