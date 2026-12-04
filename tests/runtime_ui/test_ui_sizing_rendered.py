@@ -474,7 +474,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertTrue(imported.ok, imported.text())
             doc = imported.json()["data"]
             page.evaluate("async doc => { await kbSelectSpace(doc.space_id); await kbOpenDoc(doc.doc_id); }", doc)
-            page.locator('[data-kb-info-toggle]').wait_for(state="visible")
+            page.locator('[data-kb-more-trigger]').wait_for(state="visible")
             for width in (1920, 1792, 1440):
                 page.set_viewport_size({"width": width, "height": 856})
                 for expanded in (False, True):
@@ -483,11 +483,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             await document.fonts.ready;
                             const details = document.getElementById('kb-side-info');
                             const toggle = document.querySelector('[data-kb-info-toggle]');
-                            if (details.hidden === expanded) toggle.click();
+                            const more = document.querySelector('[data-kb-more-menu]');
+                            if (details.hidden === expanded) {
+                                more.querySelector('[data-kb-more-trigger]').click();
+                                toggle.click();
+                            }
                             details.querySelector('[data-kb-doc-info]').textContent = expanded ? '关联与附件详情 '.repeat(100) : '';
                             const bars = [...document.querySelectorAll('#page-notes .kb-directory-heading, #page-notes .kb-editor-toolbar')];
-                            const controlBars = [...bars, ...document.querySelectorAll('#kb-side-info .kb-detail-actions')];
-                            const controls = controlBars.flatMap(bar => [...bar.querySelectorAll('button, a.ui-workspace-control')]
+                            const controls = bars.flatMap(bar => [...bar.querySelectorAll('button, a.ui-workspace-control, summary.ui-more-trigger')]
                                 .filter(control => control.getClientRects().length).map(control => {
                                     const rect = control.getBoundingClientRect(), parent = bar.getBoundingClientRect();
                                     return {height: rect.height, contained: rect.left >= parent.left - 1 &&
@@ -497,6 +500,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             return {
                                 toolbarHeights: bars.map(bar => bar.getBoundingClientRect().height),
                                 footers: document.querySelectorAll('#page-notes .kb-layout .ui-workspace-footer').length,
+                                menuClosed: !more.open,
                                 controls,
                                 detailsVisible: details.getBoundingClientRect().height > 0,
                                 detailsBottom: details.getBoundingClientRect().bottom,
@@ -506,6 +510,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             };
                         }""", expanded)
                         self.assertEqual(geometry["footers"], 0, geometry)
+                        self.assertTrue(geometry["menuClosed"], geometry)
                         self.assertEqual(len(geometry["toolbarHeights"]), 2, geometry)
                         self.assertAlmostEqual(geometry["toolbarHeights"][0], 36, delta=1)
                         self.assertGreaterEqual(geometry["toolbarHeights"][1], 35)
