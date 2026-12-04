@@ -519,3 +519,21 @@ def test_delete_private_space_cascades_and_preserves_other_corpora(personal_clie
     assert [row["space_id"] for row in client.get("/api/knowledge/spaces").json()["data"]["spaces"]] == [PUBLIC_KNOWLEDGE_SPACE]
     with pytest.raises(ValueError, match="知识库不存在"):
         store.create_folder("owner", space, "Stale write")
+
+
+
+def test_upload_progress_is_actor_scoped_and_request_bound(personal_client):
+    from features.knowledge.upload_progress import report_upload, track_upload
+
+    client, _, _ = personal_client
+    upload_id = "a" * 32
+    path = "/api/knowledge/upload/progress/" + upload_id
+    assert client.get(path).json()["data"]["phase"] == "inactive"
+    with track_upload("owner", upload_id):
+        assert client.get(path).json()["data"]["percent"] == 25
+        report_upload("parsing", 30)
+        report_upload("received", 25)
+        assert client.get(path).json()["data"] == {"phase": "parsing", "percent": 30}
+        assert client.get(path, headers={"X-Owner": "other"}).json()["data"]["phase"] == "inactive"
+        assert client.get(path, headers={"X-Auth": "agent_token"}).status_code == 403
+    assert client.get(path).json()["data"]["phase"] == "inactive"
