@@ -1,9 +1,11 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from unittest.mock import Mock
 
 import pytest
 
+from foundation import database
 from foundation.database import (
     connect_readonly,
     ensure_schema,
@@ -166,3 +168,58 @@ def test_enabling_foreign_keys_does_not_change_journal_mode(tmp_path):
     with closing(open_sqlite(database, readonly=True, foreign_keys=True)) as conn:
         assert conn.execute('PRAGMA foreign_keys').fetchone()[0] == 1
         assert conn.execute('PRAGMA journal_mode').fetchone()[0] == 'delete'
+
+def test_cold_journal_lock_retries_without_replaying_schema(monkeypatch):
+    connection = Mock()
+    journal = Mock()
+    journal.fetchone.return_value = ("delete",)
+    switched = Mock()
+    switched.fetchone.return_value = ("wal",)
+    attempts = []
+
+    def execute(sql):
+        if sql == "PRAGMA journal_mode":
+            return journal
+        if sql == "PRAGMA journal_mode=WAL":
+            attempts.append(sql)
+            if len(attempts) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return switched
+        return Mock()
+
+    connection.execute.side_effect = execute
+    database._ensure_wal(connection, 1)
+    assert len(attempts) == 2
+    assert connection.execute.call_args.args == ("PRAGMA busy_timeout=1000",)
+
+
+def test_cold_journal_lock_respects_zero_timeout():
+    connection = Mock()
+    attempts = []
+
+    def execute(sql):
+        if sql == "PRAGMA journal_mode":
+            attempts.append(sql)
+            raise sqlite3.OperationalError("database is locked")
+        return Mock()
+
+    connection.execute.side_effect = execute
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        database._ensure_wal(connection, 0)
+    assert len(attempts) == 1
+
+
+def test_journal_setup_does_not_retry_non_lock_errors():
+    connection = Mock()
+    attempts = []
+
+    def execute(sql):
+        if sql == "PRAGMA journal_mode":
+            attempts.append(sql)
+            raise sqlite3.OperationalError("disk I/O error")
+        return Mock()
+
+    connection.execute.side_effect = execute
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        database._ensure_wal(connection, 1)
+    assert len(attempts) == 1

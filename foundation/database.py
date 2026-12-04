@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -82,7 +83,43 @@ def _readonly_uri(path: Path | str) -> str:
     return f"{Path(path).resolve().as_uri()}?mode=ro"
 
 
-def _apply_connection_policy(connection: sqlite3.Connection, *, wal: bool, foreign_keys: bool) -> None:
+def _is_journal_lock_error(error: sqlite3.OperationalError) -> bool:
+    code = getattr(error, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 0xff) in (5, 6)  # SQLITE_BUSY / SQLITE_LOCKED, including extended codes
+    # Python 3.10 exposes only the SQLite error message.
+    return str(error).lower() in ("database is locked", "database table is locked", "database schema is locked")
+
+
+def _ensure_wal(connection: sqlite3.Connection, timeout: float) -> None:
+    """Bound the cold journal-mode race by the configured connection timeout.
+
+    SQLite can report BUSY immediately when competing connections both try
+    to change a rollback journal into WAL, even with busy_timeout set.
+    Retry only that transient condition; never retry a transaction or DDL.
+    """
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            connection.execute(f"PRAGMA busy_timeout={int(remaining * 1000)}")
+            try:
+                mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+                if str(mode or "").lower() != "wal":
+                    connection.execute("PRAGMA journal_mode=WAL").fetchone()
+                return
+            except sqlite3.OperationalError as error:
+                remaining = deadline - time.monotonic()
+                if not _is_journal_lock_error(error) or remaining <= 0:
+                    raise
+                time.sleep(min(0.05, remaining))
+    finally:
+        connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+
+
+def _apply_connection_policy(
+    connection: sqlite3.Connection, *, wal: bool, foreign_keys: bool, timeout: float,
+) -> None:
     """Switch the file to WAL once, then enable per-connection FK enforcement.
 
     ``journal_mode`` is a property of the database file that survives the
@@ -90,9 +127,7 @@ def _apply_connection_policy(connection: sqlite3.Connection, *, wal: bool, forei
     read is far cheaper than a needless journal-mode write lock.
     """
     if wal:
-        mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-        if str(mode or "").lower() != "wal":
-            connection.execute("PRAGMA journal_mode=WAL")
+        _ensure_wal(connection, timeout)
     if foreign_keys:
         connection.execute("PRAGMA foreign_keys=ON")
 
@@ -123,7 +158,7 @@ def open_sqlite(
     try:
         connection.row_factory = sqlite3.Row
         connection.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
-        _apply_connection_policy(connection, wal=wal, foreign_keys=foreign_keys)
+        _apply_connection_policy(connection, wal=wal, foreign_keys=foreign_keys, timeout=timeout)
     except BaseException:
         connection.close()
         raise
