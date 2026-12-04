@@ -13,6 +13,9 @@ class CommandResult:
     stderr: str = ""
     code: int = 0
     timed_out: bool = False
+    # Set when the captured output exceeded the executor's retention limit and
+    # the middle of the stream was dropped (head and tail are both kept).
+    truncated: bool = False
 
     @property
     def output(self) -> str:

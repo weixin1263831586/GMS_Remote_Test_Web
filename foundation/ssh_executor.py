@@ -223,7 +223,10 @@ class SSHExecutor:
             if stderr_truncated:
                 stderr_text += _TRUNCATION_MARKER
             exit_code = channel.recv_exit_status()
-            return CommandResult(stdout=stdout_text, stderr=stderr_text, code=exit_code)
+            return CommandResult(
+                stdout=stdout_text, stderr=stderr_text, code=exit_code,
+                truncated=stdout_truncated or stderr_truncated,
+            )
         except Exception as e:
             logger.error(f"[SSH] Command execution error: {redact_sensitive_text(e)}")
             # 返回值与日志同纪律：异常原文可能内嵌凭据，出 SSH 边界前脱敏。
@@ -414,6 +417,7 @@ class SSHExecutor:
             logger.info(f"[SSH] Command completed with exit code: {exit_code}")
             return CommandResult(
                 stdout=stdout_text, stderr=stderr_text, code=exit_code,
+                truncated=stdout_truncated or stderr_truncated,
             )
 
         except Exception as e:

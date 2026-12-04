@@ -104,6 +104,88 @@ class ProcessHelperTests(unittest.TestCase):
         thread_cls.assert_called_once()
         thread_cls.return_value.start.assert_called_once()
 
+    def test_large_stdout_keeps_head_and_tail_within_the_limit(self):
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys; sys.stdout.write('A' * 200000 + 'B' * 600000 + 'C' * 200000)",
+        ], timeout=60, max_output_chars=4000)
+        self.assertTrue(result.ok, result.stderr)
+        self.assertTrue(result.truncated)
+        self.assertLessEqual(len(result.stdout), 4000 + 100)
+        self.assertTrue(result.stdout.startswith("A" * 100))
+        self.assertTrue(result.stdout.endswith("C" * 100))
+        self.assertIn("characters omitted", result.stdout)
+
+    def test_small_output_is_returned_verbatim_without_truncation_flag(self):
+        result = run_local_command(
+            [sys.executable, "-c", "print('ok')"], timeout=30, max_output_chars=1024,
+        )
+        self.assertEqual(result.stdout, "ok\n")
+        self.assertFalse(result.truncated)
+
+    def test_huge_stdout_and_stderr_do_not_deadlock_the_executor(self):
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys\n"
+            "sys.stdout.write('o' * 3000000)\n"
+            "sys.stderr.write('e' * 3000000)\n"
+            "sys.stdout.flush(); sys.stderr.flush()\n",
+        ], timeout=120, max_output_chars=2048, cancel_event=threading.Event())
+        self.assertTrue(result.ok, result.stderr)
+        self.assertTrue(result.truncated)
+        self.assertEqual(len(result.stdout), len(result.stderr))
+        self.assertLessEqual(len(result.stdout), 2048 + 100)
+
+    def test_timeout_keeps_partial_output_and_reaps_the_group(self):
+        started = time.monotonic()
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys, time; print('partial', flush=True); time.sleep(60)",
+        ], timeout=1, max_output_chars=1024)
+        self.assertTrue(result.timed_out)
+        self.assertIn("partial", result.stdout)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_shell_helper_truncates_large_output(self):
+        from foundation.processes import run_local_shell_command
+
+        result = run_local_shell_command(
+            "head -c 200000 /dev/zero | tr '\\0' 'x'", timeout=60, max_output_chars=1000,
+        )
+        self.assertTrue(result.ok, result.stderr)
+        self.assertTrue(result.truncated)
+        self.assertLessEqual(len(result.stdout), 1000 + 100)
+
+    def test_stream_cancel_event_kills_the_process_and_reports_cancelled(self):
+        cancel = threading.Event()
+        lines = []
+        threading.Timer(0.5, cancel.set).start()
+        started = time.monotonic()
+        result = run_local_stream(
+            [sys.executable, "-c",
+             "import time\n"
+             "for index in range(600):\n"
+             "    print('tick', index, flush=True); time.sleep(0.05)\n"],
+            timeout=60, on_line=lines.append, cancel_event=cancel,
+        )
+        self.assertFalse(result.ok)
+        self.assertFalse(result.timed_out)
+        self.assertEqual(result.stderr, "Command cancelled")
+        self.assertTrue(lines)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_stream_cancel_event_set_before_start_skips_process_creation(self):
+        cancel = threading.Event()
+        cancel.set()
+        with patch("foundation.processes.subprocess.Popen") as popen:
+            result = run_local_stream(
+                [sys.executable, "-c", "print('never')"], timeout=5,
+                on_line=lambda _: None, cancel_event=cancel,
+            )
+            popen.assert_not_called()
+        self.assertEqual(result.stderr, "Command cancelled")
+        self.assertFalse(result.timed_out)
+
 
 if __name__ == "__main__":
     unittest.main()
