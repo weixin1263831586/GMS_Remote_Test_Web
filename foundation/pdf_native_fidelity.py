@@ -83,10 +83,12 @@ def reconcile_native_document(path, document):
         return
     import pypdfium2 as pdfium
     from pypdfium2 import raw
+    from foundation.document_progress import emit_document_progress
 
     pdf = pdfium.PdfDocument(str(path))
     try:
-        for number in sorted(document.pages):
+        numbers = sorted(document.pages)
+        for completed, number in enumerate(numbers, 1):
             page = pdf[number - 1]
             try:
                 if page.get_rotation():
@@ -132,5 +134,6 @@ def reconcile_native_document(path, document):
                     textpage.close()
             finally:
                 page.close()
+                emit_document_progress("reconciling", completed=completed, total=len(numbers))
     finally:
         pdf.close()
