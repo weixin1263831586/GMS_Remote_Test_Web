@@ -47,7 +47,11 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                     page.evaluate("switchPage('agent', null)")
                     toolbar = page.locator('#page-agent .agent-conversation-heading')
                     expect(toolbar).to_be_visible()
-                    self.assertAlmostEqual(toolbar.bounding_box()['height'], reference_height, delta=0.5)
+                    agent_box = toolbar.bounding_box()
+                    self.assertAlmostEqual(agent_box['height'], reference_height, delta=0.1)
+                    check = page.locator('#agent-model-check').bounding_box()
+                    self.assertAlmostEqual(check['height'], 28, delta=0.1)
+                    self.assertAlmostEqual(check['y'] - agent_box['y'], 4, delta=0.1)
                 frame_origin = None
                 for name, frame_id in WORKSPACES:
                     with self.subTest(page=name, width=width):
@@ -64,9 +68,19 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                         self.assertAlmostEqual(geometry['header']['y'], 0, delta=0.5)
                         self.assertAlmostEqual(geometry['list']['x'], 8, delta=0.5)
                         self.assertAlmostEqual(geometry['list']['y'], 0, delta=0.5)
-                        self.assertAlmostEqual(geometry['list']['height'], reference_height, delta=0.5)
+                        self.assertAlmostEqual(geometry['list']['height'], reference_height, delta=0.1)
                         if width >= 1440:
-                            self.assertAlmostEqual(geometry['header']['height'], reference_height, delta=0.5)
+                            self.assertAlmostEqual(geometry['header']['height'], reference_height, delta=0.1)
+                            if name == 'redmine-agent':
+                                tab_box = tablist.bounding_box()
+                                self.assertAlmostEqual(tab_box['y'], agent_box['y'], delta=0.1)
+                                self.assertAlmostEqual(tab_box['y'] + tab_box['height'],
+                                                       agent_box['y'] + agent_box['height'], delta=0.1)
+                                refresh = page.frame_locator('#' + frame_id).locator('#refreshBtn')
+                                expect(refresh).to_be_visible()
+                                button = refresh.bounding_box()
+                                self.assertAlmostEqual(button['height'], 28, delta=0.1)
+                                self.assertAlmostEqual(button['y'] - tab_box['y'], 4, delta=0.1)
                         self.assertLessEqual(geometry['overflow'], 1)
                         if width >= 1440:
                             last = geometry['tabs'][-1]
@@ -77,7 +91,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                             )
                         for index, tab in enumerate(geometry['tabs']):
                             self.assertAlmostEqual(tab['width'], 110, delta=0.5)
-                            self.assertAlmostEqual(tab['height'], reference_height, delta=0.5)
+                            self.assertAlmostEqual(tab['height'], reference_height, delta=0.1)
                             self.assertAlmostEqual(tab['x'], 8 + index * 110, delta=0.5)
                             self.assertAlmostEqual(tab['y'], 0, delta=0.5)
                             reference_font = reference_font or tab['font']

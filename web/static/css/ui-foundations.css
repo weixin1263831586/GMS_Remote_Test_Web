@@ -569,6 +569,23 @@ button.ui-compact-list-copy {
 .ui-workspace-divider {
     border-bottom: 1px solid var(--border-color);
 }
+/* Compact row dividers are paint, not layout, just like the tab underline.
+   The 28px control is centered in the full 36px border box. */
+.ui-workspace-toolbar.ui-workspace-divider:not(.ui-workspace-toolbar--filter) {
+    border-bottom: 0;
+    box-shadow: inset 0 -1px var(--border-color);
+}
+/* Navigation pane tops meet the Shell frame at the same origin as embedded tabs.
+   Paint the top edge inside the first row rather than consuming a CSS pixel. */
+.ui-workspace-grid--navigation > .ui-workspace-panel:has(> .ui-workspace-toolbar:first-child) {
+    border-top-width: 0;
+}
+.ui-workspace-grid--navigation > .ui-workspace-panel > .ui-workspace-toolbar:first-child {
+    box-shadow: inset 0 1px var(--border-color);
+}
+.ui-workspace-grid--navigation > .ui-workspace-panel > .ui-workspace-toolbar.ui-workspace-divider:first-child:not(.ui-workspace-toolbar--filter) {
+    box-shadow: inset 0 1px var(--border-color), inset 0 -1px var(--border-color);
+}
 .ui-workspace-heading {
     background: var(--light-bg);
 }

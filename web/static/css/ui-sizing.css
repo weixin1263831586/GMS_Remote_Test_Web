@@ -85,6 +85,10 @@
     min-height: var(--ui-workspace-toolbar-height);
     padding: 3px var(--ui-spacing-sm);
 }
+/* Compact divided rows reserve the full height without consuming a border pixel. */
+.ui-workspace-toolbar.ui-workspace-divider:not(.ui-workspace-toolbar--filter) {
+    padding-block: calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2);
+}
 /* Single-row workspace footers share the compact toolbar geometry. */
 .ui-workspace-footer {
     height: var(--ui-workspace-toolbar-height);

@@ -973,9 +973,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 }""")
                 for name, item in result.items():
                     with self.subTest(width=width, page=name):
-                        self.assertAlmostEqual(item["heading"], 36, delta=1, msg=str(item))
-                        self.assertAlmostEqual(item["search"], 36, delta=1, msg=str(item))
-                        self.assertAlmostEqual(item["input"], 28, delta=1, msg=str(item))
+                        self.assertAlmostEqual(item["heading"], 36, delta=0.1, msg=str(item))
+                        self.assertAlmostEqual(item["search"], 36, delta=0.1, msg=str(item))
+                        self.assertAlmostEqual(item["input"], 28, delta=0.1, msg=str(item))
                         self.assertEqual(item["inset"], "4px", item)
                         self.assertEqual(item["bodyInset"], "4px", item)
                         self.assertEqual(item["bodyOverflow"], "auto", item)
@@ -1093,7 +1093,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 handle = grid.locator(":scope > .ui-workspace-resizer")
                 handle.wait_for(state="visible")
                 self.assertAlmostEqual(sidebar.bounding_box()["width"], 250, delta=1)
-                self.assertAlmostEqual(heading.bounding_box()["height"], 36, delta=1)
+                self.assertAlmostEqual(heading.bounding_box()["height"], 36, delta=0.1)
                 self.assertEqual(sidebar.locator(".ui-sidebar-body").evaluate(
                     "el => getComputedStyle(el).paddingInlineStart"), "4px")
                 if tab == "cases":
