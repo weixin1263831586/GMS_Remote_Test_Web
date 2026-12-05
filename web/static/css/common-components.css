@@ -187,6 +187,7 @@ select option {
     margin: 0;
     white-space: nowrap;
     height: var(--ui-compound-height);
+    min-height: var(--ui-compound-height);
     align-self: center;
 }
 

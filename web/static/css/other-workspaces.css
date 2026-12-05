@@ -111,7 +111,7 @@
 /* ADB/VNC 动作按钮的宽度、内距与间距统一在 ui-foundations.css 定义，
    这里不再覆盖它们的 .btn-xxs，避免后加载的规则把两行宽度拆散。 */
 #page-test.page-ui-rework .vpn-btn-frame .btn-xxs {
-    min-width: 0; min-height: var(--ui-control-height-dense); padding: 4px 8px;
+    min-width: 0; min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
 }
 #page-test.page-ui-rework .test-btn-frame {
     display: flex; flex-wrap: wrap; align-items: center;
@@ -124,9 +124,9 @@
     width: 90px;
     min-width: 90px;
     min-height: var(--ui-control-height-dialog);
-    padding: 6px 14px;
+    padding: 0 var(--ui-button-inset);
     white-space: nowrap;
-    line-height: 20px;
+    line-height: var(--ui-control-line-height);
 }
 /* 主机桌面/终端：不干预 noVNC、xterm 节点尺寸与连接逻辑。 */
 #page-desktop.page-ui-rework .host-workspace-title-state,
@@ -481,7 +481,7 @@
 }
 #page-test-suites .suite-suite-path { margin-top: 3px; }
 #page-test-suites .suite-type-badge {
-    padding: 4px 7px; min-width: 46px; border: 0; border-radius: var(--ui-radius-control);
+    min-width: 46px; border: 0;
 }
 #page-test-suites .suite-online-dot {
     width: 6px; height: 6px; border-radius: 50%; background: var(--success-color);
@@ -530,7 +530,7 @@
 #page-test-suites .suite-browser-breadcrumb > button {
     flex: 0 0 auto; max-width: 210px; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
-    min-height: var(--ui-control-height-dense); padding: 3px 7px;
+    min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
 }
 #page-test-suites .suite-browser-breadcrumb:empty { display: none; }
 #page-test-suites .suite-search-field {
@@ -624,7 +624,7 @@
     min-width: 0; white-space: nowrap;
 }
 #page-test-suites .suite-file-actions .btn-xs {
-    flex: 0 0 auto; min-height: var(--ui-control-height-dense); padding: 3px 7px;
+    flex: 0 0 auto; min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
 }
 @container suite-panel (max-width: 960px) {
     #page-test-suites.page-ui-rework .suite-browser-header {

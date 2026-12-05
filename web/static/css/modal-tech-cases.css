@@ -310,7 +310,8 @@
 }
 /* Content-sized information and transfer dialogs reveal primary fields. */
 #tailscale-info-modal [data-modal-initial-focus]:focus { outline: none; }
-.tech-dialog--firmware .btn-small { min-height: var(--ui-control-height-dialog); padding: 7px 12px; border-color: var(--tech-edge-soft); background: var(--tech-control); }
+.tech-dialog--firmware .btn-small { border-color: var(--tech-edge-soft); background: var(--tech-control); }
+.tech-dialog--firmware .btn-small:not(.input-with-btn .btn-small) { min-height: var(--ui-control-height-dialog); }
 .tech-dialog--firmware .firmware-artifact-card .tech-section-title .ui-icon { display: block; }
 /* Native top-layer fallback for standalone pages without a modal stack owner. */
 dialog.gms-native-dialog { margin: 0; padding: 16px; border: 0; max-width: none; max-height: none; background: transparent; }

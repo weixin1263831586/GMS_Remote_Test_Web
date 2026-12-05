@@ -17,6 +17,9 @@
     --ui-control-line-height: 1.4;
     --ui-control-icon-gap: 6px;
     --ui-control-icon-size: 16px;
+    --ui-status-height: 24px;
+    --ui-status-padding-block: 2px;
+    --ui-status-padding-inline: 6px;
     --ui-workspace-toolbar-height: 36px;
     --ui-workspace-navigation-width: 250px;
     --ui-workspace-aside-min: 305px;

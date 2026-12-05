@@ -173,7 +173,7 @@
   color: var(--text-primary); background: #191625; border: 1px solid #82719c;
   border-radius: var(--ui-radius-control); line-height: 1.5; box-shadow: none;
 }
-.tech-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea):is(textarea) { padding-block: var(--ui-field-multiline-padding-block); }
+.tech-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea):is(textarea,select[multiple],select[size]:not([size="1"])) { padding-block: var(--ui-field-multiline-padding-block); }
 .tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions,.agent-access-form-actions) button:not(.modal-close) {
   border-color: #a76dd5 !important;
 }

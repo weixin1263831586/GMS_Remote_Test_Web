@@ -124,11 +124,14 @@
 }
 :where(.ui-standalone-controls) :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select) { height: var(--ui-control-height); }
 /* Keep the native arrow and menu; only single-select label geometry needs compensation. */
-select:is(.entry-field,.combo-box):not([multiple]):not([size]),
-:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.ui-pagination-footer) select:not([multiple]):not([size]) {
+select:is(.entry-field,.combo-box):not([multiple]):is(:not([size]),[size="1"]),
+:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.ui-pagination-footer) select:not([multiple]):is(:not([size]),[size="1"]) {
     --ui-field-leading-inset: max(0px, calc(var(--ui-field-content-inset, var(--ui-field-inset)) - var(--ui-native-select-inset)));
 }
-:where(.ui-standalone-controls) textarea, textarea.entry-field {
+:where(.ui-standalone-controls) textarea, textarea.entry-field,
+select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
+:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) select:is([multiple],[size]:not([size="1"])) {
+    height: auto;
     padding-block: var(--ui-field-multiline-padding-block);
 }
 :where(.ui-standalone-controls) :where(button:not(.workspace-tab,.modal-close):hover:not(:disabled)) { border-color: var(--primary-light); }
@@ -150,7 +153,7 @@ select:is(.entry-field,.combo-box):not([multiple]):not([size]),
 :where(.ui-dashboard) button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-color) 22%, var(--card-bg)); }
 :where(.ui-dashboard) button.ka-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-strong) 80%, var(--primary-color)); }
 :where(.ui-dashboard) button:disabled { opacity: .55; cursor: not-allowed; }
-:where(.ui-dashboard,.ui-data-table-controls) :is(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]), select) {
+:where(.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])), select) {
     box-sizing: border-box;
     height: var(--ui-control-height);
     background: var(--ui-dashboard-field-bg, var(--light-bg));

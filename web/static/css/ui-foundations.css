@@ -115,7 +115,7 @@
 .page-title-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; flex: none; margin-right: 0; line-height: 1; }
 /* JADX 标题图标使用独立的 16 × 14px 图像尺寸。 */
 img.page-title-icon { width: 16px; height: var(--ui-type-size-page-heading); object-fit: contain; }
-.section-title > .ui-icon { margin-right: 6px; }
+.section-title > .ui-icon { margin-inline-end: var(--ui-control-icon-gap); }
 button > .ui-icon { margin-inline-end: var(--ui-control-icon-gap); }
 /* Action-only icons inherit the button tone, not the information icon palette. */
 :is(body, .page-ui-rework, .tech-dialog) .ui-icon-button > svg.ui-icon { color: inherit; width: 16px; height: 16px; margin: 0; }
@@ -163,7 +163,7 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
     justify-content: center;
     height: var(--ui-control-height-dense);
     min-width: var(--ui-action-width-short);
-    padding: 2px 10px;
+    padding: 0 var(--ui-button-inset);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
     background: var(--lighter-bg);
@@ -232,8 +232,8 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
     align-items: center;
     gap: var(--ui-spacing-xs);
     box-sizing: border-box;
-    min-height: 24px;
-    padding: 3px 7px;
+    min-height: var(--ui-status-height);
+    padding: var(--ui-status-padding-block) var(--ui-status-padding-inline);
     border: 1px solid color-mix(in srgb, var(--status-color) 25%, transparent);
     border-radius: var(--ui-radius-control);
     background: color-mix(in srgb, var(--status-color) 9%, transparent);
@@ -290,8 +290,7 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
     --status-color: var(--success-color);
     justify-content: center;
     flex-shrink: 0;
-    /* A 28px device card leaves 24px inside its border and padding. */
-    padding-block: 2px;
+
 }
 .device-status[data-tone="warning"] { --status-color: var(--warning-color); }
 .device-status[data-tone="info"] { --status-color: var(--info-color); }

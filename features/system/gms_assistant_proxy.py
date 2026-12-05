@@ -84,6 +84,7 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GMS助手</title>
 <link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261205-control-insets-v3">
 <link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
@@ -100,8 +101,8 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
       border-radius: 50%; animation: boot-spin 0.9s linear infinite; }
   #assistant-boot.error .boot-spinner { display: none; }
   @keyframes boot-spin { to { transform: rotate(360deg); } }
-  #assistant-boot-retry { margin-top: 14px; padding: 8px 22px;
-      border: 1px solid var(--border-color); border-radius: 8px; background: var(--primary-gradient); color: var(--text-on-accent);
+  #assistant-boot-retry { margin-top: 14px; min-height: var(--ui-control-height); min-width: var(--ui-action-width-short); padding: 0 var(--ui-button-inset);
+      border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); background: var(--primary-gradient); color: var(--text-on-accent);
       cursor: pointer; }
   #assistant-boot-retry:hover { background: var(--primary-gradient-hover); }
 </style>
@@ -301,7 +302,7 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
         if path.startswith("public/agents/") and path.endswith("/chat"):
             return HTMLResponse(
                 """<!doctype html><html lang='zh-CN' data-ui-type-root='assistant-unconfigured'><meta charset='utf-8'>
-<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261205-control-insets-v2"><link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader"><style>
+<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261205-control-insets-v3"><link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader"><style>
 body{margin:0;color:var(--text-primary);background:var(--page-background)}
 main{max-width:640px;margin:8vh auto;padding:28px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px}
 code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}

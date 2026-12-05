@@ -1294,8 +1294,13 @@
 .suite-type-badge {
     flex-shrink: 0;
     min-width: 42px;
-    padding: 3px 6px;
-    border-radius: 4px;
+    box-sizing: border-box;
+    min-height: var(--ui-status-height);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--ui-status-padding-block) var(--ui-status-padding-inline);
+    border-radius: var(--ui-radius-control);
     text-align: center;
 }
 

@@ -46,15 +46,19 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 <div class="input-with-btn" id="compound">
                     <input class="entry-field" value="Android"><button class="btn-small">刷新</button>
                 </div>
-                <div class="tech-dialog"><div class="input-with-btn" id="dialog-compound">
+                <div class="tech-dialog tech-dialog--firmware"><div class="input-with-btn" id="dialog-compound">
                     <input class="entry-field" value="Android"><button class="btn-small">选择</button>
                 </div></div>
                 <div class="ui-standalone-controls">
                     <textarea id="multiline">Android</textarea>
+                    <select id="multiple" multiple size="3"><option>A</option><option>B</option><option>C</option></select>
+                    <select id="single-size" size="1"><option>A</option></select>
+                    <input id="time" type="time" value="04:00">
+                    <input id="number" type="number" value="12">
                 </div>
             """)
             for filename in ("form-controls.css", "common-components.css", "ui-foundations.css",
-                             "modal-tech-dialogs.css", "ui-sizing.css"):
+                             "modal-tech-dialogs.css", "modal-tech-cases.css", "ui-sizing.css"):
                 page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
             result = page.evaluate("""() => {
                 const measure = node => {
@@ -72,6 +76,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     compound: [...document.querySelector('#compound').children].map(measure),
                     dialogCompound: [...document.querySelector('#dialog-compound').children].map(measure),
                     multiline: measure(document.querySelector('#multiline')),
+                    multiple: measure(document.querySelector('#multiple')),
+                    singleSize: measure(document.querySelector('#single-size')),
+                    time: measure(document.querySelector('#time')),
+                    number: measure(document.querySelector('#number')),
                 };
             }""")
             for pair in result["pairs"]:
@@ -92,6 +100,12 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertAlmostEqual(result["dialogCompound"][0]["center"], result["dialogCompound"][1]["center"], delta=1)
             self.assertEqual(result["multiline"]["top"], 6)
             self.assertEqual(result["multiline"]["bottom"], 6)
+            self.assertEqual(result["multiple"]["start"], 8)
+            self.assertGreater(result["multiple"]["height"], 32)
+            self.assertEqual(result["singleSize"]["start"], 4)
+            for key in ("time", "number"):
+                self.assertEqual(result[key]["height"], 32)
+                self.assertEqual(result[key]["start"], 8)
         finally:
             page.close()
 

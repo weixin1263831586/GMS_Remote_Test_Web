@@ -553,7 +553,7 @@ body.apk-resizing {
 
 .agent-actions .btn-xs {
     min-height: var(--ui-control-height-icon);
-    padding: 3px 9px;
+    padding: 0 var(--ui-button-inset);
 }
 
 .agent-typing {
@@ -624,7 +624,7 @@ body.apk-resizing {
 #agent-model-check.btn-xxs {
     flex: 0 0 auto;
     white-space: nowrap;
-    padding-inline: 7px;
+    padding-inline: var(--ui-button-inset-compact);
 
 }
 

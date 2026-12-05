@@ -247,12 +247,24 @@ class UiSizingContractTests(unittest.TestCase):
         common = (CSS / "common-components.css").read_text(encoding="utf-8")
         self.assertIn("--ui-compound-height: var(--ui-control-height-dense)", common)
         self.assertIn(".tech-dialog .input-with-btn { --ui-compound-height: var(--ui-control-height); }", common)
-        self.assertEqual(common.count("height: var(--ui-compound-height)"), 2)
+        self.assertEqual(len(re.findall(r"(?m)^\s*height: var\(--ui-compound-height\);", common)), 2)
         cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
         self.assertIn("#firmware-modal .input-with-btn > button { flex: none; }", cases)
         device = (CSS / "device-inventory.css").read_text(encoding="utf-8")
         self.assertNotRegex(device, r"#devices-main-view \.device-row-actions \.btn-xxs\s*\{[^}]*padding")
         self.assertNotIn("#devices-main-view .device-row-actions .btn-xxs > .ui-icon", device)
+
+    def test_suite_status_and_radar_controls_do_not_restore_local_insets(self):
+        other = (CSS / "other-workspaces.css").read_text(encoding="utf-8")
+        rule = re.search(r"#page-test-suites \.suite-type-badge\s*\{([^}]*)\}", other)
+        self.assertIsNotNone(rule)
+        self.assertNotRegex(rule[1], r"\b(?:padding|border-radius)\s*:")
+        radar = (CSS / "update-radar-settings.css").read_text(encoding="utf-8")
+        for _, selector, body, line in _css_leaf_rules(radar):
+            if "#radar-settings-form input:not([type=checkbox])" in selector:
+                self.assertNotRegex(body, r"\bpadding(?:-[\w-]+)?\s*:", (line, selector))
+        cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
+        self.assertNotRegex(cases, r"\.tech-dialog--firmware \.btn-small\s*\{[^}]*min-height")
 
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
@@ -449,6 +461,9 @@ class UiSizingContractTests(unittest.TestCase):
             "control-icon-gap-compact": 3,
             "control-icon-gap": 6,
             "control-icon-size": 16,
+            "status-height": 24,
+            "status-padding-block": 2,
+            "status-padding-inline": 6,
             "workspace-toolbar-height": 36,
             "tab-height": 42,
             "tab-height-narrow": 38,
