@@ -53,8 +53,30 @@ async function uploadFileInChunks(file, url, options = {}) {
         contentFingerprint = '',
         extraFormData = null,
         headers = null,
-        checkExisting = false
+        checkExisting = false,
+        signal: callerSignal
     } = options;
+
+    const group = new AbortController();
+    const signals = [group.signal, window.GmsDocumentAbort.signal];
+    if (callerSignal) signals.push(callerSignal);
+    const signal = AbortSignal.any(signals);
+    signal.throwIfAborted();
+
+    function waitForRetry(delay) {
+        signal.throwIfAborted();
+        return new Promise((resolve, reject) => {
+            const aborted = () => {
+                clearTimeout(timer);
+                reject(signal.reason);
+            };
+            const timer = setTimeout(() => {
+                signal.removeEventListener('abort', aborted);
+                resolve();
+            }, delay);
+            signal.addEventListener('abort', aborted, {once: true});
+        });
+    }
 
     const fileSize = file.size;
     const totalChunks = Math.ceil(fileSize / chunkSize);
@@ -105,7 +127,8 @@ async function uploadFileInChunks(file, url, options = {}) {
         appendExtraFields(formData);
 
         const xhr = new XMLHttpRequest();
-        await window.gmsSendXhr(xhr, 'POST', url, formData, {headers, responseTimeoutMs: STATUS_RESPONSE_TIMEOUT_MS});
+        await window.gmsSendXhr(xhr, 'POST', url, formData, {headers, signal, responseTimeoutMs: STATUS_RESPONSE_TIMEOUT_MS});
+        signal.throwIfAborted();
         let result = {};
         try {
             result = JSON.parse(xhr.responseText);
@@ -128,6 +151,7 @@ async function uploadFileInChunks(file, url, options = {}) {
 
     // 上传单个块
     async function uploadChunk(chunkIndex, retry = 0) {
+        signal.throwIfAborted();
         if (uploadedChunks.has(chunkIndex)) {
             return {success: true, skipped: true, chunk_index: chunkIndex};
         }
@@ -151,12 +175,14 @@ async function uploadFileInChunks(file, url, options = {}) {
             const xhr = new XMLHttpRequest();
             await window.gmsSendXhr(xhr, 'POST', url, formData, {
                 headers,
+                signal,
                 onUploadProgress: onChunkProgress ? e => {
                     if (e.lengthComputable) {
                         onChunkProgress(chunkIndex, (e.loaded / e.total) * 100, e.loaded, e.total);
                     }
                 } : null,
             });
+            signal.throwIfAborted();
             let errorResult = {};
             let parsed = true;
             try {
@@ -180,7 +206,7 @@ async function uploadFileInChunks(file, url, options = {}) {
             throw chunkUploadHttpError(xhr.status, errorResult);
         } catch (error) {
             // 文档/调用方取消（账号切换、页面销毁）不是分片失败：不重试、不告警。
-            if (error?.name === 'AbortError') {
+            if (signal.aborted || error?.name === 'AbortError') {
                 failedChunks.push(chunkIndex);
                 throw error;
             }
@@ -194,7 +220,7 @@ async function uploadFileInChunks(file, url, options = {}) {
                 throw error;
             }
             if (retry < maxRetries) {
-                await new Promise(resolve => setTimeout(resolve, 1000 * (retry + 1)));
+                await waitForRetry(1000 * (retry + 1));
                 return uploadChunk(chunkIndex, retry + 1);
             } else {
                 failedChunks.push(chunkIndex);
@@ -237,10 +263,20 @@ async function uploadFileInChunks(file, url, options = {}) {
 
         // 分批并发上传
         for (let i = 0; i < chunks.length; i += concurrent) {
-            const batch = chunks.slice(i, i + concurrent);
-            await Promise.all(batch.map(index => uploadChunk(index)));
+            signal.throwIfAborted();
+            const batch = chunks.slice(i, i + concurrent).map(index => uploadChunk(index));
+            try {
+                await Promise.all(batch);
+            } catch (error) {
+                // Retire every in-flight sibling before returning the original
+                // failure (especially before elevation/authorization recovery).
+                group.abort();
+                await Promise.allSettled(batch);
+                throw error;
+            }
         }
 
+        signal.throwIfAborted();
         chunkDebugLog(`[ChunkUpload] Completed: ${uploadedChunks.size}/${totalChunks} chunks`);
 
         if (completionResult) {
@@ -275,13 +311,14 @@ async function uploadFileWithProgress(file, url, options = {}) {
         onComplete = null,
         onError = null,
         useChunkUpload = true, // 是否使用分块上传
-        chunkSize = 8 * 1024 * 1024 // 8MB
+        chunkSize = 8 * 1024 * 1024, // 8MB
+        signal
     } = options;
 
     // 小文件（< 100MB）使用普通上传
     if (!useChunkUpload || file.size < 100 * 1024 * 1024) {
         chunkDebugLog('[Upload] Using regular upload for small file');
-        return uploadFileRegular(file, url, { onProgress, onStart, onComplete, onError });
+        return uploadFileRegular(file, url, { onProgress, onStart, onComplete, onError, signal });
     }
 
     // 大文件使用分块上传
@@ -293,13 +330,14 @@ async function uploadFileWithProgress(file, url, options = {}) {
         const result = await uploadFileInChunks(file, url, {
             chunkSize,
             onProgress,
+            signal,
             concurrent: 8
         });
 
         if (onComplete) onComplete(result);
         return result;
     } catch (error) {
-        if (onError) onError(error);
+        if (onError && error?.name !== 'AbortError') onError(error);
         throw error;
     }
 }
@@ -308,7 +346,8 @@ async function uploadFileWithProgress(file, url, options = {}) {
  * 普通上传（用于小文件）
  */
 async function uploadFileRegular(file, url, options = {}) {
-    const { onProgress = null, onStart = null, onComplete = null, onError = null } = options;
+    const { onProgress = null, onStart = null, onComplete = null, onError = null, signal } = options;
+    signal?.throwIfAborted();
 
     if (onStart) onStart();
 
@@ -317,6 +356,7 @@ async function uploadFileRegular(file, url, options = {}) {
     const xhr = new XMLHttpRequest();
     try {
         await window.gmsSendXhr(xhr, 'POST', url, formData, {
+            signal,
             onUploadProgress: (e) => {
                 if (e.lengthComputable && onProgress) {
                     onProgress((e.loaded / e.total) * 100, e.loaded, e.total);
@@ -353,7 +393,9 @@ async function uploadChunksWithElevationRecovery(file, url, options = {}) {
         if (!uploadError?.elevationRequired) {
             throw uploadError;
         }
+        window.GmsApi.requireActiveRequest(uploadOptions.signal);
         const granted = typeof onReElevate === 'function' && await onReElevate();
+        window.GmsApi.requireActiveRequest(uploadOptions.signal);
         if (!granted) {
             throw uploadError;
         }
