@@ -1,4 +1,18 @@
 // Automation page state chunk; loaded by page.html in dependency order.
+const atsDetailReads = window.gmsCreateRequestScope();
+
+async function withAtsDetailRead(key, parentSignal, operation) {
+    const signal = atsDetailReads.begin(key, parentSignal);
+    try {
+        signal.throwIfAborted();
+        return await operation(signal);
+    } catch (error) {
+        if (!signal.aborted) throw error;
+    } finally {
+        atsDetailReads.finish(key, signal);
+    }
+}
+
 const AUTOMATION_WORKFLOW_STORAGE_KEY = 'gms_automation_workflow_pane';
 const AUTOMATION_STATUS_STORAGE_KEY = 'gms_automation_status_filter';
 const AUTOMATION_WORKFLOW_PANES = new Set(['create', 'runs', 'plans', 'build', 'events', 'ops']);

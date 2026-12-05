@@ -114,6 +114,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     } else if (target !== 'create') {
         atsBackgroundPane = target === 'plans' ? 'plans' : 'runs';
     }
+    if (target !== previous) atsDetailReads.cancelAll();
     activeWorkflowPane = target;
     const base = target === 'create' ? atsBackgroundPane : target === 'events' ? 'runs' : target;
     for (const key of ['runs', 'plans', 'build', 'ops']) {
@@ -365,6 +366,7 @@ function syncAutomationAutoRefresh(event) {
         ?? window.GmsEmbeddedWorkspace?.isVisible?.()
         ?? true;
     if (!visible) {
+        atsDetailReads.cancelAll();
         automationRefreshInterval?.stop();
         automationRefreshInterval = null;
         return;

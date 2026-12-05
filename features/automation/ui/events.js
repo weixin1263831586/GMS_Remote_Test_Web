@@ -1,12 +1,18 @@
 // Automation page events chunk; loaded by page.html in dependency order.
 
 async function loadEvents(runId, {signal} = {}) {
+    const background = Boolean(signal);
+    return withAtsDetailRead('events', signal, currentSignal =>
+        readEvents(runId, currentSignal, background));
+}
+
+async function readEvents(runId, signal, background) {
     const originPane = activeWorkflowPane;
     selectedRunId = runId;
     const run = atsRuns.find(r => r.id === runId)
         || await api(`/api/automation/runs/${encodeURIComponent(runId)}`, {signal});
-    if (selectedRunId !== runId) return;
-    if (!signal) window.GmsEmbeddedWorkspace?.update({
+    if (selectedRunId !== runId || signal.aborted) return;
+    if (!background) window.GmsEmbeddedWorkspace?.update({
         automation_run_id: runId,
         worker_id: run ? (run.worker_id || selectedWorkerId()) : selectedWorkerId(),
         cluster_job_id: run?.cluster_job_id || '',
@@ -47,13 +53,13 @@ async function loadEvents(runId, {signal} = {}) {
     await renderRunLogLinks(trace, signal);
     try {
         const progress = await api(`/api/automation/runs/${encodeURIComponent(runId)}/progress`, {signal});
-        if (selectedRunId === runId) renderLiveProgress(progress);
+        if (!signal.aborted && selectedRunId === runId) renderLiveProgress(progress);
     } catch (_) {
         if (!signal?.aborted && selectedRunId === runId) qs('automation-live-progress').textContent = '模块进度暂不可用，可查看原始日志。';
     }
     if (selectedRunId !== runId || signal?.aborted) return;
     renderEventLog();
-    if (activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events');
+    if (!background && activeWorkflowPane === originPane && originPane !== 'events') switchWorkflowPane('events');
 }
 
 function eventLevelClass(event) {

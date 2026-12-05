@@ -963,6 +963,37 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_ats_detail_reads_cancel_on_replacement_and_pane_switch(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('automation')")
+            frame = self.frame_for(page, "#automation-frame")
+            frame.wait_for_function("typeof withAtsDetailRead === 'function'")
+            result = frame.evaluate("""async () => {
+                switchWorkflowPane('runs', {load: false});
+                let first, second, completed;
+                const wait = signal => new Promise(resolve =>
+                    signal.addEventListener('abort', resolve, {once: true}));
+                const pending = withAtsDetailRead('trace', undefined, signal => {
+                    first = signal;
+                    return wait(signal);
+                });
+                const replacement = withAtsDetailRead('trace', undefined, signal => {
+                    second = signal;
+                    return wait(signal);
+                });
+                await pending;
+                await withAtsDetailRead('finished', undefined, signal => { completed = signal; });
+                const replaced = first.aborted && !second.aborted;
+                switchWorkflowPane('plans', {load: false});
+                await replacement;
+                return {replaced, retired: second.aborted, completed: !completed.aborted};
+            }""")
+            self.assertEqual(result, {"replaced": True, "retired": True, "completed": True})
+        finally:
+            page.close()
+
     def test_hard_reload_renders_first_workspace_tab_before_page_script(self):
         for workspace, script_path, key, saved, private in (
             ("redmine-agent", "/redmine-agent/assets/page.js", "redmineLastTab", "issues", False),
