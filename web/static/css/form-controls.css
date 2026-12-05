@@ -301,6 +301,10 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         background: var(--darker-bg);
         color: var(--text-primary);
         font: inherit;
+        /* Match the trigger width even at the right viewport edge; the UA's
+           max-content minimum otherwise shifts the entire menu to the left. */
+        inline-size: anchor-size(width);
+        min-inline-size: 0;
         max-block-size: min(320px, 60dvh);
         overflow: auto;
     }
@@ -310,6 +314,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         padding-block: 0;
         padding-inline: var(--ui-field-content-inset, var(--ui-field-inset));
         align-items: center;
+        white-space: normal;
+        overflow-wrap: anywhere;
         background: var(--darker-bg);
         color: var(--text-primary);
         font: inherit;

@@ -126,8 +126,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         css = Path(__file__).resolve().parents[2] / "web/static/css"
         try:
             page.set_content("""
-                <div class="page-header-actions"><select id="worker" class="header-host-select entry-field">
-                    <option value="a">ats-worker-controller</option><option value="b">ats-worker-118</option>
+                <div class="page-header-actions" style="justify-content:flex-end"><select id="worker" class="header-host-select entry-field">
+                    <option value="a">ats-worker-controller-with-long-name</option><option value="b">ats-worker-118</option>
                 </select></div>
                 <div class="ui-form--dense"><div class="form-row"><select id="compact" class="combo-box">
                     <option value="a">Android</option><option value="b">Linux</option>
@@ -150,6 +150,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     const box = el.getBoundingClientRect(), row = option.getBoundingClientRect();
                     return {appearance: c.appearance, control: parseFloat(c.paddingInlineStart),
                             option: parseFloat(o.paddingInlineStart), rowHeight: row.height,
+                            triggerWidth: box.width, pickerWidth: parseFloat(getComputedStyle(el, "::picker(select)").width),
                             startDelta: row.left + parseFloat(o.paddingLeft) -
                               (box.left + parseFloat(c.borderLeftWidth) + parseFloat(c.paddingLeft))};
                 }""")
@@ -158,6 +159,11 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 self.assertEqual(metrics["option"], inset, metrics)
                 self.assertGreaterEqual(metrics["rowHeight"], 28, metrics)
                 self.assertAlmostEqual(metrics["startDelta"], 0, delta=1, msg=str(metrics))
+                self.assertAlmostEqual(metrics["triggerWidth"], metrics["pickerWidth"], delta=1, msg=str(metrics))
+                target = os.getenv("GMS_UI_PREVIEW_DIR")
+                if target:
+                    Path(target).mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(Path(target) / f"select-picker-{selector[1:]}.png"))
                 control.locator('option[value="b"]').click()
                 self.assertEqual(control.input_value(), "b")
             for selector in (".log-text", ".ui-log-content", ".ui-file-preview", ".ui-terminal-content"):
@@ -435,6 +441,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         }),
                         panelHeight: config.getBoundingClientRect().height,
                         logHeight: root.querySelector('.log-frame').getBoundingClientRect().height,
+                        logInsets: [...root.querySelectorAll('.log-text')].map(el => getComputedStyle(el).padding),
                       };
                     }"""
                 )
@@ -461,6 +468,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         self.assertEqual(worker["paddingStart"] + (0 if worker["appearance"] == "base-select" else 4), host["paddingStart"], geometry)
                     self.assertNotEqual(worker["appearance"], "none", geometry)
                     self.assertGreater(geometry["logHeight"], 0, geometry)
+                    self.assertEqual(geometry["logInsets"], ["8px", "8px"], geometry)
         finally:
             page.close()
 

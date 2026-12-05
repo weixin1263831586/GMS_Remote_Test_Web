@@ -252,12 +252,15 @@ class UiSizingContractTests(unittest.TestCase):
         components = (CSS / "common-components.css").read_text(encoding="utf-8")
         self.assertIn("appearance: base-select", controls)
         self.assertIn("::picker(select)", controls)
+        self.assertIn("inline-size: anchor-size(width)", controls)
         self.assertIn("padding: var(--ui-content-inset)", foundations)
         for source, selector in ((common, ".page-header-actions .header-host-select"),
                                  (common, ".log-text"), (page, "#apk-task-history")):
             rule = source.split(selector + " {", 1)[1].split("}", 1)[0]
             self.assertNotRegex(rule, r"\bpadding(?:-[\w-]+)?\s*:")
         self.assertNotIn(".combo-box option {", components)
+        ats = (ROOT / "features/automation/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(ats, r"\.log-view\s*\{[^}]*padding\s*:")
         serial_css = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
         self.assertNotRegex(serial_css, r"\.terminal\s*\{[^}]*padding\s*:")
         self.assertNotRegex(serial_css, r"\.history-output\s*\{[^}]*padding\s*:")

@@ -116,6 +116,12 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             expect(tabs.nth(0)).to_have_class(re.compile(r"\bactive\b"))
             expect(page.locator("#console-pane-1")).to_be_visible()
             expect(page.locator("#console-pane-2")).to_be_hidden()
+            output = page.locator("#console-pane-1 .terminal-output")
+            expect(output.locator(".xterm-screen")).to_be_visible()
+            self.assertEqual(output.evaluate("el => getComputedStyle(el).padding"), "8px")
+            self.assertEqual(page.locator("#console-pane-1 .history-output").evaluate("el => getComputedStyle(el).padding"), "8px")
+            screen = output.locator(".xterm-screen")
+            self.assertAlmostEqual(screen.bounding_box()["x"] - output.bounding_box()["x"], 8, delta=1)
             # 关闭当前 tab 后自动切到剩余控制台（关闭按钮在 header 操作区，
             # 作用于当前激活会话）。
             expect(page.locator("#console-toolbar")).to_be_visible()
