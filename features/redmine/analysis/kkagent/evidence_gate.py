@@ -45,21 +45,17 @@ EVIDENCE_GATE_JSON_KEY = "evidence_gate"
 
 
 def result_analysis_mode(result: Any) -> str:
-    """历史结果 → "triage" / "diagnostic"。
+    """持久化门禁声明的分析模式。
 
-    优先读取持久化的 evidence_gate.analysis_mode；无 gate 的历史结果按
-    triage 的特征标记（root_cause 为空/占位且 root_cause_type 为 unknown）
-    判定，其余视为 diagnostic。
+    只有存档了 ``analysis_mode=diagnostic`` 证据门禁的结果才是深度诊断；
+    没有门禁存档的历史结果一律按 triage 处理，不从报告文本特征推断。
     """
     if not isinstance(result, dict):
         return "triage"
     gate = result.get(EVIDENCE_GATE_JSON_KEY)
-    if isinstance(gate, dict) and gate.get("analysis_mode"):
-        return "triage" if gate.get("analysis_mode") == "triage" else "diagnostic"
-    root_cause = str(result.get("root_cause") or "").strip()
-    if root_cause in {"", "未进行深度诊断"} and result.get("root_cause_type", "unknown") == "unknown":
-        return "triage"
-    return "diagnostic"
+    if isinstance(gate, dict) and gate.get("analysis_mode") == "diagnostic":
+        return "diagnostic"
+    return "triage"
 
 
 def is_test_failure_subject(entry: dict[str, Any]) -> bool:
@@ -79,7 +75,6 @@ def evaluate_evidence_gate(
     的 snapshot_id/artifact_id 关联（见 ``_targets_current``）。
     """
     target_issue_id = _positive_int(entry.get("issue_id"))
-    successful = trace.successful_tool_names()
     history_count = trace.history_search_count
     distinct_history_count = trace.distinct_history_search_count
     attachment_count = 0
@@ -96,9 +91,11 @@ def evaluate_evidence_gate(
         2. 输入/输出携带当前 issue 的 snapshot_id（issue_fetch 返回过）；
         3. artifact_read 的 artifact_id 由针对当前 issue 的 attachments
            调用列出过。
+
+        没有目标工单时任何调用都无法归属，按未取证处理。
         """
         if not target_issue_id:
-            return True  # 无目标 issue 时保持旧行为
+            return False
         for raw in (call.tool_input.get("issue_id"), call.tool_input.get("issue")):
             if _positive_int(raw) == target_issue_id:
                 return True
@@ -193,6 +190,7 @@ def evaluate_evidence_gate(
     )
     return {
         "analysis_mode": "triage" if triage else "diagnostic",
+        "target_issue_id": target_issue_id,
         "official_reference_required": bool(entry.get("_reference_lookup_required")) or bool(
             re.search(r"CVE-\d{4}-\d{4,7}", str(entry.get("subject") or ""), re.I)
         ),
@@ -200,36 +198,25 @@ def evaluate_evidence_gate(
         "official_reference_checks": reference_checks,
         "official_reference_refs": reference_refs,
         "history_search_required": not triage,
-        "issue_fetched": any(
-            ("redmine_issue_fetch" in name or "redmine_issue" in name)
-            for name in successful
-        ) and (
-            not target_issue_id
-            # issue_fetch 必须针对当前 issue（相似单的 fetch 不算数）：
-            # 命中输入 issue_id，或返回结构里出现当前 issue_id。
-            or any(
-                call.succeeded
-                and "redmine_issue_fetch" in call.tool_name
-                and (
-                    any(
-                        _positive_int(call.tool_input.get(key)) == target_issue_id
-                        for key in ("issue_id", "issue")
-                    )
-                    or target_issue_id in set(call.evidence_issue_ids)
+        # issue_fetch 必须针对当前 issue（相似单的 fetch 不算数）：
+        # 命中输入 issue_id，或返回结构里出现当前 issue_id。
+        "issue_fetched": bool(target_issue_id) and any(
+            call.succeeded
+            and "redmine_issue_fetch" in call.tool_name
+            and (
+                any(
+                    _positive_int(call.tool_input.get(key)) == target_issue_id
+                    for key in ("issue_id", "issue")
                 )
-                for call in trace.tool_calls
+                or target_issue_id in set(call.evidence_issue_ids)
             )
+            for call in trace.tool_calls
         ),
         "journals_checked": any(
-            "redmine_journals" in name for name in successful
-        ) and (
-            not target_issue_id
-            or any(
-                call.succeeded
-                and "redmine_journals" in call.tool_name
-                and _targets_current(call)
-                for call in trace.tool_calls
-            )
+            call.succeeded
+            and "redmine_journals" in call.tool_name
+            and _targets_current(call)
+            for call in trace.tool_calls
         ),
         "test_failure_subject": test_failure_subject,
         "source_evidence_required": source_evidence_required,
@@ -326,6 +313,8 @@ def gate_errors(
         if report and not cited(check, source["references"]):
             citation = check.get("evidence_id") or "an observed reference token or source URL"
             errors.append(f"official {name} references were omitted; discuss applicability and cite {citation}")
+    if not gate.get("target_issue_id"):
+        errors.append("analysis target issue_id is missing; evidence cannot be attributed to an issue")
     if not gate.get("issue_fetched"):
         errors.append("issue was not fetched (gms_rt_redmine_issue_fetch missing)")
     if not gate.get("journals_checked"):
