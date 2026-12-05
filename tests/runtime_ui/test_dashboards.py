@@ -810,7 +810,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.evaluate("page(-1)")
 
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.locator('body[data-automation-ready="true"]').wait_for()
+            page.locator('html[data-initial-data-state="settled"]').wait_for()
             page.locator('button[data-workflow="runs"]').click()
             status_filter = page.locator('#history-status-runs')
             expect(status_filter).to_be_visible()

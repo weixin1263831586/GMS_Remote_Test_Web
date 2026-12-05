@@ -338,7 +338,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             route.fulfill(
                 status=200,
                 content_type="application/json",
-                body=json.dumps({"success": True, "data": None}),
+                body=json.dumps({"success": True, "data": (None if path.endswith("/worker/tick") else {"items": []})}),
             )
 
         page.route("**/api/automation/**", fulfill_automation)

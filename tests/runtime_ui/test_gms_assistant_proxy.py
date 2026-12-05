@@ -85,7 +85,7 @@ class RuntimeGmsAssistantProxyTests(RuntimeUiHarness):
             frame = shell.frame_locator("#assistant-upstream-frame")
             expect(frame.locator("#root")).to_have_text("GMS 知识助手")
             boot_document = self.frame_for(page, "#gms-assistant-frame")
-            boot_document.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+            expect(boot_document.locator("html")).to_have_attribute("data-initial-data-state", "settled")
             document = boot_document.locator("#assistant-upstream-frame").element_handle().content_frame()
             self.assertTrue(document.url.endswith("/public/agents/test-agent/chat"))
             response = page.request.get(document.url)
@@ -102,7 +102,7 @@ class RuntimeGmsAssistantProxyTests(RuntimeUiHarness):
             page.evaluate("switchPage('gms-assistant')")
             expect(page.locator("#page-gms-assistant")).to_have_attribute("data-layout-state", "ready")
             frame = self.frame_for(page, "#gms-assistant-frame")
-            frame.wait_for_function("document.documentElement.dataset.initialDataState === 'loading'")
+            expect(frame.locator("html")).to_have_attribute("data-initial-data-state", "loading")
             expect(frame.locator("#assistant-boot")).to_be_visible()
             for _ in range(50):
                 if pending:
@@ -110,7 +110,7 @@ class RuntimeGmsAssistantProxyTests(RuntimeUiHarness):
                 page.wait_for_timeout(100)
             self.assertTrue(pending, "Upstream navigation must still be blocked")
             pending[0].fulfill(json={"boot_error": True})
-            frame.wait_for_function("document.documentElement.dataset.initialDataState === 'error'")
+            expect(frame.locator("html")).to_have_attribute("data-initial-data-state", "error")
             expect(frame.locator("#assistant-boot-retry")).to_be_visible()
         finally:
             page.close()

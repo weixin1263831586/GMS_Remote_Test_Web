@@ -12,6 +12,9 @@ import importlib
 import os
 import unittest
 from unittest import mock
+from urllib.parse import urlsplit
+
+from foundation.outbound import ResolvedOutboundTarget
 
 from fastapi.testclient import TestClient
 
@@ -271,7 +274,15 @@ class GmsAssistantProxySecurityTests(_IsolatedEnvTestCase):
             mock.patch.object(
                 assistant_proxy, "_gms_assistant_upstream", return_value=upstream_url
             ),
-            mock.patch.object(assistant_proxy.aiohttp, "ClientSession", _FakeSession),
+            mock.patch.object(assistant_proxy, "pinned_http_session", _FakeSession),
+            mock.patch.object(
+                assistant_proxy, "resolve_outbound_target",
+                side_effect=lambda url, **kwargs: ResolvedOutboundTarget(
+                    url, urlsplit(url).hostname,
+                    urlsplit(url).port or (443 if urlsplit(url).scheme == "https" else 80),
+                    ("192.0.2.1",),
+                ),
+            ),
         ]
         if max_bytes is not None:
             patches.append(

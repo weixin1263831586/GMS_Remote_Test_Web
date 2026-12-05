@@ -32,22 +32,7 @@ function downloadText(filename, content) {
 async function copyText(content, successMessage) {
     const value = String(content || '');
     if (!value) throw new Error('当前没有可复制的日志');
-    if (navigator.clipboard?.writeText) {
-        try {
-            await navigator.clipboard.writeText(value);
-            toast(successMessage);
-            return;
-        } catch (_) { /* 非安全上下文时回退到隐藏 textarea */ }
-    }
-    const input = document.createElement('textarea');
-    input.value = value;
-    input.style.position = 'fixed';
-    input.style.opacity = '0';
-    document.body.appendChild(input);
-    input.select();
-    const copied = document.execCommand('copy');
-    input.remove();
-    if (!copied) throw new Error('浏览器未允许复制，请使用日志下载');
+    await copyTextToClipboard(value);
     toast(successMessage);
 }
 function renderStageBar(status, currentStage) {

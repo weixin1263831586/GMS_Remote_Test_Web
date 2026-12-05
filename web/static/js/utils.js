@@ -182,8 +182,12 @@ function copyTextViaExecCommand(value) {
     const textArea = document.createElement('textarea');
     textArea.value = value;
     textArea.style.position = 'fixed';
-    textArea.style.left = '-999999px';
-    textArea.style.top = '-999999px';
+    textArea.style.left = '0';
+    textArea.style.top = '0';
+    textArea.style.width = '1px';
+    textArea.style.height = '1px';
+    textArea.style.opacity = '0';
+    textArea.style.pointerEvents = 'none';
     document.body.appendChild(textArea);
     textArea.focus();
     textArea.select();

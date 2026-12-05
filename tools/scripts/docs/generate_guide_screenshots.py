@@ -571,7 +571,7 @@ def capture_ats(page) -> None:
     clear_annotations(page)
     page.evaluate("switchPage('automation', null)")
     frame = page.frame_locator('#automation-frame')
-    frame.locator('body[data-automation-ready="true"]').wait_for()
+    frame.locator('html[data-initial-data-state="settled"]').wait_for()
     frame.locator('[data-workflow="create"]').click()
     frame.locator('#automation-flash-mode').select_option('build')
     frame.locator('#task-wizard-next').click()
