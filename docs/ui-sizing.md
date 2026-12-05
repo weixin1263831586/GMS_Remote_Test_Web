@@ -70,6 +70,10 @@ Redmine 的成熟案例（工单事实 / 成熟案例）与扫描记录同样复
 
 短文字动作预留 56px（刷新、查询及三个汉字状态），普通文字动作预留 72px；图标及长文字动作保留 82/92px。状态文字必须完整显示且不改变按钮几何。
 
+### 公共右侧辅助栏
+
+设备串口、系统接口、安全审计共用 `.ui-workspace-grid--aside` 与 `.ui-aside-stack`，卡片复用 `.ui-panel-frame.ui-aside-card`，标题复用 `.ui-panel-heading.ui-panel-heading--table`（36px），间距为 `--ui-spacing-sm`（8px），圆角 6px。普通辅助内容可复用 `.ui-aside-body`（8px 内距），图表、键值详情、日志及操作区保留必要内容布局；紧凑控件 28px。可选 `--fill` 卡片填充余量，`--scroll` 辅助列独立滚动；静态辅助栏用 `--tiles` 在 1150px 以下转三列、800px 以下单列。串口终端使用已有 persistent 分栏，850px 以下才堆叠，保留各会话、日志读取及终端输入逻辑。
+
 ## 设计边界
 
 1. **保持单行**：单行标题、表格单元格及按钮标签不得折行。

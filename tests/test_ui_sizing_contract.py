@@ -649,6 +649,24 @@ class UiSizingContractTests(unittest.TestCase):
         source = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
         self.assertNotRegex(source, r"\.console-layout\s*\{[^}]*grid-template-columns")
 
+    def test_auxiliary_cards_use_shared_stack_and_heading(self):
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in (".ui-aside-stack", ".ui-aside-card", ".ui-aside-body"):
+            self.assertIn(role, foundation)
+        for path in ("web/shell/pages/api-docs.html", "web/shell/pages/security-audit.html",
+                     "features/devices/ui/page.js"):
+            markup = (ROOT / path).read_text(encoding="utf-8")
+            for role in ("ui-aside-stack", "ui-panel-frame ui-aside-card",
+                         "ui-panel-heading ui-panel-heading--table"):
+                self.assertIn(role, markup, path)
+        serial = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotIn(".console-sidebar>section", serial)
+        self.assertNotIn(".console-sidebar h3", serial)
+        self.assertNotRegex(serial, r"\.console-sidebar\s*\{")
+        for filename, selector in (("api-docs-workbench.css", ".api-side-panels"),
+                                   ("other-workspaces.css", ".audit-side-panels")):
+            self.assertNotIn(selector, (CSS / filename).read_text(encoding="utf-8"))
+
     def test_global_size_roles(self):
         data = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         for key, px in {

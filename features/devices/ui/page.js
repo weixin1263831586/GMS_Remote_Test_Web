@@ -724,31 +724,33 @@
                         </div>
                     </div>
                 </div>
-                <aside class="console-sidebar">
-                    <section class="console-device-info">
-                        <h3>${GmsUi.icon('device')}设备信息</h3>
-                        <dl class="console-info-grid"></dl>
+                <aside class="console-sidebar ui-aside-stack ui-aside-stack--scroll" aria-label="串口辅助信息">
+                    <section class="console-device-info ui-panel-frame ui-aside-card">
+                        <div class="ui-panel-heading ui-panel-heading--table">${GmsUi.icon('device')}<strong>设备信息</strong></div>
+                        <dl class="console-info-grid ui-aside-body"></dl>
                     </section>
-                    <section class="console-operation-history">
-                        <h3>${GmsUi.icon('clock')}本次操作</h3>
-                        <ul class="console-activity"><li class="empty ui-empty-state ui-empty-state--inline">尚无操作</li></ul>
+                    <section class="console-operation-history ui-panel-frame ui-aside-card">
+                        <div class="ui-panel-heading ui-panel-heading--table">${GmsUi.icon('clock')}<strong>本次操作</strong></div>
+                        <ul class="console-activity ui-aside-body"><li class="empty ui-empty-state ui-empty-state--inline">尚无操作</li></ul>
                     </section>
-                    <section class="history-column">
-                    <div class="history-head ui-log-toolbar">
-                        <h3>历史日志</h3>
-                        <button class="reload-log" type="button">${GmsUi.icon('refresh')}刷新</button>
-                    </div>
-                    <label>日期<select class="log-date"><option value="">最新</option></select></label>
-                    <label>尾部行数<select class="log-tail"><option>200</option><option selected>500</option><option>2000</option><option>10000</option></select></label>
-                    <pre class="history-output ui-log-content">暂无日志</pre>
-                    <div class="history-actions ui-log-actions">
-                        <button class="download-log" type="button">${GmsUi.icon('download')}下载</button>
-                        <button class="clear-logs danger" type="button">${GmsUi.icon('trash')}清空日志</button>
-                    </div>
+                    <section class="history-column ui-panel-frame ui-aside-card ui-aside-card--fill">
+                        <div class="history-head ui-log-toolbar ui-panel-heading ui-panel-heading--table">
+                            <strong>历史日志</strong>
+                            <button class="reload-log ui-control ui-control--dense" type="button" data-busy-size="short">刷新</button>
+                        </div>
+                        <div class="history-body ui-aside-body">
+                            <label>日期<select class="log-date ui-control ui-control--dense"><option value="">最新</option></select></label>
+                            <label>尾部行数<select class="log-tail ui-control ui-control--dense"><option>200</option><option selected>500</option><option>2000</option><option>10000</option></select></label>
+                            <pre class="history-output ui-log-content">暂无日志</pre>
+                            <div class="history-actions ui-log-actions">
+                                <button class="download-log ui-control ui-control--dense" type="button">${GmsUi.icon('download')}下载</button>
+                                <button class="clear-logs danger ui-control ui-control--dense" type="button">${GmsUi.icon('trash')}清空日志</button>
+                            </div>
+                        </div>
                     </section>
-                    <section class="console-other-ports">
-                        <h3>${GmsUi.icon('plug')}其他已绑定串口</h3>
-                        <div class="console-other-list"></div>
+                    <section class="console-other-ports ui-panel-frame ui-aside-card">
+                        <div class="ui-panel-heading ui-panel-heading--table">${GmsUi.icon('plug')}<strong>其他已绑定串口</strong></div>
+                        <div class="console-other-list ui-aside-body"></div>
                     </section>
                 </aside>
             </div>`;

@@ -120,6 +120,17 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             expect(output.locator(".xterm-screen")).to_be_visible()
             self.assertEqual(output.evaluate("el => getComputedStyle(el).padding"), "8px")
             self.assertEqual(page.locator("#console-pane-1 .history-output").evaluate("el => getComputedStyle(el).padding"), "8px")
+            sidebar = page.locator("#console-pane-1 .ui-aside-stack")
+            self.assertEqual(sidebar.locator(":scope > .ui-aside-card.ui-panel-frame").count(), 4)
+            self.assertEqual(sidebar.evaluate("el => getComputedStyle(el).gap"), "8px")
+            for card in sidebar.locator(":scope > .ui-aside-card").all():
+                self.assertEqual(card.evaluate("el => getComputedStyle(el).borderRadius"), "6px")
+                heading = card.locator(":scope > .ui-panel-heading")
+                self.assertAlmostEqual(heading.bounding_box()["height"], 36, delta=1)
+                self.assertEqual(card.locator(":scope > .ui-aside-body").evaluate(
+                    "el => getComputedStyle(el).padding"), "8px")
+            for selector in (".reload-log", ".log-date", ".log-tail", ".download-log", ".clear-logs"):
+                self.assertAlmostEqual(sidebar.locator(selector).bounding_box()["height"], 28, delta=1)
             screen = output.locator(".xterm-screen")
             self.assertAlmostEqual(screen.bounding_box()["x"] - output.bounding_box()["x"], 8, delta=1)
             # 关闭当前 tab 后自动切到剩余控制台（关闭按钮在 header 操作区，

@@ -19,6 +19,8 @@ html[data-ui-type-root] :is(.list-table, .ui-table, .users-table, .audit-table, 
 :where(.page-stat-value, .workbench-stat-value, .dash-stat-card .num,
   .stat-card .value, .audit-duration-cell) { font-variant-numeric: tabular-nums; }
 
+html[data-ui-type-root] .ui-panel-heading strong { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
+
 /* Page heading typography is independent of the shared header layout height. */
 .page-content .page-header-row > .section-title {
   font-size: var(--ui-type-size-page-heading) !important;

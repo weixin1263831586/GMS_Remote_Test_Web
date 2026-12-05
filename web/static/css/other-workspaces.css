@@ -268,8 +268,7 @@
 }
 #page-security-audit .audit-stat-card .page-stat-label { order:0; }
 #page-security-audit .audit-stat-note {  line-height:1.2; color:var(--text-muted); white-space:nowrap; }
-#page-security-audit .audit-log-panel,
-#page-security-audit .audit-side-card {
+#page-security-audit .audit-log-panel {
     min-width: 0; border: 1px solid var(--audit-edge); border-radius: var(--ui-radius-card);
     background: var(--card-bg); overflow: hidden;
 }
@@ -304,8 +303,6 @@
     justify-content: center;
     min-width: 42px;
 }
-#page-security-audit .audit-side-panels { display:flex; flex-direction:column; gap:var(--ui-spacing-sm); min-width:0; min-height:0; }
-#page-security-audit .audit-side-panels > .audit-notes-card { flex:1 1 auto; }
 #page-security-audit .audit-source-donut:not([data-empty="true"]) {
     --audit-web-end: 0deg; --audit-cli-end: 0deg;
     background: conic-gradient(var(--audit-web) 0deg var(--audit-web-end), var(--audit-cli) var(--audit-web-end) var(--audit-cli-end), var(--audit-other) var(--audit-cli-end) 360deg);
@@ -395,17 +392,8 @@
 #page-security-audit .audit-mail-table-wrap .table-load-more:empty { display:none; }
 
 @media (max-width: 1150px) {
-    #page-security-audit .audit-side-panels { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
     #page-security-audit .audit-stats.page-stat-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
     #page-security-audit .audit-panel-caption { display: none; }
-    #page-security-audit .audit-side-panels > .audit-notes-card { flex:0 1 auto; }
-}
-@media (max-width: 800px) {
-    /* Match the desktop selector specificity so narrow screens can wrap controls. */
-    #page-security-audit .audit-side-panels { grid-template-columns: minmax(0,1fr); }
-
-
-
 }
 @media (max-width: 560px) {
     #page-security-audit .audit-mail-scope { display:none; }

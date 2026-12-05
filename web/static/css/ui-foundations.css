@@ -574,6 +574,42 @@ button.ui-compact-list-copy {
 }
 
 
+/* Shared right-side panel stack. Business content owns only its own layout. */
+.ui-aside-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-spacing-sm);
+    min-width: 0;
+    min-height: 0;
+}
+.ui-aside-stack > .ui-aside-card {
+    flex: 0 0 auto;
+    overflow: hidden;
+}
+.ui-aside-stack > .ui-aside-card--fill { flex: 1 0 auto; }
+.ui-aside-body {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: var(--ui-spacing-sm);
+}
+.ui-aside-stack--scroll {
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+}
+@media (max-width: 1150px) {
+    .ui-aside-stack--tiles {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@media (max-width: 800px) {
+    .ui-aside-stack--tiles { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 850px) {
+    .ui-workspace-grid--aside-persistent > .ui-aside-stack--scroll { overflow: visible; }
+}
+
 /* Shared auxiliary column: keep wide charts and collapse before squeezing tables. */
 .ui-workspace-grid--aside {
     grid-template-columns: minmax(0, 1fr) minmax(var(--ui-workspace-aside-min), var(--ui-workspace-aside-max));

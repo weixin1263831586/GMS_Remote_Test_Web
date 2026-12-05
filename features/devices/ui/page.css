@@ -59,9 +59,10 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .console-panel{display:flex;min-height:0;flex-direction:column;overflow:hidden}
 .terminal-column{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0}
 .terminal{height:100%}
-.history-column{display:flex;flex-direction:column;min-height:0;gap:var(--ui-spacing-sm);padding:8px;border:0;border-left:1px solid var(--border);border-radius:0;background:var(--card-bg)}
+.history-column{display:flex;flex-direction:column;min-height:230px;flex-basis:230px}
+.history-body{display:flex;flex-direction:column;flex:1;min-height:0;gap:var(--ui-spacing-sm)}
 .history-output{height:auto;min-height:120px;flex:1}
-@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-column{border-left:0;border-top:1px solid var(--border)}.history-output{height:220px;flex:none}.terminal{height:55vh}}
+@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-output{height:220px;flex:none}.terminal{height:55vh}}
 
 /* Console sessions use the shared fixed-width workspace tab template. */
 
@@ -83,20 +84,15 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .terminal{border:0;border-radius:0;min-height:260px}
 .input-dock{position:relative;z-index:5;background:var(--panel);border-top:1px solid var(--border);padding:10px}
 .input-row input{min-height:var(--ui-control-height);}.input-row button{min-height:var(--ui-control-height)}
-.console-sidebar{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-right:2px}
-.console-sidebar>section{flex-shrink:0;padding:var(--ui-spacing-md);border:1px solid var(--border);border-radius:var(--ui-radius-card);background:var(--panel)}
-.console-sidebar h3{display:flex;align-items:center;gap:var(--ui-spacing-sm);padding-bottom:9px;margin-bottom:9px;border-bottom:1px solid var(--border);}
 .console-info-grid{display:grid;grid-template-columns:82px minmax(0,1fr);gap:var(--ui-spacing-sm) 10px;margin:0;}
 .console-info-grid dt{color:var(--muted)}.console-info-grid dd{margin:0;overflow-wrap:anywhere;color:var(--text)}
-.console-activity{list-style:none;margin:0;padding:0;display:grid;gap:8px;}
+.console-activity{list-style:none;margin:0;display:grid;gap:var(--ui-spacing-sm);}
 .console-activity li{display:flex;align-items:baseline;gap:var(--ui-spacing-sm)}.console-activity time{flex:none;color:var(--muted)}
-.console-sidebar .history-column{flex:1 0 230px;min-height:230px;gap:var(--ui-spacing-sm)}
-.history-column .history-head h3{flex:1;margin-bottom:0;padding-bottom:0;border:0}
-.console-sidebar .history-output{min-height:100px;height:120px;color:var(--muted)}
+.history-output{min-height:100px;height:120px;color:var(--muted)}
 .console-other-list{display:grid;gap:8px}.console-other-port{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .console-other-port>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.console-other-port button{flex-shrink:0;}
 @media(max-width:1000px){#console-toolbar .btn-group{gap:4px}}
-@media(max-width:850px){.console-sidebar{overflow:visible}.console-sidebar .history-column{flex:none}.input-dock{position:static}}
+@media(max-width:850px){.history-column{flex:none}.input-dock{position:static}}
 
 button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
 
@@ -139,7 +135,7 @@ button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
 /* 设备串口（独立 iframe）：只对齐主题，保留 xterm 字宽兜底等专用规则。 */
 .page-shell, .view-panel { color: var(--text); }
 
-:where(.panel, .port-card, .history-column) {
+:where(.panel, .port-card) {
     border-color: var(--border); border-radius: var(--ui-radius-card);
     background: var(--panel);
 }
