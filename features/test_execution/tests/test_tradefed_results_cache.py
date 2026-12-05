@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -38,6 +39,27 @@ class TradefedResultCacheTests(unittest.TestCase):
         self.assertEqual(second["results"][0]["pass"], 1)
         self.assertTrue(second["cached"])
         self.assertFalse(payload["cached"])
+
+    def test_entries_expire_and_the_cache_stays_bounded(self):
+        from foundation.cache import TTLCache
+
+        original = tradefed_results._result_cache
+        tradefed_results._result_cache = TTLCache(60, max_entries=tradefed_results._CACHE_MAX_ENTRIES)
+        try:
+            for index in range(tradefed_results._CACHE_MAX_ENTRIES + 5):
+                tradefed_results._cache_put(f"key-{index}", {"results": [], "cached": False})
+            self.assertEqual(len(tradefed_results._result_cache), tradefed_results._CACHE_MAX_ENTRIES)
+            self.assertIsNone(tradefed_results._cache_get("key-0"))
+            self.assertIsNotNone(
+                tradefed_results._cache_get(f"key-{tradefed_results._CACHE_MAX_ENTRIES + 4}")
+            )
+
+            tradefed_results._result_cache = TTLCache(0.01, max_entries=4)
+            tradefed_results._cache_put("short-lived", {"results": [], "cached": False})
+            time.sleep(0.03)
+            self.assertIsNone(tradefed_results._cache_get("short-lived"))
+        finally:
+            tradefed_results._result_cache = original
 
     def test_local_cache_key_changes_when_latest_xml_changes(self):
         with tempfile.TemporaryDirectory() as directory:
