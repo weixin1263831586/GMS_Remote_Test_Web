@@ -4,6 +4,18 @@
 
 状态分三档：**待实机** 表示代码与隔离回归已完成，剩余项只能在外部环境完成；**部分完成** 表示仍有代码工作；**未完成** 表示尚未建立公共实现。36 项中没有一项已完成全部验收。
 
+本轮新增的公共能力（`foundation/`）：
+
+| 模块 | 职责 | 门禁 |
+| --- | --- | --- |
+| `task_registry.py` | 持久化任务登记：幂等键、契约校验、进度事件、重启对账 | `foundation/tests/test_task_registry.py` |
+| `tasks.TaskLeaseScope` | 租约丢失联动执行停止 | `foundation/tests/test_task_lease.py` |
+| `transport_policy.py` | 出站执行策略预设 + `TransportError` 分类 | `tests/architecture/test_http_client_boundary.py` |
+| `processes.run_checked_command` | 保留异常契约的受控命令执行 | `tests/architecture/test_shell_execution_boundary.py` |
+| `document_parser.DocumentParseError` | 文档解析失败分类（用户侧 4xx / Controller 侧 5xx） | `features/knowledge/tests/test_document_parsers.py` |
+| `browser_assets` + `asset_revisions.py` | 内容派生的静态资源版本 | `tests/architecture/test_asset_revisions.py` |
+| `runtime_env.py` | 运行时设置与密钥的唯一读取点 | `tests/architecture/test_runtime_env_access.py` |
+
 ## Controller 超时
 
 生产 watchdog 多次捕获 Web 主线程阻塞在 Redmine 部门逾期统计刷新工单快照的 SQLite 提交。拥塞期间，5001 连本机的 TLS 握手也发生超时。这个调用路径会阻塞无关 API 以及 WebSocket 握手和消息处理。
@@ -22,14 +34,14 @@
 
 | 编号 | 状态 | 当前实现与剩余验收 |
 | --- | --- | --- |
-| A01 HTTP | 部分完成 | 同步与异步客户端工厂集中在 `foundation/outbound.py` 和 `foundation/outbound_aiohttp.py`，浏览器 JSON/XHR 只经公共请求层。连接与读取超时、总预算、重试、重定向和错误分类仍由各业务适配器传入，没有统一的执行策略。门禁扫描 `features/`、`foundation/`、`worker/`，脚本、`bootstrap/` 和 Agent 包中的直接构造未纳入。 |
-| A02 API 响应 | 部分完成 | 公共 ApiError 和请求关联 ID 已用于主要路径，测试状态、报告诊断和 APK 容量把存储与依赖失败映射为结构化 503。SDK 源码服务、Redmine 证据抓取、VPN 代理和系统工具等路由仍有 140 处手写的 `status_code=50x`，尚未逐项区分基础设施失败与业务错误。 |
+| A01 HTTP | 部分完成 | 工厂集中在 `foundation/outbound.py` 和 `foundation/outbound_aiohttp.py`；执行策略由 `foundation/transport_policy.py` 的预设（device_lan、artifact_transfer、public_web、service_rest、evidence_attachment、long_lived_relay、local_agent、webhook_oneshot）统一声明超时、重试、重定向与连接池，`TransportError` 把失败分类为超时/不可达/上游并直接映射 504/503/502。Redmine、Gerrit、报告源、自动化、GMS 抓取和 Worker 传输已改用预设。剩余：脚本、`bootstrap/` 与 Agent 包中的直接构造未纳入门禁。 |
+| A02 API 响应 | 部分完成 | 公共 ApiError 用于主要路径；持久化失败（配置、凭据、设备分组、部门成员、晨报配置、工具数据、证据 JSON）统一为 503，缺失知识源为 404、本地模型失败为 503、SDK 配置冲突为 409，Redmine 工作台不再把未预期异常伪装成 502。`register_api_error_handler` 把裸 `HTTPException(5xx)` 的字符串 detail 补上 `code`；同一状态码的反向表由 `foundation.error_model.error_code_for_status` 唯一推导。剩余：SDK/cluster/VPN 等仍以 `HTTPException(5xx)` 表达的基础设施失败尚未改用语义构造器。 |
 | A03 身份与提权 | 待实机 | WebSocket 在线程中重新验证原 Cookie、角色和提权；本进程撤权后主动关闭连接，跨进程撤权在下一次校验时生效。还需跨进程撤权时延和完整提权生命周期实测。 |
 | A04 WebSocket | 待实机 | 七个端点（系统事件、noVNC 三个代理、串口控制台、AOA 录制流）全部经公共握手校验，隔离回归通过。还需真实 noVNC、串口、投屏及长时运行。 |
 | A05 SSH | 部分完成 | 共享连接、池、SFTP 和在途线程所有权。套件 APK 复制完成前保留 SSH 租约。远端执行 ID、远端进程归属和释放前的设备状态确认尚无协议。 |
-| A06 进程 | 部分完成 | Worker 命令、固件流及多个长驻进程接入公共执行器，例外由 `tests/architecture/test_shell_execution_boundary.py` 登记。`features/`、`foundation/`、`worker/` 和 `bootstrap/` 仍有 68 处直接的子进程调用（40 个文件），集中在 Worker ADB 代理、VNC、VPN 代理和归档解包，未逐项判定。 |
-| A07 业务任务生命周期 | 部分完成 | 已注册十种任务契约：APK 分析、ATS 运行、构建、集群 Job、诊断、证据快照、知识导入、雷达扫描、Redmine 扫描和套件传输。固件烧写、报告解析与诊断、私人助理运行监控、GMS 扫描和 Redmine 快照刷新仍以各自的后台入口运行，没有跨模块的持久化任务登记。 |
-| A08 租约及幂等 | 部分完成 | 集群、ATS、设备操作、Redmine 晨报和诊断持有租约或心跳；诊断收据按租约写入终态，并在启动和周期任务中做过期对账，查询走只读连接。构建、APK 分析、知识导入和固件烧写没有租约。幂等键只有集群 Job 提交使用，其余业务的重复提交与断点恢复各自处理。 |
+| A06 进程 | 部分完成 | 新增 `foundation.processes.run_checked_command`：保留 `subprocess.run` 的超时/缺失可执行文件/`check` 异常契约，同时应用进程组、输出上限与取消；`text=False` 保持字节精确（Git blob、截图 PNG）。`features/` 与 `worker/` 的 51 处超时受限调用已全部迁移。剩余 8 处登记为长驻例外（执行器自身、Partner Android 串口桥、隔离 PDF 解码子进程、无界 git grep 流、Tradefed 控制台流、adb-proxy/hub 守护进程、直写文件的 exec-out 流、分离作业包装），由 `test_shell_execution_boundary.py` 精确固定。 |
+| A07 业务任务生命周期 | 部分完成 | 十种任务契约保持不变；新增 `foundation.task_registry.TaskRegistry` 作为唯一持久化登记（幂等键去重、按契约校验状态迁移、单调进度、有界事件日志、跨进程与 Owner 作用域读取、重启对账不复活终态）。知识导入已写入该登记并支持跨进程查询与启动对账。剩余：固件烧写、报告解析、私人助理运行监控、GMS 扫描与 Redmine 快照刷新仍以各自后台入口运行，尚未逐项接入登记。 |
+| A08 租约及幂等 | 部分完成 | 集群、ATS、设备操作、Redmine 晨报和诊断持有租约或心跳。租约丢失现在联动执行停止：`foundation.tasks.TaskLeaseScope` 提供单一所有权信号，诊断在提交结论前校验租约，失去所有权时终态记录为 failed 而非 completed。任务登记以契约幂等键去重。剩余：构建、APK 分析、知识导入和固件烧写仍未持有租约，其余业务的重复提交与断点恢复各自处理。 |
 | A09 调度 | 待实机 | ATS、Redmine、雷达、知识同步和诊断收据对账复用周期执行机制，固定时刻任务使用公共墙钟触发器。还需验收全部计划的并发上限、恢复和告警。 |
 | A10 资源锁 | 部分完成 | 已受理的固件操作保留设备及 SSH 所有权，释放步骤由资源作用域统一执行。远端超时后的设备物理状态没有确认协议，其余手工释放路径未逐条审查。 |
 | A11 配置与凭据 | 部分完成 | 复用 canonical 路径和私有配置存储。85 个文件仍直接读取环境变量，主要是 Worker 配置、ATS 执行器、Redmine 工具探测与集群部署；每个入口的覆盖优先级和凭据撤销行为未审查。 |
@@ -57,15 +69,15 @@
 | 编号 | 状态 | 当前实现与剩余验收 |
 | --- | --- | --- |
 | C01 页面生命周期 | 部分完成 | 多个 Shell 和内嵌页面已接入生命周期。还需全部页面及子 Tab 入口核验。 |
-| C02 读取取消 | 部分完成 | 测试页初查、ATS 和多个工作区读取使用公共请求作用域。还需所有读取入口和动态调用的覆盖清单。 |
+| C02 读取取消 | 部分完成 | `GmsApi.requestJson` 接受 `{page}` 并解析该页生命周期 signal；需要跨页面存活的调用（身份、提权）保留文档作用域。设备配置、工作区上下文、报告列表、固件分享、雷达设置与 Redmine 回复已页面化。`tests/architecture/test_frontend_request_scope.py` 禁止 `requestRaw(...).then(json)` 与 `browser-session.js` 之外的原始传输。剩余：其余页面读取仍需逐页声明作用域。 |
 | C03 资源登记 | 部分完成 | 文档级 Fetch、XHR、WebSocket 及公共轮询有统一取消。还需 Timer、Observer、事件订阅、iframe 的全量盘点及压力测试。 |
 | C04 弹框 | 部分完成 | Shell 由 ModalManager 管理，内嵌和原生弹框各有单一所有者。APK 分析、套件浏览器等脚本仍直接写入元素的 display，其中指向弹框的部分尚未逐处判定归属。还需全部弹框恢复、缩小与 100 轮回归。 |
 | C05 控件几何 | 部分完成 | 已有同角色控件和内距实测门禁。分页标签使用公共垂直对齐规则。还需逐选择器清理并完成三个分辨率的全量矩阵。 |
-| C06 字体 | 部分完成 | 自定义选择器继续复用公共字体角色，弹出选项继承触发控件的字体。还需全部工作区逐选择器核对。 |
+| C06 字体 | 部分完成 | 自定义选择器继续复用公共字体角色。资源版本改为内容摘要：`foundation.browser_assets.StaticAssetVersioner` 计算样式表的 `@import` 闭包摘要，`tools/scripts/maintenance/asset_revisions.py` 重写全部 340 处引用，字体入口与五个 chunk 共享同一世代，`test_typography_contract.py` 的单一世代契约恢复通过。剩余：全部工作区逐选择器核对。 |
 | C07 表格与工作区 | 部分完成 | 多个业务页复用表格或分页组件。还需剩余筛选、排序及工作区对齐验收。 |
 | C08 Markdown | 部分完成 | 已有公共 Markdown 入口。还需所有显示和导出入口的渲染、清理与安全验收。 |
-| D01 残留清理 | 部分完成 | 已删除重复的工单快照逐条写入、套件 APK 复制路径、Redmine 门禁的两处历史兼容分支和无引用的 SSH 异步连接助手；第一方 Python 顶层符号没有零引用项。JS、CSS、旧 Mock 和兼容分支的全仓排查未完成。 |
-| D02 架构门禁 | 部分完成 | 公共 transport、SQL、SSH、生命周期、文件行数等已有检查。独立工作区新增实际页面与脚本路由的公共依赖、执行顺序及重复加载检查。各门禁的例外清单未逐条复核有效性。 |
+| D01 残留清理 | 部分完成 | 已删除重复的工单快照逐条写入、套件 APK 复制路径、Redmine 门禁的两处历史兼容分支和无引用的 SSH 异步连接助手。本轮删除：手写 `?v=` 日期标签（340 处改为内容摘要）、非 PDF 解析的空正文兜底、内联密钥读取与 assistant URL 的重复解析。剩余：CSS 旧选择器、旧 Mock 与兼容分支的全仓排查未完成。 |
+| D02 架构门禁 | 部分完成 | 公共 transport、SQL、SSH、生命周期、文件行数等已有检查；本轮新增资源版本（`test_asset_revisions.py`）、原始子进程登记（`test_shell_execution_boundary.py`）、前端请求作用域（`test_frontend_request_scope.py`）与运行时配置访问（`test_runtime_env_access.py`）四项门禁。剩余：各门禁既有例外清单未逐条复核有效性。 |
 | D03 文档一致性 | 部分完成 | 超时链路、统一诊断指南、本记录及架构总览中的失效路径已与当前实现同步。还需对照全仓接口、架构图和操作指导图。 |
 | D04 同提交验收 | 待实机 | 已在 Runner 主机执行隔离 Chromium、真实 HTTP/WebSocket 及定向回归。还需最终提交的完整 CI、生产认证会话、真实设备和 24 小时稳定性报告。 |
 
