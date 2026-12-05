@@ -253,6 +253,9 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn("appearance: base-select", controls)
         self.assertIn("::picker(select)", controls)
         self.assertIn("inline-size: anchor-size(width)", controls)
+        self.assertIn("calc(var(--ui-select-leading-inset) - var(--ui-native-select-inset))", controls)
+        self.assertIn("padding-inline-start: var(--ui-select-leading-inset);", controls)
+        self.assertNotIn("padding-inline: var(--ui-field-content-inset, var(--ui-field-inset));", controls.split("::picker(select) {", 1)[1])
         self.assertIn("padding: var(--ui-content-inset)", foundations)
         for source, selector in ((common, ".page-header-actions .header-host-select"),
                                  (common, ".log-text"), (page, "#apk-task-history")):
@@ -511,6 +514,7 @@ class UiSizingContractTests(unittest.TestCase):
             "control-height-dense": 28,
             "field-inset": 8,
             "field-inset-compact": 4,
+            "select-leading-inset": 4,
             "content-inset": 8,
             "native-select-inset": 4,
             "field-multiline-padding-block": 6,

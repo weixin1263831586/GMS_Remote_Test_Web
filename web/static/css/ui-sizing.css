@@ -9,6 +9,8 @@
     /* Content geometry is independent of the outer control height. */
     --ui-field-inset: 8px;
     --ui-field-inset-compact: 4px;
+    /* Test workspace is the reference for every visible single-select label. */
+    --ui-select-leading-inset: 4px;
     --ui-native-select-inset: 4px; /* Legacy native picker label inset */
     --ui-content-inset: 8px; /* Log, file preview and terminal content surface */
     --ui-select-option-height: var(--ui-control-height-dense);

@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
 @import url("/static/css/theme.css?v=20261201-compact-table-cells");
 @import url("/static/css/apk-analysis.css?v=20261201-compact-table-cells");
-@import url("/static/css/form-controls.css?v=20261205-content-insets-v7");
+@import url("/static/css/form-controls.css?v=20261205-select-leading-v8");
 
 * {
     margin: 0;
@@ -1106,7 +1106,8 @@ body {
 .device-group-toolbar select.btn-xxs {
     min-height: var(--ui-control-height-dense);
     height: var(--ui-control-height-dense);
-    padding: 0 6px;
+    padding-block: 0;
+    padding-inline-end: var(--ui-button-inset-compact);
 
 }
 

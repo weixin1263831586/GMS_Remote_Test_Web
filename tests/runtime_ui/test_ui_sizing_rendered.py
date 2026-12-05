@@ -91,7 +91,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 with self.subTest(role=pair["role"]):
                     field, select = pair["input"], pair["select"]
                     self.assertEqual(field["start"], 4 if pair["role"] == "compact" else 8, pair)
-                    self.assertEqual(select["start"] + (0 if select["appearance"] == "base-select" else 4), field["start"], pair)
+                    self.assertEqual(select["start"] + (0 if select["appearance"] == "base-select" else 4), 4, pair)
                     self.assertEqual(field["top"], field["bottom"], pair)
                     self.assertEqual(select["top"], select["bottom"], pair)
                     self.assertAlmostEqual(field["height"], select["height"], delta=1)
@@ -107,7 +107,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual(result["multiline"]["bottom"], 6)
             self.assertEqual(result["multiple"]["start"], 8)
             self.assertGreater(result["multiple"]["height"], 32)
-            self.assertEqual(result["singleSize"]["start"], 8 if result["singleSize"]["appearance"] == "base-select" else 4)
+            self.assertEqual(result["singleSize"]["start"], 4 if result["singleSize"]["appearance"] == "base-select" else 0)
             for control in result["pager"]:
                 self.assertEqual(control["height"], 28, result["pager"])
                 self.assertEqual(control["top"], 0)
@@ -126,12 +126,24 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         css = Path(__file__).resolve().parents[2] / "web/static/css"
         try:
             page.set_content("""
-                <div class="page-header-actions" style="justify-content:flex-end"><select id="worker" class="header-host-select entry-field">
+                <div class="page-header-actions" style="justify-content:flex-end"><select id="reports-worker-filter" class="header-host-select entry-field">
                     <option value="a">ats-worker-controller-with-long-name</option><option value="b">ats-worker-118</option>
                 </select></div>
-                <div class="ui-form--dense"><div class="form-row"><select id="compact" class="combo-box">
-                    <option value="a">Android</option><option value="b">Linux</option>
+                <div class="page-header-actions"><select id="suite-worker-select" class="header-host-select entry-field">
+                    <option value="a">ats-worker-controller</option><option value="b">ats-worker-118</option>
+                </select></div>
+                <div class="page-header-actions"><select id="apk-task-history" class="entry-field" style="width:330px">
+                    <option value="a">暂无历史任务</option><option value="b">APK task</option>
+                </select></div>
+                <div class="ui-form--dense"><div class="form-row"><select id="cluster-worker" class="combo-box" style="width:200px">
+                    <option value="a">ats-worker-controller</option><option value="b">ats-worker-118</option>
                 </select></div></div>
+                <div class="ui-dashboard"><select id="dashboard-select">
+                    <option value="a">Android</option><option value="b">Linux</option>
+                </select></div>
+                <div><select id="unclassed-select">
+                    <option value="a">Android</option><option value="b">Linux</option>
+                </select></div>
                 <div class="log-text">system log</div>
                 <pre class="ui-log-content">history</pre>
                 <pre class="ui-file-preview">file</pre>
@@ -141,7 +153,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                              "ui-foundations.css", "ui-sizing.css"):
                 page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
             self.assertTrue(page.evaluate("CSS.supports('appearance', 'base-select') && CSS.supports('selector(::picker(select))')"))
-            for selector, inset in (("#worker", 8), ("#compact", 4)):
+            for selector in ("#cluster-worker", "#reports-worker-filter", "#suite-worker-select",
+                             "#apk-task-history", "#dashboard-select", "#unclassed-select"):
+                inset = 4
                 control = page.locator(selector)
                 control.click()
                 page.wait_for_function("(selector) => document.querySelector(selector).matches(':open')", arg=selector)
@@ -168,6 +182,32 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 self.assertEqual(control.input_value(), "b")
             for selector in (".log-text", ".ui-log-content", ".ui-file-preview", ".ui-terminal-content"):
                 self.assertEqual(page.locator(selector).evaluate("el => getComputedStyle(el).padding"), "8px", selector)
+        finally:
+            page.close()
+
+
+    def test_actual_shell_selects_use_test_workspace_leading_inset(self):
+        """Check the four real Shell markup roles, including disabled/empty state."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width in (1920, 1792, 1440, 960, 390):
+                page.set_viewport_size({"width": width, "height": 856})
+                metrics = page.evaluate("""() => {
+                    const ids = ['cluster-worker', 'reports-worker-filter', 'apk-task-history', 'suite-worker-select'];
+                    return ids.map(id => {
+                        const el = document.getElementById(id);
+                        if (!el) throw Error('Missing select: ' + id);
+                        const c = getComputedStyle(el);
+                        return {id, appearance: c.appearance, start: parseFloat(c.paddingInlineStart),
+                                option: parseFloat(getComputedStyle(el.options[0]).paddingInlineStart)};
+                    });
+                }""")
+                for item in metrics:
+                    with self.subTest(width=width, select=item["id"]):
+                        self.assertEqual(item["appearance"], "base-select", item)
+                        self.assertEqual(item["start"], 4, item)
+                        self.assertEqual(item["option"], 4, item)
         finally:
             page.close()
 

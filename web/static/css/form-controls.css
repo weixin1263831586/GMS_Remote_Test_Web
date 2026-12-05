@@ -123,10 +123,12 @@
     border-radius: var(--ui-radius-control); background: var(--ui-field-bg, var(--darker-bg)); color: var(--text-primary);
 }
 :where(.ui-standalone-controls,.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height: var(--ui-control-height); }
-/* Native picker fallback for browsers without customizable select. */
-select:is(.entry-field,.combo-box):not([multiple]):is(:not([size]),[size="1"]),
-:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.ui-pagination-footer,.modal-form-row,.host-workspace-pane-header) select:not([multiple]):is(:not([size]),[size="1"]) {
-    --ui-field-leading-inset: max(0px, calc(var(--ui-field-content-inset, var(--ui-field-inset)) - var(--ui-native-select-inset)));
+/* Visible single selects use the test workspace's leading inset, regardless
+   of the surrounding form density. Legacy native pickers keep their intrinsic
+   label offset. Multiple/listbox and invisible icon triggers stay unchanged. */
+select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) {
+    --ui-field-leading-inset: max(0px, calc(var(--ui-select-leading-inset) - var(--ui-native-select-inset)));
+    padding-inline-start: var(--ui-field-leading-inset);
 }
 :where(.ui-standalone-controls,.modal-form-row) textarea, textarea.entry-field,
 select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
@@ -283,16 +285,12 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
    Chromium's customizable picker removes the UA label offset and exposes
    option geometry. Icon-only selects retain their native invisible trigger. */
 @supports (appearance: base-select) and selector(::picker(select)) {
-    :is(select.entry-field, select.combo-box, .ui-standalone-controls select,
-        .ui-dashboard select, .ui-data-table-controls select, .tech-dialog select,
-        .ui-pagination-footer select, .modal-form-row select, .host-workspace-pane-header select):not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) {
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) {
         appearance: base-select;
         --ui-native-select-inset: 0px;
         gap: var(--ui-control-icon-gap-compact);
     }
-    :is(select.entry-field, select.combo-box, .ui-standalone-controls select,
-        .ui-dashboard select, .ui-data-table-controls select, .tech-dialog select,
-        .ui-pagination-footer select, .modal-form-row select, .host-workspace-pane-header select):not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select)::picker(select) {
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select)::picker(select) {
         appearance: base-select;
         box-sizing: border-box;
         padding: 0;
@@ -311,7 +309,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         box-sizing: border-box;
         min-block-size: var(--ui-select-option-height);
         padding-block: 0;
-        padding-inline: var(--ui-field-content-inset, var(--ui-field-inset));
+        padding-inline-start: var(--ui-select-leading-inset);
+        padding-inline-end: var(--ui-field-content-inset, var(--ui-field-inset));
         align-items: center;
         white-space: normal;
         overflow-wrap: anywhere;
