@@ -154,6 +154,37 @@ def _css_leaf_rules(css):
             cursor = token.end()
 
 
+# Literal adjacent search field/button markup, including HTML emitted in JS/Python.
+# Complex queries without an existing input/Enter trigger are not redundant.
+_SEARCH_PAIR = re.compile(
+    r"<input\b(?P<field>[^<>]*?)>\s*(?:<!--.*?-->\s*)?"
+    r"<button\b(?P<button>[^<>]*?)>(?P<label>.*?)</button\s*>",
+    re.I | re.S,
+)
+_SEARCH_INTENT = re.compile(r"\btype\s*=\s*['\"]search['\"]|搜索|筛选|检索|search|query", re.I)
+_SEARCH_TRIGGER = re.compile(
+    r"\b(?:data-input|oninput)\s*=\s*['\"]"
+    r"|\bdata-key\s*=\s*['\"][^'\"]*(?:Enter|13)[^'\"]*['\"]"
+    r"|\bdata-keydown\s*=\s*['\"][^'\"]*SearchKeydown['\"]"
+    r"|\bonkeydown\s*=\s*['\"][^'\"]*(?:Enter|keyCode\s*===?\s*13)",
+    re.I,
+)
+
+
+def _redundant_search_buttons(source):
+    """Reject literal duplicate submit controls, not independent clear/refresh actions."""
+    for match in _SEARCH_PAIR.finditer(source):
+        field = match["field"]
+        label = re.sub(r"<[^>]*>", "", match["label"]).strip()
+        if label not in {"搜索", "查询", "检索", "Search"}:
+            continue
+        if not _SEARCH_INTENT.search(field) or not _SEARCH_TRIGGER.search(field):
+            continue
+        if re.search(r"\brole\s*=\s*['\"]tab['\"]", match["button"], re.I):
+            continue
+        yield source.count("\n", 0, match.start()) + 1
+
+
 class UiSizingContractTests(unittest.TestCase):
     def test_entrypoint_loaded_exactly_once_everywhere(self):
         for path in ENTRYPOINTS:
@@ -550,6 +581,35 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn('data-keydown="submitCaseSearch" data-key="Enter"', redmine)
         self.assertNotIn('data-click="loadCases">搜索', redmine)
         self.assertNotIn(".suite-search-submit", (CSS / "other-workspaces.css").read_text(encoding="utf-8"))
+
+    def test_tracked_sources_have_no_redundant_ordinary_search_buttons(self):
+        failures = []
+        for path in _tracked_ui_sources():
+            if path.suffix == ".css":
+                continue
+            source = (ROOT / path).read_text(encoding="utf-8")
+            failures.extend(f"{path}:{line}: redundant search submit button"
+                            for line in _redundant_search_buttons(source))
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_search_button_scanner_distinguishes_search_and_other_operations(self):
+        rejected = (
+            '<input type="search" data-input="filterList"><button>搜索</button>',
+            '<input placeholder="搜索文件" data-keydown="searchFiles" data-key="Enter">\n<button>查询</button>',
+            '<input id="file-search" data-keydown="handleSuiteFileSearchKeydown"><button><svg></svg> 搜索</button>',
+            '<input placeholder="检索" data-input="runSearch"><!-- shared --><button>检索</button>',
+        )
+        accepted = (
+            '<input placeholder="搜索" data-keydown="search" data-key="Enter"><button>清除</button>',
+            '<input type="search" data-input="filter"><button>刷新</button>',
+            '<input placeholder="Gerrit query"><button>查询</button>',
+            '<input placeholder="搜索" data-input="filter"><button role="tab">查询</button>',
+            '<input placeholder="搜索" data-input="filter">',
+        )
+        for source in rejected:
+            self.assertTrue(list(_redundant_search_buttons(source)), source)
+        for source in accepted:
+            self.assertFalse(list(_redundant_search_buttons(source)), source)
 
     def test_workspace_sidebar_roles(self):
         for filename, selector in (
