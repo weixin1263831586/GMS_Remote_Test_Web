@@ -194,6 +194,9 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
         """Exercise the real Shell and child shortcut listeners; reload via Chromium CDP."""
         page = self.new_page()
         try:
+            # The isolated Controller cannot resolve a host user for the probe,
+            # which would otherwise open the username prompt over the frame.
+            page.add_init_script("localStorage.setItem('gms_username_127.0.0.1', 'ui-admin')")
             self.goto_shell(page)
             page.evaluate("switchPage('architecture', null)")
             frame = page.frame_locator('#architecture-iframe')

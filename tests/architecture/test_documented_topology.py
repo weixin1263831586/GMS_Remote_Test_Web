@@ -114,7 +114,7 @@ def test_architecture_page_script_is_external_for_strict_csp():
     shared = (ROOT / 'web/static/js/embedded-workspace.js').read_text(encoding='utf-8')
     assert '/static/js/embedded-workspace.js' in content
     assert content.index('/static/js/embedded-workspace.js') < content.index('/static/js/pages/architecture-view.js')
-    for token in ('ArrowLeft', 'ArrowRight', 'aria-selected', 'sessionStorage'):
+    for token in ('ArrowLeft', 'ArrowRight', 'aria-selected', 'gmsPrivateSessionStorage'):
         assert token in script
     for token in ('ArrowUp', 'ArrowDown', 'embedded-focus-active-tab', 'embedded-sidebar-arrow'):
         assert token in shared

@@ -1506,10 +1506,14 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                         max(centers), min(centers), delta=1.5,
                         msg=f"{name} 页右上角 {group['group']} 组竖直中线不一致: {boxes}",
                     )
-                    # 同组控件之间不留空隙：相邻控件左边缘 = 前一个右边缘。
+                    # 同组控件之间不留空隙；只有右端共享主机字段与其前面的
+                    # 筛选项之间保留公共 8px 间距（不受前面控件增减影响）。
                     for left, right in itertools.pairwise(boxes):
+                        allowed_gap = 8 if (
+                            name == "apk-analysis" or right["text"].startswith("主机")
+                        ) else 0
                         self.assertAlmostEqual(
-                            left["x"] + left["w"] + (8 if name == "apk-analysis" else 0),
+                            left["x"] + left["w"] + allowed_gap,
                             right["x"], delta=1,
                             msg=f"{name} 页右上角 {group['group']} 组内"
                                 f"「{left['text']}」与「{right['text']}」之间存在空隙",
@@ -1524,12 +1528,14 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             for selector, _label in (
                 ('#page-notes [data-click="kbNewDoc"]', "新文档"),
                 ('#page-notes #kb-search-input', "全库搜索输入框"),
-                ('#page-notes [data-click="kbSearch"]', "搜索按钮"),
                 ('#page-notes [data-click="kbOpenUpload"]', "上传文件入库"),
             ):
                 locator = page.locator(selector)
                 expect(locator).to_have_count(1)
                 expect(locator).to_be_visible()
+            # 全库搜索是原生搜索框（输入即检索），不再提供单独的搜索按钮。
+            expect(page.locator('#page-notes #kb-search-input')).to_have_attribute('type', 'search')
+            expect(page.locator('#page-notes [data-click="kbSearch"]')).to_have_count(0)
             # Save is intentionally hidden until a manual document enters edit mode.
             expect(page.locator('#page-notes [data-click="kbSaveDoc"]')).to_have_count(1)
             # desktop/terminal 单机状态条：先按项目约定初始化工作区，再等

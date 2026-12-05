@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from starlette.requests import Request
+
 from features.system import api, gms_assistant_proxy
 
 
@@ -148,7 +150,11 @@ const route = "/public/agents/:agentId/chat";"""
         with patch.object(api.os.path, "exists", return_value=True), patch(
             "builtins.open", side_effect=open_by_path
         ), patch.object(api.config_manager, "load_config", return_value=config):
-            response = asyncio.run(api.get_architecture())
+            # The route wraps the page with the shared browser session runtime,
+            # which needs the request's authenticated identity.
+            request = Request({"type": "http", "method": "GET", "path": "/architecture",
+                               "headers": [], "query_string": b""})
+            response = asyncio.run(api.get_architecture(request))
 
         body = response.body.decode("utf-8")
         self.assertIn("build&lt;primary&gt;", body)

@@ -865,7 +865,8 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         self.assertRegex(
             main_text,
-            r'<label data-multi-host-control[^>]*>主机\s*<select id="suite-worker-select"[^>]+disabled[^>]*>\s*<option value="">正在加载主机',
+            r'<label (?=[^>]*data-multi-host-control)[^>]*>主机\s*'
+            r'<select id="suite-worker-select"[^>]+disabled[^>]*>\s*<option value="">正在加载主机',
         )
         self.assertIn("_suiteWorkerSelectorPromise", navigation_text)
         self.assertRegex(main_text, r'<input type="url" id="gms-assistant-url"[^>]*autocomplete="off"')

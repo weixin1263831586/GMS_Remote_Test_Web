@@ -159,6 +159,24 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 control = page.locator(selector)
                 control.click()
                 page.wait_for_function("(selector) => document.querySelector(selector).matches(':open')", arg=selector)
+                # Chromium animates the customizable picker open; measuring while
+                # it runs yields fractional insets. Wait for the animation and for
+                # two identical readings before asserting exact geometry.
+                page.evaluate("""() => Promise.all(
+                    document.getAnimations({subtree: true}).map(a => a.finished.catch(() => {})))""")
+                page.wait_for_function(
+                    """selector => {
+                        const el = document.querySelector(selector);
+                        const read = () => {
+                            const c = getComputedStyle(el), box = el.getBoundingClientRect();
+                            return [c.paddingInlineStart, box.width, box.height].join('|');
+                        };
+                        const first = read();
+                        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(
+                            () => resolve(read() === first))));
+                    }""",
+                    arg=selector,
+                )
                 metrics = control.evaluate("""el => {
                     const option = el.options[0], c = getComputedStyle(el), o = getComputedStyle(option);
                     const box = el.getBoundingClientRect(), row = option.getBoundingClientRect();
@@ -262,13 +280,26 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         css = Path(__file__).resolve().parents[2] / "web/static/css"
         feature_css = css.parents[2] / "features/redmine/ui/page.css"
         try:
+            # Mirror the served Redmine document: the filter bar select takes its
+            # text role from the redmine UI root, which the picker inherits.
             page.set_content("""
+                <html lang="zh-CN" class="loading-orbit-page ui-dashboard" data-ui-type-root="redmine">
                 <header class="ui-dashboard"><div class="filter-bar">
                     <select id="priorityFilter"><option>全部优先级</option><option>紧急</option></select>
                 </div></header>
+                </html>
             """)
             for filename in (css / "theme.css", feature_css, css / "form-controls.css", css / "ui-sizing.css"):
                 page.add_style_tag(content=filename.read_text(encoding="utf-8"))
+            # Typography is an entrypoint of @import chunks; an injected <style>
+            # cannot resolve them, so add the token block and the chunks the
+            # document actually loads.
+            entrypoint = (css / "typography.css").read_text(encoding="utf-8")
+            page.add_style_tag(content="\n".join(
+                line for line in entrypoint.splitlines() if not line.startswith("@import")
+            ))
+            for chunk in sorted((css / "typography").glob("*.css")):
+                page.add_style_tag(content=chunk.read_text(encoding="utf-8"))
             select = page.locator("#priorityFilter")
             self.assertAlmostEqual(select.bounding_box()["width"], 112, delta=1)
             select.click()
