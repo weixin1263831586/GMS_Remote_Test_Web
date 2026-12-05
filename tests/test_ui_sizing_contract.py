@@ -231,6 +231,18 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn("--ui-aoa-config-control-height", sizing)
         self.assertIn(".ui-control.ui-control--dense", sizing)
 
+    def test_shared_field_insets_are_not_overridden_by_shell_base_roles(self):
+        common = (CSS / "common-components.css").read_text(encoding="utf-8")
+        for selector in (".entry-field", ".combo-box", ".input-with-btn .entry-field"):
+            rule = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", common)
+            self.assertIsNotNone(rule, selector)
+            self.assertNotRegex(rule[1], r"\bpadding(?:-[\w-]+)?\s*:")
+        self.assertIn("--ui-field-content-inset: var(--ui-field-inset-compact)", common)
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        self.assertIn("var(--ui-native-select-inset)", controls)
+        self.assertNotIn("--ui-dashboard-field-padding", controls)
+        self.assertNotIn("--ui-dashboard-button-padding", controls)
+
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         self.assertIn("--ui-radius-control: 6px;", source)
@@ -417,6 +429,13 @@ class UiSizingContractTests(unittest.TestCase):
             "page-edge": 8,
             "control-height": 32,
             "control-height-dense": 28,
+            "field-inset": 8,
+            "field-inset-compact": 4,
+            "native-select-inset": 4,
+            "field-multiline-padding-block": 6,
+            "button-inset": 10,
+            "control-icon-gap": 6,
+            "control-icon-size": 16,
             "workspace-toolbar-height": 36,
             "tab-height": 42,
             "tab-height-narrow": 38,

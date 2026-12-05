@@ -9,6 +9,85 @@ from tests.runtime_ui.harness import RuntimeUiHarness
 
 
 class UiSizingRenderedTests(RuntimeUiHarness):
+    def test_shared_control_content_insets_in_chromium(self):
+        """Exercise the shared styles for Shell, standalone and modal roles."""
+        page = self.new_page()
+        css = Path(__file__).resolve().parents[2] / "web/static/css"
+        try:
+            page.set_content("""
+                <style>
+                    * { box-sizing: border-box; margin: 0; padding: 0; }
+                    input, select, button, textarea { font: 12px/1.4 sans-serif; }
+                    [data-pair] { display: flex; align-items: center; gap: 8px; }
+                    [data-pair] > :is(input,select) { width: 180px; flex: none; }
+                </style>
+                <div class="form-row" data-pair="normal">
+                    <input class="entry-field" value="Android">
+                    <select class="combo-box"><option>Android</option></select>
+                </div>
+                <div class="ui-form--dense">
+                    <div class="form-row" data-pair="compact">
+                        <input class="entry-field" value="Android">
+                        <select class="combo-box"><option>Android</option></select>
+                    </div>
+                </div>
+                <div class="ui-standalone-controls" data-pair="standalone">
+                    <input value="Android"><select><option>Android</option></select>
+                </div>
+                <div class="ui-dashboard" data-pair="dashboard">
+                    <input value="Android"><select><option>Android</option></select>
+                </div>
+                <div class="ui-data-table-controls" data-pair="data-table">
+                    <input value="Android"><select><option>Android</option></select>
+                </div>
+                <div class="tech-dialog" data-pair="dialog">
+                    <input value="Android"><select><option>Android</option></select>
+                </div>
+                <div class="input-with-btn" id="compound">
+                    <input class="entry-field" value="Android"><button class="btn-small">刷新</button>
+                </div>
+                <div class="ui-standalone-controls">
+                    <textarea id="multiline">Android</textarea>
+                </div>
+            """)
+            for filename in ("form-controls.css", "common-components.css", "ui-foundations.css",
+                             "modal-tech-dialogs.css", "ui-sizing.css"):
+                page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
+            result = page.evaluate("""() => {
+                const measure = node => {
+                    const css = getComputedStyle(node);
+                    const rect = node.getBoundingClientRect();
+                    return {start: parseFloat(css.paddingInlineStart),
+                        top: parseFloat(css.paddingTop), bottom: parseFloat(css.paddingBottom),
+                        height: rect.height, center: (rect.top + rect.bottom) / 2};
+                };
+                return {
+                    pairs: [...document.querySelectorAll('[data-pair]')].map(row => ({
+                        role: row.dataset.pair, input: measure(row.querySelector('input')),
+                        select: measure(row.querySelector('select'))
+                    })),
+                    compound: [...document.querySelector('#compound').children].map(measure),
+                    multiline: measure(document.querySelector('#multiline')),
+                };
+            }""")
+            for pair in result["pairs"]:
+                with self.subTest(role=pair["role"]):
+                    field, select = pair["input"], pair["select"]
+                    self.assertEqual(field["start"], 4 if pair["role"] == "compact" else 8, pair)
+                    self.assertEqual(select["start"] + 4, field["start"], pair)
+                    self.assertEqual(field["top"], field["bottom"], pair)
+                    self.assertEqual(select["top"], select["bottom"], pair)
+                    self.assertAlmostEqual(field["height"], select["height"], delta=1)
+                    self.assertAlmostEqual(field["center"], select["center"], delta=1)
+            field, button = result["compound"]
+            self.assertEqual(field["height"], 28)
+            self.assertEqual(button["height"], 28)
+            self.assertAlmostEqual(field["center"], button["center"], delta=1)
+            self.assertEqual(result["multiline"]["top"], 6)
+            self.assertEqual(result["multiline"]["bottom"], 6)
+        finally:
+            page.close()
+
     def test_all_shell_headers_reserve_control_height_without_frame_overlap(self):
         page = self.new_page()
         evidence = {}
