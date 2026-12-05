@@ -239,6 +239,15 @@ def create_lifespan(services: AppServices):
         with controller_process_lock(services.settings.data_root):
             app.state.services = services
             initialize_runtime_data(services)
+            # The Controller owns the runtime lock before accepting requests.
+            # Unfinished diagnosis receipts belong to the previous instance.
+            from features.diagnosis import DiagnosisRepository
+
+            interrupted = DiagnosisRepository(
+                services.settings.data_root / 'diagnosis' / 'runs.sqlite3'
+            ).reconcile_interrupted()
+            if interrupted:
+                logger.info('Diagnosis startup reconciliation closed %s interrupted run(s)', interrupted)
             # 证据抓取中断对账：重启后无执行者的 queued/fetching/
             # downloading 快照推进到 interrupted 终态，避免 wait_for_snapshot
             # 与状态轮询永久等待；失败绝不阻断启动。

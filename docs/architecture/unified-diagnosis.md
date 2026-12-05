@@ -41,3 +41,5 @@ _analyze_one 经 run_diagnosis 执行必需预采集与原 Analyzer，保留既�
 稳定 Report ID 的任务写入 owner/actor 隔离 SQLite receipt，返回 diagnosis_id；
 GET /api/reports/diagnosis/{diagnosis_id} 重验当前报告权限，只返回历史状态，
 不重复保存原文。未实现跨证据版本自动复用、租约恢复、Redmine 账本持久化统一。
+
+Controller 在持有运行目录排他锁的启动阶段对账上次进程遗留的 running 诊断收据，标记 failed 并明确记录 controller_restart 中断原因；不会重放模型请求或将未完成诊断伪装成成功。终态收据及属主/actor 访问约束保持不变。

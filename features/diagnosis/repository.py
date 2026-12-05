@@ -55,8 +55,24 @@ class DiagnosisRepository:
             if updated.rowcount != 1:
                 raise ValueError("Diagnosis receipt not running or not owned")
 
+    def reconcile_interrupted(self) -> int:
+        """Called at Controller startup under the exclusive data-root lock.
+
+        No diagnosis is resumed: the evidence providers and model invocation
+        belonged to the previous process. Preserve completed receipts.
+        """
+        if not validate_transition("diagnosis", "running", "failed"):
+            raise RuntimeError("Diagnosis recovery transition is not registered")
+        with connect_sqlite(self.path) as conn:
+            result = conn.execute(
+                "UPDATE diagnosis_runs SET status='failed',finished_at=?,result_json=? "
+                "WHERE status='running'",
+                (utc_iso(), json.dumps({"reason": "controller_restart", "interrupted": True})),
+            )
+            return result.rowcount
+
     def get(self, identifier: str, owner_id: str, actor_id: str) -> dict | None:
-        with closing(open_write_sqlite(self.path)) as conn:
+        with connect_readonly(self.path) as conn:
             row = conn.execute("SELECT * FROM diagnosis_runs WHERE diagnosis_id=? AND owner_id=? AND actor_id=?",
                                (identifier, owner_id, actor_id)).fetchone()
         if row is None:
