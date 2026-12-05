@@ -916,8 +916,13 @@ body {
     max-width: 160px;
     box-sizing: border-box;
 }
-#page-test-suites .page-header-actions label[data-multi-host-control] {
+/* Shared rightmost host field: preceding filters do not change its anchor. */
+.page-header-actions:has(> .ui-header-host-field) {
+    gap: var(--ui-spacing-sm);
+}
+.page-header-actions > .ui-header-host-field {
     color: var(--text-secondary);
+    flex: 0 0 auto;
 }
 .page-header-actions .header-host-select {
     width: var(--ui-header-host-select-width);

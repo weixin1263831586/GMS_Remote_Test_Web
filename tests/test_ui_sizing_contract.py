@@ -496,6 +496,18 @@ class UiSizingContractTests(unittest.TestCase):
                 if any(name in selector for name in selectors):
                     self.assertNotRegex(body, r"(?:^|;)\s*(?:min-height|height|padding(?:-[\w-]+)?|margin(?:-[\w-]+)?|gap)\s*:", selector)
 
+
+    def test_reports_and_suite_header_host_fields_use_shared_role(self):
+        common = (CSS / "common.css").read_text(encoding="utf-8")
+        self.assertIn(".page-header-actions > .ui-header-host-field {", common)
+        self.assertNotIn("#page-test-suites .page-header-actions label[data-multi-host-control]", common)
+        reports = (ROOT / "web/shell/pages/reports.html").read_text(encoding="utf-8")
+        suites = (ROOT / "web/shell/pages/test-suites.html").read_text(encoding="utf-8")
+        self.assertLess(reports.index('id="filter-user-checkbox"'), reports.index('id="reports-worker-filter"'))
+        for page in (reports, suites):
+            self.assertIn('class="ui-header-host-field', page)
+            self.assertIn('class="header-host-select entry-field"', page)
+
     def test_workspace_sidebar_roles(self):
         for filename, selector in (
             ("workspace-panels.css", ".agent-layout.agent-layout-with-sessions"),

@@ -1,11 +1,11 @@
 <div class="container page-content page-ui-rework" id="page-reports">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📊</span> 报告管理{% include 'components/page-header-actions.html' %}
-                <label class="reports-host-filter">主机
-                    <select id="reports-worker-filter" class="header-host-select entry-field" data-change="switchReportsWorker"><option value="">全部 Worker</option></select>
-                </label>
                 <label>
                     <input type="checkbox" id="filter-user-checkbox" data-change="toggleUserReports">
                     查看本用户报告
+                </label>
+                <label class="ui-header-host-field reports-host-filter">主机
+                    <select id="reports-worker-filter" class="header-host-select entry-field" data-change="switchReportsWorker"><option value="">全部 Worker</option></select>
                 </label>
             {% include 'components/page-header-end.html' %}
 
