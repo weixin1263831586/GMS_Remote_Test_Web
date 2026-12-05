@@ -15,6 +15,7 @@ import requests
 from features.kkagent import build_chat_request, parse_response_text, post_chat
 from features.redmine.analysis import AI_MODEL_MAX_TOKENS, AI_MODEL_TIMEOUT, _truncate
 from features.redmine.config import config_manager
+from foundation import runtime_env
 
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ class IssueModelAnalysis:
         config = config_manager.load_config().get("ai_models", {}) or {}
         env_base_url = os.getenv("ANTHROPIC_BASE_URL", "").strip()
         env_model = os.getenv("ANTHROPIC_MODEL", "").strip()
-        env_token = os.getenv("ANTHROPIC_AUTH_TOKEN", "").strip()
+        env_token = runtime_env.anthropic_auth_token()
         if not (env_base_url or env_model or env_token):
             self._ai_config_cache = config
             return config

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import re
 import resource
 import threading
 from collections import defaultdict
 from typing import Any
 
+from foundation import runtime_env
 from foundation.automation_port import get_worker_status
 
 
@@ -89,4 +89,4 @@ def render_metrics() -> str:
 
 
 def metrics_token() -> str:
-    return os.getenv("GMS_METRICS_TOKEN", "").strip()
+    return runtime_env.metrics_token()

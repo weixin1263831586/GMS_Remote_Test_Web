@@ -19,6 +19,7 @@ from features.auth import (
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
 )
+from foundation import runtime_env
 from foundation.error_model import ApiError
 from foundation.gms_assistant_url import normalize_assistant_url
 from foundation.private_config import atomic_write_json
@@ -220,7 +221,7 @@ async def update_external_services_config(
         url = normalize_assistant_url(str(req.get("gms_assistant_url") or "").strip())
     except ValueError as exc:
         return error_response(str(exc), status_code=400)
-    if os.getenv("GMS_ASSISTANT_URL", "").strip():
+    if runtime_env.assistant_url_override():
         return error_response("GMS_ASSISTANT_URL 环境变量已覆盖运行时配置", status_code=409)
     external = dict(config_manager.load_config().get("external_services") or {})
     external["gms_assistant_url"] = url

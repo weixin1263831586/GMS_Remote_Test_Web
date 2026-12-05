@@ -13,7 +13,6 @@ Split out of ``api.py`` to keep the system router reviewable
 
 import asyncio
 import logging
-import os
 import re
 from urllib.parse import urlparse
 
@@ -26,6 +25,7 @@ from fastapi.responses import (
 )
 from yarl import URL
 
+from foundation import runtime_env
 from foundation.browser_assets import version_browser_assets
 from foundation.config import config_manager
 from foundation.gms_assistant_url import (
@@ -137,7 +137,7 @@ def _gms_assistant_boot_shell() -> str:
 
 def _gms_assistant_entry_url() -> str:
     """Resolve the full entry URL from environment or product config."""
-    env_url = str(os.getenv("GMS_ASSISTANT_URL") or "").strip()
+    env_url = runtime_env.assistant_url_override()
     if env_url:
         return env_url.rstrip("/")
     config = config_manager.load_config()
@@ -171,7 +171,7 @@ async def gms_assistant_entry():
 
 def _gms_assistant_api_key() -> str:
     """Return the server-side API key used by the Assistant upstream."""
-    env_key = str(os.getenv("GMS_ASSISTANT_API_KEY") or "").strip()
+    env_key = runtime_env.assistant_api_key()
     if env_key:
         return env_key
     external = config_manager.load_config().get("external_services") or {}
@@ -184,9 +184,8 @@ def _cleartext_assistant_key_allowed() -> bool:
     Off by default: anyone able to read that segment can replay the key
     against the Assistant. HTTPS and loopback upstreams never need this.
     """
-    env_value = str(os.getenv("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY") or "").strip().lower()
-    if env_value:
-        return env_value in {"1", "true", "yes", "on"}
+    if runtime_env.env_text("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY"):
+        return runtime_env.env_flag("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY")
     external = config_manager.load_config().get("external_services") or {}
     return external.get("gms_assistant_allow_cleartext_key") is True
 
@@ -526,7 +525,7 @@ def _gms_assistant_dev_proxy_enabled() -> bool:
     set GMS_ASSISTANT_DEV_PROXY=1 when developing against a dev upstream.
     """
 
-    return os.getenv("GMS_ASSISTANT_DEV_PROXY", "").strip() == "1"
+    return runtime_env.env_flag("GMS_ASSISTANT_DEV_PROXY")
 
 
 if _gms_assistant_dev_proxy_enabled():

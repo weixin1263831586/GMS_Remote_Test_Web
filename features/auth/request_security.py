@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from starlette.requests import HTTPConnection
 
+from foundation import runtime_env
 from foundation.runtime_settings import allowed_origins, runtime_environment
 from foundation.security import secrets_equal
 
@@ -33,7 +34,7 @@ def secure_cookies_enabled() -> bool:
 
 def bootstrap_token() -> str:
     """一次性初始化令牌；设置后 /api/auth/setup 必须携带它。"""
-    return os.getenv("GMS_BOOTSTRAP_TOKEN", "").strip()
+    return runtime_env.bootstrap_token()
 
 
 def bootstrap_token_required() -> bool:
