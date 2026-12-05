@@ -290,8 +290,8 @@ class UiSizingContractTests(unittest.TestCase):
             for _, selector, body, line in _css_leaf_rules((CSS / name).read_text(encoding="utf-8")):
                 if not any(role in selector for role in roles):
                     continue
-                for declaration in re.finditer(r"(?:^|;)\\s*(padding(?:-[\\w-]+)?|gap)\\s*:\\s*([^;]+)", body):
-                    self.assertNotRegex(declaration[2], r"(?<![\\w-])(?:[1-9]\\d*|0\\.\\d+)px", (name, line, selector, declaration[0]))
+                for declaration in re.finditer(r"(?:^|;)\s*(padding(?:-[\w-]+)?|gap)\s*:\s*([^;]+)", body):
+                    self.assertNotRegex(declaration[2], r"(?<![\w-])(?:[1-9]\d*|0\.\d+)px", (name, line, selector, declaration[0]))
 
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
