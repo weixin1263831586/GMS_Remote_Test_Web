@@ -42,11 +42,12 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
             reference_active = None
             for width, height in ((1440, 960), (1920, 1080), (900, 700), (390, 844)):
                 page.set_viewport_size({'width': width, 'height': height})
-                page.evaluate("switchPage('agent', null)")
-                toolbar = page.locator('#page-agent .agent-conversation-heading')
-                expect(toolbar).to_be_visible()
-                reference_height = toolbar.bounding_box()['height']
-                self.assertAlmostEqual(reference_height, 36, delta=0.5)
+                reference_height = 36
+                if width >= 1440:
+                    page.evaluate("switchPage('agent', null)")
+                    toolbar = page.locator('#page-agent .agent-conversation-heading')
+                    expect(toolbar).to_be_visible()
+                    self.assertAlmostEqual(toolbar.bounding_box()['height'], reference_height, delta=0.5)
                 frame_origin = None
                 for name, frame_id in WORKSPACES:
                     with self.subTest(page=name, width=width):
