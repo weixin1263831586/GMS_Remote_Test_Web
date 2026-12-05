@@ -43,3 +43,46 @@ async def test_source_collection_precedes_model_and_is_not_version_proof(monkeyp
     assert result["evidence_collection"]["background"] == "empty_or_unavailable"
     assert model.call_args.kwargs["source_candidates"][0]["path"] == "Test.java"
     assert result["read_model"]["conclusion"]["status"] == "possible"
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_receipt_creation_finalizes_committed_run(monkeypatch, tmp_path):
+    import asyncio
+    import threading
+
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / "diagnosis" / "runs.sqlite3")
+    entered, proceed = threading.Event(), threading.Event()
+    identifiers = []
+    original_begin = repository.begin
+
+    def delayed_begin(*args):
+        key = original_begin(*args)
+        identifiers.append(key)
+        entered.set()
+        assert proceed.wait(5)
+        return key
+
+    monkeypatch.setattr(repository, "begin", delayed_begin)
+    monkeypatch.setattr(diagnosis_service, "_diagnosis_repository", lambda: repository)
+    monkeypatch.setattr(diagnosis_service, "require_authenticated_user", lambda _: SimpleNamespace(
+        resource_owner_id="owner", actor_id="actor"))
+    monkeypatch.setattr(diagnosis_service, "principal_has_reports_read", lambda _: True)
+    monkeypatch.setattr(diagnosis_service.test_report_db, "get_report", lambda *a, **k: {"id": "report"})
+    diagnose = AsyncMock()
+    monkeypatch.setattr(diagnosis_service, "_diagnose", diagnose)
+    task = asyncio.create_task(diagnosis_service.diagnose_report(
+        ReportDiagnosisRequest(test_name="test", report_id="report"), object()))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert repository.get(identifiers[0], "owner", "actor")["status"] == "running"
+    finally:
+        proceed.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert repository.get(identifiers[0], "owner", "actor")["status"] == "cancelled"
+    diagnose.assert_not_awaited()

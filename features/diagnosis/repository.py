@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from contextlib import closing
 from pathlib import Path
 
-from foundation.database import open_write_sqlite
+from foundation.database import connect_readonly, connect_sqlite
 from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
 from foundation.timestamps import utc_iso
 
@@ -26,7 +25,7 @@ class DiagnosisRepository:
         self.path = path
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.parent.chmod(0o700)
-        with closing(open_write_sqlite(path)) as conn, conn:
+        with connect_sqlite(path) as conn:
             conn.execute("""CREATE TABLE IF NOT EXISTS diagnosis_runs (
                 diagnosis_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
                 actor_id TEXT NOT NULL, report_id TEXT NOT NULL,
@@ -38,7 +37,7 @@ class DiagnosisRepository:
         if not owner_id or not actor_id or not report_id:
             raise ValueError("Diagnosis receipt requires owner, actor and report")
         identifier = uuid.uuid4().hex
-        with closing(open_write_sqlite(self.path)) as conn, conn:
+        with connect_sqlite(self.path) as conn:
             conn.execute("INSERT INTO diagnosis_runs "
                          "(diagnosis_id,owner_id,actor_id,report_id,status,created_at) "
                          "VALUES (?,?,?,?,?,?)",
@@ -49,7 +48,7 @@ class DiagnosisRepository:
         if not validate_transition("diagnosis", "running", status):
             raise ValueError("Invalid diagnosis transition")
         payload = json.dumps(result, ensure_ascii=False)
-        with closing(open_write_sqlite(self.path)) as conn, conn:
+        with connect_sqlite(self.path) as conn:
             updated = conn.execute("UPDATE diagnosis_runs SET status=?,finished_at=?,result_json=? "
                                    "WHERE diagnosis_id=? AND owner_id=? AND actor_id=? AND status='running'",
                                    (status, utc_iso(), payload, identifier, owner_id, actor_id))

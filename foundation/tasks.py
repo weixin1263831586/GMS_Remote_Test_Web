@@ -106,7 +106,7 @@ async def renew_lease_until_lost(
     while True:
         await asyncio.sleep(interval)
         try:
-            if not await asyncio.to_thread(renew):
+            if not await run_owned_thread(renew):
                 return
         except Exception:
             if on_error is None:

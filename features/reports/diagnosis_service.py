@@ -11,6 +11,7 @@ from features.sdk import search_indexed_source
 from foundation.config import settings
 from foundation.diagnosis_version import report_version_context
 from foundation.redaction import redact_sensitive_text
+from foundation.tasks import run_owned_thread
 
 from .access import principal_has_reports_read
 from .ai_diagnosis import public_provider_error
@@ -58,20 +59,35 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         return await _diagnose(request, http_request, report)
     owner, actor = principal.resource_owner_id, principal.actor_id
     repository = await asyncio.to_thread(_diagnosis_repository)
-    identifier = await asyncio.to_thread(repository.begin, owner, actor, request.report_id)
+    identifier = None
+    status = "failed"
+    receipt = {}
+
+    def begin():
+        nonlocal identifier
+        # Assignment in the owning thread retains the committed receipt ID
+        # even if the HTTP waiter is cancelled before it receives the result.
+        identifier = repository.begin(owner, actor, request.report_id)
+
     try:
+        await run_owned_thread(begin)
         result = await _diagnose(request, http_request, report)
         conclusion = result["read_model"]["conclusion"]
         receipt = {"conclusion_status": conclusion["status"],
                    "version_status": result["source_version_status"],
                    "evidence_collection": result["evidence_collection"]}
+        status = "completed"
     except asyncio.CancelledError:
-        await asyncio.to_thread(repository.finish, identifier, owner, actor, "cancelled", {})
+        status = "cancelled"
         raise
-    except Exception:
-        await asyncio.to_thread(repository.finish, identifier, owner, actor, "failed", {})
-        raise
-    await asyncio.to_thread(repository.finish, identifier, owner, actor, "completed", receipt)
+    finally:
+        if identifier is not None:
+            try:
+                await run_owned_thread(repository.finish, identifier, owner, actor, status, receipt)
+            except Exception:
+                if status == "completed":
+                    raise
+                logger.exception("Failed to finalize diagnosis receipt")
     result["diagnosis_id"] = identifier
     return result
 
