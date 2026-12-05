@@ -920,7 +920,8 @@ body {
     color: var(--text-secondary);
 }
 .page-header-actions .header-host-select {
-    width: 130px;
+    width: var(--ui-header-host-select-width);
+    flex: none;
 }
 .page-header-actions label input[type="checkbox"] { cursor: pointer; }
 

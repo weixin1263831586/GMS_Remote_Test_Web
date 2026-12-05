@@ -174,6 +174,11 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 self.assertGreaterEqual(metrics["rowHeight"], 28, metrics)
                 self.assertAlmostEqual(metrics["startDelta"], 0, delta=1, msg=str(metrics))
                 self.assertAlmostEqual(metrics["triggerWidth"], metrics["pickerWidth"], delta=1, msg=str(metrics))
+                if selector in ("#reports-worker-filter", "#suite-worker-select"):
+                    self.assertAlmostEqual(metrics["triggerWidth"], 200, delta=1, msg=str(metrics))
+                if selector == "#suite-worker-select":
+                    # The real controller label must fit in one 28px row, including the selection mark.
+                    self.assertAlmostEqual(metrics["rowHeight"], 28, delta=1, msg=str(metrics))
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
                     Path(target).mkdir(parents=True, exist_ok=True)

@@ -257,6 +257,9 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIn("padding-inline-start: var(--ui-select-leading-inset);", controls)
         self.assertNotIn("padding-inline: var(--ui-field-content-inset, var(--ui-field-inset));", controls.split("::picker(select) {", 1)[1])
         self.assertIn("padding: var(--ui-content-inset)", foundations)
+        host_rule = common.split(".page-header-actions .header-host-select {", 1)[1].split("}", 1)[0]
+        self.assertIn("width: var(--ui-header-host-select-width);", host_rule)
+        self.assertNotRegex(host_rule, r"width:\s*\d+px")
         for source, selector in ((common, ".page-header-actions .header-host-select"),
                                  (common, ".log-text"), (page, "#apk-task-history")):
             rule = source.split(selector + " {", 1)[1].split("}", 1)[0]
@@ -515,6 +518,7 @@ class UiSizingContractTests(unittest.TestCase):
             "field-inset": 8,
             "field-inset-compact": 4,
             "select-leading-inset": 4,
+            "header-host-select-width": 200,
             "content-inset": 8,
             "native-select-inset": 4,
             "field-multiline-padding-block": 6,
