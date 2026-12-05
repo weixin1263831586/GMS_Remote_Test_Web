@@ -551,7 +551,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 await refresh_devices_websocket(client_id, websocket)
 
             elif isinstance(message_type, str) and message_type in admin_handlers:
-                if is_elevated(websocket, revalidate_session=True):
+                if await asyncio.to_thread(is_elevated, websocket, revalidate_session=True):
                     await admin_handlers[message_type](client_id, websocket, data)
                     continue
                 error = '需要管理员权限'

@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError, record_internal_error
+from foundation.tasks import run_owned_thread
 from foundation.timestamps import local_calendar_date, utc_iso
 
 from .api import (
@@ -254,14 +255,14 @@ async def get_workload_statistics(
         extra_names = []
         if not name:
             try:
-                for run in service.repository.list_runs(10):
+                for run in await run_owned_thread(service.repository.list_runs, 10):
                     assigned_to = str(run.get("assigned_to") or "").strip()
                     if assigned_to:
                         extra_names.append(assigned_to)
             except Exception as exc:
                 logger.debug("Failed to load recent Redmine runs for owner matching: %s", exc, exc_info=True)
         all_names = owner_names + [n for n in extra_names if n]
-        data = service.repository.get_workload_statistics(
+        workload_filters = dict(
             owner_names=all_names,
             stale_days=stale_days,
             list_limit=list_limit,
@@ -269,6 +270,7 @@ async def get_workload_statistics(
             window_days=stats_cfg["window_days"],
             organization_user_map=user_map,
         )
+        data = await run_owned_thread(service.repository.get_workload_statistics, **workload_filters)
         snapshot_refresh_needed = bool(
             snapshot_user_id is not None
             and (
@@ -293,14 +295,7 @@ async def get_workload_statistics(
                 finally:
                     await client.close()
                 if changed:
-                    data = service.repository.get_workload_statistics(
-                        owner_names=all_names,
-                        stale_days=stale_days,
-                        list_limit=list_limit,
-                        display_names=display_names,
-                        window_days=stats_cfg["window_days"],
-                        organization_user_map=user_map,
-                    )
+                    data = await run_owned_thread(service.repository.get_workload_statistics, **workload_filters)
             except Exception as exc:
                 logger.warning(
                     "Failed to refresh Redmine snapshots for user %s: %s",
@@ -339,14 +334,7 @@ async def get_workload_statistics(
                         refresh_errors.append(f"#{issue_id}: {exc}")
                         logger.debug("Personal workload metadata refresh failed for #%s", issue_id, exc_info=True)
                 if refreshed:
-                    data = service.repository.get_workload_statistics(
-                        owner_names=all_names,
-                        stale_days=stale_days,
-                        list_limit=list_limit,
-                        display_names=display_names,
-                        window_days=stats_cfg["window_days"],
-                        organization_user_map=user_map,
-                    )
+                    data = await run_owned_thread(service.repository.get_workload_statistics, **workload_filters)
                 if refresh_errors:
                     data["refresh_warning"] = "部分工单未能从 Redmine 刷新：" + "；".join(refresh_errors[:3])
         if live_stats:
@@ -445,7 +433,8 @@ async def get_resolved_issues_by_date(
         issues = issues[:limit]
     else:
         try:
-            issues = service.repository.get_resolved_issues_by_date(
+            issues = await run_owned_thread(
+                service.repository.get_resolved_issues_by_date,
                 owner_names=owner_names or None, start=start.strip(), end=end.strip(), limit=limit,
             )
         except Exception:

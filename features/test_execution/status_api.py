@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from features.auth import require_identity_context
 from features.devices import get_usb_monitor
-from foundation.error_model import ApiError
+from foundation.error_model import ApiError, sqlite_dependency_error
 from foundation.responses import error_response
 from foundation.task_lifecycle import is_terminal
 
@@ -67,7 +67,10 @@ async def get_status(
         return JSONResponse(content=response)
     except ApiError as exc:
         return exc.to_response()
-    except Exception:
+    except Exception as exc:
+        database_error = sqlite_dependency_error(exc)
+        if database_error:
+            return database_error.to_response()
         logger.exception("Error getting test status")
         return error_response("Internal server error", status_code=500)
 

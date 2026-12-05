@@ -359,7 +359,7 @@ def _websocket_can_write(user: CurrentUser | None) -> bool:
 
 @router.websocket("/ws/{port_key}")
 async def serial_console_websocket(websocket: WebSocket, port_key: str):
-    user, close_code = validate_websocket_request(websocket)
+    user, close_code = await asyncio.to_thread(validate_websocket_request, websocket)
     if close_code is not None:
         await websocket.close(code=close_code)
         return

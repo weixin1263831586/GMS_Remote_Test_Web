@@ -202,7 +202,7 @@ def _authenticate_client_ssh_user(
 
 
 @router.get("/status")
-async def auth_status(request: Request):
+def auth_status(request: Request):
     user = get_authenticated_user(request)
     elevated = is_elevated(request)
     grant = getattr(request.state, "elevation_grant", None) if elevated else None

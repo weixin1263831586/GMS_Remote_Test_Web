@@ -474,7 +474,7 @@ def stop_record_stream(request: Request, serial: str, body: dict[str, Any]):
 @router.websocket("/record/stream/{serial}")
 async def record_stream_ws(websocket: WebSocket, serial: str):
     """投屏数据通道：hello JSON + 原始 [12B 帧头+H.264] 二进制流。"""
-    _user, close_code = validate_websocket_request(websocket)
+    _user, close_code = await asyncio.to_thread(validate_websocket_request, websocket)
     if close_code is not None:
         await websocket.close(code=close_code)
         return

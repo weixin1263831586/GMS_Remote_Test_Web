@@ -508,7 +508,7 @@ async def stop_desktop_vnc(
 @router.websocket("/novnc/novnc/websockify")
 async def novnc_websockify_proxy(websocket: WebSocket):
     """Proxy noVNC websocket through the 5001 origin for Tailscale/remote access."""
-    user, close_code = validate_websocket_request(websocket)
+    user, close_code = await asyncio.to_thread(validate_websocket_request, websocket)
     if close_code:
         await websocket.close(code=close_code)
         return
@@ -539,7 +539,7 @@ async def novnc_websockify_proxy(websocket: WebSocket):
 @router.websocket("/cluster/novnc/{worker_id}/websockify")
 async def cluster_novnc_websockify_proxy(websocket: WebSocket, worker_id: str):
     """Proxy a Worker's noVNC socket through the Controller HTTPS origin."""
-    user, close_code = validate_websocket_request(websocket)
+    user, close_code = await asyncio.to_thread(validate_websocket_request, websocket)
     if close_code:
         await websocket.close(code=close_code)
         return

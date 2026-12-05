@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -301,6 +302,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
 
     @app.middleware('http')
     async def audit_and_security_headers(request, call_next):
+        started_at = time.perf_counter()
         path = request.url.path
         def correlation_id(header: str, prefix: str) -> str:
             supplied = str(request.headers.get(header, '') or '').strip()[:128]
@@ -318,7 +320,12 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         # cookie or anonymous identity (fail closed).
         from features.auth.access import get_authenticated_user
 
-        current_user = get_authenticated_user(request)
+        current_user = None
+        if not path.startswith('/static/') and path != '/api/system/health/live':
+            if request.headers.get('Authorization') or request.cookies.get(AUTH_COOKIE_NAME):
+                current_user = await run_in_threadpool(get_authenticated_user, request)
+            else:
+                current_user = get_authenticated_user(request)
         if current_user:
             request.state.current_user = current_user
 
@@ -335,7 +342,6 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         response_summary = {}
         error_text = None
         response = None
-        started_at = time.perf_counter()
         try:
             try:
                 request_summary = await summarize_audit_request(
@@ -420,7 +426,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 except Exception:
                     response_summary = {'captured': False}
             if final_audit:
-                with suppress(Exception):
+                def write_audit_event():
                     security_audit_logger.log_event(
                         {
                             **audit_request_identity(request),
@@ -461,6 +467,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                             ),
                         }
                     )
+                with suppress(Exception):
+                    await run_in_threadpool(write_audit_event)
             with suppress(Exception):
                 observe_request(
                     request,

@@ -41,6 +41,27 @@ def _dedupe_display_names(names: list[str]) -> list[str]:
 
 class RepositoryQueryMixin:
     def upsert_issue(self, issue: dict[str, Any]) -> None:
+        with sqlite_transaction(self.connect()) as conn:
+            self._upsert_issue(conn, issue)
+
+    def merge_issue_snapshots(self, issues: list[dict[str, Any]], *, resolved: bool = False) -> bool:
+        snapshots = [issue for issue in issues if isinstance(issue, dict) and issue.get("issue_id")]
+        if not snapshots:
+            return False
+        with sqlite_transaction(self.connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for issue in snapshots:
+                row = conn.execute(
+                    "SELECT * FROM redmine_agent_issues WHERE issue_id=?", (int(issue["issue_id"]),),
+                ).fetchone()
+                payload = self._decode_row(row) if row else {}
+                payload.update({key: value for key, value in issue.items() if value is not None})
+                if resolved:
+                    payload["is_resolved"] = 1
+                self._upsert_issue(conn, payload)
+        return True
+
+    def _upsert_issue(self, conn, issue: dict[str, Any]) -> None:
         payload = dict(issue)
         payload["last_scanned_at"] = payload.get("last_scanned_at") or _now()
         json_fields = {"journals_json", "attachments_json", "failures_json", "references_json", "ai_json"}
@@ -59,16 +80,15 @@ class RepositoryQueryMixin:
         ]
         values = [payload.get(col) for col in columns]
         updates = ", ".join(f"{col}=excluded.{col}" for col in columns if col != "issue_id")
-        with sqlite_transaction(self.connect()) as conn:
-            conn.execute(
-                f"""
-                INSERT INTO redmine_agent_issues ({", ".join(columns)})
-                VALUES ({", ".join("?" for _ in columns)})
-                ON CONFLICT(issue_id) DO UPDATE SET {updates}
-                """,
-                values,
-            )
-            self._replace_fts(conn, payload)
+        conn.execute(
+            f"""
+            INSERT INTO redmine_agent_issues ({", ".join(columns)})
+            VALUES ({", ".join("?" for _ in columns)})
+            ON CONFLICT(issue_id) DO UPDATE SET {updates}
+            """,
+            values,
+        )
+        self._replace_fts(conn, payload)
 
     def update_issue_subjects(self, subjects: dict[int, str]) -> int:
         """Subject-only refresh of the local Redmine mirror.

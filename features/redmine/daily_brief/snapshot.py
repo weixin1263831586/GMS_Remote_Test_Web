@@ -15,12 +15,12 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from foundation.tasks import run_owned_thread
 from foundation.timestamps import elapsed_seconds, local_clock, utc_iso
 
 from ..api import get_redmine_service_for_owner
 from ..org_chart import load_redmine_user_map_for_owner
 from ..users import (
-    _merge_issue_snapshot,
     display_names_from_mapping,
     find_user_mapping_for_names,
     name_keys,
@@ -166,7 +166,7 @@ async def _refresh_pending_issue_metadata(
     if not hasattr(client, "fetch_issue_metadata_snapshot"):
         await client.close()
         return False
-    changed = False
+    snapshots = []
     try:
         for issue_id in issue_ids:
             try:
@@ -176,15 +176,10 @@ async def _refresh_pending_issue_metadata(
                     "daily brief metadata refresh failed for issue %s", issue_id
                 )
                 continue
-            _merge_issue_snapshot(
-                service.repository,
-                snapshot,
-                resolved=bool(snapshot.get("is_resolved")),
-            )
-            changed = True
+            snapshots.append(snapshot)
     finally:
         await client.close()
-    return changed
+    return await run_owned_thread(service.repository.merge_issue_snapshots, snapshots)
 
 
 async def revalidate_issue_pending_for_owner(
@@ -389,13 +384,13 @@ async def build_daily_triage_snapshot(
         "list_limit": list_limit,
         "organization_user_map": user_map,
     }
-    workload = service.repository.get_workload_statistics(**workload_kwargs)
+    workload = await run_owned_thread(service.repository.get_workload_statistics, **workload_kwargs)
     if refresh and await _refresh_pending_issue_metadata(
         service, workload, list_limit=list_limit,
     ):
         # A live detail read may reveal reassignment, closure, or a newer
         # journal.  Recompute before freezing the brief snapshot.
-        workload = service.repository.get_workload_statistics(**workload_kwargs)
+        workload = await run_owned_thread(service.repository.get_workload_statistics, **workload_kwargs)
     lists = workload.get("lists") or {}
     waiting = list(lists.get("waiting_my_reply") or [])
     stale = list(lists.get("no_reply_3_days") or [])

@@ -5,7 +5,7 @@ import logging
 import uuid
 from typing import Any
 
-from foundation.tasks import SingleFlightTask
+from foundation.tasks import SingleFlightTask, run_owned_thread
 from foundation.timestamps import local_clock
 
 from .agent import RedmineAgent
@@ -169,10 +169,13 @@ class RedmineService:
             payload = await self.agent.fetch_issue_snapshot(client, int(issue_id), run_id)
         finally:
             await client.close()
-        existing = self.repository.get_issue(int(issue_id)) or {}
-        if existing:
-            self.agent._preserve_existing_analysis_fields(payload, existing)
-        self.repository.upsert_issue(payload)
+        def save_snapshot():
+            existing = self.repository.get_issue(int(issue_id)) or {}
+            if existing:
+                self.agent._preserve_existing_analysis_fields(payload, existing)
+            self.repository.upsert_issue(payload)
+
+        await run_owned_thread(save_snapshot)
         return {"success": True, "data": {"action": "metadata", "issue": payload}}
 
     def status(self) -> dict:
