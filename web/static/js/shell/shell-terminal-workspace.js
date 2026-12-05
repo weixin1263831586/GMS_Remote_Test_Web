@@ -344,7 +344,10 @@
             }
             const el=document.createElement('div');el.className='host-workspace-terminal ui-terminal-content';body.replaceChildren(el);
             const term=new Terminal({cursorBlink:true,fontSize:13,fontFamily:getComputedStyle(document.documentElement).getPropertyValue('--ui-type-font-terminal').trim(),theme:createTerminalTheme(),scrollback:2000,termName:'xterm-256color'});
-            const fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(el);fit.fit();
+            const mount = document.createElement('div');
+            mount.className = 'ui-terminal-mount';
+            el.appendChild(mount);
+            const fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(mount);fit.fit();
             const workerId=pane.workerId||host.worker_id||(host.id==='default'?workspaceLocalWorkerId():'');
             const instance={type:'terminal',mode:terminalMode,paneIndex:index,hostId:host.id,workerId,serialNo,terminal:term,fit,socket:null,resizeObserver:null,disposed:false,initialData:'',shellReady:false,startupFailed:false,startupFailureStatus:'',startupTimer:null,lastResizeCols:0,lastResizeRows:0};terminalWorkspace.instances.set(index,instance);
             const parts=String(host.connection||'').split('@'),user=parts.shift()||'',address=parts.join('@');

@@ -188,6 +188,32 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 self.assertAlmostEqual(sidebar.locator(selector).bounding_box()["height"], 28, delta=1)
             screen = output.locator(".xterm-screen")
             self.assertAlmostEqual(screen.bounding_box()["x"] - output.bounding_box()["x"], 8, delta=1)
+            # FitAddon must reserve the real scrollbar width after subtracting the outer inset.
+            for width in (1280, 1920, 1440):
+                page.set_viewport_size({"width": width, "height": 960})
+                page.wait_for_function("""() => {
+                    const mount = document.querySelector("#console-pane-1 .ui-terminal-mount");
+                    const viewport = mount.querySelector(".xterm-viewport");
+                    const screen = mount.querySelector(".xterm-screen");
+                    const v = viewport.getBoundingClientRect(), s = screen.getBoundingClientRect();
+                    const box = mount.getBoundingClientRect();
+                    return s.width > 0 && s.right <= v.left + viewport.clientWidth
+                        && s.bottom <= box.bottom && v.right <= box.right;
+                }""")
+                geometry = output.evaluate("""el => {
+                    const mount = el.querySelector(".ui-terminal-mount");
+                    const viewport = mount.querySelector(".xterm-viewport");
+                    const screen = mount.querySelector(".xterm-screen");
+                    const v = viewport.getBoundingClientRect(), s = screen.getBoundingClientRect();
+                    const m = mount.getBoundingClientRect(), b = el.getBoundingClientRect();
+                    return {rightGap: b.right - m.right, padding: getComputedStyle(mount).padding,
+                            screenRight: s.right, contentRight: v.left + viewport.clientWidth,
+                            screenBottom: s.bottom, mountBottom: m.bottom};
+                }""")
+                self.assertEqual(geometry["rightGap"], 8)
+                self.assertEqual(geometry["padding"], "0px")
+                self.assertLessEqual(geometry["screenRight"], geometry["contentRight"])
+                self.assertLessEqual(geometry["screenBottom"], geometry["mountBottom"])
             # 关闭当前 tab 后自动切到剩余控制台（关闭按钮在 header 操作区，
             # 作用于当前激活会话）。
             expect(page.locator("#console-toolbar")).to_be_visible()
@@ -930,6 +956,16 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 }"""
             )
 
+            page.wait_for_function("""() => {
+                const term = terminalWorkspace.instances.get(0).terminal;
+                const mount = term.element.parentElement;
+                const viewport = term.element.querySelector(".xterm-viewport");
+                const screen = term.element.querySelector(".xterm-screen");
+                const v = viewport.getBoundingClientRect(), s = screen.getBoundingClientRect();
+                const box = mount.getBoundingClientRect();
+                return mount.classList.contains("ui-terminal-mount") && s.width > 0
+                    && s.right <= v.left + viewport.clientWidth && s.bottom <= box.bottom;
+            }""")
             marker = "/home/hcq/Launcher3QuickStepGo.apk"
             metrics = page.evaluate(
                 """marker => {

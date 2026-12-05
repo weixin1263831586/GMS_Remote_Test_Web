@@ -35,7 +35,6 @@ h1,h2,h3,p{margin:0}
 .terminal,.history-output{margin:0;background:var(--darker-bg);border:1px solid var(--border-color);border-radius:var(--ui-radius-card);color:var(--text-primary);}
 .terminal{overflow:hidden}
 /* Keep terminal geometry here; xterm owns its character measurement and rendering. */
-.terminal .xterm{height:100%}.terminal .xterm-viewport{overscroll-behavior:contain}
 .input-row{margin-top:0}.input-row input{flex:1;min-width:80px}
 input,textarea,select{width:100%}
 input:focus,textarea:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb, var(--primary-color) 15%, transparent)}

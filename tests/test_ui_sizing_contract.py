@@ -306,7 +306,14 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotRegex(serial_css, r"\.terminal\s*\{[^}]*padding\s*:")
         self.assertNotRegex(serial_css, r"\.history-output\s*\{[^}]*padding\s*:")
         for path in ("features/devices/ui/page.js", "web/static/js/shell/shell-terminal-workspace.js"):
-            self.assertIn("ui-terminal-content", (ROOT / path).read_text(encoding="utf-8"))
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertIn("ui-terminal-content", source)
+            self.assertIn("ui-terminal-mount", source)
+            self.assertIn(".open(mount)", source)
+        mount_rule = foundations.split(".ui-terminal-mount {", 1)[1].split("}", 1)[0]
+        for declaration in ("width: 100%", "height: 100%", "padding: 0", "border: 0"):
+            self.assertIn(declaration, mount_rule)
+        self.assertNotIn(".terminal .xterm", serial_css)
 
     def test_compound_and_device_action_insets_have_shared_owners(self):
         common = (CSS / "common-components.css").read_text(encoding="utf-8")

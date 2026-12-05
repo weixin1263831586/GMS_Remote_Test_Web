@@ -518,7 +518,10 @@
         const fitAddon = new FitAddon.FitAddon();
         terminal.loadAddon(fitAddon);
         const output = session.pane.querySelector('.terminal-output');
-        terminal.open(output);
+        const mount = document.createElement('div');
+        mount.className = 'ui-terminal-mount';
+        output.replaceChildren(mount);
+        terminal.open(mount);
         session.terminal = terminal;
         session.fitAddon = fitAddon;
         session.resizeObserver = new ResizeObserver(() => {
