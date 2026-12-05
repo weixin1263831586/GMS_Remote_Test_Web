@@ -117,6 +117,15 @@
     padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
     flex-wrap: wrap;
 }
+/* A framed compact action row includes the panel's two 1px edges in
+   the shared 36px outer height. Keep the normal filter and mobile touch roles. */
+@media (min-width: 561px) {
+    .ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter.ui-workspace-toolbar--compact {
+        --ui-filter-control-height: var(--ui-control-height-dense);
+        min-height: calc(var(--ui-workspace-toolbar-height) - 2px);
+        padding-block: calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2 - 1px);
+    }
+}
 .ui-toolbar-fields, .ui-toolbar-actions {
     display: flex;
     align-items: center;

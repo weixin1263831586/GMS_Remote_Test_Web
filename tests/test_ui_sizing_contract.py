@@ -426,6 +426,14 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertNotRegex(source, r"\.suite-download-section\s*\{")
             self.assertNotIn(".kb-external-layout", source)
 
+    def test_compact_framed_action_row_uses_shared_size_roles(self):
+        source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        markup = (ROOT / "web/shell/pages/test-suites.html").read_text(encoding="utf-8")
+        self.assertIn("suite-download-row ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-toolbar--compact", markup)
+        self.assertIn("--ui-filter-control-height: var(--ui-control-height-dense);", source)
+        self.assertIn("calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2 - 1px)", source)
+        self.assertNotRegex(source, r"#page-test-suites|\\.suite-download-row")
+
     def test_filter_toolbar_has_no_superseded_page_rules(self):
         removed = {
             "common-page.css": ("#users-main-view", "#agent-access-panel", "#sdk-config-panel",

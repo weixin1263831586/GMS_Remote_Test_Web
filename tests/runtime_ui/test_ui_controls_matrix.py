@@ -606,8 +606,13 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(result["shared"], result)
                         self.assertTrue(result["controls"], result)
                         self.assertTrue(result["contained"], result)
-                        control_height = 40 if width <= 560 else 32
-                        self.assertTrue(all(abs(h - control_height) <= 1 for h in result["controls"]), result)
+                        control_height = 40 if width <= 560 else (28 if name == "test-suites" else 32)
+                        if name == "test-suites":
+                            self.assertTrue(all(h == control_height for h in result["controls"]), result)
+                            if width >= 1440:
+                                self.assertEqual(result["height"], 34, result)
+                        else:
+                            self.assertTrue(all(abs(h - control_height) <= 1 for h in result["controls"]), result)
                         if width >= 1440:
                             self.assertTrue(result["oneRow"], result)
                             if name in {"users", "devices", "security-audit", "api-docs"}:

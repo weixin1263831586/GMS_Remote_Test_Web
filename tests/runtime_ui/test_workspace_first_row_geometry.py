@@ -52,6 +52,7 @@ class WorkspaceFirstRowGeometryTests(RuntimeUiHarness):
                     ("desktop", ".host-workspace-pane-header"),
                     ("terminal", ".host-workspace-pane-header"),
                     ("reports", ".list-table thead"),
+                    ("test-suites", ".suite-download-section"),
                 ):
                     page.evaluate("(name) => switchPage(name, null)", name)
                     if name == "notes":
@@ -66,7 +67,7 @@ class WorkspaceFirstRowGeometryTests(RuntimeUiHarness):
                         const root = row.closest('.page-content');
                         const style = getComputedStyle(root, '::after');
                         const frameTop = root.getBoundingClientRect().top + parseFloat(style.top);
-                        const controls = [...row.querySelectorAll('select, button, .host-pane-status')]
+                        const controls = [...row.querySelectorAll('input:not([type=checkbox]), select, button, .host-pane-status')]
                             .filter(el => el.getClientRects().length && el.getBoundingClientRect().height > 0)
                             .map(el => {
                                 const r = el.getBoundingClientRect();
@@ -82,7 +83,7 @@ class WorkspaceFirstRowGeometryTests(RuntimeUiHarness):
                         self.assertEqual(box["top"], box["frameTop"], boxes)
                         self.assertEqual(box["top"], boxes["agent"]["top"], boxes)
                         self.assertEqual(box["bottom"], boxes["agent"]["bottom"], boxes)
-                        if name in ("desktop", "terminal"):
+                        if name in ("desktop", "terminal", "test-suites"):
                             self.assertTrue(box["controls"], boxes)
                             for control in box["controls"]:
                                 self.assertEqual(control, {"height": 28, "top": 4, "bottom": 4}, boxes)
