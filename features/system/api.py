@@ -38,6 +38,7 @@ from features.system.websocket_security import (
     get_websocket_client_ip as _get_websocket_client_ip,
 )
 from features.users import runtime as users_runtime
+from foundation.browser_assets import version_browser_assets
 from foundation.cluster_port import get_local_worker_id as _get_local_worker_id
 from foundation.config import PROJECT_ROOT, config_manager
 from foundation.device_locks import device_lock_manager
@@ -304,7 +305,7 @@ async def get_architecture():
             topology_file = os.path.join(PROJECT_ROOT, 'docs', 'architecture', source_name)
             with open(topology_file, encoding='utf-8') as source:
                 content = content.replace(marker, render_topology(source.read(), source_name=source_name))
-        return HTMLResponse(content=content)
+        return HTMLResponse(content=version_browser_assets(content))
     return JSONResponse(status_code=404, content={"error": "Architecture diagram not found"})
 
 

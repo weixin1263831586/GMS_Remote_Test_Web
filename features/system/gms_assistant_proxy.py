@@ -26,6 +26,7 @@ from fastapi.responses import (
 )
 from yarl import URL
 
+from foundation.browser_assets import version_browser_assets
 from foundation.config import config_manager
 from foundation.gms_assistant_url import (
     assistant_is_loopback,
@@ -130,7 +131,7 @@ _EXTERNAL_GOOGLE_FONT_LINK_RE = re.compile(
 
 
 def _gms_assistant_boot_shell() -> str:
-    return _ASSISTANT_BOOT_SHELL
+    return version_browser_assets(_ASSISTANT_BOOT_SHELL)
 
 
 def _gms_assistant_entry_url() -> str:
