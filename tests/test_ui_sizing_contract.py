@@ -251,6 +251,10 @@ class UiSizingContractTests(unittest.TestCase):
         page = (CSS / "common-page.css").read_text(encoding="utf-8")
         components = (CSS / "common-components.css").read_text(encoding="utf-8")
         self.assertIn("appearance: base-select", controls)
+        picker_trigger = controls.split("appearance: base-select;", 1)[1].split("}", 1)[0]
+        self.assertIn("align-items: center;", picker_trigger)
+        redmine = (ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8")
+        self.assertIn("header .filter-bar select { width:var(--ui-short-filter-select-width);", redmine)
         self.assertIn("::picker(select)", controls)
         self.assertIn("inline-size: anchor-size(width)", controls)
         self.assertIn("calc(var(--ui-select-leading-inset) - var(--ui-native-select-inset))", controls)
@@ -519,6 +523,7 @@ class UiSizingContractTests(unittest.TestCase):
             "field-inset-compact": 4,
             "select-leading-inset": 4,
             "header-host-select-width": 200,
+            "short-filter-select-width": 112,
             "content-inset": 8,
             "native-select-inset": 4,
             "field-multiline-padding-block": 6,

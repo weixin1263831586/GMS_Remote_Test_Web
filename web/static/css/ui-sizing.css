@@ -13,6 +13,7 @@
     --ui-select-leading-inset: 4px;
     /* Header Worker selector: room for controller name and picker/check icons. */
     --ui-header-host-select-width: 200px;
+    --ui-short-filter-select-width: 112px; /* Five CJK characters plus picker/checkmark */
     --ui-native-select-inset: 4px; /* Legacy native picker label inset */
     --ui-content-inset: 8px; /* Log, file preview and terminal content surface */
     --ui-select-option-height: var(--ui-control-height-dense);

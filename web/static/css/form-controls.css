@@ -288,6 +288,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
     select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) {
         appearance: base-select;
         --ui-native-select-inset: 0px;
+        /* Center the UA selected-label and picker icon together, not only the outer box. */
+        align-items: center;
         gap: var(--ui-control-icon-gap-compact);
     }
     select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select)::picker(select) {

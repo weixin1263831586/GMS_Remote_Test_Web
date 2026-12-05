@@ -191,6 +191,92 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             page.close()
 
 
+
+    def test_single_select_rendered_label_vertical_center(self):
+        """Inspect Chromium's actual rendered UA text node, not just the control box."""
+        page = self.new_page()
+        css = Path(__file__).resolve().parents[2] / "web/static/css"
+        session = None
+        try:
+            page.set_content("""
+                <style>
+                    * { box-sizing:border-box; margin:0; padding:0; }
+                    body { font:12px/1.6 Arial,sans-serif; }
+                    label { display:flex; align-items:center; gap:6px; }
+                    select { font:12px/1.4 Arial,sans-serif; }
+                    [data-center-sample] { width:200px; height:28px; border:1px solid #555; flex:none; }
+                </style>
+                <div class="page-header-actions"><label>Host<select id="center-header" class="header-host-select entry-field" data-center-sample><option>ats-worker-controller</option></select></label></div>
+                <div class="ui-form--dense"><div class="form-row"><label>Host</label><select id="center-dense" class="combo-box" data-center-sample><option>ats-worker-controller</option></select></div></div>
+                <div class="ui-standalone-controls"><label>Host<select id="center-standalone" data-center-sample><option>ats-worker-controller</option></select></label></div>
+                <div class="ui-dashboard"><label>Host<select id="center-dashboard" data-center-sample><option>ats-worker-controller</option></select></label></div>
+                <div class="tech-dialog"><label>Host<select id="center-dialog" data-center-sample><option>ats-worker-controller</option></select></label></div>
+                <div><label>Host<select id="center-bare" data-center-sample><option>ats-worker-controller</option></select></label></div>
+            """)
+            for filename in ("theme.css", "form-controls.css", "common.css", "common-components.css",
+                             "ui-foundations.css", "modal-tech-dialogs.css", "ui-sizing.css"):
+                page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
+            page.evaluate("document.fonts.ready")
+            session = page.context.new_cdp_session(page)
+            session.send("DOM.enable")
+            root = session.send("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
+
+            def walk(node):
+                yield node
+                for child in node.get("children", []) + node.get("shadowRoots", []):
+                    yield from walk(child)
+
+            def center_y(node):
+                quad = session.send("DOM.getBoxModel", {"nodeId": node["nodeId"]})["model"]["border"]
+                return (min(quad[1::2]) + max(quad[1::2])) / 2
+
+            selects = [node for node in walk(root) if node["nodeName"] == "SELECT"]
+            self.assertEqual(len(selects), 6)
+            for node in selects:
+                attrs = dict(zip(node["attributes"][::2], node["attributes"][1::2]))
+                name = attrs["id"]
+                with self.subTest(role=name):
+                    self.assertEqual(page.locator("#" + name).evaluate("el => getComputedStyle(el).alignItems"), "center")
+                    rendered = []
+                    for shadow in node.get("shadowRoots", []):
+                        for child in walk(shadow):
+                            if child["nodeName"] == "#text" and child.get("nodeValue") == "ats-worker-controller":
+                                try:
+                                    rendered.append(center_y(child))
+                                except Exception as exc:
+                                    if "Could not compute box model" not in str(exc):
+                                        raise
+                    self.assertEqual(len(rendered), 1, name)
+                    self.assertAlmostEqual(rendered[0], center_y(node), delta=1.5, msg=name)
+            target = os.getenv("GMS_UI_PREVIEW_DIR")
+            if target:
+                Path(target).mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(Path(target) / "single-select-vertical-centering.png"))
+        finally:
+            if session is not None:
+                session.detach()
+            page.close()
+
+    def test_redmine_short_filter_keeps_longest_label_on_one_row(self):
+        page = self.new_page()
+        css = Path(__file__).resolve().parents[2] / "web/static/css"
+        feature_css = css.parents[2] / "features/redmine/ui/page.css"
+        try:
+            page.set_content("""
+                <header class="ui-dashboard"><div class="filter-bar">
+                    <select id="priorityFilter"><option>全部优先级</option><option>紧急</option></select>
+                </div></header>
+            """)
+            for filename in (css / "theme.css", feature_css, css / "form-controls.css", css / "ui-sizing.css"):
+                page.add_style_tag(content=filename.read_text(encoding="utf-8"))
+            select = page.locator("#priorityFilter")
+            self.assertAlmostEqual(select.bounding_box()["width"], 112, delta=1)
+            select.click()
+            page.wait_for_function("document.getElementById('priorityFilter').matches(':open')")
+            self.assertAlmostEqual(select.locator("option").first.bounding_box()["height"], 28, delta=1)
+        finally:
+            page.close()
+
     def test_actual_shell_selects_use_test_workspace_leading_inset(self):
         """Check the four real Shell markup roles, including disabled/empty state."""
         page = self.new_page()
@@ -204,13 +290,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         const el = document.getElementById(id);
                         if (!el) throw Error('Missing select: ' + id);
                         const c = getComputedStyle(el);
-                        return {id, appearance: c.appearance, start: parseFloat(c.paddingInlineStart),
+                        return {id, appearance: c.appearance, align: c.alignItems, start: parseFloat(c.paddingInlineStart),
                                 option: parseFloat(getComputedStyle(el.options[0]).paddingInlineStart)};
                     });
                 }""")
                 for item in metrics:
                     with self.subTest(width=width, select=item["id"]):
                         self.assertEqual(item["appearance"], "base-select", item)
+                        self.assertEqual(item["align"], "center", item)
                         self.assertEqual(item["start"], 4, item)
                         self.assertEqual(item["option"], 4, item)
         finally:
