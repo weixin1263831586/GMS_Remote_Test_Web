@@ -265,17 +265,17 @@ async def test_failed_or_foreign_review_never_publishes_a_report(monkeypatch):
 
 
 def test_moving_revision_labels_never_confirm_source_version():
-    from features.redmine.analysis.kkagent.claim_review import source_version_matches
+    from foundation.diagnosis_version import SourceVersionMatch, resolve_source_version
 
     commit = "a" * 40
     entry = {"source_revision": "HEAD"}
     self_reported = {"revision": "HEAD", "commit": commit}
-    assert not source_version_matches(self_reported, "", entry)
-    assert not source_version_matches({"revision": "main"}, "", {"source_revision": "main"})
-    assert source_version_matches({"commit": commit, "revision": "HEAD"}, "",
-                                  {"source_revision": commit.upper()})
-    assert not source_version_matches({"commit": "b" * 40}, "",
-                                      {"source_revision": commit})
+    assert resolve_source_version(self_reported, "", entry) is SourceVersionMatch.UNKNOWN
+    assert resolve_source_version({"revision": "main"}, "", {"source_revision": "main"}) is SourceVersionMatch.UNKNOWN
+    assert resolve_source_version({"commit": commit, "revision": "HEAD"}, "",
+                                  {"source_revision": commit.upper()}) is SourceVersionMatch.SOURCE_COMMIT
+    assert resolve_source_version({"commit": "b" * 40}, "",
+                                  {"source_revision": commit}) is SourceVersionMatch.CONFLICT
 
 
 def test_comparison_suite_version_cannot_confirm_the_reported_root_cause():
@@ -288,6 +288,9 @@ def test_comparison_suite_version_cannot_confirm_the_reported_root_cause():
         unit["causal_link"] = "direct"
     assert any("reported version" in error for error in validate_review(payload, result, trace, entry)[1])
     trace.tool_calls[-1].source_context["suite_version"] = "android-cts-17_r3"
+    assert any("reported version" in error for error in validate_review(payload, result, trace, entry)[1])
+    trace.tool_calls[-1].source_context["commit"] = "a" * 40
+    entry["source_revision"] = "a" * 40
     assert validate_review(payload, result, trace, entry)[1] == []
 
     # A model-provided matching version is not Controller-owned metadata.

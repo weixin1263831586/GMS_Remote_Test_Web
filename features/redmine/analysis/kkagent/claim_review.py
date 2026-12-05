@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any
 
-from foundation.diagnosis_version import source_version_matches
+from foundation.diagnosis_version import SourceVersionMatch, resolve_source_version
 
 from .trace import expected_module, module_matches
 
@@ -76,7 +76,9 @@ Structural labels alone do not need independent evidence citations.
 2. Match the EXACT module, native ELF vs APK/JAR, reported suite version,
    device build variant and source commit. A protobuf declaration or search
    hit proves neither the runtime config nor the executed branch. A different
-   module/version and upstream main are comparison evidence only.
+   module/version and upstream main are comparison evidence only. If the
+   Controller target has no immutable source commit, keep test root cause
+   and responsibility tentative even when the suite labels match.
 3. Check each cited assertion's condition (user/userdebug, flags, setup).
    Check the full surrounding source, not a search snippet or symbol name.
 4. A temporal sequence or one RSS snapshot does not prove when a leak began
@@ -299,7 +301,9 @@ def validate_review(value, result, trace, entry):
                 ledger[ref].get("kind") == "source" and ledger[ref].get("source_operation") == "read"
                 and ledger[ref].get("reproducible") is True
                 and module_matches(source_calls[ref], trace, module)
-                and source_version_matches(ledger[ref].get("source_context") or {}, target_version, entry)
+                and resolve_source_version(
+                    ledger[ref].get("source_context") or {}, target_version, entry,
+                ) is SourceVersionMatch.SOURCE_COMMIT
                 for ref in refs
             ):
                 errors.append(f"{identifier}: test cause/owner requires relevant pinned source reads matching the reported version")

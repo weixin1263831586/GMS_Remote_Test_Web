@@ -1,11 +1,11 @@
 from foundation.diagnosis_gate import bind_claims, confirmed_source_errors, report_conclusion_gate
-from foundation.diagnosis_version import report_version_context, source_version_matches
+from foundation.diagnosis_version import SourceVersionMatch, report_version_context, resolve_source_version
 
 
 def test_commit_and_label_are_distinct():
     commit = "a" * 40
-    assert source_version_matches({"commit": commit}, "", {"source_revision": commit})
-    assert not source_version_matches({"commit": commit}, "", {"source_revision": "HEAD"})
+    assert resolve_source_version({"commit": commit}, "", {"source_revision": commit}) is SourceVersionMatch.SOURCE_COMMIT
+    assert resolve_source_version({"commit": commit}, "", {"source_revision": "HEAD"}) is SourceVersionMatch.UNKNOWN
     context = report_version_context({"build_id": "build-1", "suite_version": "17_r1"}, has_source_candidates=True)
     assert context["status"] == "candidate"
     assert context["missing"]
@@ -18,9 +18,24 @@ def test_claim_binding_and_confirmed_source_gate():
     assert report_conclusion_gate({"ai_result": {"root_cause": "model hypothesis"}})["status"] == "possible"
 
 
+def test_claim_binding_uses_citation_and_exact_recorded_path():
+    ledger = [{"evidence_id": "EV-100", "refs": ["kernel/mmap.c"]},
+              {"evidence_id": "EV-001", "refs": ["#100"]}]
+    evidence = [
+        {"reference": "", "fact": "kernel/mmap.c"},
+        {"reference": "kernel/mmap.c.bak"},
+        {"reference": "kernel/mmap.c:12"},
+        {"reference": "EV-100"},
+        {"reference": "EV-999 and #100"},
+    ]
+    assert [item["evidence_ids"] for item in bind_claims({"evidence": evidence}, ledger)] == [
+        [], [], ["EV-100"], ["EV-100"], [],
+    ]
+
+
 def test_confirmed_requires_an_actual_bound_reference():
     gate = {"reproducible_source_evidence_count": 1,
-            "evidence_ledger": [{"evidence_id": "source-1", "reproducible": True}],
+            "evidence_ledger": [{"evidence_id": "source-1", "reproducible": True, "source_operation": "read"}],
             "claim_bindings": []}
     assert confirmed_source_errors(gate, {"root_cause_type": "confirmed"})
     gate["claim_bindings"] = [{"evidence_ids": ["source-1"]}]
@@ -29,9 +44,10 @@ def test_confirmed_requires_an_actual_bound_reference():
 
 def test_suite_label_does_not_override_conflicting_commit():
     context = {"suite_version": "17_r1", "commit": "a" * 40}
-    assert not source_version_matches(context, "17_r1", {"source_revision": "b" * 40})
-    assert not source_version_matches(context, "17_r1", {"source_revision": "HEAD"})
-    assert source_version_matches(context, "17_r1", {"source_revision": "a" * 40})
+    assert resolve_source_version(context, "17_r1", {}) is SourceVersionMatch.SUITE_LABEL
+    assert resolve_source_version(context, "17_r1", {"source_revision": "b" * 40}) is SourceVersionMatch.CONFLICT
+    assert resolve_source_version(context, "17_r1", {"source_revision": "HEAD"}) is SourceVersionMatch.UNKNOWN
+    assert resolve_source_version(context, "17_r1", {"source_revision": "a" * 40}) is SourceVersionMatch.SOURCE_COMMIT
 
 
 def test_version_context_uses_only_verified_current_attempt():
@@ -52,3 +68,6 @@ def test_version_context_uses_only_verified_current_attempt():
     assert len(result["verified_device_snapshots"]) == 2
     assert result["device_fingerprint_conflict"]
     assert result["status"] == "candidate"
+    unbound = report_version_context({}, has_source_candidates=True,
+                                     linked_evidence=[{**base, "attempt_id": None}])
+    assert unbound["verified_device_snapshots"] == []
