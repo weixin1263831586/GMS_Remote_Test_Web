@@ -1,84 +1,104 @@
-"""Workspace pages must load the shared toast before a script can call it.
-
-`notifyUser` in the Redmine/Gerrit workspaces reports through
-`window.showDashboardToast`, which only `web/static/js/toast.js` defines. A page
-that loads such a script without the module fails at the first notification with
-"window.showDashboardToast is not a function", so the dependency is checked here
-instead of at runtime.
-"""
+"""Verify shared script dependencies in the documents served by the Controller."""
 
 from __future__ import annotations
 
+import re
 from html.parser import HTMLParser
-from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi.testclient import TestClient
+
+from bootstrap.application import create_app
 
 
-ROOT = Path(__file__).resolve().parents[2]
-TOAST_SRC = "/static/js/toast.js"
-_ASSET_ROOTS = {
-    "/redmine-agent/assets/": ROOT / "features/redmine/ui",
-    "/gerrit-agent/assets/": ROOT / "features/gerrit/ui",
-    "/gms-agent/assets/": ROOT / "features/gms/ui",
+_WORKSPACES = (
+    "/", "/cluster", "/automation", "/devices-console",
+    "/gerrit-dashboard", "/gms-update-center", "/gms-update-radar",
+    "/redmine-agent", "/redmine-agent?settings=1", "/redmine-agent?analysis_view=1",
+)
+_PROVIDERS = {
+    "GmsApi": "/static/js/browser-session.js",
+    "gmsCreateRequestScope": "/static/js/browser-session.js",
+    "gmsStartPolling": "/static/js/browser-session.js",
+    "GmsEmbeddedWorkspace": "/static/js/embedded-workspace.js",
+    "GmsMarkdown": "/static/js/markdown-renderer.js",
+    "ModalLifecycle": "/static/js/modal-lifecycle.js",
+    "showDashboardToast": "/static/js/toast.js",
 }
+_USAGES = re.compile(r"\bwindow\.(" + "|".join(_PROVIDERS) + r")\s*[.(]")
 
 
 class _Scripts(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.sources: list[str] = []
+        self.unordered: set[str] = set()
+        self.deferred: set[str] = set()
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
         src = attrs.get("src")
-        if tag == "script" and src:
-            self.sources.append(src.split("?", 1)[0])
+        if tag == "script" and src and src.startswith("/") and not src.startswith("//"):
+            path = urlsplit(src).path
+            self.sources.append(path)
+            if "async" in attrs:
+                self.unordered.add(path)
+            if "defer" in attrs or attrs.get("type") == "module":
+                self.deferred.add(path)
 
 
-def _page_scripts(path: Path) -> list[str]:
-    parser = _Scripts()
-    parser.feed(path.read_text(encoding="utf-8"))
-    return parser.sources
+def _dependency_violations(scripts: _Scripts, modules: dict[str, str], *, dashboard: bool = True) -> list[str]:
+    seen = set()
+    violations = []
+    ordered = [path for path in scripts.sources if path not in scripts.deferred]
+    ordered.extend(path for path in scripts.sources if path in scripts.deferred)
+    for path in ordered:
+        if path in seen:
+            violations.append(f"duplicate script {path}")
+        for symbol in dict.fromkeys(_USAGES.findall(modules.get(path, ""))):
+            # The Redmine reader/settings documents share definitions whose
+            # dashboard branches are never activated in those documents.
+            if not dashboard and symbol == "GmsEmbeddedWorkspace" and path.startswith("/redmine-agent/assets/"):
+                continue
+            provider = _PROVIDERS[symbol]
+            if provider != path and (provider not in seen or provider in scripts.unordered):
+                violations.append(f"{path} requires {provider} for window.{symbol}")
+        seen.add(path)
+    return violations
 
 
-def _asset_path(src: str) -> Path | None:
-    for prefix, directory in _ASSET_ROOTS.items():
-        if src.startswith(prefix):
-            return directory / src[len(prefix):]
-    if src.startswith("/static/js/"):
-        return ROOT / "web" / src[len("/"):]
-    return None
+def test_workspace_documents_have_ordered_shared_dependencies():
+    modules = {}
+    failures = {}
+    client = TestClient(create_app())
+    for route in _WORKSPACES:
+        response = client.get(route)
+        assert response.status_code == 200, route
+        scripts = _Scripts()
+        scripts.feed(response.text)
+        assert scripts.sources.count(_PROVIDERS["GmsApi"]) == 1, route
+        for path in scripts.sources:
+            if path in modules or path.startswith("/static/vendor/"):
+                continue
+            asset = client.get(path)
+            assert asset.status_code == 200, (route, path)
+            assert "javascript" in asset.headers.get("Content-Type", ""), (route, path)
+            modules[path] = asset.text
+        dashboard = route not in {"/redmine-agent?settings=1", "/redmine-agent?analysis_view=1"}
+        violations = _dependency_violations(scripts, modules, dashboard=dashboard)
+        if violations:
+            failures[route] = violations
+    assert not failures, "\n".join(f"{route} {problems}" for route, problems in failures.items())
 
 
-def _calls_shared_toast(src: str) -> bool:
-    """True when the script's own text reports through the shared toast."""
-    path = _asset_path(src)
-    if path is None or not path.is_file():
-        return False
-    return "showDashboardToast" in path.read_text(encoding="utf-8")
-
-
-def missing_toast(sources: list[str] | tuple[str, ...]) -> bool:
-    """Whether these page scripts call the shared toast without loading it."""
-    if TOAST_SRC in sources:
-        return False
-    return any(_calls_shared_toast(source) for source in sources)
-
-
-def _pages() -> list[Path]:
-    return sorted(path for path in (ROOT / "features").rglob("ui/*.html") if path.is_file())
-
-
-def test_pages_calling_the_shared_toast_load_it():
-    missing = [page.relative_to(ROOT).as_posix() for page in _pages() if missing_toast(_page_scripts(page))]
-    assert missing == [], f"pages report through window.showDashboardToast without {TOAST_SRC}: {missing}"
-
-
-def test_the_rule_sees_the_dependency_it_guards():
-    """Positive and negative controls: the check must flag the real failure it exists for."""
-    redmine_core = "/redmine-agent/assets/core.js"
-    assert _calls_shared_toast(redmine_core), "core.js no longer reports through the shared toast; revisit this rule"
-    assert missing_toast([redmine_core]) is True
-    assert missing_toast([redmine_core, TOAST_SRC]) is False
-    assert missing_toast([]) is False
-    # A script with no such call must not require the module.
-    assert missing_toast(["/redmine-agent/assets/settings.js"]) is False
+def test_dependency_check_detects_missing_late_and_duplicate_providers():
+    consumer = "/workspace/view.js"
+    provider = _PROVIDERS["showDashboardToast"]
+    modules = {consumer: "window.showDashboardToast('title', 'message');"}
+    scripts = _Scripts()
+    scripts.sources = [consumer, provider]
+    assert _dependency_violations(scripts, modules) == [f"{consumer} requires {provider} for window.showDashboardToast"]
+    scripts.sources = [provider, consumer]
+    assert _dependency_violations(scripts, modules) == []
+    scripts.sources.append(provider)
+    assert _dependency_violations(scripts, modules) == [f"duplicate script {provider}"]
