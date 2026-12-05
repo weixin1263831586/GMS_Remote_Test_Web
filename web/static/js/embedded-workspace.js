@@ -1,6 +1,9 @@
 (function embeddedWorkspaceBootstrap() {
     'use strict';
 
+    // The Shell already owns the horizontal page perimeter of embedded navigation.
+    document.documentElement.classList.toggle('ui-embedded-workspace', window.parent !== window);
+
     let context = {};
     let resolveReady;
     const ready = new Promise(resolve => { resolveReady = resolve; });

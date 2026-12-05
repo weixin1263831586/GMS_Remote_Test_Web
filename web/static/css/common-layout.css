@@ -577,7 +577,6 @@
 
 /* ==================== Test Suite Browser ==================== */
 .suite-browser-layout {
-    grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr);
     overflow: hidden;
 }
 .suite-browser-header { justify-content: space-between; }

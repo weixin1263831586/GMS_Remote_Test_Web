@@ -930,10 +930,6 @@ body {
 }
 .page-header-actions label input[type="checkbox"] { cursor: pointer; }
 
-/* 知识库、私人助理 等分栏页共用的面板。列宽由 .kb-layout / .agent-layout 决定。 */
-
-.kb-layout { grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr); }
-
 .pane-bar.spread { justify-content: space-between; }
 .pane-bar.end { align-items: flex-end; }
 .pane-label {

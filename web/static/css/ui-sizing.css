@@ -223,3 +223,9 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
     box-sizing: border-box;
     padding: var(--ui-page-edge);
 }
+
+/* Navigation inside a Shell frame must align with sibling Shell workspaces.
+   Standalone documents retain the ordinary page perimeter. */
+.ui-embedded-workspace .ui-page-edge--embedded-navigation {
+    padding-inline: 0;
+}

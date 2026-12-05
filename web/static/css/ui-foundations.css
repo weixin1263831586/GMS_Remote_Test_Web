@@ -527,11 +527,11 @@ button.ui-compact-list-copy {
 }
 /* Standard two-pane navigation workspace; the same width token drives the splitter. */
 .ui-workspace-grid--navigation {
-    grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr);
+    grid-template-columns: var(--ui-workspace-navigation-width) var(--ui-workspace-detail-columns, minmax(0, 1fr));
     grid-template-rows: minmax(0, 1fr);
 }
 @media (max-width: 900px) {
-    .ui-workspace-grid--navigation {
+    .ui-workspace-grid--navigation.ui-workspace-resizable--stack-900 {
         grid-template-columns: minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
     }

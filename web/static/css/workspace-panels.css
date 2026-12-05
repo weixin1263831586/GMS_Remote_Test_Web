@@ -1,6 +1,6 @@
-.agent-layout { grid-template-columns: minmax(0, 4fr) minmax(0, 1fr); }
+.agent-layout:not(.agent-layout-with-sessions) { grid-template-columns: minmax(0, 4fr) minmax(0, 1fr); }
 /* 会话、对话和执行步骤三栏。 */
-.agent-layout.agent-layout-with-sessions { grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 5fr) minmax(0, 1fr); }
+.agent-layout.agent-layout-with-sessions { --ui-workspace-detail-columns: minmax(0, 5fr) minmax(0, 1fr); }
 
 .agent-heading-status { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px 12px; }
 .agent-session-item.live .agent-session-status { color: var(--success-color); }
