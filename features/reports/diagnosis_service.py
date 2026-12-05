@@ -80,7 +80,9 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         conclusion = result["read_model"]["conclusion"]
         receipt = {"conclusion_status": conclusion["status"],
                    "version_status": result["source_version_status"],
-                   "evidence_collection": result["evidence_collection"]}
+                   "evidence_collection": result["evidence_collection"],
+                   "failure_index": request.failure_index,
+                   "device_fingerprint_conflict": result.get("version_context", {}).get("device_fingerprint_conflict", False)}
         status = "completed"
     except asyncio.CancelledError:
         status = "cancelled"
@@ -259,7 +261,10 @@ async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, repo
     system_background_results, retrieval_context = batches["background"].value or ([], [])
     source_search_results = batches["source"].value or []
 
-    version_context = report_version_context(report, has_source_candidates=bool(source_search_results))
+    version_context = report_version_context(
+        report, has_source_candidates=bool(source_search_results),
+        linked_evidence=batches["device"].value or [],
+    )
     diagnosis = {
         "test_name": request.test_name,
         "error_message": request.error_message,

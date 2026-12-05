@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 
 from foundation.diagnosis_evidence import fault_signals
+from foundation.diagnosis_version import device_version_from_getprop
 
 from .api import service
 from .artifacts_api import _artifact_root
@@ -54,7 +55,10 @@ def collect_report_artifacts(request, report: dict, keywords: list[str]) -> dict
             if len(raw) != size or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
                 raise ValueError("Artifact revision mismatch")
             entry["integrity"] = "verified"
-            entry["signals"] = fault_signals(raw.decode("utf-8", errors="replace"))
+            decoded = raw.decode("utf-8", errors="replace")
+            entry["signals"] = fault_signals(decoded)
+            if str(item.get("filename") or "").endswith("snapshot_getprop.txt"):
+                entry["device_version"] = device_version_from_getprop(decoded)
         except (OSError, ValueError, KeyError, TypeError):
             entry["integrity"] = "unavailable_or_changed"
         entries.append(entry)
