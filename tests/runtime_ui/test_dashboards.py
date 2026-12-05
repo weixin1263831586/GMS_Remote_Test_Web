@@ -1065,7 +1065,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                         "args => (args[2] ? gmsPrivateSessionStorage : sessionStorage).setItem(args[0], args[1])",
                         [storage_key, saved, private],
                     )
-                    page.route("**" + page_script + "?*", lambda route, _request: held_page.append(route))
+                    page.route("**" + page_script + "?*", lambda route, _request, held_page=held_page: held_page.append(route))
                     page.reload(wait_until="domcontentloaded")
                     frame = self.frame_for(page, selector)
 

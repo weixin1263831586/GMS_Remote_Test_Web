@@ -3,12 +3,12 @@ from .analysis_agent import ReportAnalysisAgent, ReportScanIncompleteError
 from .api import diagnose_report_failure
 from .api_helpers import ReportDiagnosisRequest, resolve_redmine_knowledge_service
 from .archive import ReportAnalyzer
+from .diagnosis_service import diagnose_report
 from .display import (
     report_client_display_id,
     report_name_from_result_dir,
     tradefed_result_folder_name,
 )
-from .diagnosis_service import diagnose_report
 from .failure_analysis import ReportFailureAnalyzer
 from .repository import TestReportDB, test_report_db
 from .service import TestReportManager, test_report_manager
