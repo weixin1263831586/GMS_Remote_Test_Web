@@ -1188,6 +1188,17 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotRegex(toolbar[1], r"(?:^|[;\s])(?:min-height|height|max-height)\s*:")
         self.assertNotIn("--ui-control-height-dialog-field", toolbar[1])
 
+    def test_shell_list_header_divider_has_one_owner(self):
+        common = (CSS / "common.css").read_text(encoding="utf-8")
+        role = ":is(.list-table, .users-table, .audit-table, .agent-access-table) > thead > tr > :is(th, td)"
+        rule = common.split(role, 1)[1].split("}", 1)[0]
+        self.assertIn("border-bottom: 0;", rule)
+        self.assertIn("box-shadow: inset 0 -1px var(--border-color);", rule)
+        for filename in ("other-workspaces.css", "common-page.css", "agent-access.css", "audit-disk.css"):
+            for _, selector, body, line in _css_leaf_rules((CSS / filename).read_text(encoding="utf-8")):
+                if re.search(r"(?:list-table|users-table|agent-access-table|audit-(?:log|mail|disk)-table).*\\bth\\b", selector) and not re.search(r"\\btd\\b", selector):
+                    self.assertNotRegex(body, r"border-bottom\\s*:\\s*1px", (filename, line, selector))
+
     def test_data_table_geometry_has_one_shared_template(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         for selector, role in (

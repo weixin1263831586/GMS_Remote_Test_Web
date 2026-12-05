@@ -25,7 +25,6 @@
 }
 .page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) thead th {
     position: sticky; top: 0; z-index: 1;
-     border-bottom: 1px solid var(--border-color);
 
 }
 .page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) tbody td {
@@ -284,7 +283,7 @@
 #page-security-audit .audit-log-table { table-layout: fixed; min-width: 780px; }
 #page-security-audit .audit-log-table thead th {
     position: sticky; top: 0; z-index: 2;
-    text-align: left;  border-bottom: 1px solid var(--border-color);
+    text-align: left;
 
 }
 #page-security-audit .audit-log-table :is(th:nth-child(2),th:nth-child(3),th:nth-child(6)),
@@ -363,7 +362,6 @@
 #page-security-audit .audit-mail-table thead th {
     position:sticky; top:0; z-index:2;
     text-align:left;
-    border-bottom:1px solid var(--border-color);
 }
 #page-security-audit .audit-mail-table th:last-child,
 #page-security-audit .audit-mail-table td:last-child { text-align:center; }

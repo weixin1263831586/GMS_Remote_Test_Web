@@ -1203,6 +1203,42 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_shell_list_headers_have_one_painted_divider(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width in (1912, 1440):
+                page.set_viewport_size({"width": width, "height": 914})
+                for name in ("reports", "users", "security-audit", "notes"):
+                    page.evaluate("(name) => switchPage(name, null)", name)
+                    result = page.evaluate("""name => {
+                        const root = document.getElementById('page-' + name);
+                        const tables = [...root.querySelectorAll(
+                            '.list-table, .users-table, .audit-table, .agent-access-table')];
+                        // Exercise the real stylesheet cascade even for inactive sub-tabs.
+                        return tables.flatMap(table => [...table.querySelectorAll(':scope > thead > tr > th')]
+                            .map(th => {
+                                const css = getComputedStyle(th);
+                                const border = getComputedStyle(th.closest('table').querySelector('tbody td') || th);
+                                const r = th.getBoundingClientRect();
+                                return {table: table.className, border: css.borderBottomWidth,
+                                    shadow: css.boxShadow, height: r.height, bodyTop: border.borderTopWidth,
+                                    color: getComputedStyle(document.documentElement).getPropertyValue('--border-color').trim()};
+                            }));
+                    }""", name)
+                    for item in result:
+                        with self.subTest(page=name, width=width, table=item["table"]):
+                            self.assertEqual(item["border"], "0px", item)
+                            self.assertRegex(item["shadow"], r"0px -1px 0px 0px inset$", item)
+                            self.assertEqual(item["shadow"].count("inset"), 1, item)
+                            if item["height"]:
+                                self.assertEqual(item["height"], 36, item)
+                    if name == "reports":
+                        self.assertTrue(result, name)
+                        self.assertTrue(any(item["height"] == 36 for item in result), result)
+        finally:
+            page.close()
+
     def test_first_workspace_rows_share_exact_height_and_screen_bounds(self):
         """Compare the actual first row in every affected Shell surface."""
         page = self.new_page()
