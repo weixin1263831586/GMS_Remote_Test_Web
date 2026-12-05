@@ -756,7 +756,7 @@ class UiSizingContractTests(unittest.TestCase):
         for path, expected in roots.items():
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                self.assertEqual(source.count("ui-page-edge"), expected)
+                self.assertEqual(len(re.findall(r"(?<![\w-])ui-page-edge(?![\w-])", source)), expected)
         # Standalone page headers use the same horizontal perimeter token.
         tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
         self.assertIn("padding: 0 var(--ui-page-edge);", tabs)

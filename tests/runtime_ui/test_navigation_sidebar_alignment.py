@@ -30,10 +30,9 @@ class NavigationSidebarAlignmentTests(RuntimeUiHarness):
                     boxes[tab] = panel.bounding_box()
                 for name, box in boxes.items():
                     with self.subTest(viewport=width, workspace=name):
-                        self.assertAlmostEqual(box["width"], 250, delta=1, msg=str(boxes))
-                        self.assertAlmostEqual(box["x"], boxes["agent"]["x"], delta=1, msg=str(boxes))
-                        self.assertAlmostEqual(box["x"] + box["width"],
-                                               boxes["agent"]["x"] + boxes["agent"]["width"],
-                                               delta=1, msg=str(boxes))
+                        self.assertEqual(box["width"], 250, msg=str(boxes))
+                        self.assertEqual(box["x"], boxes["agent"]["x"], msg=str(boxes))
+                        self.assertEqual(box["x"] + box["width"],
+                                               boxes["agent"]["x"] + boxes["agent"]["width"], msg=str(boxes))
         finally:
             page.close()

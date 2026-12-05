@@ -94,15 +94,15 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     self.assertEqual(select["start"] + (0 if select["appearance"] == "base-select" else 4), 4, pair)
                     self.assertEqual(field["top"], field["bottom"], pair)
                     self.assertEqual(select["top"], select["bottom"], pair)
-                    self.assertAlmostEqual(field["height"], select["height"], delta=1)
-                    self.assertAlmostEqual(field["center"], select["center"], delta=1)
+                    self.assertEqual(field["height"], select["height"])
+                    self.assertEqual(field["center"], select["center"])
             field, button = result["compound"]
             self.assertEqual(field["height"], 28)
             self.assertEqual(button["height"], 28)
-            self.assertAlmostEqual(field["center"], button["center"], delta=1)
+            self.assertEqual(field["center"], button["center"])
             for node in result["dialogCompound"]:
                 self.assertEqual(node["height"], 32)
-            self.assertAlmostEqual(result["dialogCompound"][0]["center"], result["dialogCompound"][1]["center"], delta=1)
+            self.assertEqual(result["dialogCompound"][0]["center"], result["dialogCompound"][1]["center"])
             self.assertEqual(result["multiline"]["top"], 6)
             self.assertEqual(result["multiline"]["bottom"], 6)
             self.assertEqual(result["multiple"]["start"], 8)
@@ -112,7 +112,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 self.assertEqual(control["height"], 28, result["pager"])
                 self.assertEqual(control["top"], 0)
                 self.assertEqual(control["bottom"], 0)
-            self.assertAlmostEqual(result["pager"][0]["center"], result["pager"][1]["center"], delta=1)
+            self.assertEqual(result["pager"][0]["center"], result["pager"][1]["center"])
             for key in ("time", "number"):
                 self.assertEqual(result[key]["height"], 32)
                 self.assertEqual(result[key]["start"], 8)
@@ -191,12 +191,12 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 self.assertEqual(metrics["option"], inset, metrics)
                 self.assertGreaterEqual(metrics["rowHeight"], 28, metrics)
                 self.assertAlmostEqual(metrics["startDelta"], 0, delta=1, msg=str(metrics))
-                self.assertAlmostEqual(metrics["triggerWidth"], metrics["pickerWidth"], delta=1, msg=str(metrics))
+                self.assertEqual(metrics["triggerWidth"], metrics["pickerWidth"], msg=str(metrics))
                 if selector in ("#reports-worker-filter", "#suite-worker-select"):
-                    self.assertAlmostEqual(metrics["triggerWidth"], 200, delta=1, msg=str(metrics))
+                    self.assertEqual(metrics["triggerWidth"], 200, msg=str(metrics))
                 if selector == "#suite-worker-select":
                     # The real controller label must fit in one 28px row, including the selection mark.
-                    self.assertAlmostEqual(metrics["rowHeight"], 28, delta=1, msg=str(metrics))
+                    self.assertEqual(metrics["rowHeight"], 28, msg=str(metrics))
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
                     Path(target).mkdir(parents=True, exist_ok=True)
@@ -301,10 +301,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             for chunk in sorted((css / "typography").glob("*.css")):
                 page.add_style_tag(content=chunk.read_text(encoding="utf-8"))
             select = page.locator("#priorityFilter")
-            self.assertAlmostEqual(select.bounding_box()["width"], 112, delta=1)
+            self.assertEqual(select.bounding_box()["width"], 112)
             select.click()
             page.wait_for_function("document.getElementById('priorityFilter').matches(':open')")
-            self.assertAlmostEqual(select.locator("option").first.bounding_box()["height"], 28, delta=1)
+            self.assertEqual(select.locator("option").first.bounding_box()["height"], 28)
         finally:
             page.close()
 
@@ -378,14 +378,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual(metrics["inset"], "4px", metrics)
             self.assertEqual(metrics["gap"], "4px", metrics)
             for row in metrics["rows"]:
-                self.assertAlmostEqual(row["height"], 44, delta=1, msg=str(row))
+                self.assertEqual(row["height"], 44, msg=str(row))
                 self.assertEqual(row["padding"], "4px 6px", row)
                 if row["gap"] is not None:
-                    self.assertAlmostEqual(row["gap"], 4, delta=1)
+                    self.assertEqual(row["gap"], 4)
                 for line in row["text"]:
                     self.assertEqual(line["font"], "12px", row)
                     self.assertEqual(line["nowrap"], "nowrap", row)
-                    self.assertAlmostEqual(line["height"], 16, delta=1)
+                    self.assertEqual(line["height"], 16)
         finally:
             page.close()
 
@@ -439,8 +439,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 self.assertGreaterEqual(len(samples), 21)
                 for sample in samples:
                     with self.subTest(width=width, page=sample["id"]):
-                        self.assertAlmostEqual(sample["headerHeight"], sample["expectedHeight"], delta=1)
-                        self.assertAlmostEqual(sample["frameGap"], 1, delta=1)
+                        self.assertEqual(sample["headerHeight"], sample["expectedHeight"])
+                        self.assertEqual(sample["frameGap"], 1)
                         self.assertTrue(sample["titleInside"], sample)
                         self.assertTrue(sample["titleSeparated"], sample)
                         self.assertTrue(sample["actionInside"], sample)
@@ -487,14 +487,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 with self.subTest(width=width):
                     self.assertEqual(geometry["top"], 8, geometry)
                     self.assertEqual(geometry["bottom"], 8, geometry)
-                    self.assertAlmostEqual(geometry["bottomOffset"], 0, delta=1)
-                    self.assertAlmostEqual(geometry["bellWidth"], 24, delta=.5)
-                    self.assertAlmostEqual(geometry["bellHeight"], 24, delta=.5)
+                    self.assertEqual(geometry["bottomOffset"], 0)
+                    self.assertEqual(geometry["bellWidth"], 24)
+                    self.assertEqual(geometry["bellHeight"], 24)
                     self.assertTrue(geometry["controlsInside"], geometry)
                     self.assertEqual(geometry["identityVisible"], width > 600, geometry)
                     self.assertLessEqual(geometry["height"], 64 if width > 600 else 44, geometry)
                     if width > 600:
-                        self.assertAlmostEqual(geometry["gap"], 2, delta=.5)
+                        self.assertEqual(geometry["gap"], 2)
         finally:
             page.close()
 
@@ -540,8 +540,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 }""")
                 for sample in samples:
                     with self.subTest(width=width, count=sample["count"]):
-                        self.assertAlmostEqual(sample["bellWidth"], 24, delta=.5)
-                        self.assertAlmostEqual(sample["bellHeight"], 24, delta=.5)
+                        self.assertEqual(sample["bellWidth"], 24)
+                        self.assertEqual(sample["bellHeight"], 24)
                         self.assertEqual(sample["hidden"], sample["count"] == 0)
                         if sample["count"]:
                             self.assertEqual(sample["text"], "99+" if sample["count"] > 99 else str(sample["count"]))
@@ -606,9 +606,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         self.assertTrue(sample["nowrap"], sample)
                         self.assertTrue(sample["ellipsis"], sample)
                         self.assertLessEqual(sample["labelHeight"], 24.5, sample)
-                        self.assertAlmostEqual(sample["height"], 24, delta=.5)
-                        self.assertAlmostEqual(sample["bellWidth"], 24, delta=.5)
-                        self.assertAlmostEqual(sample["bellHeight"], 24, delta=.5)
+                        self.assertEqual(sample["height"], 24)
+                        self.assertEqual(sample["bellWidth"], 24)
+                        self.assertEqual(sample["bellHeight"], 24)
                         self.assertTrue(sample["separated"], sample)
                         if width > 600:
                             self.assertTrue(sample["fits"], sample)
@@ -671,9 +671,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     self.assertEqual(geometry["rowHeights"], [28] * 9, geometry)
                     self.assertEqual(len(geometry["controls"]), 11, geometry)
                     for control in geometry["controls"]:
-                        self.assertAlmostEqual(control["height"], 28, delta=.5, msg=str(control))
+                        self.assertEqual(control["height"], 28, msg=str(control))
                         self.assertEqual(control["fontSize"], 12, control)
-                    self.assertAlmostEqual(geometry["panelHeight"], 102, delta=1, msg=str(geometry))
+                    self.assertEqual(geometry["panelHeight"], 102, msg=str(geometry))
                     for column in geometry["rows"]:
                         self.assertEqual(len(column), 3, geometry)
                         for actual, expected in zip(column, geometry["rows"][0]):
@@ -745,19 +745,17 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             # as the shell's other page frames, without a second outline.
                             self.assertEqual(geometry["frameDisplay"], "none", geometry)
                             self.assertEqual(geometry["uploadBorderStyle"], "solid", geometry)
-                            self.assertAlmostEqual(
-                                geometry["uploadBorderWidth"], 1, delta=0.1, msg=str(geometry),
+                            self.assertEqual(
+                                geometry["uploadBorderWidth"], 1, msg=str(geometry),
                             )
-                        self.assertAlmostEqual(
+                        self.assertEqual(
                             geometry["frameTop"],
                             geometry["pagePaddingTop"] + geometry["headerHeight"] + 1,
-                            delta=1,
                             msg=str(geometry),
                         )
                         expected_gap = 1
-                        self.assertAlmostEqual(
-                            geometry["contentGap"], expected_gap,
-                            delta=1, msg=str(geometry),
+                        self.assertEqual(
+                            geometry["contentGap"], expected_gap, msg=str(geometry),
                         )
                 evidence[str(width)] = snapshots
             target = os.getenv("GMS_UI_PREVIEW_DIR")
@@ -835,16 +833,16 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         )
                         evidence[f"{name}-{width}"] = geometry
                         for side in ("top", "left", "right", "footerBottom"):
-                            self.assertAlmostEqual(geometry[side], 8, delta=0.6, msg=str(geometry))
+                            self.assertEqual(geometry[side], 8, msg=str(geometry))
                         self.assertTrue(geometry["scrollable"], msg=str(geometry))
-                        self.assertAlmostEqual(
+                        self.assertEqual(
                             geometry["renderedRight"] - geometry["scrollbarWidth"],
-                            8, delta=0.6, msg=str(geometry),
+                            8, msg=str(geometry),
                         )
-                        self.assertAlmostEqual(geometry["headerMarginBottom"], 1, delta=0.1)
+                        self.assertEqual(geometry["headerMarginBottom"], 1)
                         self.assertEqual(geometry["hostPadding"], "8px")
                         self.assertEqual(geometry["gridPadding"], "0px")
-                        self.assertAlmostEqual(geometry["frameBorderWidth"], 1, delta=0.1)
+                        self.assertEqual(geometry["frameBorderWidth"], 1)
                         self.assertLessEqual(geometry["overflowX"], 1)
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
@@ -912,11 +910,11 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         self.assertEqual(geometry["footers"], 0, geometry)
                         self.assertTrue(geometry["menuClosed"], geometry)
                         self.assertEqual(len(geometry["toolbarHeights"]), 2, geometry)
-                        self.assertAlmostEqual(geometry["toolbarHeights"][0], 36, delta=1)
+                        self.assertEqual(geometry["toolbarHeights"][0], 36)
                         self.assertGreaterEqual(geometry["toolbarHeights"][1], 35)
                         self.assertTrue(geometry["controls"], geometry)
                         for control in geometry["controls"]:
-                            self.assertAlmostEqual(control["height"], 28, delta=1)
+                            self.assertEqual(control["height"], 28)
                             self.assertTrue(control["contained"], geometry)
                         self.assertEqual(geometry["detailsVisible"], expanded, geometry)
                         if expanded:
@@ -926,7 +924,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             page.evaluate("switchPage('test-suites', null)")
             footer = page.locator('#page-test-suites .suite-sidebar-footer.ui-workspace-footer')
             footer.wait_for(state="visible")
-            self.assertAlmostEqual(footer.bounding_box()["height"], 36, delta=.5)
+            self.assertEqual(footer.bounding_box()["height"], 36)
         finally:
             page.close()
 
@@ -973,17 +971,17 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 }""")
                 for name, item in result.items():
                     with self.subTest(width=width, page=name):
-                        self.assertAlmostEqual(item["heading"], 36, delta=0.1, msg=str(item))
-                        self.assertAlmostEqual(item["search"], 36, delta=0.1, msg=str(item))
-                        self.assertAlmostEqual(item["input"], 28, delta=0.1, msg=str(item))
+                        self.assertEqual(item["heading"], 36, msg=str(item))
+                        self.assertEqual(item["search"], 36, msg=str(item))
+                        self.assertEqual(item["input"], 28, msg=str(item))
                         self.assertEqual(item["inset"], "4px", item)
                         self.assertEqual(item["bodyInset"], "4px", item)
                         self.assertEqual(item["bodyOverflow"], "auto", item)
                         self.assertTrue(item["inputFits"], item)
                         self.assertTrue(item["searchImmediatelyAfterHeading"], item)
                         self.assertTrue(item["bodyAfterSearch"], item)
-                        self.assertAlmostEqual(item["searchOffset"], result["test-suites"]["searchOffset"], delta=1, msg=str(item))
-                        self.assertAlmostEqual(item["inputOffset"], result["test-suites"]["inputOffset"], delta=1, msg=str(item))
+                        self.assertEqual(item["searchOffset"], result["test-suites"]["searchOffset"], msg=str(item))
+                        self.assertEqual(item["inputOffset"], result["test-suites"]["inputOffset"], msg=str(item))
                         self.assertEqual(item["background"], result["test-suites"]["background"], item)
                         self.assertEqual(item["headingBorder"], result["test-suites"]["headingBorder"], item)
                         self.assertEqual(item["searchBorder"], result["test-suites"]["searchBorder"], item)
@@ -1019,7 +1017,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             }""")
             self.assertTrue(geometry["overflow"], geometry)
             self.assertTrue(geometry["shared"], geometry)
-            self.assertAlmostEqual(geometry["height"], 28, delta=1)
+            self.assertEqual(geometry["height"], 28)
             self.assertEqual(geometry["paddingStart"], "6px", geometry)
             self.assertEqual(geometry["paddingEnd"], "6px", geometry)
             self.assertEqual(geometry["ellipsis"], "ellipsis")
@@ -1060,7 +1058,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 if name == "notes":
                     page.evaluate("switchPage('notes', null)")
                     page.locator('#page-notes [data-kb-view="personal"]').click()
-                self.assertAlmostEqual(columns(name, selector)[0], 250, delta=1)
+                self.assertEqual(columns(name, selector)[0], 250)
 
             for width, expected in ((1792, 350), (1280, 310), (1100, None)):
                 page.set_viewport_size({"width": width, "height": 960})
@@ -1092,13 +1090,13 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 heading = sidebar.locator(".ui-sidebar-heading")
                 handle = grid.locator(":scope > .ui-workspace-resizer")
                 handle.wait_for(state="visible")
-                self.assertAlmostEqual(sidebar.bounding_box()["width"], 250, delta=1)
-                self.assertAlmostEqual(heading.bounding_box()["height"], 36, delta=0.1)
+                self.assertEqual(sidebar.bounding_box()["width"], 250)
+                self.assertEqual(heading.bounding_box()["height"], 36)
                 self.assertEqual(sidebar.locator(".ui-sidebar-body").evaluate(
                     "el => getComputedStyle(el).paddingInlineStart"), "4px")
                 if tab == "cases":
                     search = sidebar.locator("#caseSearchInput")
-                    self.assertAlmostEqual(search.bounding_box()["height"], 28, delta=1)
+                    self.assertEqual(search.bounding_box()["height"], 28)
                     self.assertEqual(sidebar.locator(".ui-sidebar-search button").count(), 0)
                     search.fill("CtsWifi")
                     with page.expect_response(lambda response: "/api/redmine-agent/" in response.url
@@ -1135,14 +1133,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 page.mouse.up()
                 self.assertAlmostEqual(sidebar.bounding_box()["width"], 370, delta=2)
                 handle.dblclick(position={"x": 4, "y": 80})
-                self.assertAlmostEqual(sidebar.bounding_box()["width"], 250, delta=1)
+                self.assertEqual(sidebar.bounding_box()["width"], 250)
                 handle.focus()
                 handle.press("ArrowRight")
-                self.assertAlmostEqual(sidebar.bounding_box()["width"], 266, delta=1)
+                self.assertEqual(sidebar.bounding_box()["width"], 266)
             page.reload(wait_until="domcontentloaded")
             for tab in ("cases", "runs"):
                 page.evaluate("(tab) => switchTab(tab)", tab)
-                self.assertAlmostEqual(page.locator(f"#tab-{tab} .ui-sidebar-list").bounding_box()["width"], 250, delta=1)
+                self.assertEqual(page.locator(f"#tab-{tab} .ui-sidebar-list").bounding_box()["width"], 250)
             page.set_viewport_size({"width": 800, "height": 900})
             self.assertFalse(page.locator("#tab-runs .ui-workspace-resizer").is_visible())
         finally:
@@ -1163,7 +1161,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 control = page.locator(selector)
                 control.wait_for(state="visible")
                 with self.subTest(selector=selector):
-                    self.assertAlmostEqual(control.bounding_box()["height"], 32, delta=1)
+                    self.assertEqual(control.bounding_box()["height"], 32)
         finally:
             page.close()
 
@@ -1200,7 +1198,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual(geometry["gap"], 8)
             self.assertEqual(len(geometry["cards"]), 6)
             for card in geometry["cards"]:
-                self.assertAlmostEqual(card["height"], 70, delta=1, msg=str(geometry))
+                self.assertEqual(card["height"], 70, msg=str(geometry))
                 self.assertEqual(card["radius"], 6)
         finally:
             page.close()
@@ -1248,27 +1246,24 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             }""",
                             name,
                         )
-                        self.assertAlmostEqual(
-                            geometry["outerTop"], geometry["contentTop"],
-                            delta=0.6, msg=str(geometry),
+                        self.assertEqual(
+                            geometry["outerTop"], geometry["contentTop"], msg=str(geometry),
                         )
-                        self.assertAlmostEqual(
-                            geometry["headerMarginBottom"], 1,
-                            delta=0.1, msg=str(geometry),
+                        self.assertEqual(
+                            geometry["headerMarginBottom"], 1, msg=str(geometry),
                         )
                         self.assertEqual(geometry["outerBorderStyle"], "solid")
-                        self.assertAlmostEqual(geometry["outerBorderWidth"], 1, delta=0.1)
-                        self.assertAlmostEqual(geometry["innerBorderWidth"], 0, delta=0.1)
-                        self.assertAlmostEqual(geometry["pageEdge"], 8, delta=0.1)
+                        self.assertEqual(geometry["outerBorderWidth"], 1)
+                        self.assertEqual(geometry["innerBorderWidth"], 0)
+                        self.assertEqual(geometry["pageEdge"], 8)
                         if name in ("desktop", "terminal"):
-                            self.assertAlmostEqual(
-                                geometry["gridPaddingTop"], 0, delta=0.1,
+                            self.assertEqual(
+                                geometry["gridPaddingTop"], 0,
                                 msg=str(geometry),
                             )
                             if geometry["paneTop"] is not None:
-                                self.assertAlmostEqual(
-                                    geometry["outerTop"], geometry["paneTop"],
-                                    delta=0.6, msg=str(geometry),
+                                self.assertEqual(
+                                    geometry["outerTop"], geometry["paneTop"], msg=str(geometry),
                                 )
         finally:
             page.close()
@@ -1336,18 +1331,18 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     evidence.setdefault(str(width), {})[f"{module}/{tab}"] = geometry
                     with self.subTest(viewport=width, module=module, tab=tab):
                         for metric in ("inset", "sectionGap", "cardGap"):
-                            self.assertAlmostEqual(geometry[metric], 8, delta=1, msg=str(geometry))
+                            self.assertEqual(geometry[metric], 8, msg=str(geometry))
                         self.assertTrue(geometry["cardHeights"], geometry)
                         for card_height in geometry["cardHeights"]:
-                            self.assertAlmostEqual(card_height, 95, delta=1, msg=str(geometry))
+                            self.assertEqual(card_height, 95, msg=str(geometry))
                         for radius in geometry["cardRadii"]:
-                            self.assertAlmostEqual(radius, 6, delta=1, msg=str(geometry))
+                            self.assertEqual(radius, 6, msg=str(geometry))
                         if module == "cluster":
                             self.assertEqual(len(geometry["icons"]), 5, geometry)
                         for icon in geometry["icons"]:
                             size = 42 if width > 1200 else 34
-                            self.assertAlmostEqual(icon["width"], size, delta=1, msg=str(geometry))
-                            self.assertAlmostEqual(icon["height"], size, delta=1, msg=str(geometry))
+                            self.assertEqual(icon["width"], size, msg=str(geometry))
+                            self.assertEqual(icon["height"], size, msg=str(geometry))
             target = os.getenv("GMS_UI_PREVIEW_DIR")
             if target:
                 out = Path(target)
@@ -1427,13 +1422,13 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             self.assertEqual(item["total"], 16 if index < 3 else 12)
                             self.assertEqual(item["complete"], 12, item)
                             self.assertEqual(item["partial"], 0, item)
-                            self.assertAlmostEqual(item["viewport"], 264, delta=0.5)
-                            self.assertAlmostEqual(item["rowHeight"], 22, delta=0.5)
+                            self.assertEqual(item["viewport"], 264)
+                            self.assertEqual(item["rowHeight"], 22)
                             self.assertEqual(item["scroll"] > 0, index < 3, item)
                             self.assertTrue(item["lastVisible"], item)
                             size = 40 if width <= 560 else 28
-                            self.assertAlmostEqual(item["buttonWidth"], size, delta=0.5)
-                            self.assertAlmostEqual(item["buttonHeight"], size, delta=0.5)
+                            self.assertEqual(item["buttonWidth"], size)
+                            self.assertEqual(item["buttonHeight"], size)
                             self.assertAlmostEqual(item["panelHeight"], geometry[0]["panelHeight"], delta=0.5)
                 target = os.getenv("GMS_UI_PREVIEW_DIR")
                 if target:
@@ -1474,8 +1469,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 }""")
                 expected = 28 if width > 560 else 40
                 for item in geometry:
-                    self.assertAlmostEqual(item["height"], expected, delta=1)
-                    self.assertAlmostEqual(item["radius"], 6, delta=1)
+                    self.assertEqual(item["height"], expected)
+                    self.assertEqual(item["radius"], 6)
         finally:
             page.close()
 
@@ -1538,18 +1533,18 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     snapshot[name] = measured
                     control_height = 40 if width <= 560 else 32
                     for el in measured["samples"]:
-                        if abs(el["h"] - control_height) > 1:
+                        if el["h"] != control_height:
                             errors.append(f"{width}px {name}: {el['selector']} height {el['h']} != {control_height}")
                     for el in measured["inline"]:
                         if el["whiteSpace"] != "nowrap":
                             errors.append(f"{width}px {name}: {el['selector']} wraps: {el}")
                     if width >= 1440:
                         for h in measured["cards"]:
-                            if abs(h - 95) > 1:
+                            if h != 95:
                                 errors.append(f"{width}px {name}: KPI height {h} != 95")
                     if name == "users":
                         for h in measured["tabHeights"]:
-                            if abs(h - 26) > 1:
+                            if h != 26:
                                 errors.append(f"{width}px users: segmented tab {h} != 26")
                     if width in (1440, 390):
                         target = os.getenv("GMS_UI_PREVIEW_DIR")
@@ -1792,8 +1787,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         return {
                             widths: headers.map(n => bounds(n).width),
                             aligned: cells.every((n,i) =>
-                                Math.abs(bounds(n).left - bounds(headers[i]).left) < 1 &&
-                                Math.abs(bounds(n).width - bounds(headers[i]).width) < 1),
+                                bounds(n).left === bounds(headers[i]).left &&
+                                bounds(n).width === bounds(headers[i]).width),
                             fits: cells.slice(0,9).every(n => n.scrollWidth <= n.clientWidth + 1),
                             cellOverflow: cells.slice(0,9).map(n => ({text:n.textContent.trim(), width:n.clientWidth, scroll:n.scrollWidth})),
                             identityAndCounts: cells.slice(4,8).map(n => {
@@ -1843,15 +1838,15 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         self.assertEqual(count["fontSize"], "12px", geometry)
                     self.assertTrue(geometry["aligned"], geometry)
                     self.assertTrue(geometry["fits"], geometry)
-                    self.assertAlmostEqual(geometry["rowHeight"], 36, delta=1, msg=str(geometry))
-                    self.assertAlmostEqual(geometry["headerHeight"], 36, delta=1, msg=str(geometry))
+                    self.assertEqual(geometry["rowHeight"], 36, msg=str(geometry))
+                    self.assertEqual(geometry["headerHeight"], 36, msg=str(geometry))
                     self.assertEqual(geometry["actionCount"], 6, geometry)
                     self.assertAlmostEqual(geometry["widths"][9], 420, delta=1, msg=str(geometry))
                     for gap in (geometry["actionLeftGap"], geometry["actionRightGap"]):
                         self.assertGreaterEqual(gap, 9, geometry)
                         self.assertLessEqual(gap, 32, geometry)
                     self.assertTrue(geometry["actionFits"], geometry)
-                    self.assertLess(max(geometry["actionTops"]) - min(geometry["actionTops"]), 1, geometry)
+                    self.assertEqual(max(geometry["actionTops"]) - min(geometry["actionTops"]), 0, geometry)
                     self.assertTrue(geometry["longSuiteOverflow"], geometry)
                     self.assertEqual(geometry["longSuiteEllipsis"], "ellipsis", geometry)
                     self.assertIn("long-version-", geometry["longSuiteTitle"], geometry)

@@ -54,7 +54,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                             failures.append(f"{width}px {name}: wraps {item}")
                         if name == "apk-analysis":
                             # The workspace tab strip shares the 36px top row.
-                            if abs(item["height"] - 36) > 1:
+                            if item["height"] != 36:
                                 failures.append(f"{width}px APK tab height {item} != 36")
                         elif item["height"] > 44:
                             failures.append(f"{width}px {name}: unexpectedly tall {item}")
@@ -63,7 +63,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     pair = page.evaluate("""name => {
                       const selectors = {
                         'security-audit': ['#audit-search-input', '.audit-log-filters .audit-toolbar-button'],
-                        'test-suites': ['#suite-file-search', '.suite-search-submit'],
+                        'test-suites': ['#suite-file-search', '[data-click="clearSuiteFileSearch"]'],
                         'apk-analysis': ['#apk-file-search', '.apk-search-container > button']
                       }[name];
                       const root = document.getElementById('page-' + name);
@@ -77,7 +77,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     }""", name)
                     # Responsive audit filters intentionally occupy separate rows.
                     # Only compare centers for controls actually sharing a row.
-                    if pair and (pair["heightDelta"] > 2 or (width >= 768 and pair["centerDelta"] > 2)):
+                    if pair and (pair["heightDelta"] != 0 or (width >= 768 and pair["centerDelta"] != 0)):
                         failures.append(f"{width}px {name}: search input / button misaligned {pair}")
                     target = os.getenv("GMS_UI_PREVIEW_DIR")
                     if target and width in (1440, 390):
@@ -136,8 +136,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             self.assertTrue(result["busy"]["disabled"])
             self.assertEqual(result["after"]["label"], "刷新")
             self.assertFalse(result["after"]["disabled"])
-            self.assertAlmostEqual(result["before"], result["busy"]["width"], delta=1)
-            self.assertAlmostEqual(result["before"], result["after"]["width"], delta=1)
+            self.assertEqual(result["before"], result["busy"]["width"])
+            self.assertEqual(result["before"], result["after"]["width"])
         finally:
             page.close()
 
@@ -307,7 +307,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 expect(button).to_have_attribute("aria-busy", "true")
                 self.assertEqual(len(pending), 1, requests)
                 during = button.bounding_box()
-                self.assertAlmostEqual(before["width"], during["width"], delta=1)
+                self.assertEqual(before["width"], during["width"])
                 directory = os.getenv("GMS_UI_PREVIEW_DIR")
                 if directory:
                     page.screenshot(path=str(Path(directory) / f"suite-click-{index}-busy.png"))
@@ -323,7 +323,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 expect(page.locator("#suite-browser-list")).to_contain_text("17_r1")
                 expect(page.locator("#toast")).to_contain_text(
                     "测试套件已刷新" if status == 200 else "测试套件刷新失败")
-                self.assertAlmostEqual(before["width"], button.bounding_box()["width"], delta=1)
+                self.assertEqual(before["width"], button.bounding_box()["width"])
                 evidence.append({"status": status, "request": requests[-1], "width": during["width"],
                                  "toast": page.locator("#toast").inner_text()})
                 if directory:
@@ -360,7 +360,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             expect(page.locator("#total-apis-count")).to_have_text("1")
             expect(page.locator("#api-docs-table-body")).to_contain_text("/api/fixture/refresh")
             expect(page.locator("#toast")).to_contain_text("系统接口已刷新")
-            self.assertAlmostEqual(before["width"], button.bounding_box()["width"], delta=1)
+            self.assertEqual(before["width"], button.bounding_box()["width"])
             directory = os.getenv("GMS_UI_PREVIEW_DIR")
             if directory:
                 page.screenshot(path=str(Path(directory) / "api-refresh-real-click.png"))
@@ -413,8 +413,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(record["filled"], record)
                         self.assertTrue(record["fits"], record)
                         if record["role"] == "short":
-                            self.assertAlmostEqual(record["width"], 56, delta=1, msg=record)
-                            self.assertIn(round(record["height"]), (28, 32), record)
+                            self.assertEqual(record["width"], 56, msg=record)
+                            self.assertIn(record["height"], (28, 32), record)
         finally:
             page.close()
 
@@ -488,8 +488,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 for item in result:
                     with self.subTest(route=route, width=item["expected"]):
                         for state in item["states"]:
-                            self.assertAlmostEqual(state["width"], item["expected"], delta=1)
-                            self.assertAlmostEqual(state["height"], item["states"][0]["height"], delta=1)
+                            self.assertEqual(state["width"], item["expected"])
+                            self.assertEqual(state["height"], item["states"][0]["height"])
                             self.assertTrue(state["fits"], item)
         finally:
             page.close()
@@ -612,8 +612,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                             self.assertTrue(result["oneRow"], result)
                             if name in {"users", "devices", "security-audit", "api-docs"}:
                                 self.assertIsNotNone(result["spacing"], result)
-                                self.assertAlmostEqual(result["spacing"]["before"], 8, delta=1)
-                                self.assertAlmostEqual(result["spacing"]["after"], 8, delta=1)
+                                self.assertEqual(result["spacing"]["before"], 8)
+                                self.assertEqual(result["spacing"]["after"], 8)
                     if os.getenv("GMS_UI_PREVIEW_DIR") and width == 1792:
                         target=Path(os.environ["GMS_UI_PREVIEW_DIR"])
                         target.mkdir(parents=True,exist_ok=True)
