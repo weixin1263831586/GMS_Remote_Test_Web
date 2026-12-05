@@ -21,6 +21,7 @@ from typing import Any
 
 from foundation.outbound import open_outbound, resolve_outbound_target
 from foundation.processes import run_checked_command
+from foundation.transport_policy import ARTIFACT_TRANSFER
 
 from .config import WorkerConfig, _is_production
 
@@ -135,7 +136,7 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
                 request.add_unredirected_header(
                     "Authorization", controller_authorization
                 )
-            with open_outbound(request, target, timeout=60, context=ssl_context) as response, temporary.open("wb") as output:
+            with open_outbound(request, target, timeout=ARTIFACT_TRANSFER.timeout, context=ssl_context) as response, temporary.open("wb") as output:
                 try:
                     expected_bytes = int((getattr(response, "headers", None) or {}).get("Content-Length") or 0)
                 except (AttributeError, TypeError, ValueError):

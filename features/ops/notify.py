@@ -30,6 +30,7 @@ from foundation.outbound import (
     open_outbound,
     resolve_outbound_target,
 )
+from foundation.transport_policy import WEBHOOK_ONESHOT
 
 
 logger = logging.getLogger(__name__)
@@ -175,7 +176,7 @@ def send_webhook(incident: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any
     try:
         request = Request(target.url, data=body, headers=headers, method="POST")
         try:
-            with open_outbound(request, target, timeout=WEBHOOK_TIMEOUT_SECONDS) as response:
+            with open_outbound(request, target, timeout=WEBHOOK_ONESHOT.total_budget or WEBHOOK_TIMEOUT_SECONDS) as response:
                 status_code = response.status
         except HTTPError as exc:
             with closing(exc):

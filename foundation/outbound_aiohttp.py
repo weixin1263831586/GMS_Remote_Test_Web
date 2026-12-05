@@ -35,26 +35,38 @@ class PinnedOutboundResolver(AbstractResolver):
         return None
 
 
-def create_async_http_session(**options) -> aiohttp.ClientSession:
+def create_async_http_session(*, policy=None, **options) -> aiohttp.ClientSession:
     """Create an event-loop-bound, caller-owned pool.
 
-    Accept explicit connector/timeout/auth policies from the service adapter;
-    connector ownership and shutdown retain aiohttp's documented semantics.
+    A ``foundation.transport_policy`` preset supplies the timeouts and pool
+    policy; explicit options still win, and connector ownership/shutdown keep
+    aiohttp's documented semantics.
     """
+    if policy is not None:
+        from foundation.transport_policy import aiohttp_timeout
+
+        options.setdefault("timeout", aiohttp_timeout(policy))
+        options.setdefault("trust_env", False)
     return aiohttp.ClientSession(**options)
 
 
 @asynccontextmanager
-async def pinned_http_session(target: ResolvedOutboundTarget, *, timeout: float, ssl=True,
-                              auth=None, headers=None):
+async def pinned_http_session(target: ResolvedOutboundTarget, *, timeout: float | None = None,
+                              ssl=True, auth=None, headers=None, policy=None):
     """Own a scoped connection pool for a previously authorized, resolved origin."""
+    if policy is not None:
+        from foundation.transport_policy import aiohttp_timeout
+
+        client_timeout, timeout = aiohttp_timeout(policy), (timeout if timeout is not None else policy.timeout)
+    else:
+        client_timeout = aiohttp.ClientTimeout(total=timeout)
     connector = aiohttp.TCPConnector(
         ssl=ssl, resolver=PinnedOutboundResolver(target), use_dns_cache=False,
     )
     try:
         async with create_async_http_session(
             connector=connector, connector_owner=False, trust_env=False,
-            timeout=aiohttp.ClientTimeout(total=timeout), auth=auth, headers=headers,
+            timeout=client_timeout, auth=auth, headers=headers,
         ) as session:
             yield session
     finally:

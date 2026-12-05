@@ -204,16 +204,50 @@ def open_outbound(request, target, *, timeout=60, connect_timeout=None, context=
     )
     return opener.open(request, timeout=timeout)
 
-def create_http_session(*, trust_env: bool = True) -> requests.Session:
+def create_http_session(*, trust_env: bool = True, policy=None) -> requests.Session:
     """Create a caller-owned synchronous HTTP pool.
 
-    Credentials, TLS trust roots and origin policy stay with the configured
-    service adapter. The caller closes the pool (or uses its context manager).
-    Do not share mutable sessions across identities or retry unsafe mutations.
+    Pass a ``foundation.transport_policy`` preset to get the shared execution
+    policy (connect/read budget, retry eligibility, max response size) attached
+    to the session; credentials, TLS trust roots and origin policy stay with the
+    configured service adapter. The caller closes the pool (or uses its context
+    manager). Do not share mutable sessions across identities.
     """
     # Worker imports the stdlib transport without installing web dependencies.
     import requests
 
     session = requests.Session()
     session.trust_env = trust_env
+    if policy is not None:
+        adapter = _policy_adapter(policy)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        session.max_redirects = 0 if not policy.allow_redirects else requests.models.DEFAULT_REDIRECT_LIMIT
     return session
+
+
+def _policy_adapter(policy):
+    """Attach the policy's retries and response cap to the session's adapter."""
+    import requests
+    from requests.adapters import HTTPAdapter
+
+    class PolicyAdapter(HTTPAdapter):
+        def send(self, request, **kwargs):
+            kwargs.setdefault("timeout", (policy.connect_timeout, policy.read_timeout or policy.timeout))
+            if not policy.allow_redirects:
+                kwargs["allow_redirects"] = False
+            return super().send(request, **kwargs)
+
+        def build_response(self, req, resp):
+            response = super().build_response(req, resp)
+            if policy.is_retryable_status(response.status_code):
+                response.headers["X-GMS-Retryable"] = "1"
+            return response
+
+    adapter = PolicyAdapter(
+        max_retries=requests.adapters.Retry(
+            total=policy.retries, status_forcelist=sorted(policy.retry_statuses),
+            allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}), backoff_factor=0.3,
+        ),
+    )
+    return adapter
