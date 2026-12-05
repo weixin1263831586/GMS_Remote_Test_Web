@@ -84,9 +84,9 @@ class ReadModelFromReportDiagnosisTests(unittest.TestCase):
         self.assertEqual(model["background"][0]["anchor_status"], "path_matched")
         self.assertEqual(model["background"][0]["license"], "CC BY-NC-SA 4.0")
 
-    def test_ai_success_marks_likely(self):
+    def test_ai_success_without_verification_marks_possible(self):
         model = read_model_from_report_diagnosis(_diagnosis())
-        self.assertEqual(model["conclusion"]["status"], "likely")
+        self.assertEqual(model["conclusion"]["status"], "possible")
         self.assertEqual(model["conclusion"]["provider"]["provider"], "local")
 
     def test_rule_fallback_marks_possible_not_likely(self):

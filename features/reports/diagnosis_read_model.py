@@ -114,15 +114,12 @@ def read_model_from_report_diagnosis(diagnosis: dict[str, Any] | None) -> dict[s
             evidence.append({"kind": "mainline_security_patch", "fact": str(patch)})
 
     identity = _failure_identity_for(diagnosis)
-    ai_enabled = bool(ai_result.get("ai_enabled"))
     root_cause = ai_result.get("root_cause") or ""
-    if ai_enabled:
-        status = "likely"
-    elif root_cause:
-        status = "possible"  # 规则兜底结论只是启发式，不得宣称 likely。
-    else:
-        status = "unknown"
+    # Model success alone is not independent root-cause verification.
+    status = "possible" if root_cause else "unknown"
     missing = [ai_result["ai_error"]] if ai_result.get("ai_error") else []
+    if diagnosis.get("source_version_status") in {"candidate", "unresolved"}:
+        missing.append("Exact source revision not verified")
     if not root_cause and not missing:
         missing = ["no root cause available from AI or rule fallback"]
 

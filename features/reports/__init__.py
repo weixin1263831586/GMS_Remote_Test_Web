@@ -8,6 +8,7 @@ from .display import (
     report_name_from_result_dir,
     tradefed_result_folder_name,
 )
+from .diagnosis_service import diagnose_report
 from .failure_analysis import ReportFailureAnalyzer
 from .repository import TestReportDB, test_report_db
 from .service import TestReportManager, test_report_manager
@@ -24,6 +25,7 @@ __all__ = [
     "TestReportManager",
     "XMLReportParser",
     "can_access_report",
+    "diagnose_report",
     "diagnose_report_failure",
     "filter_accessible_reports",
     "report_client_display_id",

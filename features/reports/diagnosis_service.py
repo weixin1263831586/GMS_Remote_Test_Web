@@ -1,0 +1,209 @@
+"""Report adapter for the shared evidence-first diagnosis service."""
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import Request
+
+from features.auth import require_authenticated_user
+from features.diagnosis import EvidenceBatch, run_diagnosis
+from features.sdk import search_indexed_source
+from foundation.redaction import redact_sensitive_text
+
+from .access import principal_has_reports_read
+from .ai_diagnosis import public_provider_error
+from .api_helpers import (
+    ReportDiagnosisRequest,
+    StackTraceUtils,
+    _build_patch_draft,
+    _extract_class_names_from_text,
+    _extract_failure_keywords,
+    analyze_with_ai,
+    config_manager,
+    logger,
+)
+from .dependencies import dependencies
+from .diagnosis_recalls import (
+    android_api_level_from_request,
+    search_knowledge_base,
+    search_mainline_exemptions,
+    search_mainline_security_patches,
+    search_system_background,
+)
+
+
+class ReportDiagnosisPermissionError(PermissionError):
+    """Authenticated actor lacks reports.read."""
+
+
+async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request) -> dict:
+    """Analyze supplied failure data using the actual caller's authority."""
+    principal = require_authenticated_user(http_request)
+    if not principal_has_reports_read(principal):
+        raise ReportDiagnosisPermissionError("reports.read required")
+    failure_location = StackTraceUtils.extract_failure_location(request.stack_trace or "", request.test_name)
+    class_names = [c for c in (request.class_names or []) if c]
+    if not class_names:
+        class_names = _extract_class_names_from_text(request.test_name, request.error_message)
+
+    keywords = _extract_failure_keywords(request.test_name, request.error_message, request.stack_trace, request.module, class_names)
+
+    async def _resolve_suite_target():
+        try:
+            if dependencies.resolve_suite_target is None:
+                raise RuntimeError("Suite target resolver is not configured")
+            return await asyncio.to_thread(
+                dependencies.resolve_suite_target,
+                config_manager.load_config(),
+                test_type=request.test_type,
+                suite_version=request.suite_version,
+                module=request.module,
+                test_name=request.test_name,
+                class_names=class_names,
+                source_path=request.source_path,
+            )
+        except Exception as target_error:
+            logger.warning("Suite target resolution failed: %s", redact_sensitive_text(target_error))
+            if dependencies.make_empty_suite_target is None:
+                raise RuntimeError(
+                    "Empty suite target factory is not configured"
+                ) from target_error
+            return dependencies.make_empty_suite_target(
+                test_type=request.test_type,
+                suite_version=request.suite_version,
+                test_name=request.test_name,
+                class_names=class_names,
+                match_notes=[f"Resolution failed: {redact_sensitive_text(target_error)}"],
+            )
+
+    # 第五路召回：Android 系统机制背景知识（ADR 0014, background-only）。
+    # 报告上下文的 Android 版本统一转换为 API level 透传，version-aware
+    # rerank 在这条主入口同样生效（diagnosis_recalls 统一 helper）。
+    background_query = " ".join(keywords[:6]) or request.test_name or (request.error_message or "")[:120]
+    background_api_level = android_api_level_from_request(request)
+
+    async def _collect_background():
+        from features.knowledge import retrieve_public_cdd_context
+
+        background_hits = await search_system_background(
+            background_query, android_api_level=background_api_level,
+        )
+        try:
+            context = await asyncio.to_thread(
+                retrieve_public_cdd_context, background_query, android_api_level=background_api_level,
+                existing_hits=background_hits,
+            )
+        except Exception as exc:
+            logger.warning("Public CDD context unavailable: %s", type(exc).__name__)
+            context = []
+        return background_hits, context
+
+    async def _collect_source():
+        source_search_results = []
+        failed_searches = 0
+        search_terms = list(class_names[:3])
+        if failure_location and failure_location.get("file_name"):
+            search_terms.append(failure_location["file_name"])
+        search_terms.extend(keywords[:3])
+    
+        source_search_coros = [
+            asyncio.to_thread(search_indexed_source, term, failure_location, 5, request.android_version or '')
+            for term in search_terms if term
+        ]
+        if source_search_coros:
+            seen_paths = set()
+            for hits in await asyncio.gather(*source_search_coros, return_exceptions=True):
+                if isinstance(hits, Exception):
+                    failed_searches += 1
+                    logger.warning("Source search failed: %s", redact_sensitive_text(hits))
+                    continue
+                for hit in hits or []:
+                    dedup_key = (hit.get('project'), hit.get('path'), hit.get('line'))
+                    if dedup_key not in seen_paths:
+                        seen_paths.add(dedup_key)
+                        source_search_results.append(hit)
+        return EvidenceBatch(source_search_results[:10],
+                             "partial" if failed_searches else
+                             ("available" if source_search_results else "empty_or_unavailable"))
+
+    async def _synthesize(batches):
+        background = batches["background"].value or ([], [])
+        candidates = [
+            {key: redact_sensitive_text(str(hit.get(key) or ""))[:400]
+             for key in ("project", "path", "line")}
+            for hit in (batches["source"].value or [])[:5] if isinstance(hit, dict)
+        ]
+        # Private attachments and historical cases remain outside model egress.
+        try:
+            return await asyncio.to_thread(
+                analyze_with_ai, request.test_name, request.error_message or "",
+                request.stack_trace or "", request.module or "", class_names,
+                retrieval_context=background[1], source_candidates=candidates,
+            )
+        except Exception as exc:
+            return {
+                "root_cause": "", "analysis": "N/A", "ai_enabled": False,
+                "ai_attempted": True, "ai_error": public_provider_error(exc),
+            }
+
+    ai_result, batches = await run_diagnosis(
+        {
+            "suite": _resolve_suite_target,
+            "history": lambda: search_knowledge_base(http_request, request, keywords),
+            "mainline_exemptions": lambda: search_mainline_exemptions(request),
+            "mainline_patches": lambda: search_mainline_security_patches(request),
+            "background": _collect_background,
+            "source": _collect_source,
+        },
+        _synthesize,
+        required=frozenset({"suite"}),
+    )
+    suite_target = batches["suite"].value
+    kb_results = batches["history"].value or []
+    mainline_exemptions = batches["mainline_exemptions"].value or []
+    mainline_patches = batches["mainline_patches"].value or []
+    system_background_results, retrieval_context = batches["background"].value or ([], [])
+    source_search_results = batches["source"].value or []
+
+    diagnosis = {
+        "test_name": request.test_name,
+        "error_message": request.error_message,
+        "stack_trace": request.stack_trace,
+        "module": request.module,
+        "report_name": request.report_name,
+        "failure_index": request.failure_index,
+        "android_version": request.android_version or "",
+        "source_path": request.source_path,
+        "source_attached": bool(request.source_code),
+        "failure_location": failure_location,
+        "class_names": class_names,
+        "keywords": keywords,
+        "ai_result": ai_result,
+        "source_search_results": source_search_results[:10],
+        "evidence_collection": {name: batch.status for name, batch in batches.items()},
+        "source_version_status": "candidate" if source_search_results else "unresolved",
+        "knowledge_base_results": kb_results[:8],
+        # ADR 0014: 外部 Android 系统机制背景知识。命名刻意区别于
+        # knowledge_base_results —— 这里是「Android 为什么这样工作」，
+        # 不是「我们以前遇到过什么」，且永远是 background，不参与根因判定。
+        "system_background_results": system_background_results[:6],
+        "retrieval_context": {"scope": "public_cdd_only", "candidate_count": len(retrieval_context),
+                              "coverage_complete": False,
+                              "references": [item["reference"] for item in retrieval_context]},
+        "suite_target": suite_target,
+        "mainline_exemptions": mainline_exemptions,
+        "mainline_exempt": bool(mainline_exemptions),
+        # Mainline release notes 的安全补丁行（CVE → 模块/版本说明），
+        # 供安全补丁合入类工单（如 CVE warning→fail）定位官方模块修复。
+        "mainline_security_patches": mainline_patches,
+        "mainline_security_patch_hit": bool(mainline_patches),
+    }
+    diagnosis["summary"] = ai_result.get("root_cause") or ai_result.get("analysis") or "Diagnosis orchestration complete"
+    diagnosis["patch_draft"] = _build_patch_draft(diagnosis)
+    # DiagnosisReadModel：canonical 诊断读模型，
+    # CLI/MCP/Assistant 消费该章节，Web 继续用原生字段渲染。
+    from .diagnosis_read_model import read_model_from_report_diagnosis
+
+    diagnosis["read_model"] = read_model_from_report_diagnosis(diagnosis)
+
+    return diagnosis

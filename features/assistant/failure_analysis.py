@@ -125,9 +125,9 @@ async def _analyze_saved_report(
         return None
 
 
-async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, Any], analysis: dict[str, Any], failure: dict[str, Any]) -> dict[str, Any] | None:
+async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, Any], analysis: dict[str, Any], failure: dict[str, Any], request: AgentRequestShim) -> dict[str, Any] | None:
     """Run the existing report diagnosis pipeline for one failure."""
-    from features.reports import diagnose_report_failure
+    from features.reports import diagnose_report
 
     report_timestamp = report.get("timestamp", "")
     details = analysis.get("details") or {}
@@ -140,16 +140,12 @@ async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, An
         module=failure.get("module") or report.get("test_module") or "",
         test_type=details.get("test_type") or report.get("test_type") or "",
         suite_version=details.get("suite_version") or report.get("suite_version") or "",
+        android_version=details.get("android_version") or report.get("android_version") or "",
     )
 
     step_id = _append_step(session, "失败诊断", "running", req.test_name)
     try:
-        response = await diagnose_report_failure(req)
-        payload = _json_body(response)
-        if not payload.get("success"):
-            update_step(session, step_id, "warning", payload.get("error") or "诊断失败", payload)
-            return None
-        diagnosis = payload.get("data") or {}
+        diagnosis = await diagnose_report(req, request)
         root_cause = (diagnosis.get("ai_result") or {}).get("root_cause") or diagnosis.get("summary") or "诊断完成"
         suite_target = diagnosis.get("suite_target") or {}
         artifact = suite_target.get("artifact") or {}
@@ -327,7 +323,7 @@ async def _run_failure_analysis_pipeline(
         return result
 
     primary_failure = failures[0]
-    diagnosis = await _diagnose_report_failure(session, report, analysis, primary_failure)
+    diagnosis = await _diagnose_report_failure(session, report, analysis, primary_failure, request)
     result["diagnosis"] = diagnosis
 
     apk_result = None
