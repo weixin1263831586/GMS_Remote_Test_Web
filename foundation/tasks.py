@@ -11,6 +11,31 @@ from typing import Any
 from foundation.timestamps import as_utc, next_wall_occurrence
 
 
+async def run_owned_thread(operation, *args, cancel_event: threading.Event | None = None, **kwargs):
+    """Keep caller-owned resources alive until the worker has stopped using them.
+
+    Cancellation signals cooperative workers and waits for their actual exit.
+    A thread cannot be forcibly terminated; callers must bound blocking I/O.
+    Repeated cancellation must not release the owner's files or connections early.
+    """
+    pending = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        if cancel_event is not None:
+            cancel_event.set()
+        while not pending.done():
+            try:
+                await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not pending.cancelled():
+            pending.exception()
+        raise
+
+
 async def run_periodic(
     tick: Callable[[], Awaitable[float | None]],
     *,

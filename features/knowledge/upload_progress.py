@@ -8,6 +8,7 @@ from threading import Event, Lock
 from fastapi import HTTPException
 
 from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
+from foundation.tasks import run_owned_thread
 
 
 _lock = Lock()
@@ -80,23 +81,12 @@ async def decode_upload(request, decode, *args, **kwargs):
             continue
         cancelled.set()
 
-    with document_cancellation(cancelled):
-        parsing = asyncio.create_task(asyncio.to_thread(decode, *args, **kwargs))
     watcher = asyncio.create_task(watch_disconnect())
     try:
-        return await asyncio.shield(parsing)
+        with document_cancellation(cancelled):
+            return await run_owned_thread(decode, *args, cancel_event=cancelled, **kwargs)
     except DocumentDecodeCancelledError as exc:
         raise HTTPException(409, "文档解析已取消") from exc
-    except asyncio.CancelledError:
-        cancelled.set()
-        # The worker may finish unwinding after the HTTP task is gone.
-        parsing.add_done_callback(_consume_decode_result)
-        raise
     finally:
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
-
-
-def _consume_decode_result(task):
-    if not task.cancelled():
-        task.exception()

@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from threading import Event
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
@@ -38,6 +39,8 @@ import paramiko
 from foundation.command_result import CommandResult
 from foundation.common_utils import CommonUtils
 from foundation.redaction import redact_sensitive_text
+from foundation.ssh_connection import acquire_ssh_async
+from foundation.tasks import run_owned_thread
 
 
 logger = logging.getLogger(__name__)
@@ -250,8 +253,10 @@ class SSHExecutor:
         input_text: str | None = None,
     ) -> CommandResult:
         """Non-blocking execution for async routes (thread offload)."""
-        return await asyncio.to_thread(
-            self.run, ssh, command, timeout, get_pty, None, input_text,
+        cancelled = Event()
+        return await run_owned_thread(
+            self.run, ssh, command, timeout, get_pty, cancelled.is_set, input_text,
+            cancel_event=cancelled,
         )
 
     async def run_stream(
@@ -278,11 +283,12 @@ class SSHExecutor:
         logger.info(f"[SSH] Executing command: {redact_sensitive_text(command)[:100]}")
         channel = None
         try:
-            _stdin, stdout, _stderr = await asyncio.to_thread(
+            _stdin, stdout, _stderr = await acquire_ssh_async(
                 ssh.exec_command,
                 command,
                 get_pty=get_pty,
                 timeout=timeout,
+                dispose=lambda streams: streams[1].channel.close(),
             )
             channel = stdout.channel
             stdout_capture = bytearray()

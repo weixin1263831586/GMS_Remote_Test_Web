@@ -311,3 +311,71 @@ def test_async_continuous_tail_is_bounded_and_both_streams_drained():
         assert channel.close_calls == 1
 
     asyncio.run(run_case())
+
+
+def test_stream_cancel_during_channel_open_reclaims_late_channel():
+    import threading
+
+    channel = _FakeChannel()
+    entered, proceed, closed = threading.Event(), threading.Event(), threading.Event()
+
+    class DelayedSSH(_FakeSSH):
+        def exec_command(self, *args, **kwargs):
+            entered.set()
+            assert proceed.wait(5)
+            return super().exec_command(*args, **kwargs)
+
+    original_close = channel.close
+
+    def close():
+        original_close()
+        closed.set()
+
+    channel.close = close
+
+    async def run():
+        async def log(*_args):
+            pass
+
+        task = asyncio.create_task(SSHExecutor().run_stream(DelayedSSH(channel), "fake", log))
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            else:
+                raise AssertionError("cancelled stream returned normally")
+        finally:
+            proceed.set()
+        assert await asyncio.to_thread(closed.wait, 2)
+
+    asyncio.run(run())
+    assert channel.close_calls == 1
+
+
+def test_async_command_cancel_waits_for_cooperative_channel_cleanup():
+    import threading
+
+    entered = threading.Event()
+    channel = _EndlessOutputChannel()
+
+    class ActiveSSH(_FakeSSH):
+        def exec_command(self, *args, **kwargs):
+            entered.set()
+            return super().exec_command(*args, **kwargs)
+
+    async def run():
+        task = asyncio.create_task(SSHExecutor().run_async(ActiveSSH(channel), "fake", timeout=5))
+        assert await asyncio.to_thread(entered.wait, 2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancelled command returned normally")
+        assert channel.close_calls == 1
+
+    asyncio.run(run())

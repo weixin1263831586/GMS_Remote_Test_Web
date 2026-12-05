@@ -64,3 +64,5 @@
 - Shell 与独立浏览器页面使用同一内容摘要版本器；Redmine 精简分析视图保留公共弹框运行时，ATS 删除旧 Ready 属性，测试与截图生成读取公共 initialDataState。
 - GMS 助手代理测试 Mock 迁移至新的 HTTP 边界，首帧测试保持严格 CSP；剪贴板复用公共辅助函数。验收状态以对应 HEAD 的 Actions 结果为准。
 - 删除 GMS 助手过期的根级 /assets/*、/api/public/*、/public/* 兼容代理；生产原生聊天文档保留 GET /public/agents/{agent_id}/chat，API 和静态资源使用 /gms-assistant/。显式开发模式的协议路由仍需上游实机核验后决定是否移除。
+
+- SSH 异步执行、知识导入及报告暂存解析复用 foundation/tasks.py 的线程所有权机制，取消后等待后台线程退出再回收调用方资源；SSH 流式建连复用取消安全获取机制，迟到的 channel 按原有所有权关闭。报告解析工作区接入 TaskResourceScope。线程取消为协作式，不等价于终止脱离 SSH 会话的远端进程。新增取消竞态测试，待 CI。

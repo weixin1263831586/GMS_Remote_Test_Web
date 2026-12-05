@@ -19,6 +19,7 @@ from features.reports.access import can_access_report, get_accessible_report_by_
 from foundation.config import settings
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
+from foundation.tasks import run_owned_thread
 from foundation.uploads import extract_report_name_from_upload, safe_upload_target_path, save_upload_to_path
 
 from .access import principal_has_reports_read as require_permission_reports_read
@@ -227,13 +228,13 @@ async def analyze_reports(
                     )
 
                     analyzer = ReportAnalyzer(temp_dir=temp_dir)
-                    result = await asyncio.to_thread(analyzer.analyze_file, temp_file_path)
+                    result = await run_owned_thread(analyzer.analyze_file, temp_file_path)
 
                     if result:
                         result["report_name"] = extract_report_name_from_upload([uploaded_file])
                         return JSONResponse(content={"success": True, "data": result, "mode": "upload"})
 
-                    fallback_result = await asyncio.to_thread(analyzer.analyze_log_dir, temp_dir)
+                    fallback_result = await run_owned_thread(analyzer.analyze_log_dir, temp_dir)
                     if fallback_result:
                         fallback_result["report_type"] = "log"
                         fallback_result["report_name"] = extract_report_name_from_upload([uploaded_file])
@@ -268,7 +269,7 @@ async def analyze_reports(
                     # path discarded accompanying host_log files, so original
                     # ModuleListener timestamps could never reach the UI.
                     paths = [path for path, _size in staged]
-                    result = await asyncio.to_thread(
+                    result = await run_owned_thread(
                         ReportAnalysisAgent(temp_dir=temp_dir).analyze_paths, paths
                     )
                     if result:
