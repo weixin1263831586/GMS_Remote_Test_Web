@@ -40,6 +40,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 <div class="ui-data-table-controls" data-pair="data-table">
                     <input value="Android"><select><option>Android</option></select>
                 </div>
+                <div class="modal-form-row" data-pair="legacy-dialog">
+                    <input type="text" value="Android"><select><option>Android</option></select>
+                </div>
                 <div class="tech-dialog" data-pair="dialog">
                     <input value="Android"><select><option>Android</option></select>
                 </div>
@@ -57,7 +60,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     <input id="number" type="number" value="12">
                 </div>
             """)
-            for filename in ("form-controls.css", "common-components.css", "ui-foundations.css",
+            for filename in ("theme.css", "form-controls.css", "modal.css", "common-components.css", "ui-foundations.css",
                              "modal-tech-dialogs.css", "modal-tech-cases.css", "ui-sizing.css"):
                 page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
             result = page.evaluate("""() => {

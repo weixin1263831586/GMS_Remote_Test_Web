@@ -22,7 +22,7 @@
     .redmine-reply-drop.drag-over { border-color:#60a5fa; background:color-mix(in srgb, var(--primary-color) 12%, var(--card-bg)); color:var(--primary-light); }
     .redmine-reply-file-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
     .redmine-reply-file { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border:1px solid var(--border); border-radius:5px; background:var(--panel2);  }
-    .redmine-reply-file button { padding:2px 8px;  }
+    .redmine-reply-file button { padding:0 var(--ui-button-inset-compact);  }
 
     html.embedded-system-settings, html.embedded-system-settings body {
         height:auto;
@@ -309,7 +309,7 @@
     .daily-brief-analysis-overlay .daily-brief-modal .modal-header { padding:8px 14px; }
     .daily-brief-analysis-overlay .daily-brief-modal-body { padding:12px 16px 14px; }
     .daily-brief-analysis-overlay .daily-brief-modal-footer { padding:4px 14px; }
-    .daily-brief-analysis-overlay .daily-brief-modal .daily-brief-modal-footer button:not(.modal-close) { height:var(--ui-control-height-dense); min-height:var(--ui-control-height-dense); padding:0 8px;  }
+    .daily-brief-analysis-overlay .daily-brief-modal .daily-brief-modal-footer button:not(.modal-close) { height:var(--ui-control-height-dense); min-height:var(--ui-control-height-dense); padding:0 var(--ui-button-inset);  }
     .daily-brief-modal-title { display:flex; min-width:0; align-items:center; gap:6px; line-height:1.35; white-space:nowrap; }
     .daily-brief-modal-subject { min-width:0; flex:1 1 auto; color:var(--text-primary);   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .daily-brief-modal-body { display:flex; flex-direction:column; gap:var(--ui-spacing-sm); scrollbar-gutter:stable; }

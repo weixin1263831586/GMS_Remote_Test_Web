@@ -266,6 +266,33 @@ class UiSizingContractTests(unittest.TestCase):
         cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
         self.assertNotRegex(cases, r"\.tech-dialog--firmware \.btn-small\s*\{[^}]*min-height")
 
+    def test_legacy_modal_and_host_fields_use_shared_content_geometry(self):
+        modal = (CSS / "modal.css").read_text(encoding="utf-8")
+        for _, selector, body, line in _css_leaf_rules(modal):
+            if ".modal-form-row textarea" in selector:
+                self.assertNotRegex(body, r"\bpadding(?:-[\w-]+)?\s*:", (line, selector))
+        host = (CSS / "host-workspace.css").read_text(encoding="utf-8")
+        self.assertIn("padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-inset));", host)
+        terminal = (CSS / "host-terminal-workspace.css").read_text(encoding="utf-8")
+        self.assertIn("margin-inline-end: 0;", terminal)
+
+    def test_no_literal_insets_on_migrated_standard_control_roles(self):
+        # The gate checks actual declarations, not the presence of a token elsewhere.
+        selectors = {
+            "api-docs-workbench.css": (".api-method-buttons button",),
+            "device-inventory.css": (".device-row-actions .btn-xxs",),
+            "update-radar-settings.css": ("#radar-settings-form input:not([type=checkbox])",),
+            "vpn-proxy-panel.css": (".vpn-proxy-install-row input",),
+            "host-workspace.css": (".host-pane-select", ".host-pane-connect-button"),
+            "host-terminal-workspace.css": (".host-terminal-return-button",),
+        }
+        for name, roles in selectors.items():
+            for _, selector, body, line in _css_leaf_rules((CSS / name).read_text(encoding="utf-8")):
+                if not any(role in selector for role in roles):
+                    continue
+                for declaration in re.finditer(r"(?:^|;)\\s*(padding(?:-[\\w-]+)?|gap)\\s*:\\s*([^;]+)", body):
+                    self.assertNotRegex(declaration[2], r"(?<![\\w-])(?:[1-9]\\d*|0\\.\\d+)px", (name, line, selector, declaration[0]))
+
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         self.assertIn("--ui-radius-control: 6px;", source)

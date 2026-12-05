@@ -117,20 +117,21 @@
     border: 1px solid var(--border-color);
     background: var(--ui-button-bg, var(--lighter-bg)); color: var(--text-primary); padding: 0 var(--ui-button-inset);
 }
+:where(.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 :where(.ui-standalone-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 .entry-field, .combo-box {
     box-sizing: border-box; min-width: 0; padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control); background: var(--ui-field-bg, var(--darker-bg)); color: var(--text-primary);
 }
-:where(.ui-standalone-controls) :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select) { height: var(--ui-control-height); }
+:where(.ui-standalone-controls,.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:not([multiple]):is(:not([size]),[size="1"])) { height: var(--ui-control-height); }
 /* Keep the native arrow and menu; only single-select label geometry needs compensation. */
 select:is(.entry-field,.combo-box):not([multiple]):is(:not([size]),[size="1"]),
-:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.ui-pagination-footer) select:not([multiple]):is(:not([size]),[size="1"]) {
+:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.ui-pagination-footer,.modal-form-row,.host-workspace-pane-header) select:not([multiple]):is(:not([size]),[size="1"]) {
     --ui-field-leading-inset: max(0px, calc(var(--ui-field-content-inset, var(--ui-field-inset)) - var(--ui-native-select-inset)));
 }
-:where(.ui-standalone-controls) textarea, textarea.entry-field,
+:where(.ui-standalone-controls,.modal-form-row) textarea, textarea.entry-field,
 select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
-:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) select:is([multiple],[size]:not([size="1"])) {
+:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.modal-form-row) select:is([multiple],[size]:not([size="1"])) {
     height: auto;
     padding-block: var(--ui-field-multiline-padding-block);
 }
@@ -186,11 +187,11 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
 
 /* Shared department selector with an inline add action. */
 .ui-dashboard .select-with-add { position: relative; display: inline-flex; align-items: center; }
-.ui-dashboard .select-with-add select { padding-inline-end: 28px; min-width: var(--ui-select-add-min-width, 0); }
+.ui-dashboard .select-with-add select { padding-inline-end: var(--ui-control-height-dense); min-width: var(--ui-select-add-min-width, 0); }
 .ui-dashboard .select-add-btn {
     position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%);
     background: none; border: 0; color: var(--text-secondary);
-    padding: 0 6px; line-height: 1; cursor: pointer;
+    padding: 0 var(--ui-button-inset-compact); line-height: 1; cursor: pointer;
     height: var(--ui-control-height-icon); min-width: 22px;
 }
 .ui-dashboard .select-add-btn:hover { color: var(--text-primary); background: transparent; }

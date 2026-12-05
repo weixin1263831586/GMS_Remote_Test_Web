@@ -169,7 +169,7 @@
 
 .tech-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea) {
   min-width: 0; max-width: 100%; box-sizing: border-box;
-  padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); min-height: var(--ui-control-height);
+  padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); min-height: var(--ui-compound-height, var(--ui-control-height));
   color: var(--text-primary); background: #191625; border: 1px solid #82719c;
   border-radius: var(--ui-radius-control); line-height: 1.5; box-shadow: none;
 }

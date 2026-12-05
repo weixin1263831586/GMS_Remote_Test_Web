@@ -204,6 +204,59 @@ class UiControlsMatrixTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_embedded_control_content_coverage(self):
+        """Measure live standalone documents; retain unclassified/hidden controls as gaps."""
+        page = self.new_page()
+        evidence = {}
+        routes = ("/cluster", "/redmine-agent", "/gerrit-dashboard", "/devices-console",
+                  "/gms-update-center", "/gms-update-radar")
+        try:
+            for width, height in ((1792, 900), (1440, 900), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                evidence[str(width)] = {}
+                for route in routes:
+                    page.goto(self.base_url + route, wait_until="domcontentloaded")
+                    page.locator("body").wait_for(state="visible")
+                    page.evaluate("document.fonts.ready")
+                    sample = page.evaluate("""() => {
+                        const roles = '.entry-field,.combo-box,.ui-control,.ui-workspace-control,.btn-xxs,.btn-xs,.btn-small,.btn-primary,.btn-danger,.ui-icon-button,.ui-status,.device-status,.suite-type-badge';
+                        const scopes = '.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.modal-form-row,.ui-pagination-footer';
+                        const nodes = [...document.querySelectorAll('button,input:not([type=hidden]),select,textarea,.ui-status,.suite-type-badge')];
+                        const records = nodes.map(node => {
+                            const rect = node.getBoundingClientRect(), css = getComputedStyle(node);
+                            const visible = rect.width > 0 && rect.height > 0 && css.visibility !== 'hidden';
+                            const publicRole = node.matches(roles) || !!node.closest(scopes);
+                            return {id: node.id, tag: node.tagName, type: node.type || '',
+                                classes: typeof node.className === 'string' ? node.className : '',
+                                visible, publicRole, width: rect.width, height: rect.height,
+                                start: css.paddingInlineStart, end: css.paddingInlineEnd,
+                                top: css.paddingTop, bottom: css.paddingBottom,
+                                lineHeight: css.lineHeight, gap: css.gap, radius: css.borderTopLeftRadius,
+                                inlineGeometry: /(?:padding|line-height|margin-right|gap)\\s*:/i.test(node.getAttribute('style') || ''),
+                                clipped: node.scrollWidth > node.clientWidth + 1};
+                        });
+                        const visible = records.filter(x => x.visible);
+                        return {total: records.length, visible: visible.length,
+                            publicRoleVisible: visible.filter(x => x.publicRole).length,
+                            unclassifiedVisible: visible.filter(x => !x.publicRole).length,
+                            hidden: records.length - visible.length,
+                            styles: [...document.styleSheets].map(x => x.href || 'inline'),
+                            records};
+                    }""")
+                    self.assertGreater(sample["visible"], 0, route)
+                    self.assertGreater(sample["publicRoleVisible"], 0, route)
+                    evidence[str(width)][route] = sample
+                    directory = os.getenv("GMS_UI_PREVIEW_DIR")
+                    if directory:
+                        Path(directory).mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(Path(directory) / f"control-insets-{route.strip('/')}-{width}.png"))
+            directory = os.getenv("GMS_UI_PREVIEW_DIR")
+            if directory:
+                (Path(directory) / "embedded-control-inset-coverage.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+        finally:
+            page.close()
+
     def test_delegated_refresh_keeps_geometry_until_request_finishes(self):
         """Real mouse click, network request, list update, error and recovery."""
         from playwright.sync_api import expect

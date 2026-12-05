@@ -10,7 +10,7 @@
     .redmine-issue-link:hover { color:var(--primary-light); text-decoration:underline; }
     #knowledgeBody .field { margin-bottom:8px; }
     .case-view-toggle { display:inline-flex; border:1px solid var(--border); border-radius:6px; overflow:hidden; }
-    .case-view-toggle button {  padding:4px 10px; border:0; background:var(--lighter-bg); color:var(--text-secondary); cursor:pointer; border-radius:0; }
+    .case-view-toggle button {  padding:0 var(--ui-button-inset); border:0; background:var(--lighter-bg); color:var(--text-secondary); cursor:pointer; border-radius:0; }
     .case-view-toggle button.active { background:var(--primary-color); color:#fff; }
     .issue-workbench { margin-top:var(--ui-spacing-sm); padding:var(--ui-spacing-md); border:1px solid var(--border-color); border-radius:var(--ui-radius-card); background:var(--card-bg); }
     .workbench-grid { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); }
