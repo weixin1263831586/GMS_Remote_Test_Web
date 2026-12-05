@@ -124,6 +124,12 @@ def collect_failure_evidence(
             logger.exception("failure evidence collection failed for %s", serial)
         for path in collected:
             try:
+                # Controller flattens artifact filenames within an attempt.
+                # Keep the device digest in the uploaded basename to prevent overwrites.
+                original_name = path.name
+                target = path.with_name(f"{device_dir.name}__{original_name}")
+                path.rename(target)
+                path = target
                 retry(lambda p=path: upload_artifact(
                     job_id, attempt_id, p, "failure-evidence"
                 ))
@@ -132,7 +138,8 @@ def collect_failure_evidence(
                 continue
             uploaded.append({
                 "serial": serial,
-                "filename": path.name,
+                "filename": original_name,
+                "artifact_filename": path.name,
                 "path": str(path),
             })
     return uploaded

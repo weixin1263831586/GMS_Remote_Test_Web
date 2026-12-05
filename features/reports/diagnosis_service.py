@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from features.auth import require_authenticated_user
 from features.diagnosis import EvidenceBatch, run_diagnosis
@@ -30,6 +30,7 @@ from .diagnosis_recalls import (
     search_mainline_security_patches,
     search_system_background,
 )
+from .repository import test_report_db
 
 
 class ReportDiagnosisPermissionError(PermissionError):
@@ -41,6 +42,16 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
     principal = require_authenticated_user(http_request)
     if not principal_has_reports_read(principal):
         raise ReportDiagnosisPermissionError("reports.read required")
+    report = None
+    if request.report_id:
+        owner = principal.resource_owner_id
+        if not owner:
+            raise HTTPException(404, "Report not found")
+        report = await asyncio.to_thread(
+            test_report_db.get_report, request.report_id, owner_id=owner,
+        )
+        if not report:
+            raise HTTPException(404, "Report not found")
     failure_location = StackTraceUtils.extract_failure_location(request.stack_trace or "", request.test_name)
     class_names = [c for c in (request.class_names or []) if c]
     if not class_names:
@@ -127,6 +138,14 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
                              ("partial" if source_search_results else "failed") if failed_searches else
                              ("available" if source_search_results else "empty_or_unavailable"))
 
+    async def _collect_linked(provider):
+        if not report or provider is None:
+            return EvidenceBatch([], "empty_or_unavailable")
+        result = await asyncio.to_thread(provider, http_request, report, keywords)
+        entries = result.get("entries") or []
+        # A retained snapshot/attempt is only a bounded candidate for this testcase.
+        return EvidenceBatch(entries, "partial" if entries else "empty_or_unavailable")
+
     async def _synthesize(batches):
         background = batches["background"].value or ([], [])
         candidates = [
@@ -134,12 +153,15 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
              for key in ("project", "path", "line")}
             for hit in (batches["source"].value or [])[:5] if isinstance(hit, dict)
         ]
-        # Private attachments and historical cases remain outside model egress.
+        signal_kinds = sorted({signal["kind"] for entry in (batches["device"].value or [])
+                               for signal in entry.get("signals", [])})
+        # Private attachments, identifiers and historical cases remain outside model egress.
         try:
             return await asyncio.to_thread(
                 analyze_with_ai, request.test_name, request.error_message or "",
                 request.stack_trace or "", request.module or "", class_names,
                 retrieval_context=background[1], source_candidates=candidates,
+                evidence_signals=signal_kinds,
             )
         except Exception as exc:
             return {
@@ -155,6 +177,8 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
             "mainline_patches": lambda: search_mainline_security_patches(request),
             "background": _collect_background,
             "source": _collect_source,
+            "device": lambda: _collect_linked(getattr(dependencies, "collect_device_evidence", None)),
+            "redmine": lambda: _collect_linked(getattr(dependencies, "collect_issue_evidence", None)),
         },
         _synthesize,
         required=frozenset({"suite"}),
@@ -172,16 +196,19 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         "stack_trace": request.stack_trace,
         "module": request.module,
         "report_name": request.report_name,
+        "report_id": request.report_id,
         "failure_index": request.failure_index,
         "android_version": request.android_version or "",
         "source_path": request.source_path,
-        "source_attached": bool(request.source_code),
+        "source_attached": False,
+        "source_input_received": bool(request.source_code),
         "failure_location": failure_location,
         "class_names": class_names,
         "keywords": keywords,
         "ai_result": ai_result,
         "source_search_results": source_search_results[:10],
         "evidence_collection": {name: batch.status for name, batch in batches.items()},
+        "linked_evidence": (batches["device"].value or []) + (batches["redmine"].value or []),
         "source_version_status": "candidate" if source_search_results else "unresolved",
         "knowledge_base_results": kb_results[:8],
         # ADR 0014: 外部 Android 系统机制背景知识。命名刻意区别于

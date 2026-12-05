@@ -927,6 +927,7 @@ async function runReportDiagnosis(failureIndex = 0) {
             module: moduleName,
             class_names: classNames,
             report_name: report.report_name || '',
+            report_id: report.report_id || report.provenance?.report_id || '',
             failure_index: failureIndex,
             test_type: report.details?.test_type || '',
             suite_version: report.details?.suite_version || '',
@@ -1533,6 +1534,7 @@ async function enhanceReportDiagnosisWithSource(filePath, sourceCode, diag) {
             module: data.module || '',
             class_names: data.class_names || [],
             report_name: data.report_name || '',
+            report_id: data.report_id || report?.report_id || report?.provenance?.report_id || '',
             failure_index: data.failure_index || 0,
             test_type: data.suite_target?.test_type || '',
             suite_version: data.suite_target?.suite_version || '',
@@ -1546,7 +1548,11 @@ async function enhanceReportDiagnosisWithSource(filePath, sourceCode, diag) {
                 ...result.data,
                 suite_target: result.data.suite_target || data.suite_target
             });
-            showToast('已结合反编译源码刷新 AI 诊断', 'success');
+            if (result.data.source_attached) {
+                showToast('已结合反编译源码刷新 AI 诊断', 'success');
+            } else {
+                showToast('诊断已刷新，反编译源码尚未纳入模型分析', 'warning');
+            }
         }
     } catch (error) {
         if (!isApiRequestCancelled(error, signal)) debugLog('[Report Diagnosis] Source enhanced diagnosis failed:', error);

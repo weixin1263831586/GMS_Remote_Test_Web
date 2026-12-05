@@ -105,6 +105,19 @@ def read_model_from_report_diagnosis(diagnosis: dict[str, Any] | None) -> dict[s
         elif patch:
             evidence.append({"kind": "mainline_security_patch", "fact": str(patch)})
 
+    for entry in diagnosis.get("linked_evidence") or []:
+        for signal in entry.get("signals") or []:
+            evidence.append({
+                "kind": "linked_event_candidate",
+                "source": entry.get("source"),
+                "reference": f"{entry.get('reference')}:{signal.get('line')}",
+                "fact": str(signal.get("kind") or "") + " (not attributed to this testcase)",
+            })
+        if entry.get("source") == "redmine_snapshot":
+            evidence.append({
+                "kind": "linked_passage_candidate", "source": "redmine_snapshot",
+                "reference": entry.get("reference"), "fact": "Retained issue passage candidate",
+            })
     identity = _failure_identity_for(diagnosis)
     root_cause = ai_result.get("root_cause") or ""
     # Model success alone is not independent root-cause verification.
@@ -112,6 +125,9 @@ def read_model_from_report_diagnosis(diagnosis: dict[str, Any] | None) -> dict[s
     missing = [ai_result["ai_error"]] if ai_result.get("ai_error") else []
     if diagnosis.get("source_version_status") in {"candidate", "unresolved"}:
         missing.append("Exact source revision not verified")
+    if any(status in {"partial", "failed", "empty_or_unavailable"} for status in
+           (diagnosis.get("evidence_collection") or {}).values()):
+        missing.append("Evidence collection is incomplete or unavailable")
     if not root_cause and not missing:
         missing = ["no root cause available from AI or rule fallback"]
 

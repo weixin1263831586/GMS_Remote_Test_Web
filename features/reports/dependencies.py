@@ -46,6 +46,8 @@ class ReportDependencies:
     universal_analyzer_factory: Callable[[], ReportFailureAnalyzer] | None = None
     resolve_suite_target: SuiteTargetResolver | None = None
     make_empty_suite_target: EmptySuiteTargetFactory | None = None
+    collect_device_evidence: Callable[..., dict] | None = None
+    collect_issue_evidence: Callable[..., dict] | None = None
 
 
 dependencies = ReportDependencies()
@@ -57,8 +59,12 @@ def configure_report_dependencies(
     universal_analyzer_factory: Callable[[], ReportFailureAnalyzer],
     resolve_suite_target: SuiteTargetResolver,
     make_empty_suite_target: EmptySuiteTargetFactory,
+    collect_device_evidence: Callable[..., dict] | None = None,
+    collect_issue_evidence: Callable[..., dict] | None = None,
 ) -> None:
     dependencies.file_utils = file_utils
     dependencies.universal_analyzer_factory = universal_analyzer_factory
     dependencies.resolve_suite_target = resolve_suite_target
     dependencies.make_empty_suite_target = make_empty_suite_target
+    dependencies.collect_device_evidence = collect_device_evidence
+    dependencies.collect_issue_evidence = collect_issue_evidence

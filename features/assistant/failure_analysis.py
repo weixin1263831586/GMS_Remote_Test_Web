@@ -136,6 +136,7 @@ async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, An
         error_message=failure.get("error_message") or "",
         stack_trace=failure.get("stack_trace") or "",
         report_name=report_timestamp,
+        report_id=str(report.get("report_id") or ""),
         failure_index=int(failure.get("index") or 0),
         module=failure.get("module") or report.get("test_module") or "",
         test_type=details.get("test_type") or report.get("test_type") or "",

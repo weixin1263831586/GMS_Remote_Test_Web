@@ -50,6 +50,8 @@ def test_collect_failure_evidence_sanitizes_serial_into_safe_directory(tmp_path)
         Path(item["path"]).is_relative_to(evidence_root) for item in result
     )
     assert len(uploaded) == len(serials)
+    assert len({args[2].name for args in uploaded}) == len(serials)
+    assert all(item['artifact_filename'] == Path(item['path']).name for item in result)
 
 
 def test_failed_upload_is_not_reported_as_uploaded(tmp_path):

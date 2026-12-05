@@ -7,7 +7,7 @@ import re
 import shutil
 import tempfile
 
-from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from features.auth import (
@@ -420,6 +420,8 @@ async def diagnose_report_failure(request: ReportDiagnosisRequest, http_request:
     try:
         diagnosis = await diagnose_report(request, http_request)
         return success_response(diagnosis, message="Diagnosis complete")
+    except HTTPException as exc:
+        return error_response(str(exc.detail), status_code=exc.status_code)
     except ReportDiagnosisPermissionError:
         return error_response(
             {"message": "Agent token scope 'reports.read' required", "scope_required": "reports.read"},
