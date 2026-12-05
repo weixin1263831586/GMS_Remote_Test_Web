@@ -331,7 +331,7 @@ html[data-cluster-initial-tab="management"] #cluster-toolbar #show-onboarding[hi
 #tab-management .worker-card .worker-meta-details summary{padding:0 2px;color:#b0aac7;}
 #tab-management .worker-card .worker-meta-details summary:hover{color:#dfd0ff}
 #tab-management .worker-card .worker-actions{flex:0 0 auto;width:max-content;margin:0}
-#tab-management .worker-card .worker-actions button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:auto;min-width:48px;height:var(--ui-control-height-dense);min-height:0;padding:3px 7px;margin:0;white-space:nowrap;background:var(--light-bg);border:1px solid var(--border-light);border-radius:var(--ui-radius-control);color:#d4cedf}
+#tab-management .worker-card .worker-actions button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:auto;min-width:48px;height:var(--ui-control-height-dense);min-height:0;padding:0 var(--ui-button-inset-compact);margin:0;white-space:nowrap;background:var(--light-bg);border:1px solid var(--border-light);border-radius:var(--ui-radius-control);color:#d4cedf}
 #tab-management .worker-card .worker-actions button:not(:disabled):hover{background:var(--lighter-bg);border-color:var(--primary-light);color:var(--text-primary)}
 #tab-management .worker-card .worker-actions .worker-delete{color:#eea2ac;border-color:#6a4652;background:rgba(104,45,65,.18)}
 #tab-management .worker-card .worker-actions .worker-delete:not(:disabled):hover{background:rgba(137,53,75,.21);border-color:#af7180}

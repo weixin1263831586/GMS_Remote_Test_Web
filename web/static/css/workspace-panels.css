@@ -47,7 +47,7 @@
    显式 height:100% 跟随按钮列撑满（70px），多行内容在框内滚动。 */
 #agent-input { flex: 1; height: 100%; min-height: 0; max-height: 220px; resize: none; line-height: 1.6; padding: var(--ui-spacing-sm); }
 .agent-send-actions { display: flex; flex-direction: column; gap: 6px; justify-content: flex-end; }
-.agent-send-actions :is(.btn-primary, .btn-xs) { width: var(--ui-action-width-plain); min-width: var(--ui-action-width-plain); min-height: var(--ui-control-height); padding: 6px 12px; white-space: nowrap; }
+.agent-send-actions :is(.btn-primary, .btn-xs) { width: var(--ui-action-width-plain); min-width: var(--ui-action-width-plain); min-height: var(--ui-control-height); padding: 0 var(--ui-button-inset); white-space: nowrap; }
 .agent-execute-action { border-color: color-mix(in srgb, var(--success-color) 55%, transparent); color: var(--success-color); }
 /* The execution timeline shares the workspace's compact spacing. */
 .agent-run-header { background: var(--card-bg); }

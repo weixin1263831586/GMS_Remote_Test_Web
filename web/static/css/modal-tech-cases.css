@@ -556,7 +556,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 /* Compact preflight cards follow the input height. */
 #firmware-modal .firmware-preflight-grid .modal-form-row { margin-bottom: 0; }
 #firmware-modal .firmware-artifact-card .tech-field-card { min-height: 0; }
-#firmware-modal .input-with-btn > button { height: var(--ui-control-height); padding: 4px 8px; flex: none; line-height: 1.4; }
+#firmware-modal .input-with-btn > button { flex: none; }
 #firmware-modal .firmware-target-list {  line-height: 1.4; }
 #firmware-modal .tech-section-title { margin-bottom: 7px; padding-bottom: 6px; }
 #firmware-modal .firmware-target-chip { white-space: normal; overflow-wrap: anywhere; }

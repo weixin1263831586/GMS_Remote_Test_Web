@@ -37,6 +37,10 @@
 
 普通数据表格（包含 `thead` 的 HTML 表格及公共 `.ui-table` / `.list-table`）和测试套件文件网格统一由 `ui-sizing.css` 管理 36px 表头、36px 数据行和垂直居中。表头统一采用 `theme.css` 的 `--ui-table-header-bg`（灰紫纯色 `#2b2637`）和 `--ui-table-header-text`（浅色文字），由公共表头模板应用，保持滚动时不透明。业务样式只负责列宽、对齐、内容省略及交互，不重复声明表头配色、行高或单元格内边距。空数据、加载和失败占位行沿用公共行尺寸；含授权按钮等多行内容时自然扩展。设备分组行也沿用 36px 数据行。AOA 命令列表保持紧凑单行网格，窄屏允许横向滚动；AOA 回放、表单布局、架构及工单键值说明（公共 `.ui-detail-table`）、正文表格和展开详情允许内容自适应，不能裁掉有效信息。
 
+## 控件内部边距与对齐
+
+普通单行字段使用 8px 文字起始边距，明确的紧凑表单使用 4px。原生单选下拉框保留浏览器菜单和键盘操作，公共规则扣除 Chromium 原生文字偏移 4px；多选列表不使用此补偿。普通单行控件上下 padding 为 0，多行输入为 6px。普通按钮左右 10px，密集表格动作与预留状态按钮左右 6px，普通图文间距 6px，密集表格图文间距 3px。组合输入和按钮共用同一高度：普通紧凑组合 28px，科技弹框标准组合 32px。AOA 命令行 20/22px 特殊角色保持原有几何。公共尺寸定义在 ui-sizing.css，公共控件行为由 form-controls.css、common-components.css、ui-foundations.css 维护；不应在业务模块重新声明普通控件内距。
+
 ## 公共工作区布局
 
 外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。分栏内的紧凑工具栏总高 36px，内部控件 28px。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。

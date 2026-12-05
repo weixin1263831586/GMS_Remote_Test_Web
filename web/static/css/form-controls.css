@@ -12,7 +12,7 @@
     width: 100%;
     box-sizing: border-box;
     /* Reserve the inline action area even when a dialog sets input padding. */
-    padding-inline-end: calc(var(--ui-control-height) + var(--ui-spacing-sm)) !important;
+    padding-inline-end: calc(var(--ui-control-height) + var(--ui-field-inset)) !important;
 }
 
 /* Edge supplies its own reveal icon on focused password inputs. The shared
@@ -107,17 +107,17 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    line-height: 1.4;
+    line-height: var(--ui-control-line-height);
     white-space: nowrap;
     flex-shrink: 0;
 }
 /* Neutral controls for standalone workspaces. */
-:where(.ui-standalone-controls) :where(button:not(.workspace-tab,.modal-close,.password-visibility-toggle)) {
+:where(.ui-standalone-controls) button:not(:where(.workspace-tab,.modal-close,.password-visibility-toggle)) {
     height: var(--ui-control-height); white-space: nowrap;
     border: 1px solid var(--border-color);
     background: var(--ui-button-bg, var(--lighter-bg)); color: var(--text-primary); padding: 0 var(--ui-button-inset);
 }
-:where(.ui-standalone-controls) :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select,textarea),
+:where(.ui-standalone-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 .entry-field, .combo-box {
     box-sizing: border-box; min-width: 0; padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control); background: var(--ui-field-bg, var(--darker-bg)); color: var(--text-primary);
@@ -125,7 +125,7 @@
 :where(.ui-standalone-controls) :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select) { height: var(--ui-control-height); }
 /* Keep the native arrow and menu; only single-select label geometry needs compensation. */
 select:is(.entry-field,.combo-box):not([multiple]):not([size]),
-:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog) select:not([multiple]):not([size]) {
+:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.ui-pagination-footer) select:not([multiple]):not([size]) {
     --ui-field-leading-inset: max(0px, calc(var(--ui-field-content-inset, var(--ui-field-inset)) - var(--ui-native-select-inset)));
 }
 :where(.ui-standalone-controls) textarea, textarea.entry-field {

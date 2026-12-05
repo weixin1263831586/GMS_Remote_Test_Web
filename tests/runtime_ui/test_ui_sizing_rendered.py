@@ -46,6 +46,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 <div class="input-with-btn" id="compound">
                     <input class="entry-field" value="Android"><button class="btn-small">刷新</button>
                 </div>
+                <div class="tech-dialog"><div class="input-with-btn" id="dialog-compound">
+                    <input class="entry-field" value="Android"><button class="btn-small">选择</button>
+                </div></div>
                 <div class="ui-standalone-controls">
                     <textarea id="multiline">Android</textarea>
                 </div>
@@ -67,6 +70,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         select: measure(row.querySelector('select'))
                     })),
                     compound: [...document.querySelector('#compound').children].map(measure),
+                    dialogCompound: [...document.querySelector('#dialog-compound').children].map(measure),
                     multiline: measure(document.querySelector('#multiline')),
                 };
             }""")
@@ -83,6 +87,9 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual(field["height"], 28)
             self.assertEqual(button["height"], 28)
             self.assertAlmostEqual(field["center"], button["center"], delta=1)
+            for node in result["dialogCompound"]:
+                self.assertEqual(node["height"], 32)
+            self.assertAlmostEqual(result["dialogCompound"][0]["center"], result["dialogCompound"][1]["center"], delta=1)
             self.assertEqual(result["multiline"]["top"], 6)
             self.assertEqual(result["multiline"]["bottom"], 6)
         finally:

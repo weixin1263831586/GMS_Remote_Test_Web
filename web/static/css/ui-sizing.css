@@ -12,6 +12,9 @@
     --ui-native-select-inset: 4px; /* Chromium native single-select label inset */
     --ui-field-multiline-padding-block: 6px;
     --ui-button-inset: 10px;
+    --ui-button-inset-compact: 6px;
+    --ui-control-icon-gap-compact: 3px;
+    --ui-control-line-height: 1.4;
     --ui-control-icon-gap: 6px;
     --ui-control-icon-size: 16px;
     --ui-workspace-toolbar-height: 36px;
@@ -81,7 +84,7 @@
     height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);
     max-height: var(--ui-control-height-dense);
-    padding-block: 2px;
+    padding-block: 0;
     margin-block: 0;
 }
 .ui-toolbar > :is(button,.btn-xs,.btn-xxs,.btn-small),

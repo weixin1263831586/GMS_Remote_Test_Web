@@ -279,7 +279,8 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 .device-sort { display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 2px 0; background: none; color: inherit;  cursor: pointer; white-space: nowrap; min-height: 24px; }
 .device-sort + .device-sort { display: inline-flex; margin-top: 0; margin-left: 8px; color: var(--text-secondary);  }
 .device-sort:hover { color: var(--primary-light); }
-.device-row-actions .btn-xxs { flex: 1 1 0; width: auto; min-width: 0; min-height: var(--ui-control-height-dense); max-height: var(--ui-control-height-dense); padding: 2px 6px;  overflow: hidden; }
+.device-row-actions .btn-xxs { flex: 1 1 0; width: auto; min-width: 0; min-height: var(--ui-control-height-dense); max-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact); overflow: hidden; }
+.device-row-actions .btn-xxs > .ui-icon { margin-inline-end: var(--ui-control-icon-gap-compact); }
 .device-row-actions .device-release-action { flex: 0 1 auto; width: auto; }
 .device-battery { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .device-battery.is-low { color: var(--danger-color); }
@@ -304,7 +305,7 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
 /* Reserve the longest idle, busy or completion label before the action starts. */
 button[data-busy-size] {
     box-sizing: border-box;
-    --ui-action-padding-inline: 6px;
+    --ui-action-padding-inline: var(--ui-button-inset-compact);
     padding-inline: var(--ui-action-padding-inline);
     flex: 0 0 auto;
     white-space: nowrap;
@@ -791,7 +792,7 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);
     min-width: var(--ui-control-height-dense);
-    padding: 2px 8px;
+    padding: 0 var(--ui-button-inset-compact);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
     background: var(--light-bg);
@@ -810,7 +811,8 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     box-sizing: border-box;
     height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);
-    padding: 2px 8px;
+    padding: 0 var(--ui-field-inset);
+    padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-inset));
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
     background: var(--darker-bg);
@@ -825,7 +827,7 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 
 /* Title-level view and layout switchers share one segmented capsule. */
 .ui-segmented { box-sizing: border-box; display: flex; align-items: center; gap: 0; padding: 0; height: var(--ui-control-height-dense); border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); background: var(--darker-bg); overflow: hidden; }
-.ui-segmented .btn-xs { box-sizing: border-box; height: var(--ui-segmented-inner-height); min-height: var(--ui-segmented-inner-height); max-height: var(--ui-segmented-inner-height); padding: 3px 9px; border: 0; border-radius: 0; background: transparent; box-shadow: none; transition: none; }
+.ui-segmented .btn-xs { box-sizing: border-box; height: var(--ui-segmented-inner-height); min-height: var(--ui-segmented-inner-height); max-height: var(--ui-segmented-inner-height); padding: 0 var(--ui-button-inset); border: 0; border-radius: 0; background: transparent; box-shadow: none; transition: none; }
 .ui-segmented > div { display: flex; align-items: stretch; border-left: 1px solid var(--border-color); }
 .ui-segmented > div > .btn-xs { flex: 1; }
 .ui-segmented > .btn-xs + .btn-xs { border-left: 1px solid var(--border-color); }

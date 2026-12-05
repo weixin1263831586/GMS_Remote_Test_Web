@@ -69,7 +69,7 @@
     width: auto;
     min-height: var(--ui-control-height-dense);
     height: var(--ui-control-height-dense);
-    padding-inline: 10px;
+    padding-inline: var(--ui-button-inset);
 
     border: 1px solid var(--border-light);
     background: var(--lighter-bg);

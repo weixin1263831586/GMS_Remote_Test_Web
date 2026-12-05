@@ -243,6 +243,17 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn("--ui-dashboard-field-padding", controls)
         self.assertNotIn("--ui-dashboard-button-padding", controls)
 
+    def test_compound_and_device_action_insets_have_shared_owners(self):
+        common = (CSS / "common-components.css").read_text(encoding="utf-8")
+        self.assertIn("--ui-compound-height: var(--ui-control-height-dense)", common)
+        self.assertIn(".tech-dialog .input-with-btn { --ui-compound-height: var(--ui-control-height); }", common)
+        self.assertEqual(common.count("height: var(--ui-compound-height)"), 2)
+        cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
+        self.assertIn("#firmware-modal .input-with-btn > button { flex: none; }", cases)
+        device = (CSS / "device-inventory.css").read_text(encoding="utf-8")
+        self.assertNotRegex(device, r"#devices-main-view \.device-row-actions \.btn-xxs\s*\{[^}]*padding")
+        self.assertNotIn("#devices-main-view .device-row-actions .btn-xxs > .ui-icon", device)
+
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         self.assertIn("--ui-radius-control: 6px;", source)
@@ -434,6 +445,8 @@ class UiSizingContractTests(unittest.TestCase):
             "native-select-inset": 4,
             "field-multiline-padding-block": 6,
             "button-inset": 10,
+            "button-inset-compact": 6,
+            "control-icon-gap-compact": 3,
             "control-icon-gap": 6,
             "control-icon-size": 16,
             "workspace-toolbar-height": 36,
@@ -573,8 +586,8 @@ class UiSizingContractTests(unittest.TestCase):
             (".form-row", "min-height", "control-height"),
             (".entry-field", "height", "control-height"),
             (".combo-box", "height", "control-height"),
-            (".input-with-btn .entry-field", "height", "control-height-dense"),
-            (".input-with-btn .btn-small", "height", "control-height-dense"),
+            (".input-with-btn .entry-field", "height", "compound-height"),
+            (".input-with-btn .btn-small", "height", "compound-height"),
         ):
             with self.subTest(selector=selector):
                 rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", controls)

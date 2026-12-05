@@ -101,16 +101,16 @@
     border-radius: var(--ui-radius-control);
     box-shadow: none;
 
-    line-height: 18px;
+    line-height: var(--ui-control-line-height);
     margin: 0;
     min-width: 0;
-    padding-inline: 10px;
+    padding-inline: var(--ui-button-inset);
     transform: none;
     white-space: nowrap;
 }
 #aoa-panel button:not(:where(.ui-workspace-control, .ui-control--dense)) {
     min-height: var(--ui-control-height-dense);
-    padding-block: 2px;
+    padding-block: 0;
 }
 #aoa-panel button:hover { transform: none; }
 #aoa-panel button:focus-visible, #aoa-panel input:focus-visible, #aoa-panel select:focus-visible {
@@ -123,13 +123,14 @@
     border-radius: var(--ui-radius-control);
     color: var(--text-primary);
 
-    line-height: 20px;
+    line-height: var(--ui-control-line-height);
     margin: 0;
-    padding-inline: 9px;
+    padding-inline: var(--ui-field-inset);
 }
+#aoa-panel select:not([multiple]):not([size]) { padding-inline-start: max(0px, calc(var(--ui-field-inset) - var(--ui-native-select-inset))); }
 #aoa-panel :is(input[type="text"], input[type="number"], select):not(:where(.ui-workspace-control, .ui-control--dense)) {
     height: var(--ui-control-height);
-    padding-block: 5px;
+    padding-block: 0;
 }
 #aoa-panel input::placeholder { color: var(--text-secondary); opacity: .8; }
 

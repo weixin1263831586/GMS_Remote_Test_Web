@@ -77,7 +77,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .toolbar-actions,#console-toolbar{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
 #console-toolbar[hidden]{display:none}
 #console-toolbar .btn-group{display:flex;flex:0 0 auto;align-items:center;gap:var(--ui-spacing-xs);padding-left:9px;margin-left:1px;border-left:1px solid var(--border)}
-#console-toolbar button{min-height:var(--ui-control-height);padding:5px 10px;white-space:nowrap}
+#console-toolbar button{min-height:var(--ui-control-height);padding:0 var(--ui-button-inset);white-space:nowrap}
 
 .terminal-column{border:1px solid var(--border);border-radius:8px;background:var(--darker-bg);overflow:hidden}
 .terminal{border:0;border-radius:0;padding:10px;min-height:260px}

@@ -196,7 +196,7 @@
     min-height: var(--ui-control-height);
     max-width: 100%;
     margin: 0;
-    padding: 5px 11px;
+    padding: 0 var(--ui-button-inset);
     border: 1px solid var(--border-light);
     border-radius: var(--ui-radius-control);
     background: var(--lighter-bg);
