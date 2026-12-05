@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import sqlite3
 import threading
 import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from features.apk import runtime
 from features.apk import service as apk
 from features.apk.store import ORPHAN_UPLOAD_COOLDOWN_SECONDS, ApkTaskStore
+from foundation.database import connect_sqlite
 
 
 def _task(root, task_id: str, owner_id: str = "alice"):
@@ -50,6 +54,30 @@ def test_apk_store_recovers_after_runtime_data_directory_deletion(tmp_path):
     shutil.rmtree(data_dir)
 
     assert store.list() == {}
+
+
+def test_capacity_replacement_keeps_prior_task_when_commit_fails(tmp_path, monkeypatch):
+    prior_id, new_id = str(uuid.uuid4()), str(uuid.uuid4())
+    prior = {**_task(tmp_path, prior_id), "status": "completed"}
+    store = ApkTaskStore(tmp_path / "tasks.sqlite3")
+    store.upsert(prior_id, prior)
+    with connect_sqlite(store.db_path) as connection:
+        connection.execute("""CREATE TRIGGER deny_eviction BEFORE DELETE ON apk_analysis_tasks
+                              BEGIN SELECT RAISE(ABORT, 'eviction failed'); END""")
+    tasks = {prior_id: prior}
+    monkeypatch.setattr(runtime, "global_state", SimpleNamespace(
+        apk_analysis_tasks=tasks, apk_analysis_tasks_lock=threading.RLock(),
+    ))
+    monkeypatch.setattr(runtime, "apk_task_store", store)
+    monkeypatch.setattr(runtime, "apk_upload_dir", str(tmp_path))
+    monkeypatch.setattr(runtime, "apk_max_tasks", 1)
+
+    with pytest.raises(sqlite3.IntegrityError, match="eviction failed"):
+        apk.create_apk_task(new_id, str(tmp_path / "new.apk"), "new.apk", "alice")
+
+    assert tasks == {prior_id: prior}
+    assert store.list() == {prior_id: prior}
+    assert os.path.isfile(prior["apk_path"])
 
 
 def test_interrupted_analysis_is_rescheduled_only_from_valid_task_paths(tmp_path, monkeypatch):

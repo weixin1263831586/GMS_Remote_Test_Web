@@ -197,6 +197,14 @@ class SSHManager:
                                                   and key == connection_pool_key(host, port, username, config)),
                                   target=(host, port, username))
 
+    def connection_cache_key(self, config: dict) -> tuple | None:
+        """Key cacheable SSH observations by the current credential and trust policy."""
+        try:
+            host, port, username = _connection_identity(config)
+            return connection_pool_key(host, port, username, config)
+        except (TypeError, ValueError):
+            return None
+
     def start_pool(self):
         if self.pool.closed:
             self.pool = SSHConnectionPool(

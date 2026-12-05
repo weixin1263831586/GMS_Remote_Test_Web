@@ -71,6 +71,9 @@ def create_apk_task(task_id, apk_path, filename, owner_id: str):
     task_id, owner_id = identity.task_id, identity.owner_id
     os.makedirs(runtime.apk_upload_dir, exist_ok=True)
     with runtime.global_state.apk_analysis_tasks_lock:
+        if task_id in runtime.global_state.apk_analysis_tasks:
+            raise ValueError('Task ID already exists')
+        replace_task_id = None
         owned_tasks = [
             item for item in runtime.global_state.apk_analysis_tasks.items()
             if item[1].get('owner_id') == owner_id
@@ -85,19 +88,19 @@ def create_apk_task(task_id, apk_path, filename, owner_id: str):
             ]
             if not removable:
                 raise TaskCapacityError('APK analysis capacity for this account is full; retry later')
-            oldest = min(removable, key=lambda t: t[1].get('timestamp', 0))
-            old_dir = safe_join(runtime.apk_upload_dir, oldest[0])
-            shutil.rmtree(old_dir, ignore_errors=True)
-            del runtime.global_state.apk_analysis_tasks[oldest[0]]
-            if runtime.apk_task_store is not None:
-                runtime.apk_task_store.delete(oldest[0])
-        runtime.global_state.apk_analysis_tasks[task_id] = {
+            replace_task_id, _ = min(removable, key=lambda t: t[1].get('timestamp', 0))
+        task = {
             'status': 'uploaded', 'progress': 0,
             'apk_path': apk_path, 'output_dir': None,
             'filename': filename, 'timestamp': time.time(), 'error': None,
             'owner_id': owner_id,
         }
-        persist_apk_task_locked(task_id)
+        if runtime.apk_task_store is not None:
+            runtime.apk_task_store.upsert(task_id, task, replace_task_id=replace_task_id)
+        runtime.global_state.apk_analysis_tasks[task_id] = task
+        if replace_task_id is not None:
+            del runtime.global_state.apk_analysis_tasks[replace_task_id]
+            shutil.rmtree(safe_join(runtime.apk_upload_dir, replace_task_id), ignore_errors=True)
 
 
 def persist_apk_task_locked(task_id: str) -> None:

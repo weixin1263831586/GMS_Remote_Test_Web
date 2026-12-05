@@ -5,9 +5,11 @@ import unittest
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from starlette.requests import Request
 
+from features.system import SSHManager
 from features.test_execution import suites_api, transfers_api
 from features.test_execution.models import SuiteApkAnalyzeRequest, TradefedListResultsRequest
 
@@ -42,6 +44,30 @@ class LocalSuiteApiTests(unittest.IsolatedAsyncioTestCase):
         async for chunk in response.body_iterator:
             chunks.append(chunk)
         return b"".join(chunks)
+
+    async def test_remote_suite_cache_tracks_current_ssh_credentials(self):
+        with TemporaryDirectory() as base_path:
+            config = {"host": "suite.example", "username": "tester", "password": "initial-fixture"}
+            manager = LocalConfigManager(base_path)
+            runtime = suites_api.runtime.get_runtime()
+            with (
+                patch.object(runtime, "config_manager", manager),
+                patch.object(runtime, "ssh_manager", SSHManager()),
+                patch.object(manager, "load_config", side_effect=lambda: dict(config)),
+                patch.object(suites_api, "is_config_host_local", return_value=False),
+                patch.object(suites_api, "get_available_test_suites", side_effect=[[{"version": "one"}], []]) as discover,
+            ):
+                initial = json.loads((await suites_api.list_suites(base_path, False)).body)
+                cached = json.loads((await suites_api.list_suites(base_path, False)).body)
+                config["password"] = "rotated-fixture"
+                refreshed = json.loads((await suites_api.list_suites(base_path, False)).body)
+
+        self.assertFalse(initial["cached"])
+        self.assertTrue(cached["cached"])
+        self.assertEqual(cached["suites"], initial["suites"])
+        self.assertFalse(refreshed["cached"])
+        self.assertEqual(refreshed["suites"], [])
+        self.assertEqual(discover.call_count, 2)
 
     async def test_file_browser_reads_controller_suite_without_ssh(self):
         with TemporaryDirectory() as tmp:

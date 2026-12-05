@@ -74,7 +74,7 @@ class ApkTaskStore:
             if key != "symbol_index"
         }
 
-    def upsert(self, task_id: str, task: dict[str, Any]) -> None:
+    def upsert(self, task_id: str, task: dict[str, Any], *, replace_task_id: str | None = None) -> None:
         payload = self._serializable(task)
         owner_id = str(payload.get("owner_id") or "").strip()
         if not owner_id:
@@ -101,6 +101,11 @@ class ApkTaskStore:
                     ),
                 ),
             )
+            if replace_task_id is not None:
+                conn.execute(
+                    "DELETE FROM apk_analysis_tasks WHERE task_id=? AND owner_id=? AND status!='analyzing'",
+                    (replace_task_id, owner_id),
+                )
 
     def get(self, task_id: str) -> dict[str, Any] | None:
         with sqlite_transaction(self._connect()) as conn:

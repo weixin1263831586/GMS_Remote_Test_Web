@@ -10,7 +10,6 @@ import re
 import shlex
 import shutil
 import threading
-import time
 import urllib.parse
 import uuid
 from pathlib import PurePosixPath
@@ -27,10 +26,12 @@ from features.auth import (
     require_authenticated_user_when_auth_required,
 )
 from features.devices import ssh_connection_failed_response
+from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.errors import TaskCapacityError, handle_api_errors
 from foundation.responses import ApiResponse
-from foundation.ssh_connection import acquire_ssh_async, open_sftp_channel
+from foundation.ssh_connection import acquire_ssh_async, open_sftp_channel, sftp_session
+from foundation.tasks import run_owned_thread
 
 from . import runtime
 from .models import SuiteApkAnalyzeRequest, SuiteDiagnosisTargetRequest
@@ -60,24 +61,7 @@ from .suites import get_default_suites_path, is_config_host_local
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-_SUITES_CACHE: dict[str, Any] = {}
-_SUITES_CACHE_TS: dict[str, float] = {}
-_SUITES_CACHE_TTL_SECONDS = 300
-
-
-def _get_cached_suites(base_path: str) -> dict[str, Any] | None:
-    """Return cached suite discovery result if still fresh."""
-    now = time.time()
-    ts = _SUITES_CACHE_TS.get(base_path, 0)
-    if now - ts < _SUITES_CACHE_TTL_SECONDS:
-        return _SUITES_CACHE.get(base_path)
-    return None
-
-
-def _set_cached_suites(base_path: str, payload: dict[str, Any]) -> None:
-    """Store suite discovery result with timestamp."""
-    _SUITES_CACHE[base_path] = payload
-    _SUITES_CACHE_TS[base_path] = time.time()
+_SUITES_CACHE = TTLCache[tuple, dict[str, Any]](300, max_entries=128)
 
 
 # ==================== List Suites ====================
@@ -89,15 +73,24 @@ async def list_suites(base_path: str = None, force_refresh: bool = Query(False))
     config = runtime.config_manager.load_config()
     base_path = base_path or config.get("suites_path") or get_default_suites_path(config)
 
-    cached = None if force_refresh else _get_cached_suites(base_path)
-    if cached is not None:
-        logger.debug("[TestSuites] Returning cached suite list for %s", base_path)
-        return JSONResponse(content={**cached, "cached": True})
+    source = "local" if is_config_host_local(config) else "ssh"
+    source_key = ("local",) if source == "local" else runtime.ssh_manager.connection_cache_key(config)
+
+    async def load():
+        suites = await asyncio.to_thread(get_available_test_suites, config, base_path)
+        return {
+            "success": True, "suites": suites, "count": len(suites),
+            "base_path": base_path, "source": source, "cached": False,
+        }
 
     try:
-        # SSH find / 本地深度遍历是同步阻塞（timeout=30），与
-        # diagnose_suite_target 一致移出事件循环。
-        suites = await asyncio.to_thread(get_available_test_suites, config, base_path)
+        if source_key is None:
+            payload = await load()
+        else:
+            payload = await _SUITES_CACHE.get_or_load_async(
+                (source_key, base_path), load, refresh=force_refresh,
+                on_hit=lambda cached: {**cached, "cached": True},
+            )
     except RuntimeError as exc:
         if "SSH connection failed" in str(exc):
             logger.warning("[TestSuites] SSH unavailable while listing suites: %s", exc)
@@ -112,15 +105,7 @@ async def list_suites(base_path: str = None, force_refresh: bool = Query(False))
                 "cached": False,
             })
         raise
-    payload = {
-        "success": True,
-        "suites": suites,
-        "count": len(suites),
-        "base_path": base_path,
-        "source": "local" if is_config_host_local(config) else "ssh",
-    }
-    _set_cached_suites(base_path, payload)
-    return JSONResponse(content={**payload, "cached": False})
+    return JSONResponse(content=payload)
 
 
 @router.get("/api/test/suites/modules")
@@ -683,24 +668,13 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
                 status_code=400,
             )
 
-        task_id = str(uuid.uuid4())
-        filename = runtime.normalize_apk_filename(info["name"])
-        task_dir = runtime.safe_join(runtime.apk_upload_dir, task_id)
-        os.makedirs(task_dir, exist_ok=True)
-        apk_path = runtime.safe_join(task_dir, filename)
-        await asyncio.to_thread(shutil.copyfile, info["real_path"], apk_path)
-        register_suite_apk_task(
-            task_id,
-            apk_path,
-            filename,
+        return await run_owned_thread(
+            _copy_suite_apk,
+            info["name"],
+            req.path,
             principal_owner_id(request),
+            lambda destination: shutil.copyfile(info["real_path"], destination),
         )
-        return ApiResponse.success({
-            "task_id": task_id,
-            "filename": filename,
-            "size": os.path.getsize(apk_path),
-            "source_path": req.path,
-        })
 
     # 同步 SSH 连接获取与 info 脚本（默认 20s 超时）必须在 worker 线程执行，
     # 否则慢主机会阻塞事件循环（与 download_suite_directory 同一规则）。
@@ -708,10 +682,8 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
     if not ssh:
         return ssh_connection_failed_response()
 
-    task_id = str(uuid.uuid4())
-    sftp = None
     try:
-        info = await run_in_threadpool(
+        info = await run_owned_thread(
             _run_suite_file_script, ssh, SUITE_FILE_INFO_SCRIPT, suite_root, remote_path
         )
         if not info.get("success"):
@@ -721,47 +693,51 @@ async def create_suite_apk_analysis_task(req: SuiteApkAnalyzeRequest, request: R
         if int(info.get("size", 0)) > runtime.apk_max_file_size:
             return ApiResponse.error(f"File too large, max {runtime.apk_max_file_size // (1024*1024)}MB", status_code=400)
 
-        filename = runtime.normalize_apk_filename(info.get("name") or os.path.basename(remote_path))
-        task_dir = runtime.safe_join(runtime.apk_upload_dir, task_id)
-        os.makedirs(task_dir, exist_ok=True)
-        apk_path = runtime.safe_join(task_dir, filename)
+        def download(destination):
+            with sftp_session(ssh, timeout=30) as sftp:
+                sftp.get(info["real_path"], destination)
 
-        sftp = open_sftp_channel(ssh)
-        await asyncio.to_thread(sftp.get, info["real_path"], apk_path)
-
-        if os.path.getsize(apk_path) > runtime.apk_max_file_size:
-            runtime.cleanup_files([apk_path])
-            return ApiResponse.error(f"File too large, max {runtime.apk_max_file_size // (1024*1024)}MB", status_code=400)
-
-        register_suite_apk_task(
-            task_id,
-            apk_path,
-            filename,
+        return await run_owned_thread(
+            _copy_suite_apk,
+            info.get("name") or os.path.basename(remote_path),
+            req.path,
             principal_owner_id(request),
+            download,
         )
-        return ApiResponse.success({"task_id": task_id, "filename": filename, "size": os.path.getsize(apk_path), "source_path": req.path})
     except ValueError as e:
         return ApiResponse.error(str(e), status_code=400)
     finally:
-        if sftp:
-            with contextlib.suppress(Exception):
-                sftp.close()
         runtime.ssh_manager.return_connection(ssh)
 
 
-def register_suite_apk_task(task_id: str, apk_path: str, filename: str, owner_id: str) -> None:
+def _copy_suite_apk(name, source_path, owner_id, copy):
+    task_id = str(uuid.uuid4())
+    filename = runtime.normalize_apk_filename(name)
+    task_dir = runtime.safe_join(runtime.apk_upload_dir, task_id)
+    apk_path = runtime.safe_join(task_dir, filename)
+    os.makedirs(task_dir)
+    registered = False
     try:
+        copy(apk_path)
+        size = os.path.getsize(apk_path)
+        if size > runtime.apk_max_file_size:
+            return ApiResponse.error(f"File too large, max {runtime.apk_max_file_size // (1024*1024)}MB", status_code=400)
         runtime.create_apk_task(task_id, apk_path, filename, owner_id)
+        registered = True
+        return ApiResponse.success({
+            "task_id": task_id, "filename": filename, "size": size, "source_path": source_path,
+        })
     except TaskCapacityError as exc:
-        # Only this rejected request's copy is disposable; existing tasks and
-        # other owners' durable results must stay intact.
-        runtime.cleanup_files([apk_path])
-        with contextlib.suppress(OSError):
-            os.rmdir(os.path.dirname(apk_path))
         raise ApiError.dependency_unavailable(
             "当前账号的 APK 分析任务容量已满，请稍后重试，或删除不再需要的分析任务",
             next_actions=({"action": "在 APK 分析页面检查并删除当前账号不再需要的任务；无可清理任务时联系管理员"},),
         ) from exc
+    finally:
+        if not registered:
+            with contextlib.suppress(OSError):
+                os.unlink(apk_path)
+            with contextlib.suppress(OSError):
+                os.rmdir(task_dir)
 
 
 @router.get("/api/test/suites/modules/apk")
