@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from bootstrap.shell_assets import RUNTIME_PATH, STYLES_PATH, ShellAsset, ShellStaticFiles
 from bootstrap.shell_templates import create_shell_templates
+from foundation.browser_assets import StaticAssetVersioner
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,6 +167,47 @@ def test_static_asset_urls_are_versioned_by_content_digest(tmp_path):
     assert versioner.is_current()
     (static / "js" / "widget.js").write_text("window.w = 333;")
     assert not versioner.is_current()
+
+
+def test_stylesheet_digest_covers_its_import_closure(tmp_path):
+    static = tmp_path / "static"
+    (static / "css" / "bundle").mkdir(parents=True)
+    entry = static / "css" / "typography.css"
+    entry.write_text('@import url("/static/css/bundle/roles.css?v=old");\n:root { --a: 1; }\n')
+    (static / "css" / "bundle" / "roles.css").write_text("button { font-size: 12px; }\n")
+    versioner = StaticAssetVersioner(static)
+
+    # The entry's digest follows a chunk edit: a cached entry URL can never pin
+    # stale rules from an @import target.
+    before = versioner.digest("/static/css/typography.css")
+    (static / "css" / "bundle" / "roles.css").write_text("button { font-size: 13px; }\n")
+    after = versioner.digest("/static/css/typography.css")
+    assert after != before
+
+    # Tokens inside @import lines are ignored, so re-versioning the entry (which
+    # rewrites the chunk tag inside the entry file) does not change its digest.
+    entry.write_text(versioner.rewrite(entry.read_text()))
+    assert versioner.digest("/static/css/typography.css") == after
+    assert versioner.is_current()
+
+    # url() references inside stylesheets are versioned too; a missing target
+    # keeps the original URL instead of failing the response.
+    sheet = 'a { background: url("/static/icons/ok.svg?v=20260101-old"); }\nb { mask: url(/static/icons/missing.svg) }'
+    (static / "icons").mkdir()
+    (static / "icons" / "ok.svg").write_text("<svg/>")
+    out = versioner.rewrite(sheet)
+    assert re.search(r'ok\.svg\?v=[0-9a-f]{12}', out), out
+    assert "url(/static/icons/missing.svg)" in out
+
+
+def test_missing_import_target_keeps_the_entry_unversioned(tmp_path):
+    static = tmp_path / "static"
+    (static / "css").mkdir(parents=True)
+    (static / "css" / "entry.css").write_text('@import url("/static/css/gone.css");\n')
+    versioner = StaticAssetVersioner(static)
+    assert versioner.digest("/static/css/entry.css") is None
+    page = '<link rel="stylesheet" href="/static/css/entry.css?v=keep">'
+    assert versioner.rewrite(page) == page
 
 
 def test_api_only_application_does_not_require_shell_files(tmp_path):

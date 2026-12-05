@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
-@import url("/static/css/theme.css?v=20261201-compact-table-cells");
-@import url("/static/css/apk-analysis.css?v=20261201-compact-table-cells");
-@import url("/static/css/form-controls.css?v=20261205-select-center-v10");
+@import url("/static/css/theme.css?v=410fc6ba827d");
+@import url("/static/css/apk-analysis.css?v=d17f7aa1a9a4");
+@import url("/static/css/form-controls.css?v=695213fc1be9");
 
 * {
     margin: 0;

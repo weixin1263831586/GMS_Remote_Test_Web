@@ -27,10 +27,10 @@ logger = logging.getLogger(__name__)
 
 # Shared review-page login shell used by deployment/debug approval routes;
 # request data stays behind authenticated APIs.
-LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/form-controls.css?v=20261202-modal-cleanup">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261202-modal-cleanup">
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<script src="/static/js/utils.js?v=20261202-modal-residue-final" defer></script>
+LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
+<script src="/static/js/utils.js?v=21d0f4ebab7a" defer></script>
 <script src="/static/js/modal-lifecycle.js" defer></script>
 <script src="/static/js/modal.js" defer></script>
 <script src="/static/js/pages/device-review-login.js" defer></script>'''

@@ -208,7 +208,12 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertEqual(len(set(versions.values())), 1, versions)
 
     def test_shared_runtime_cache_generation(self):
-        """Shared browser helpers must not serve stale behavior in iframes."""
+        """Shared browser helpers must not serve stale behavior in iframes.
+
+        Cache tags are content digests, so one helper carries one tag in every
+        root (``tools/scripts/maintenance/asset_revisions.py`` keeps the tree in
+        step); roots may not pin an older generation of the same helper.
+        """
         roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html")
         names = {
             "shell/ui-primitives.js", "utils.js", "password-controls.js",
@@ -216,8 +221,7 @@ class UiSizingContractTests(unittest.TestCase):
             "update-radar-settings.js", "workspace-tabs.js",
             "embedded-workspace.js", "embedded-ui/modal-controller.js", "modal-lifecycle.js",
         }
-        versions = set()
-        seen = set()
+        versions: dict[str, set[str]] = {}
         for path in roots:
             source = (ROOT / path).read_text(encoding="utf-8")
             for name, version in re.findall(
@@ -226,10 +230,9 @@ class UiSizingContractTests(unittest.TestCase):
             ):
                 if name in names:
                     self.assertTrue(version, (path, name))
-                    seen.add(name)
-                    versions.add(version)
-        self.assertEqual(seen, names)
-        self.assertEqual(len(versions), 1, versions)
+                    versions.setdefault(name, set()).add(version)
+        self.assertEqual(set(versions), names)
+        self.assertEqual({name: tags for name, tags in versions.items() if len(tags) != 1}, {})
 
     def test_consolidated_controls_do_not_restore_old_owners(self):
         common = (CSS / "common-components.css").read_text(encoding="utf-8")

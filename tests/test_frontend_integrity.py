@@ -595,7 +595,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("if (signal.aborted || error?.name === 'AbortError')", chunks)
         self.assertIn("const uploadError = error instanceof Error", chunks)
         self.assertIn("formData.append('chunk_size', chunkSize)", chunks)
-        self.assertIn("chunk-upload.js?v=20260910-elev-recovery", shell)
+        # Cache tags are content digests (tools/scripts/maintenance/asset_revisions.py).
+        self.assertRegex(shell, r'/static/js/chunk-upload\.js\?v=[0-9a-f]{12}"')
         self.assertNotIn("普通固件烧写需要 ADB 设备", firmware)
         self.assertRegex(shell, r'/static/js/pages/firmware-burn\.js\?v=[^"\s]+')
         # 提权过期（403 elevation_required）时：分片不再整块重试，

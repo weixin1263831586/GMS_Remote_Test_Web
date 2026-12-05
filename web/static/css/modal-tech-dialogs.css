@@ -137,7 +137,7 @@
 .tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions)::after { content: none !important; }
 .tech-dialog .tech-footer-decoration {
   position: absolute; left: 18px; bottom: 4px; width: 38%; height: 11px; pointer-events: none; opacity: .95; z-index: 0;
-  background: url('/static/icons/modal-footer-trace.svg?v=20261116-shell-palette') left bottom / 100% 20px no-repeat;
+  background: url('/static/icons/modal-footer-trace.svg?v=a6df6d6ca901') left bottom / 100% 20px no-repeat;
 }
 .tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions,.agent-access-form-actions) button:not(.modal-close),
 .tech-dialog .tech-row-action {

@@ -83,9 +83,9 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GMS助手</title>
-<link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261205-unified-filter-toolbar">
-<link rel="stylesheet" href="/static/css/typography.css?v=20261205-sidebar-list-v13">
+<link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
+<link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
       }
@@ -115,8 +115,8 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
   <div id="assistant-boot-text">正在连接 GMS 助手…</div>
   <button id="assistant-boot-retry" type="button" hidden>重试</button>
 </div></div>
-<script src="/static/js/embedded-workspace.js?v=20261205-unification" defer></script>
-<script src="/static/js/pages/gms-assistant-boot.js?v=20261204-lifecycle-closure" defer></script>
+<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" defer></script>
+<script src="/static/js/pages/gms-assistant-boot.js?v=9f519c2c3eb7" defer></script>
 </body>
 </html>
 """
@@ -302,7 +302,7 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
         if path.startswith("public/agents/") and path.endswith("/chat"):
             return HTMLResponse(
                 """<!doctype html><html lang='zh-CN' data-ui-type-root='assistant-unconfigured'><meta charset='utf-8'>
-<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261205-unified-filter-toolbar"><link rel="stylesheet" href="/static/css/typography.css?v=20261205-sidebar-list-v13"><style>
+<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8"><link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28"><style>
 body{margin:0;color:var(--text-primary);background:var(--page-background)}
 main{max-width:640px;margin:8vh auto;padding:28px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px}
 code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
