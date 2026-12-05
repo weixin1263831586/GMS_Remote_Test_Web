@@ -37,8 +37,7 @@
                     <div id="kb-tree" class="ui-workspace-scroll ui-sidebar-body"></div>
                     <div id="kb-doc-list" class="ui-workspace-scroll ui-sidebar-body" hidden></div>
                 </div>
-                <div class="ui-workspace-panel">
-                    <div id="kb-editor">
+                <div class="ui-workspace-panel" id="kb-editor">
                         <div class="kb-editor-toolbar pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
                             <input id="kb-doc-title" class="combo-box pane-grow ui-workspace-control" placeholder="文档标题" hidden />
                             <span class="pane-title" data-kb-title-text hidden></span>
@@ -74,7 +73,6 @@
                         </div>
                         <textarea id="kb-doc-content" placeholder="记录知识、排查过程、配置、命令、结论..." hidden></textarea>
                         <div id="kb-doc-preview" class="ui-workspace-scroll" role="region" aria-label="文档正文阅读预览"><div class="ui-empty-state">选择或新建一篇文档。</div></div>
-                    </div>
                 </div>
                 {% include 'components/workspace-resizer.html' %}
             </div>

@@ -236,7 +236,7 @@
                 const host=desktopHosts.find(item=>item.id===p.hostId);
                 const hostName=host?.name||'请选择主机';
                 return `<section class="host-workspace-pane ui-workspace-panel${terminalWorkspace.maximized===i?' maximized':''}" data-terminal-pane="${i}" aria-label="终端 ${i+1}">
-                    <div class="host-workspace-pane-header host-terminal-pane-header">
+                    <div class="host-workspace-pane-header host-terminal-pane-header ui-workspace-toolbar ui-workspace-divider">
                         <div class="host-terminal-identity host-pane-identity">
                             <span class="host-pane-label" data-terminal-pane-mode-label><span class="host-pane-label-icon" aria-hidden="true">🐧</span> <span>终端</span></span>
                             <span class="host-terminal-single-name host-pane-single-name" title="${escapeHtml(hostName)}">${escapeHtml(hostName)}</span>

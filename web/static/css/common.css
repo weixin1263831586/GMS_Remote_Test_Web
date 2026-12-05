@@ -888,7 +888,9 @@ body {
     z-index: 2;
 }
 .list-table th {
-    border-bottom: 1px solid var(--border-color);
+    /* Paint the separator inside the header row, matching compact toolbars. */
+    border-bottom: 0;
+    box-shadow: inset 0 -1px var(--border-color);
 
 
 

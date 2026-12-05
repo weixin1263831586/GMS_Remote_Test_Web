@@ -6,9 +6,7 @@ body.workspace-scope-single .host-workspace-surface .host-workspace-pane {
     border: 0; border-radius: 0;
 }
 .host-workspace-surface .host-workspace-pane-header {
-    display: flex; flex: 0 0 34px; box-sizing: border-box; align-items: center;
-    height: var(--ui-control-height-dialog); padding: 2px var(--ui-spacing-sm); gap: var(--ui-spacing-sm);
-    border-bottom: 1px solid var(--border-color); background: var(--card-bg);
+    background: var(--card-bg);
 }
 .host-workspace-surface .host-workspace-pane-body {
     position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--darker-bg);

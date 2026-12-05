@@ -577,13 +577,13 @@ button.ui-compact-list-copy {
 }
 /* Navigation pane tops meet the Shell frame at the same origin as embedded tabs.
    Paint the top edge inside the first row rather than consuming a CSS pixel. */
-.ui-workspace-grid--navigation > .ui-workspace-panel:has(> .ui-workspace-toolbar:first-child) {
+:is(.ui-workspace-grid--navigation, .host-workspace-grid) > .ui-workspace-panel:has(> .ui-workspace-toolbar:first-child) {
     border-top-width: 0;
 }
-.ui-workspace-grid--navigation > .ui-workspace-panel > .ui-workspace-toolbar:first-child {
+:is(.ui-workspace-grid--navigation, .host-workspace-grid) > .ui-workspace-panel > .ui-workspace-toolbar:first-child {
     box-shadow: inset 0 1px var(--border-color);
 }
-.ui-workspace-grid--navigation > .ui-workspace-panel > .ui-workspace-toolbar.ui-workspace-divider:first-child:not(.ui-workspace-toolbar--filter) {
+:is(.ui-workspace-grid--navigation, .host-workspace-grid) > .ui-workspace-panel > .ui-workspace-toolbar.ui-workspace-divider:first-child:not(.ui-workspace-toolbar--filter) {
     box-shadow: inset 0 1px var(--border-color), inset 0 -1px var(--border-color);
 }
 .ui-workspace-heading {
