@@ -905,7 +905,7 @@ async function aoaViewToggle(show) {
     aoaEl('devices-list-tab')?.setAttribute('aria-selected', String(!visible));
     aoaEl('aoa-tab')?.setAttribute('aria-selected', String(visible));
     // 页签状态随 F5 刷新恢复（页面初始化经 runPageInitializers 读取）。
-    try { sessionStorage.setItem('gms_devices_view', visible ? 'aoa' : 'list'); } catch (_error) {}
+    try { window.gmsPrivateSessionStorage.setItem('gms_devices_view', visible ? 'aoa' : 'list'); } catch (_error) {}
     if (visible) {
         await aoaLoadPanel();
         // 只读联动：刷新下拉与画面状态，不自动发起投屏（变更请求仅跟随

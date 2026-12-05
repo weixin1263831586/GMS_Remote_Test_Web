@@ -569,7 +569,7 @@ async function switchSecurityAuditView(view) {
         tab?.classList.toggle('active', name === selected);
         tab?.setAttribute('aria-selected', String(name === selected));
     }
-    try { sessionStorage.setItem('gms_audit_view', selected); } catch (_error) {}
+    try { window.gmsPrivateSessionStorage.setItem('gms_audit_view', selected); } catch (_error) {}
     const allUsersLabel = document.getElementById('email-outbox-all-users-label');
     if (allUsersLabel) {
         allUsersLabel.style.display = state.currentUser?.role === 'admin' ? 'inline-flex' : 'none';

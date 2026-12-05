@@ -994,12 +994,11 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 "success": True, "data": {"items": [{"doc_id": "doc-long", "title": "VBA 文档"}]},
             }))
             search = page.locator("#kb-search-input")
+            self.assertEqual(page.locator('#page-notes .ui-sidebar-search button').count(), 0)
             search.fill("VBA")
-            search.press("Enter")
             page.locator("#kb-doc-list .kb-nav-node").wait_for(state="visible")
             self.assertFalse(page.locator("#kb-tree").is_visible())
             search.fill("")
-            search.press("Enter")
             page.locator("#kb-tree").wait_for(state="visible")
             self.assertFalse(page.locator("#kb-doc-list").is_visible())
         finally:

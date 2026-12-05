@@ -222,7 +222,7 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
             reload_shell()
             assert_view('identity')
 
-            # Both focused contexts use exactly the same public one-shot marker.
+            # Both focused contexts publish the same global refresh generation.
             # Synthetic key events exercise the document listener, while CDP
             # performs the actual cache-bypassing reload (browser chrome shortcuts
             # are not reliably delivered by headless Playwright keyboard.press).
@@ -233,8 +233,8 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 target = child if in_child else page
                 target.evaluate("""options => window.dispatchEvent(
                     new KeyboardEvent('keydown', {...options, bubbles: true}))""", shortcut)
-                self.assertEqual(page.evaluate(
-                    "() => gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"), 'architecture')
+                generation = page.evaluate('() => GmsPageRefresh.generation()')
+                self.assertTrue(generation)
                 reload_shell(hard=True)
                 assert_view('platform')
                 child = self.frame_for(page, '#architecture-iframe')
@@ -242,8 +242,9 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
                 self.assertNotIn('arch=', child.url)
                 self.assertEqual(child.evaluate(
                     "() => gmsPrivateSessionStorage.getItem('gms_architecture_view')"), 'platform')
-                self.assertIsNone(page.evaluate(
-                    "() => gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"))
+                self.assertEqual(page.evaluate('() => GmsPageRefresh.generation()'), generation)
+                self.assertEqual(page.evaluate("() => gmsPrivateSessionStorage.getItem('gms_page_refresh_seen:architecture')"), generation)
+                self.assertFalse(child.evaluate("() => GmsPageRefresh.consume('architecture')"))
                 reload_shell()
                 assert_view('platform')
                 frame.locator('[data-arch="usbip"]').click()

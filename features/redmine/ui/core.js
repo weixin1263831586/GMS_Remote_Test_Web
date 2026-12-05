@@ -177,7 +177,7 @@ function switchTab(tab, force) {
   currentTab = target;
   updateRedmineToolbar();
   if (target === 'daily-brief') syncDailyBriefStickyTop();
-  try { window.sessionStorage.setItem('redmineLastTab', target); } catch(_) {}
+  try { window.gmsPrivateSessionStorage.setItem('redmineLastTab', target); } catch(_) {}
   var url = new URL(window.location.href);
   if (target === 'stats') url.searchParams.delete('tab');
   else url.searchParams.set('tab', target);

@@ -641,6 +641,7 @@
         let pageInitialization = null;
 
         window.GmsPageLifecycle = {
+            refresh: window.GmsPageRefresh,
             get ready() { return pageInitialization?.promise || Promise.resolve(); },
             get status() { return pageInitialization?.status || 'idle'; },
             signalFor(pageName) {
@@ -825,7 +826,7 @@
             }
 
             if (pageName === 'users') {
-                const savedUsersView = sessionStorage.getItem('gms_users_view');
+                const savedUsersView = window.gmsPrivateSessionStorage.getItem('gms_users_view');
                 if (window.agentAccessPanelIsOpen?.()) {
                     stopUsersAutoRefresh();
                     void startBackgroundTask(() => agentAccessReload());
@@ -850,13 +851,13 @@
             }
 
             if (pageName === 'security-audit') {
-                const savedAuditView = sessionStorage.getItem('gms_audit_view');
+                const savedAuditView = window.gmsPrivateSessionStorage.getItem('gms_audit_view');
                 const view = ['outbox', 'disk'].includes(savedAuditView) && state.elevated
                     ? savedAuditView : 'logs';
                 await switchSecurityAuditView(view);
             }
             if (pageName === 'devices') {
-                if (!aoaViewIsOpen() && sessionStorage.getItem('gms_devices_view') === 'aoa'
+                if (!aoaViewIsOpen() && window.gmsPrivateSessionStorage.getItem('gms_devices_view') === 'aoa'
                         && typeof aoaViewToggle === 'function') {
                     await aoaViewToggle(true);
                 } else {

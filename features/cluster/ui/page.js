@@ -46,7 +46,7 @@ function selectClusterDashboardTab(tab,{persist=true}={}){
  const onboardingButton=document.getElementById('show-onboarding');
  if(onboardingButton)onboardingButton.hidden=!manage;
  if(persist){
-  try{window.sessionStorage.setItem(CLUSTER_DASHBOARD_TAB_STORAGE_KEY,target)}catch(_error){}
+  try{window.gmsPrivateSessionStorage.setItem(CLUSTER_DASHBOARD_TAB_STORAGE_KEY,target)}catch(_error){}
   const url=new URL(window.location.href);
   if(target==='dashboard')url.searchParams.delete('tab');else url.searchParams.set('tab',target);
   window.history.replaceState({},'',url.toString());
@@ -83,10 +83,10 @@ let initialClusterDashboardTab=window.__clusterInitialTab||'';
 if(!CLUSTER_DASHBOARD_TABS.has(initialClusterDashboardTab)){
  initialClusterDashboardTab=new URLSearchParams(window.location.search).get('tab')||'';
  if(!CLUSTER_DASHBOARD_TABS.has(initialClusterDashboardTab)){
-  try{initialClusterDashboardTab=window.sessionStorage.getItem(CLUSTER_DASHBOARD_TAB_STORAGE_KEY)||''}catch(_error){}
+  try{initialClusterDashboardTab=window.gmsPrivateSessionStorage.getItem(CLUSTER_DASHBOARD_TAB_STORAGE_KEY)||''}catch(_error){}
  }
 }
-selectClusterDashboardTab(initialClusterDashboardTab,{persist:false});
+selectClusterDashboardTab(initialClusterDashboardTab,{persist:window.gmsForceFirstTab});
 // The active pane, underline and actions are now set together. Remove the
 // early CSS override only after that synchronous update.
 delete document.documentElement.dataset.clusterInitialTab;

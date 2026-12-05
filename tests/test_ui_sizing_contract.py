@@ -523,6 +523,8 @@ class UiSizingContractTests(unittest.TestCase):
         notes = (ROOT / "web/shell/pages/notes.html").read_text(encoding="utf-8")
         self.assertLess(notes.index('id="kb-search-input"'), notes.index('id="kb-space-list"'))
         self.assertLess(notes.index('id="kb-space-list"'), notes.index('id="kb-tree"'))
+        self.assertNotIn('data-click="kbSearch"', notes)
+        self.assertIn('data-input="kbScheduleSearch"', notes)
         knowledge = (ROOT / "web/static/js/shell/shell-personal-knowledge.js").read_text(encoding="utf-8")
         for role in ("ui-sidebar-row", "ui-sidebar-entry", "ui-sidebar-label"):
             self.assertIn(role, knowledge)

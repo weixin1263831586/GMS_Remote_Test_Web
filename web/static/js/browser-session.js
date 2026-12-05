@@ -390,48 +390,61 @@
         removeItem: key => window.gmsRemovePrivateStorage(key, true),
     });
 
-    const workspaceRefreshParams = {
+    // A refresh generation is shared by the Shell and its lazy workspaces.
+    // Only navigation state is reset; never clear task or business data.
+    const workspaceRefreshParams = Object.freeze({
         'redmine-agent': ['tab', 'issue', 'q'],
         cluster: ['tab'],
         'gerrit-dashboard': ['tab'],
         automation: ['tab', 'run'],
         'devices-console': [],
         architecture: ['arch'],
-    };
-    // The architecture workspace uses a template URL rather than its Shell page ID.
+    });
+    const shellTabKeys = Object.freeze([
+        'gms_devices_view', 'gms_users_view', 'gms_audit_view',
+        'gms_knowledge_view', 'gms_apk_analysis_tab',
+    ]);
+    const refreshStorage = window.gmsPrivateSessionStorage;
+    const generationKey = 'gms_page_refresh_generation';
+    const refreshGeneration = () => refreshStorage.getItem(generationKey) || '';
+    const seenKey = workspace => 'gms_page_refresh_seen:' + workspace;
+    function consumeRefresh(workspace) {
+        const generation = refreshGeneration();
+        if (!generation || refreshStorage.getItem(seenKey(workspace)) === generation) return false;
+        refreshStorage.setItem(seenKey(workspace), generation);
+        return true;
+    }
+    function requestGlobalRefresh() {
+        if (lifetime.signal.aborted) return;
+        // Each workspace acknowledges this generation independently.
+        const next = (Number(refreshGeneration().split(':')[1]) || 0) + 1;
+        refreshStorage.setItem(generationKey, String(Date.now()) + ':' + next);
+    }
+    window.GmsPageRefresh = Object.freeze({
+        generation: refreshGeneration,
+        consume: consumeRefresh,
+    });
     const workspacePath = location.pathname.replace(/^\/|\/$/g, '');
     const workspaceName = workspacePath === 'templates/architecture.html' ? 'architecture' : workspacePath;
-    const isWorkspace = Object.hasOwn(workspaceRefreshParams, workspaceName);
-    const firstTabKey = 'gms_workspace_first_tab';
-    const forceFirstTab = isWorkspace
-        && window.gmsPrivateSessionStorage.getItem(firstTabKey) === workspaceName;
+    // Analysis-only Redmine documents are not the navigation workspace.
+    const isWorkspace = Object.hasOwn(workspaceRefreshParams, workspaceName)
+        && !(workspaceName === 'redmine-agent' && new URLSearchParams(location.search).get('analysis_view') === '1');
+    const isShell = document.documentElement.dataset.uiTypeRoot === 'shell';
+    if (isShell && consumeRefresh('shell')) {
+        for (const key of shellTabKeys) refreshStorage.removeItem(key);
+    }
+    const forceFirstTab = isWorkspace && consumeRefresh(workspaceName);
     window.gmsForceFirstTab = forceFirstTab;
     if (forceFirstTab) {
-        window.gmsPrivateSessionStorage.removeItem(firstTabKey);
         const url = new URL(location.href);
-        for (const parameter of workspaceRefreshParams[workspaceName]) {
-            url.searchParams.delete(parameter);
-        }
+        for (const parameter of workspaceRefreshParams[workspaceName]) url.searchParams.delete(parameter);
         history.replaceState(history.state, '', url);
     }
-
-    const isShell = document.documentElement.dataset.uiTypeRoot === 'shell';
     if (isShell || isWorkspace) window.addEventListener('keydown', event => {
         const key = String(event.key || '').toLowerCase();
         const hardRefresh = ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'r')
             || (event.ctrlKey && key === 'f5');
-        if (!hardRefresh) return;
-        const page = isShell
-            ? document.querySelector('.page-content.active')?.id.slice(5) || window.__targetPage
-            : workspaceName;
-        try {
-            for (const key of ['gms_devices_view', 'gms_users_view', 'gms_audit_view', 'gms_knowledge_view']) {
-                sessionStorage.removeItem(key);
-            }
-        } catch (_) {}
-        if (Object.hasOwn(workspaceRefreshParams, page)) {
-            window.gmsPrivateSessionStorage.setItem(firstTabKey, page);
-        }
+        if (hardRefresh && !event.repeat) requestGlobalRefresh();
     }, true);
 
     if (actor !== documentActor) reloadIdentity();

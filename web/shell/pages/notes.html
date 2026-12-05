@@ -12,8 +12,7 @@
                         <button class="btn-xs ui-icon-button ui-icon-button--dense ui-workspace-control" data-click="kbNewSpace" type="button" aria-label="新建知识库" title="新建知识库"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg></button>
                     </div>
                     <div class="pane-bar ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
-                        <input type="text" id="kb-search-input" class="combo-box pane-grow ui-workspace-control" placeholder="搜索文档、标签、附件..." data-keydown="kbSearch" data-key="Enter" />
-                        <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="kbSearch">搜索</button>
+                        <input type="search" id="kb-search-input" class="entry-field ui-workspace-control" aria-label="搜索文档、标签、附件" placeholder="搜索文档、标签、附件..." data-input="kbScheduleSearch" data-keydown="kbSearch" data-key="Enter" data-r0="event" autocomplete="off" />
                     </div>
                     <div id="kb-space-list" class="ui-sidebar-body ui-sidebar-body--intrinsic"></div>
                     <div class="pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading kb-directory-heading">

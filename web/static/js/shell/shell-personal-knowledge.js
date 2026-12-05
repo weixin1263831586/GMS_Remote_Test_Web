@@ -51,8 +51,18 @@
             }
         }
 
+        let kbSearchTimer = null;
+        const kbDocsScope = window.gmsCreateRequestScope();
+
+        function kbCancelSearch() {
+            clearTimeout(kbSearchTimer);
+            kbSearchTimer = null;
+            kbDocsScope.cancel('search');
+        }
+
         async function initNotesPage() {
             window.GmsPageLifecycle.onDispose('notes', kbCancelPendingDocument);
+            window.GmsPageLifecycle.onDispose('notes', kbCancelSearch);
             if (kbState.initialized) return kbInitializeData();
             kbState.initialized = true;
             const content = document.getElementById('kb-doc-content');
@@ -542,14 +552,14 @@
                     tab.classList.toggle('active', active);
                     tab.setAttribute('aria-selected', String(active));
                 }
-                try { sessionStorage.setItem('gms_knowledge_view', selected); } catch (_error) {}
+                try { window.gmsPrivateSessionStorage.setItem('gms_knowledge_view', selected); } catch (_error) {}
                 if (external) run(async () => {});
             }
             for (const tab of tabs) {
                 tab.addEventListener('click', () => switchView(tab.dataset.kbView));
             }
             let saved = 'personal';
-            try { saved = sessionStorage.getItem('gms_knowledge_view'); } catch (_error) {}
+            try { saved = window.gmsPrivateSessionStorage.getItem('gms_knowledge_view'); } catch (_error) {}
             switchView(saved === 'external' && state.elevated ? 'external' : 'personal');
         }
 
@@ -840,7 +850,16 @@
             });
         }
 
-        async function kbLoadDocs(signal = window.GmsPageLifecycle.signalFor('notes')) {
+        async function kbLoadDocs(parentSignal = window.GmsPageLifecycle.signalFor('notes')) {
+            clearTimeout(kbSearchTimer);
+            kbSearchTimer = null;
+            const signal = kbDocsScope.begin('search', parentSignal);
+            try { return await kbLoadDocsRequest(signal); }
+            finally { kbDocsScope.finish('search', signal); }
+        }
+
+        async function kbLoadDocsRequest(signal) {
+            signal.throwIfAborted();
             const box = document.getElementById('kb-doc-list');
             const requestGeneration = ++kbState.docsRequestGeneration;
             const tree = document.getElementById('kb-tree');
@@ -851,12 +870,9 @@
                 kbState.docsLoaded = false;
                 box?.replaceChildren();
                 box?.removeAttribute('aria-busy');
-                setActionButtonBusy(document.querySelector('#page-notes [data-click="kbSearch"]'), false);
                 return;
             }
             const hadRenderedDocs = kbState.docsLoaded;
-            const searchButton = document.querySelector('#page-notes [data-click="kbSearch"]');
-            setActionButtonBusy(searchButton, true, '搜索中');
             if (box) {
                 box.setAttribute('aria-busy', 'true');
                 if (!hadRenderedDocs) {
@@ -891,7 +907,6 @@
             } finally {
                 if (requestGeneration === kbState.docsRequestGeneration) {
                     box?.setAttribute('aria-busy', 'false');
-                    setActionButtonBusy(searchButton, false);
                 }
             }
         }
@@ -1669,9 +1684,21 @@
             await kbRefreshAll();
         }
 
-        function kbSearch() { return kbLoadDocs().catch(error => {
-            if (!isApiRequestCancelled(error)) throw error;
-        }); }
+        function kbSearch(event) {
+            if (event?.isComposing) return;
+            return kbLoadDocs().catch(error => {
+                if (!isApiRequestCancelled(error)) throw error;
+            });
+        }
+
+        function kbScheduleSearch(event) {
+            kbCancelSearch();
+            if (event?.isComposing) return;
+            if (!document.getElementById('kb-search-input')?.value.trim()) return kbSearch();
+            kbSearchTimer = setTimeout(() => {
+                kbSearch().catch(error => showToast('搜索失败: ' + error.message, 'error'));
+            }, 300);
+        }
 
         function kbSetUploadStatus(message = '', percent = null) {
             const status = document.getElementById('kb-upload-status');
@@ -1879,7 +1906,7 @@
             }
         }
 
-        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbDeleteSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbOpenUpload, kbMinimizeUpload, kbRestoreUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
+        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbDeleteSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbScheduleSearch, kbOpenUpload, kbMinimizeUpload, kbRestoreUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
 
         async function saveToWiki(payload) {
             const notebookSpaces = {
