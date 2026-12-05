@@ -4,9 +4,11 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import logging
 import os
 import re
 import sqlite3
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -53,6 +55,7 @@ from .upload_progress import decode_upload, finish_upload, report_upload, track_
 router = APIRouter(prefix="/api/knowledge")
 page_router = APIRouter()
 _service = KnowledgeService()
+logger = logging.getLogger(__name__)
 
 # 外部知识源联邦路由（ADR 0014）：随本 feature 的主 router 一起挂载，
 # 路径前缀各自独立（/api/knowledge/external/*、/api/knowledge/android-internals/*）。
@@ -104,6 +107,49 @@ async def _stage_upload(file: UploadFile, user_id: str, *, limit: int = MAX_UPLO
     finally:
         with contextlib.suppress(Exception):
             tmp_path.unlink()
+
+
+# 暂存文件只服务一次请求；超过冷却期仍存在的只能是进程在清理前退出
+# （崩溃、被杀）留下的遗留文件。
+STAGED_UPLOAD_COOLDOWN_SECONDS = 6 * 3600
+_STAGED_UPLOAD_NAME = re.compile(r"[0-9a-f]{12}_.+")
+
+
+def purge_staged_uploads(
+    *, max_age_seconds: float = STAGED_UPLOAD_COOLDOWN_SECONDS, now: float | None = None,
+) -> list[str]:
+    """删除超过冷却期的暂存上传文件，返回已删除路径。
+
+    只处理 _stage_upload 自己命名的文件；_tmp 下的其他内容一律不碰。
+    单个文件删除失败只记日志，不中断其余清理。
+    """
+    root = Path(ATTACHMENT_DIR) / "_tmp"
+    moment = time.time() if now is None else now
+    removed: list[str] = []
+    try:
+        user_dirs = list(root.iterdir())
+    except OSError:
+        return removed
+    for user_dir in user_dirs:
+        if not user_dir.is_dir():
+            continue
+        try:
+            entries = list(user_dir.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if not entry.is_file() or not _STAGED_UPLOAD_NAME.fullmatch(entry.name):
+                    continue
+                if moment - entry.stat().st_mtime < max_age_seconds:
+                    continue
+                entry.unlink()
+                removed.append(str(entry))
+            except OSError:
+                logger.debug("Staged upload purge skipped %s", entry, exc_info=True)
+        with contextlib.suppress(OSError):
+            user_dir.rmdir()
+    return removed
 
 
 def _user(request: Request) -> str:

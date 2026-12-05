@@ -101,6 +101,14 @@ async def _periodic_cleanup() -> None:
                 store.reconcile_orphan_uploads()
         except Exception:
             logger.debug('APK orphan upload reconcile skipped', exc_info=True)
+        # 知识导入暂存文件对账：进程在请求清理前退出留下的遗留文件
+        # 超过冷却期即删除（失败只记日志）。
+        try:
+            from features.knowledge.api import purge_staged_uploads
+
+            purge_staged_uploads()
+        except Exception:
+            logger.debug('Knowledge staged upload purge skipped', exc_info=True)
 
     async def tick() -> None:
         await run_owned_thread(cleanup)
@@ -285,6 +293,13 @@ def create_lifespan(services: AppServices):
                     store.reconcile_orphan_uploads()
             except Exception:
                 logger.debug("APK orphan upload reconcile skipped", exc_info=True)
+            # 知识导入暂存文件对账（与周期清理同一套安全规则）。
+            try:
+                from features.knowledge.api import purge_staged_uploads
+
+                purge_staged_uploads()
+            except Exception:
+                logger.debug("Knowledge staged upload purge skipped", exc_info=True)
             cluster = get_cluster_service()
             start_local_bridge(cluster.repository, cluster.config)
             event_loop = bind_event_bus_loop()
