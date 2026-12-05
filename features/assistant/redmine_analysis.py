@@ -13,8 +13,8 @@ from features.redmine import (
     get_analysis_events_for_assistant,
     get_analysis_for_assistant,
 )
-from foundation.tasks import finish_keyed_task
 from foundation.error_model import ApiError
+from foundation.tasks import finish_keyed_task
 from foundation.timestamps import elapsed_seconds
 
 from .response import ToolResult
@@ -31,10 +31,10 @@ from .session_registry import (
     _agent_monitor_tasks,
     _agent_sessions,
     _now_iso,
-    start_monitor_task,
     finish_run_state,
     monitor_run_is_current,
     save_session_anchor,
+    start_monitor_task,
 )
 
 

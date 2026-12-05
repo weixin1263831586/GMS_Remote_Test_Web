@@ -30,9 +30,8 @@ def test_import_transition_and_stale_context_cannot_change_new_upload():
 def test_missing_client_id_cannot_bypass_import_capacity(monkeypatch):
     monkeypatch.setattr(progress, "_MAX_ACTIVE", 1)
     with progress.track_upload("owner", None):
-        with pytest.raises(HTTPException) as error:
-            with progress.track_upload("other", None):
-                pytest.fail("capacity exceeded")
+        with pytest.raises(HTTPException) as error, progress.track_upload("other", None):
+            pytest.fail("capacity exceeded")
         assert error.value.status_code == 429
     with progress.track_upload("owner", None):
         pass

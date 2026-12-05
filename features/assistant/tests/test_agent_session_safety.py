@@ -63,7 +63,7 @@ def test_execute_plan_resolves_report_owner_from_request_principal():
             "_start_test_with_plan",
             new=AsyncMock(return_value={"success": True}),
         ), patch.object(
-            test_runs, "_monitor_agent_run", new=AsyncMock()
+            test_runs, "_monitor_agent_run", new=AsyncMock(side_effect=replacement_monitor)
         ):
             await api._execute_plan(session, request, plan)
         return get_reports
@@ -198,6 +198,10 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
     async def scenario():
         request = _agent_request("owner-1")
         shim = api.AgentRequestShim(request)
+
+        async def replacement_monitor(*_args):
+            await asyncio.Event().wait()
+
         with patch(
             "features.cluster.get_cluster_service", return_value=_FakeService()
         ):
@@ -229,6 +233,8 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
                     await asyncio.wait_for(old_task, timeout=2)
                 except (asyncio.CancelledError, asyncio.TimeoutError):
                     pass
+                current = api._agent_monitor_tasks.get("s-race")
+                assert current is not None and current is not old_task and not current.done()
                 return old_task, new_token, save_anchor, drop_anchor
 
     try:
@@ -241,8 +247,7 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
         # 新一轮 active_run 注册时锚点照常刷新。
         save_anchor.assert_called()
         # 任务表里登记的是新一轮任务，旧任务退出时不得误删。
-        current = api._agent_monitor_tasks.get("s-race")
-        assert current is not None and current is not old_task
+        assert "s-race" not in api._agent_monitor_tasks  # loop shutdown reclaimed the replacement
     finally:
         task = api._agent_monitor_tasks.pop("s-race", None)
         if task and not task.done():

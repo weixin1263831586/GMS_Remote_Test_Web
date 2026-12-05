@@ -459,16 +459,16 @@ async function postFormDataWithProgress(url, formData, onProgress, activityToken
     currentReportUploadRequest = xhr;
     const isCurrent = () => generation === reportUploadGeneration && currentReportUploadRequest === xhr;
     const abortError = () => Object.assign(new Error('上传已取消'), {name: 'AbortError'});
-    xhr.upload.addEventListener('load', () => {
-        if (isCurrent() && activityToken !== null) {
-            setReportAnalysisActivityPhase(
-                activityToken, '服务端正在解析测试报告',
-                '文件上传完成，正在解压并统计测试结果；大报告可能耗时较长'
-            );
-        }
-    });
     try {
         await window.gmsSendXhr(xhr, 'POST', url, formData, {
+            onUploadComplete: () => {
+                if (isCurrent() && activityToken !== null) {
+                    setReportAnalysisActivityPhase(
+                        activityToken, '服务端正在解析测试报告',
+                        '文件上传完成，正在解压并统计测试结果；大报告可能耗时较长'
+                    );
+                }
+            },
             onUploadProgress: event => {
                 if (isCurrent() && event.lengthComputable && event.total > 0 && onProgress) {
                     onProgress((event.loaded / event.total) * 100, event.loaded, event.total);

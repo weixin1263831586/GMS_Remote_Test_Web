@@ -244,7 +244,7 @@
     // failure. Upload progress events reach ``onUploadProgress``; response
     // handling stays with the caller.
     window.gmsSendXhr = function (xhr, method, url, body, {
-        signal, headers, idleTimeoutMs = UPLOAD_IDLE_TIMEOUT_MS, responseTimeoutMs = 0, onUploadProgress,
+        signal, headers, idleTimeoutMs = UPLOAD_IDLE_TIMEOUT_MS, responseTimeoutMs = 0, onUploadProgress, onUploadComplete,
     } = {}) {
         return new Promise((resolve, reject) => {
             let timer = null;
@@ -274,6 +274,7 @@
                 if (!uploading) return;
                 uploading = false;
                 arm(responseTimeoutMs, 'response');
+                onUploadComplete?.();
             };
             try {
                 signal?.throwIfAborted();

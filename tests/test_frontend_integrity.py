@@ -589,7 +589,9 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("if (uploadResult.staged)", firmware)
         # Chunks travel on the shared XHR transport (document lifetime, actor
         # header, timeouts); a document/caller cancellation is never retried.
-        self.assertEqual(chunks.count("new XMLHttpRequest()"), chunks.count("await window.gmsSendXhr("))
+        self.assertNotIn("new XMLHttpRequest()", chunks)
+        self.assertEqual(chunks.count("window.gmsCreateXhr()"), chunks.count("await window.gmsSendXhr("))
+        self.assertGreater(chunks.count("window.gmsCreateXhr()"), 0)
         self.assertIn("if (error?.name === 'AbortError')", chunks)
         self.assertIn("const uploadError = error instanceof Error", chunks)
         self.assertIn("formData.append('chunk_size', chunkSize)", chunks)

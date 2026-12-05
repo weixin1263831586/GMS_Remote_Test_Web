@@ -203,31 +203,40 @@ def test_get_agent_session_restores_and_resumes_monitoring(tmp_path):
     }, path=store)
 
     request = _agent_request("user-42")
-    with (
-        patch.object(session_registry.session_store, "default_sessions_path", return_value=store),
-        patch.object(api, "_monitor_agent_run", new=AsyncMock()),
-    ):
-        request.state.current_user = CurrentUser("user-42", "operator", "user")
-        request.state.auth_method = "session"
-        try:
-            response = asyncio.run(api.get_agent_session("s-api", request))
-            body = json.loads(response.body.decode("utf-8"))
-            assert body["data"]["session"]["active_run"]["cluster_job_id"] == "job-9"
-            task = api._agent_monitor_tasks.get("s-api")
-            assert task is not None
-            task.cancel()
-            # Another browser account cannot restore the retained session.
-            intruder = _agent_request("intruder")
-            intruder.state.current_user = CurrentUser(
-                id="someone-else", username="intruder", role="user",
-            )
-            intruder.state.auth_method = "session"
-            response = asyncio.run(api.get_agent_session("s-api", intruder))
-            body = json.loads(response.body.decode("utf-8"))
-            assert body["data"]["expired"] is True
-        finally:
-            api._agent_sessions.pop("s-api", None)
-            api._agent_monitor_tasks.pop("s-api", None)
+
+    async def monitor(*_args):
+        await asyncio.Event().wait()
+
+    async def scenario():
+        with (
+            patch.object(session_registry.session_store, "default_sessions_path", return_value=store),
+            patch.object(api, "_monitor_agent_run", new=AsyncMock(side_effect=monitor)),
+        ):
+            request.state.current_user = CurrentUser("user-42", "operator", "user")
+            request.state.auth_method = "session"
+            try:
+                response = await api.get_agent_session("s-api", request)
+                body = json.loads(response.body.decode("utf-8"))
+                assert body["data"]["session"]["active_run"]["cluster_job_id"] == "job-9"
+                task = api._agent_monitor_tasks.get("s-api")
+                assert task is not None and not task.done()
+                intruder = _agent_request("intruder")
+                intruder.state.current_user = CurrentUser(
+                    id="someone-else", username="intruder", role="user",
+                )
+                intruder.state.auth_method = "session"
+                response = await api.get_agent_session("s-api", intruder)
+                body = json.loads(response.body.decode("utf-8"))
+                assert body["data"]["expired"] is True
+                assert api._agent_monitor_tasks.get("s-api") is task
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                assert "s-api" not in api._agent_monitor_tasks
+            finally:
+                api._agent_sessions.pop("s-api", None)
+                api._agent_monitor_tasks.pop("s-api", None)
+
+    asyncio.run(scenario())
 
 
 def test_terminal_states_clear_anchor(tmp_path):

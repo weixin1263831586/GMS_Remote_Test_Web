@@ -969,7 +969,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.evaluate("switchPage('automation')")
             frame = self.frame_for(page, "#automation-frame")
-            frame.wait_for_function("typeof withAtsRead === 'function'")
+            frame.wait_for_function("typeof withAtsRead === 'function' && typeof atsInitialFlight !== 'undefined' && ['settled', 'failed'].includes(document.documentElement.dataset.initialDataState)")
             result = frame.evaluate("""async () => {
                 await atsInitialFlight;
                 switchWorkflowPane('runs', {load: false});

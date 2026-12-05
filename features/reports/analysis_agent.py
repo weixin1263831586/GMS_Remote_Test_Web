@@ -20,7 +20,6 @@ from foundation.archives import (
     copy_archive_member,
     safe_extract_member_path,
 )
-
 from foundation.task_lifecycle import TaskResourceScope
 
 from .host_parser import HostLogParser

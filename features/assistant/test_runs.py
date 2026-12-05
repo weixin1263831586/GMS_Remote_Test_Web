@@ -44,10 +44,10 @@ from features.assistant.session_registry import (
 )
 from features.assistant.workspace import _is_local_worker_id, _local_worker_id
 from features.users import owner_id_from_request
-from foundation.tasks import finish_keyed_task
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.error_model import record_internal_error
 from foundation.runtime_contracts import TestStartRequest
+from foundation.tasks import finish_keyed_task
 
 
 logger = logging.getLogger(__name__)

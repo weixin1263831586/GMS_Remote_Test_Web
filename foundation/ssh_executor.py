@@ -30,9 +30,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from threading import Event
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from threading import Event
 
 import paramiko
 

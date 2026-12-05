@@ -17,12 +17,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from foundation.diagnosis_gate import report_conclusion_gate
 from foundation.diagnosis_read_model import (
     build_conclusion,
     build_diagnosis_read_model,
     build_failure_cluster_stub,
 )
-from foundation.diagnosis_gate import report_conclusion_gate
 from foundation.failure_identity import failure_identity
 
 

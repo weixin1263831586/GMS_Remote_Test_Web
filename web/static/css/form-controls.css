@@ -123,7 +123,7 @@
     box-sizing: border-box; min-width: 0; padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control); background: var(--ui-field-bg, var(--darker-bg)); color: var(--text-primary);
 }
-:where(.ui-standalone-controls,.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:not([multiple]):is(:not([size]),[size="1"])) { height: var(--ui-control-height); }
+:where(.ui-standalone-controls,.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:not([multiple]):is(:not([size]),[size="1"])):not(:where(.ui-pagination-footer select)) { height: var(--ui-control-height); }
 /* Keep the native arrow and menu; only single-select label geometry needs compensation. */
 select:is(.entry-field,.combo-box):not([multiple]):is(:not([size]),[size="1"]),
 :where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.ui-pagination-footer,.modal-form-row,.host-workspace-pane-header) select:not([multiple]):is(:not([size]),[size="1"]) {
