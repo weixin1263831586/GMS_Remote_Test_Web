@@ -130,6 +130,35 @@
         }
     };
 
+    // Latest-wins request registry. Distinct keys run concurrently;
+    // a late finally must never remove a replacement's registration.
+    window.gmsCreateRequestScope = function () {
+        const pending = new Map();
+        function cancel(key) {
+            const entry = pending.get(key);
+            pending.delete(key);
+            entry?.controller.abort();
+        }
+        return Object.freeze({
+            begin(key, parentSignal) {
+                cancel(key);
+                const controller = new AbortController();
+                const signals = [controller.signal, lifetime.signal];
+                if (parentSignal) signals.push(parentSignal);
+                const signal = AbortSignal.any(signals);
+                pending.set(key, {controller, signal});
+                return signal;
+            },
+            finish(key, signal) {
+                if (pending.get(key)?.signal === signal) pending.delete(key);
+            },
+            cancel,
+            cancelAll() {
+                for (const key of pending.keys()) cancel(key);
+            },
+        });
+    };
+
     window.gmsStartPolling = function (tick, {interval, signal, immediate = false} = {}) {
         const controller = new AbortController();
         let timer = null;

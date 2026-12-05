@@ -46,6 +46,49 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_apk_search_cancels_previous_query_and_retired_tab(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('apk-analysis')")
+            result = page.evaluate("""async () => {
+                await GmsPageLifecycle.ready;
+                window.apkCurrentTaskId = 'fixture';
+                document.querySelector('#apk-source-tree').dataset.loaded = 'true';
+                switchApkTab('source');
+                const original = window.apiCall;
+                const requests = [];
+                window.apiCall = (url, method, body, options) => {
+                    if (!url.startsWith('/api/apk/search/')) return original(url, method, body, options);
+                    return new Promise(resolve => requests.push({resolve, signal: options.signal}));
+                };
+                const input = document.querySelector('#apk-file-search');
+                try {
+                    input.value = 'first';
+                    const first = filterApkFiles();
+                    input.value = 'second';
+                    const second = filterApkFiles();
+                    requests[1].resolve({success: true, data: {items: [{name: 'new', path: 'new.java'}]}});
+                    await second;
+                    requests[0].resolve({success: true, data: {items: [{name: 'old', path: 'old.java'}]}});
+                    await first;
+                    input.value = 'third';
+                    const third = filterApkFiles();
+                    switchApkTab('manifest');
+                    const cancelledOnTab = requests[2].signal.aborted;
+                    requests[2].resolve({success: true, data: {items: [{name: 'wrong', path: 'wrong.java'}]}});
+                    await third;
+                    return {oldCancelled: requests[0].signal.aborted, cancelledOnTab,
+                            match: window.apkLastSearchMatches[0]?.name};
+                } finally {
+                    window.apiCall = original;
+                    resetApkAnalysis();
+                }
+            }""")
+            self.assertEqual(result, {"oldCancelled": True, "cancelledOnTab": True, "match": "new"})
+        finally:
+            page.close()
+
     def test_suite_type_palette_matches_reports_and_suite_list(self):
         page = self.new_page()
         try:
