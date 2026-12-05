@@ -108,22 +108,24 @@
 .ui-toolbar > :is(button,.btn-xs,.btn-xxs,.btn-small),
 .ui-control:is(button,select) { white-space: nowrap; }
 
-/* Standalone search, filter and action bars share the same compact frame.
-   Heading bars retain the existing 28px controls. */
+/* One desktop search/filter/action role: 28px controls in a 36px row.
+   Ordinary form controls retain their independent 32px role. */
 .ui-workspace-toolbar.ui-workspace-toolbar--filter {
-    --ui-filter-control-height: var(--ui-control-height);
+    --ui-filter-control-height: var(--ui-control-height-dense);
     min-height: calc(var(--ui-filter-control-height) + 2 * var(--ui-spacing-xs));
     min-width: 0;
     padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
     flex-wrap: wrap;
 }
-/* A framed compact action row includes the panel's two 1px edges in
-   the shared 36px outer height. Keep the normal filter and mobile touch roles. */
+/* A 1px frame on either the toolbar or its parent counts toward 36px.
+   Use minimum height, not clipping, so wrapped rows and progress can grow. */
 @media (min-width: 561px) {
-    .ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter.ui-workspace-toolbar--compact {
-        --ui-filter-control-height: var(--ui-control-height-dense);
-        min-height: calc(var(--ui-workspace-toolbar-height) - 2px);
+    .ui-workspace-toolbar.ui-workspace-toolbar--filter.ui-panel-frame,
+    .ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter {
         padding-block: calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2 - 1px);
+    }
+    .ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter {
+        min-height: calc(var(--ui-workspace-toolbar-height) - 2px);
     }
 }
 .ui-toolbar-fields, .ui-toolbar-actions {

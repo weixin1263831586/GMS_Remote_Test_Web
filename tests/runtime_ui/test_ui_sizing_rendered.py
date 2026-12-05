@@ -1531,7 +1531,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         name,
                     )
                     snapshot[name] = measured
-                    control_height = 40 if width <= 560 else 32
+                    control_height = 40 if width <= 560 else 28
                     for el in measured["samples"]:
                         if el["h"] != control_height:
                             errors.append(f"{width}px {name}: {el['selector']} height {el['h']} != {control_height}")

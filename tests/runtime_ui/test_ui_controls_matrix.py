@@ -585,6 +585,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     bar.wait_for(state="visible")
                     result = bar.evaluate("""bar => {
                         const box = bar.getBoundingClientRect();
+                        const frame = bar.parentElement.matches('.ui-workspace-toolbar-panel')
+                            ? bar.parentElement : bar;
+                        const outer = frame.getBoundingClientRect();
                         const controls = [...bar.querySelectorAll('input:not([type=checkbox]), select, button')]
                             .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
                         const rects = controls.map(el => el.getBoundingClientRect());
@@ -596,25 +599,25 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         const contentBox = next?.getBoundingClientRect();
                         const spacing = statsBox && contentBox ? {before:box.top-statsBox.bottom, after:contentBox.top-box.bottom, statTop:statsBox.top, toolbarTop:box.top, toolbarBottom:box.bottom, left:box.left, right:box.right} : null;
                         return {spacing,shared:bar.classList.contains('ui-workspace-toolbar--filter'),
-                            height:box.height,padding:getComputedStyle(bar).padding,
+                            height:box.height, outerHeight:outer.height, padding:getComputedStyle(bar).padding,
                             controls:rects.map(r=>r.height),
-                            oneRow: Math.max(...centers)-Math.min(...centers)<=1,
-                            contained:rects.every(r=>r.left>=box.left-1 && r.right<=box.right+1)};
+                            insets:rects.map(r=>({top:r.top-outer.top,bottom:outer.bottom-r.bottom})),
+                            oneRow: Math.max(...centers)===Math.min(...centers),
+                            contained:rects.every(r=>r.left>=box.left && r.right<=box.right)};
                     }""")
                     samples[f"{width}/{selector}"] = result
                     with self.subTest(width=width, selector=selector):
                         self.assertTrue(result["shared"], result)
                         self.assertTrue(result["controls"], result)
                         self.assertTrue(result["contained"], result)
-                        control_height = 40 if width <= 560 else (28 if name == "test-suites" else 32)
-                        if name == "test-suites":
-                            self.assertTrue(all(h == control_height for h in result["controls"]), result)
-                            if width >= 1440:
-                                self.assertEqual(result["height"], 34, result)
-                        else:
-                            self.assertTrue(all(abs(h - control_height) <= 1 for h in result["controls"]), result)
+                        control_height = 40 if width <= 560 else 28
+                        self.assertTrue(all(h == control_height for h in result["controls"]), result)
                         if width >= 1440:
                             self.assertTrue(result["oneRow"], result)
+                            self.assertEqual(result["outerHeight"], 36, result)
+                            self.assertEqual(result["height"], 34 if name in ("notes", "test-suites") else 36, result)
+                            for inset in result["insets"]:
+                                self.assertEqual(inset, {"top": 4, "bottom": 4}, result)
                             if name in {"users", "devices", "security-audit", "api-docs"}:
                                 self.assertIsNotNone(result["spacing"], result)
                                 self.assertEqual(result["spacing"]["before"], 8)
@@ -629,7 +632,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                            if name in {"users", "devices", "security-audit", "api-docs"}]
                 for key in ("statTop", "toolbarTop", "toolbarBottom", "left", "right"):
                     values = [record[key] for record in aligned]
-                    self.assertLessEqual(max(values) - min(values), 1, (width, key, values))
+                    self.assertEqual(max(values) - min(values), 0, (width, key, values))
             if os.getenv("GMS_UI_PREVIEW_DIR"):
                 (Path(os.environ["GMS_UI_PREVIEW_DIR"]) / "filter-toolbar-geometry.json").write_text(
                     json.dumps(samples, ensure_ascii=False, indent=2), encoding="utf-8")

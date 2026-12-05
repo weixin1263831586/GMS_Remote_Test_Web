@@ -440,12 +440,12 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                     }));
                 }""", selectors)
                 for row in metrics:
-                    self.assertAlmostEqual(row["height"], toolbar_height, delta=1, msg=metrics)
+                    self.assertEqual(row["height"], toolbar_height, msg=metrics)
                     for height in row["controls"]:
-                        self.assertAlmostEqual(height, control_height, delta=1, msg=metrics)
+                        self.assertEqual(height, control_height, msg=metrics)
                 if aligned:
                     bottoms = [row["bottom"] for row in metrics]
-                    self.assertLessEqual(max(bottoms) - min(bottoms), 1, metrics)
+                    self.assertEqual(max(bottoms) - min(bottoms), 0, metrics)
 
             def shared_layout(root):
                 return page.locator(root).evaluate("""stack => {
@@ -473,15 +473,15 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             expect(page.locator("#kb-side-info")).to_be_hidden()
             page.locator('#page-notes [data-kb-view="external"]').click()
             expect(page.locator("#page-notes [data-kb-source-form]")).to_be_visible()
-            check("#page-notes", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)
+            check("#page-notes", [".ui-workspace-toolbar-panel"])
             external = shared_layout("#page-notes [data-kb-external]")
             page.evaluate("switchPage('test-suites', null)")
             expect(page.locator("#page-test-suites .suite-download-row")).to_be_visible()
-            check("#page-test-suites", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)
+            check("#page-test-suites", [".ui-workspace-toolbar-panel"])
             suites = shared_layout("#page-test-suites .ui-workspace-stack")
             for layout in (external, suites):
                 self.assertAlmostEqual(layout["gap"], 8, delta=0.5)
-                self.assertAlmostEqual(layout["toolbarHeight"], 42, delta=0.5)
+                self.assertEqual(layout["toolbarHeight"], 36)
                 self.assertAlmostEqual(layout["left"], 0, delta=0.5)
                 self.assertAlmostEqual(layout["right"], 0, delta=0.5)
                 for panel in layout["panels"]:

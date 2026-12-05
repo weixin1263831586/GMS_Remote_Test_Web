@@ -6,7 +6,7 @@
 | 角色 | 变量 | 基准 |
 | --- | --- | --- |
 | 页面外围四边（所有 Shell 页面，桌面与移动端） | `--ui-page-edge` | 8px |
-| 普通按钮、筛选输入、选择框 | `--ui-control-height` | 32px |
+| 普通表单按钮、输入框、选择框（非工作区筛选栏） | `--ui-control-height` | 32px |
 | 表格行内操作 / 紧凑工作区工具栏控件 | `--ui-control-height-dense` | 28px |
 | 紧凑工作区单行工具栏 | `--ui-workspace-toolbar-height` | 36px |
 | Shell 页头/密集控件 | `--ui-control-height-dense` | 28px |
@@ -64,7 +64,7 @@
 
 ## 公共工作区布局
 
-外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。需要与工作区首行对齐的紧凑独立操作栏使用公共 `.ui-workspace-toolbar--compact`（例如套件下载栏）：桌面控件 28px，内行 34px（上下各 3px），加面板上下各 1px 边框后总高 36px，控件相对外框上下各 4px。移动端保留 40px 触控目标及自然换行，下载进度另行展示，不限制面板扩展。分栏内的紧凑工具栏总高 36px，内部控件 28px。公共顶部 Tab 与紧凑工具栏使用同一 36px 高度来源，普通页签宽度仍为 110px，窄屏操作区允许另起一行，不压缩字体或内部控件。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
+外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。所有桌面工作区搜索、筛选及操作栏统一使用 `.ui-workspace-toolbar--filter`：控件 28px，单行外框总高 36px（含边框），控件相对外框上下各 4px。自身带边框的工具栏使用 3px 上下内距；外层面板带边框时内行 34px、上下各 3px。取消独立紧凑变体，不再保留 42px 桌面筛选栏。普通非工具栏表单控件仍为 32px。移动端保留 40px 触控目标及自然换行，下载进度另行展示，不限制面板扩展。分栏内的紧凑工具栏总高 36px，内部控件 28px。公共顶部 Tab 与紧凑工具栏使用同一 36px 高度来源，普通页签宽度仍为 110px，窄屏操作区允许另起一行，不压缩字体或内部控件。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。
 
 Redmine 的成熟案例（工单事实 / 成熟案例）与扫描记录同样复用公共侧栏列表、紧凑控件、工作区面板及 `workspace-resizer.html` / `workspace-resizer.js`。默认左列 250px，拖拽只修改当前工作区的临时宽度，双击恢复，刷新不持久化；900px 及以下堆叠并隐藏分隔条。
 

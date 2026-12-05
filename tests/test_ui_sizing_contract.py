@@ -433,13 +433,19 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertNotRegex(source, r"\.suite-download-section\s*\{")
             self.assertNotIn(".kb-external-layout", source)
 
-    def test_compact_framed_action_row_uses_shared_size_roles(self):
+    def test_filter_toolbar_has_one_desktop_geometry(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
-        markup = (ROOT / "web/shell/pages/test-suites.html").read_text(encoding="utf-8")
-        self.assertIn("suite-download-row ui-workspace-toolbar ui-workspace-toolbar--filter ui-workspace-toolbar--compact", markup)
-        self.assertIn("--ui-filter-control-height: var(--ui-control-height-dense);", source)
+        rule = source.split(".ui-workspace-toolbar.ui-workspace-toolbar--filter {", 1)[1].split("}", 1)[0]
+        self.assertIn("--ui-filter-control-height: var(--ui-control-height-dense);", rule)
+        self.assertNotIn("--ui-filter-control-height: var(--ui-control-height);", source)
         self.assertIn("calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2 - 1px)", source)
-        self.assertNotRegex(source, r"#page-test-suites|\\.suite-download-row")
+        self.assertIn(".ui-workspace-toolbar.ui-workspace-toolbar--filter.ui-panel-frame", source)
+        self.assertIn(".ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter", source)
+        self.assertNotIn("ui-workspace-toolbar--compact", source)
+        for path in (ROOT / "web/shell/pages").glob("*.html"):
+            self.assertNotIn("ui-workspace-toolbar--compact", path.read_text(encoding="utf-8"), path)
+        self.assertNotIn("#page-test-suites", source)
+        self.assertNotIn(".suite-download-row", source)
 
     def test_filter_toolbar_has_no_superseded_page_rules(self):
         removed = {

@@ -1181,7 +1181,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                 self.assertAlmostEqual(metrics["panelGap"], 8, delta=0.5)
                 self.assertAlmostEqual(metrics["leftEdgeDelta"], 0, delta=0.5)
                 self.assertAlmostEqual(metrics["rightEdgeDelta"], 0, delta=0.5)
-                self.assertAlmostEqual(metrics["toolbarHeight"], 42, delta=0.5)
+                self.assertEqual(metrics["toolbarHeight"], 36)
                 self.assertEqual(metrics["toolbarBottomBorder"], "1px")
                 self.assertEqual(metrics["panelTopBorder"], "1px")
                 self.assertLessEqual(metrics["inputWidth"], 301)
