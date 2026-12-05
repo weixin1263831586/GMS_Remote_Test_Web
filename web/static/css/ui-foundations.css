@@ -705,7 +705,10 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
     min-width: 0;
 }
 :is(.ui-log-actions, .log-actions) { display: flex; align-items: center; gap: var(--ui-spacing-sm); }
-:is(.ui-log-content, .log-text, .ui-file-preview) { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:is(.ui-log-content, .log-text, .ui-file-preview) { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--ui-content-inset); }
+/* Pad the xterm mount, never its internal screen/viewport: FitAddon subtracts
+   the mount's computed padding when calculating columns and rows. */
+.ui-terminal-content { box-sizing: border-box; padding: var(--ui-content-inset); }
 :is(.ui-log-content, .log-text) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ui-file-preview { white-space: pre; overflow-wrap: normal; tab-size: 4; }
 

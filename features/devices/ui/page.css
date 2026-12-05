@@ -60,7 +60,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .terminal-column{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0}
 .terminal{height:100%}
 .history-column{display:flex;flex-direction:column;min-height:0;gap:var(--ui-spacing-sm);padding:8px;border:0;border-left:1px solid var(--border);border-radius:0;background:var(--card-bg)}
-.history-output{height:auto;min-height:120px;flex:1;padding:8px}
+.history-output{height:auto;min-height:120px;flex:1}
 @media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-column{border-left:0;border-top:1px solid var(--border)}.history-output{height:220px;flex:none}.terminal{height:55vh}}
 
 /* Console sessions use the shared fixed-width workspace tab template. */
@@ -80,7 +80,7 @@ html,body{height:100%;min-height:0;overflow:hidden}
 #console-toolbar button{min-height:var(--ui-control-height);padding:0 var(--ui-button-inset);white-space:nowrap}
 
 .terminal-column{border:1px solid var(--border);border-radius:8px;background:var(--darker-bg);overflow:hidden}
-.terminal{border:0;border-radius:0;padding:10px;min-height:260px}
+.terminal{border:0;border-radius:0;min-height:260px}
 .input-dock{position:relative;z-index:5;background:var(--panel);border-top:1px solid var(--border);padding:10px}
 .input-row input{min-height:var(--ui-control-height);}.input-row button{min-height:var(--ui-control-height)}
 .console-sidebar{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-right:2px}

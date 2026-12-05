@@ -159,12 +159,6 @@ select option {
     line-height: var(--ui-control-line-height);
 }
 
-.combo-box option {
-    background: var(--light-bg);
-    color: #fff;
-    padding: 4px 8px;
-}
-
 .input-with-btn {
     --ui-compound-height: var(--ui-control-height-dense);
     display: flex;

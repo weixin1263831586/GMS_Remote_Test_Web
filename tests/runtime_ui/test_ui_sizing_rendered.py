@@ -70,7 +70,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     const rect = node.getBoundingClientRect();
                     return {start: parseFloat(css.paddingInlineStart),
                         top: parseFloat(css.paddingTop), bottom: parseFloat(css.paddingBottom),
-                        height: rect.height, center: (rect.top + rect.bottom) / 2};
+                        height: rect.height, center: (rect.top + rect.bottom) / 2, appearance: css.appearance};
                 };
                 return {
                     pairs: [...document.querySelectorAll('[data-pair]')].map(row => ({
@@ -91,7 +91,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 with self.subTest(role=pair["role"]):
                     field, select = pair["input"], pair["select"]
                     self.assertEqual(field["start"], 4 if pair["role"] == "compact" else 8, pair)
-                    self.assertEqual(select["start"] + 4, field["start"], pair)
+                    self.assertEqual(select["start"] + (0 if select["appearance"] == "base-select" else 4), field["start"], pair)
                     self.assertEqual(field["top"], field["bottom"], pair)
                     self.assertEqual(select["top"], select["bottom"], pair)
                     self.assertAlmostEqual(field["height"], select["height"], delta=1)
@@ -107,7 +107,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual(result["multiline"]["bottom"], 6)
             self.assertEqual(result["multiple"]["start"], 8)
             self.assertGreater(result["multiple"]["height"], 32)
-            self.assertEqual(result["singleSize"]["start"], 4)
+            self.assertEqual(result["singleSize"]["start"], 8 if result["singleSize"]["appearance"] == "base-select" else 4)
             for control in result["pager"]:
                 self.assertEqual(control["height"], 28, result["pager"])
                 self.assertEqual(control["top"], 0)
@@ -116,6 +116,52 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             for key in ("time", "number"):
                 self.assertEqual(result[key]["height"], 32)
                 self.assertEqual(result[key]["start"], 8)
+        finally:
+            page.close()
+
+
+    def test_select_picker_and_content_surface_insets(self):
+        """Open a real customizable picker; check option geometry and shared surface padding."""
+        page = self.new_page()
+        css = Path(__file__).resolve().parents[2] / "web/static/css"
+        try:
+            page.set_content("""
+                <div class="page-header-actions"><select id="worker" class="header-host-select entry-field">
+                    <option value="a">ats-worker-controller</option><option value="b">ats-worker-118</option>
+                </select></div>
+                <div class="ui-form--dense"><div class="form-row"><select id="compact" class="combo-box">
+                    <option value="a">Android</option><option value="b">Linux</option>
+                </select></div></div>
+                <div class="log-text">system log</div>
+                <pre class="ui-log-content">history</pre>
+                <pre class="ui-file-preview">file</pre>
+                <div class="ui-terminal-content">terminal mount</div>
+            """)
+            for filename in ("theme.css", "form-controls.css", "common.css", "common-components.css",
+                             "ui-foundations.css", "ui-sizing.css"):
+                page.add_style_tag(content=(css / filename).read_text(encoding="utf-8"))
+            self.assertTrue(page.evaluate("CSS.supports('appearance', 'base-select') && CSS.supports('selector(::picker(select))')"))
+            for selector, inset in (("#worker", 8), ("#compact", 4)):
+                control = page.locator(selector)
+                control.click()
+                page.wait_for_function("(selector) => document.querySelector(selector).matches(':open')", arg=selector)
+                metrics = control.evaluate("""el => {
+                    const option = el.options[0], c = getComputedStyle(el), o = getComputedStyle(option);
+                    const box = el.getBoundingClientRect(), row = option.getBoundingClientRect();
+                    return {appearance: c.appearance, control: parseFloat(c.paddingInlineStart),
+                            option: parseFloat(o.paddingInlineStart), rowHeight: row.height,
+                            startDelta: row.left + parseFloat(o.paddingLeft) -
+                              (box.left + parseFloat(c.borderLeftWidth) + parseFloat(c.paddingLeft))};
+                }""")
+                self.assertEqual(metrics["appearance"], "base-select", metrics)
+                self.assertEqual(metrics["control"], inset, metrics)
+                self.assertEqual(metrics["option"], inset, metrics)
+                self.assertGreaterEqual(metrics["rowHeight"], 28, metrics)
+                self.assertAlmostEqual(metrics["startDelta"], 0, delta=1, msg=str(metrics))
+                control.locator('option[value="b"]').click()
+                self.assertEqual(control.input_value(), "b")
+            for selector in (".log-text", ".ui-log-content", ".ui-file-preview", ".ui-terminal-content"):
+                self.assertEqual(page.locator(selector).evaluate("el => getComputedStyle(el).padding"), "8px", selector)
         finally:
             page.close()
 
@@ -411,8 +457,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     for host in (device, local):
                         for key in ("left", "right", "height", "borderStart"):
                             self.assertAlmostEqual(worker[key], host[key], delta=.5, msg=str(geometry))
-                        # Native Chromium select text has its own 4px inset.
-                        self.assertEqual(worker["paddingStart"] + 4, host["paddingStart"], geometry)
+                        # Legacy native select has an intrinsic label inset; base-select does not.
+                        self.assertEqual(worker["paddingStart"] + (0 if worker["appearance"] == "base-select" else 4), host["paddingStart"], geometry)
                     self.assertNotEqual(worker["appearance"], "none", geometry)
                     self.assertGreater(geometry["logHeight"], 0, geometry)
         finally:

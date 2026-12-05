@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
 @import url("/static/css/theme.css?v=20261201-compact-table-cells");
 @import url("/static/css/apk-analysis.css?v=20261201-compact-table-cells");
-@import url("/static/css/form-controls.css?v=20261205-control-insets-v5");
+@import url("/static/css/form-controls.css?v=20261205-content-insets-v6");
 
 * {
     margin: 0;
@@ -921,13 +921,6 @@ body {
 }
 .page-header-actions .header-host-select {
     width: 130px;
-    box-sizing: border-box;
-    padding: 3px 6px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: var(--darker-bg);
-    color: var(--text-primary);
-
 }
 .page-header-actions label input[type="checkbox"] { cursor: pointer; }
 
@@ -1389,8 +1382,7 @@ body {
     height: 100%;
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
-    border-radius: 6px;
-    padding: 12px;
+    border-radius: var(--ui-radius-control);
     overflow-y: scroll;
     overflow-x: auto;
 

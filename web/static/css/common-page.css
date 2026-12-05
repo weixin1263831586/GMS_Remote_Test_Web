@@ -13,8 +13,6 @@
     min-width: 180px;
     min-height: var(--ui-control-height-dense);
     height: var(--ui-control-height-dense);
-    padding: 3px 8px;
-
 }
 
 #apk-analysis-status .section-title {

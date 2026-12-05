@@ -9,7 +9,9 @@
     /* Content geometry is independent of the outer control height. */
     --ui-field-inset: 8px;
     --ui-field-inset-compact: 4px;
-    --ui-native-select-inset: 4px; /* Chromium native single-select label inset */
+    --ui-native-select-inset: 4px; /* Legacy native picker label inset */
+    --ui-content-inset: 8px; /* Log, file preview and terminal content surface */
+    --ui-select-option-height: var(--ui-control-height-dense);
     --ui-field-multiline-padding-block: 6px;
     --ui-button-inset: 10px;
     --ui-button-inset-compact: 6px;

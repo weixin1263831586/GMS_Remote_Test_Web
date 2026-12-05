@@ -342,7 +342,7 @@
                     terminalWorkspace.mountingPanes.delete(index);
                 }
             }
-            const el=document.createElement('div');el.className='host-workspace-terminal';body.replaceChildren(el);
+            const el=document.createElement('div');el.className='host-workspace-terminal ui-terminal-content';body.replaceChildren(el);
             const term=new Terminal({cursorBlink:true,fontSize:13,fontFamily:'"DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace',theme:createTerminalTheme(),scrollback:2000,termName:'xterm-256color'});
             const fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(el);fit.fit();
             const workerId=pane.workerId||host.worker_id||(host.id==='default'?workspaceLocalWorkerId():'');

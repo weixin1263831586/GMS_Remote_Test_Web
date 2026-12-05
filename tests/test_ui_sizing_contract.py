@@ -243,6 +243,27 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn("--ui-dashboard-field-padding", controls)
         self.assertNotIn("--ui-dashboard-button-padding", controls)
 
+
+    def test_select_picker_and_terminal_content_have_shared_owners(self):
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        foundations = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        common = (CSS / "common.css").read_text(encoding="utf-8")
+        page = (CSS / "common-page.css").read_text(encoding="utf-8")
+        components = (CSS / "common-components.css").read_text(encoding="utf-8")
+        self.assertIn("appearance: base-select", controls)
+        self.assertIn("::picker(select)", controls)
+        self.assertIn("padding: var(--ui-content-inset)", foundations)
+        for source, selector in ((common, ".page-header-actions .header-host-select"),
+                                 (common, ".log-text"), (page, "#apk-task-history")):
+            rule = source.split(selector + " {", 1)[1].split("}", 1)[0]
+            self.assertNotRegex(rule, r"\bpadding(?:-[\w-]+)?\s*:")
+        self.assertNotIn(".combo-box option {", components)
+        serial_css = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(serial_css, r"\.terminal\s*\{[^}]*padding\s*:")
+        self.assertNotRegex(serial_css, r"\.history-output\s*\{[^}]*padding\s*:")
+        for path in ("features/devices/ui/page.js", "web/static/js/shell/shell-terminal-workspace.js"):
+            self.assertIn("ui-terminal-content", (ROOT / path).read_text(encoding="utf-8"))
+
     def test_compound_and_device_action_insets_have_shared_owners(self):
         common = (CSS / "common-components.css").read_text(encoding="utf-8")
         self.assertIn("--ui-compound-height: var(--ui-control-height-dense)", common)
@@ -487,6 +508,7 @@ class UiSizingContractTests(unittest.TestCase):
             "control-height-dense": 28,
             "field-inset": 8,
             "field-inset-compact": 4,
+            "content-inset": 8,
             "native-select-inset": 4,
             "field-multiline-padding-block": 6,
             "button-inset": 10,

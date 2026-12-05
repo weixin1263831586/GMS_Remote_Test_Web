@@ -715,7 +715,7 @@
         pane.innerHTML = `
             <div class="console-layout ui-workspace-grid ui-workspace-grid--aside ui-workspace-grid--aside-persistent">
                 <div class="terminal-column">
-                    <div class="terminal-output terminal" tabindex="0" aria-label="串口输出"></div>
+                    <div class="terminal-output terminal ui-terminal-content" tabindex="0" aria-label="串口输出"></div>
                     <div class="input-dock">
                         <div class="input-row">
                             <input class="terminal-input" type="text" autocomplete="off" placeholder="输入命令，按 Enter 发送">
