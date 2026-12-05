@@ -7,6 +7,8 @@ import zlib
 from pathlib import PurePosixPath
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
+from foundation.document_parser import CorruptDocumentError, DocumentTooLargeError
+
 
 MAX_MEMBERS = 512
 MAX_EXPANDED_BYTES = 100 * 1024 * 1024
@@ -26,31 +28,31 @@ def _inventory(archive: ZipFile):
     expanded = 0
     members = archive.infolist()
     if len(members) > MAX_MEMBERS:
-        raise ValueError("too many Markdown package members")
+        raise CorruptDocumentError("too many Markdown package members")
     for member in members:
         name = member.filename.rstrip("/") if member.is_dir() else member.filename
         if not _valid_name(name) or member.flag_bits & 1:
-            raise ValueError("unsafe Markdown package member")
+            raise CorruptDocumentError("unsafe Markdown package member")
         mode = stat.S_IFMT(member.external_attr >> 16)
         if mode not in {0, stat.S_IFREG, stat.S_IFDIR}:
-            raise ValueError("non-regular Markdown package member")
+            raise CorruptDocumentError("non-regular Markdown package member")
         if member.is_dir():
             continue
         if name in entries or member.compress_type not in {ZIP_STORED, ZIP_DEFLATED}:
-            raise ValueError("duplicate or unsupported Markdown package member")
+            raise CorruptDocumentError("duplicate or unsupported Markdown package member")
         expanded += member.file_size
         if expanded > MAX_EXPANDED_BYTES:
-            raise ValueError("Markdown package exceeds expanded size limit")
+            raise DocumentTooLargeError("Markdown package exceeds expanded size limit")
         entries[name] = member
     candidates = [name for name in entries
                   if "/" not in name and PurePosixPath(name).suffix.lower() in {".md", ".markdown"}]
     if len(candidates) != 1:
-        raise ValueError("Markdown package must contain exactly one root Markdown document")
+        raise CorruptDocumentError("Markdown package must contain exactly one root Markdown document")
     main = candidates[0]
     if entries[main].file_size > MAX_MARKDOWN_BYTES:
-        raise ValueError("Markdown document exceeds size limit")
+        raise DocumentTooLargeError("Markdown document exceeds size limit")
     if any(member.file_size > MAX_RESOURCE_BYTES for name, member in entries.items() if name != main):
-        raise ValueError("Markdown package resource exceeds size limit")
+        raise DocumentTooLargeError("Markdown package resource exceeds size limit")
     return main, entries
 
 
@@ -75,4 +77,4 @@ def read_bundle_asset(path, name: str) -> bytes:
         try:
             return archive.read(entries[name])
         except (RuntimeError, zlib.error) as exc:
-            raise ValueError("invalid Markdown resource payload") from exc
+            raise CorruptDocumentError("invalid Markdown resource payload") from exc

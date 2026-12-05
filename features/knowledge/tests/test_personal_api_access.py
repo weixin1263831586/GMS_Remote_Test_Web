@@ -547,6 +547,7 @@ def test_upload_progress_is_actor_scoped_and_request_bound(personal_client):
 def test_upload_progress_reaches_parser_thread_and_is_removed_on_failure(personal_client, monkeypatch):
     from features.knowledge import service
     from features.knowledge.upload_progress import upload_status
+    from foundation.document_parser import CorruptDocumentError
 
     client, store, _ = personal_client
     monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
@@ -555,13 +556,14 @@ def test_upload_progress_reaches_parser_thread_and_is_removed_on_failure(persona
 
     def fail_parse(*args, **kwargs):
         seen.append(upload_status("owner", upload_id))
-        return {"text": "", "error": "test parser failure"}
+        raise CorruptDocumentError("test parser failure")
 
     monkeypatch.setattr(service, "parse_file", fail_parse)
     response = client.post("/api/knowledge/upload",
                            headers={"X-GMS-Upload-ID": upload_id},
                            files={"file": ("guide.pdf", b"test", "application/pdf")})
     assert response.status_code == 400
+    assert response.json()["details"]["category"] == "corrupt_document"
     assert seen == [{"phase": "parsing", "percent": 30}]
     assert upload_status("owner", upload_id) is None
 

@@ -5,12 +5,20 @@ from __future__ import annotations
 import re
 from dataclasses import asdict
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from lxml import etree, html
 
 from features.retrieval import STRUCTURE_LAYOUT, document_structure
-from foundation.document_parser import PdfParseError, PdfRuntimeUnavailableError, parse_pdf
+from foundation.document_parser import (
+    CorruptDocumentError,
+    DocumentParseError,
+    DocumentStorageError,
+    DocumentTooLargeError,
+    EmptyDocumentError,
+    UnsupportedDocumentError,
+    parse_pdf,
+)
 from foundation.document_progress import DocumentDecodeCancelledError, check_document_cancelled, emit_document_progress
 
 from .markdown_bundle import read_bundle_document
@@ -24,6 +32,9 @@ TEXT_SUFFIXES = {
 MAX_CHARS = 5_000_000
 MAX_DOCX_XML = 20_000_000
 _W = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+# Damaged, truncated or mislabelled uploads raise one of these while being
+# decoded; anything else is a programming error and must surface as 500.
+_CORRUPT_ERRORS = (ValueError, KeyError, etree.LxmlError, BadZipFile, RecursionError)
 
 
 def _flat(text):
@@ -113,7 +124,7 @@ def _docx_text(path):
     with ZipFile(path) as archive:
         member = archive.getinfo("word/document.xml")
         if member.file_size > MAX_DOCX_XML:
-            return ""
+            raise DocumentTooLargeError("DOCX 文档超出大小限制")
         raw = archive.read(member)
         notes = _word_notes(archive)
     root = etree.fromstring(raw, parser=etree.XMLParser(
@@ -148,8 +159,10 @@ def _docx_text(path):
 def _parsed_document(text: str, source: str, structure: dict | None = None) -> dict:
     check_document_cancelled()
     text = text.strip()
-    if not text or len(text) > MAX_CHARS:
-        return {"text": "", "source": source}
+    if not text:
+        raise EmptyDocumentError("文档中没有可提取的文本")
+    if len(text) > MAX_CHARS:
+        raise DocumentTooLargeError("解析文本超过大小限制")
     scanned = text[:MAX_STRUCTURE_CHARS]
     return {
         "text": text,
@@ -166,6 +179,13 @@ def _parsed_document(text: str, source: str, structure: dict | None = None) -> d
 
 
 def parse_file(path: str, filename: str = "", *, policy_import: bool = False) -> dict:
+    """Return the document's searchable text and structure.
+
+    Raises ``DocumentParseError`` for every non-cancelled failure: its category
+    decides whether the upload (unsupported, damaged, oversized, no text) or the
+    Controller (staged file, decoder dependency, decoder timeout) is at fault.
+    ``DocumentDecodeCancelledError`` passes through for cooperative cancellation.
+    """
     file_path = Path(path)
     suffix = (file_path.suffix or Path(filename).suffix).lower()
     source = suffix.lstrip(".") or "file"
@@ -185,14 +205,12 @@ def parse_file(path: str, filename: str = "", *, policy_import: bool = False) ->
         elif suffix == ".zip" and not policy_import:
             text, source = read_bundle_document(file_path), "markdown_bundle"
         else:
-            text = ""
-    except DocumentDecodeCancelledError:
+            raise UnsupportedDocumentError("不支持的文档格式" + (f" .{source}" if source != "file" else ""))
+    except (DocumentDecodeCancelledError, DocumentParseError):
         raise
-    except PdfRuntimeUnavailableError as exc:
-        return {"text": "", "source": source, "error": str(exc), "error_status": 503}
-    except PdfParseError as exc:
-        return {"text": "", "source": source, "error": str(exc)}
-    except Exception:
-        # Uploads may be malformed, encrypted or unsupported.
-        text = ""
+    except OSError as exc:
+        # The staged upload is Controller-side storage: unreadable is not the user's fault.
+        raise DocumentStorageError("上传文件暂存读取失败，请稍后重试", detail=type(exc).__name__) from exc
+    except _CORRUPT_ERRORS as exc:
+        raise CorruptDocumentError(f"无法解析 {source} 文档", detail=type(exc).__name__) from exc
     return _parsed_document(text, source)

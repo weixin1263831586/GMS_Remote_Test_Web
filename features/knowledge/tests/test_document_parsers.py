@@ -105,18 +105,55 @@ def test_pdf_rejects_unrecovered_garbage_and_missing_pages(tmp_path, monkeypatch
     monkeypatch.setattr(document_parser, "_convert", lambda *args, **kwargs:
                         SimpleNamespace(pages={1: None}, export_to_dict=lambda: {},
                                         export_to_markdown=lambda **kw: "rk�"))
-    result = parse_file(str(tmp_path / "source.pdf"))
-    assert not result["text"]
-    assert "乱码" in result["error"]
+    with pytest.raises(document_parser.PdfParseError, match="乱码"):
+        parse_file(str(tmp_path / "source.pdf"))
     monkeypatch.setattr(document_parser, "_convert", lambda *args, **kwargs:
                         SimpleNamespace(pages={}))
-    assert "页码" in parse_file(str(tmp_path / "source.pdf"))["error"]
+    with pytest.raises(document_parser.PdfParseError, match="页码"):
+        parse_file(str(tmp_path / "source.pdf"))
 
 
 def test_invalid_docx_is_not_indexed(tmp_path):
+    from foundation.document_parser import CorruptDocumentError
+
     path = tmp_path / "invalid.docx"
     path.write_text("not an archive", encoding="utf-8")
-    assert not parse_file(str(path))["text"]
+    with pytest.raises(CorruptDocumentError):
+        parse_file(str(path))
+
+
+def test_parse_failures_carry_their_api_category(tmp_path):
+    """Unsupported or damaged uploads are 4xx; Controller-side faults are 5xx."""
+    from foundation.document_parser import (
+        DocumentDependencyError,
+        DocumentParseError,
+        DocumentStorageError,
+        DocumentTooLargeError,
+        EmptyDocumentError,
+        UnsupportedDocumentError,
+        document_api_error,
+    )
+
+    for exc, status, code in (
+        (UnsupportedDocumentError("格式"), 400, "MALFORMED_REQUEST"),
+        (DocumentParseError("损坏"), 400, "MALFORMED_REQUEST"),
+        (EmptyDocumentError("空"), 400, "MALFORMED_REQUEST"),
+        (DocumentTooLargeError("大"), 413, "PAYLOAD_TOO_LARGE"),
+        (DocumentStorageError("盘"), 503, "DEPENDENCY_UNAVAILABLE"),
+        (DocumentDependencyError("依赖"), 503, "DEPENDENCY_UNAVAILABLE"),
+    ):
+        assert exc.status_code == status
+        api = document_api_error(exc)
+        assert (api.status_code, api.code, api.details["category"]) == (status, code, exc.category)
+
+    (tmp_path / "notes.exe").write_bytes(b"MZ\x00\x00")
+    with pytest.raises(UnsupportedDocumentError):
+        parse_file(str(tmp_path / "notes.exe"))
+    (tmp_path / "empty.md").write_text("   \n", encoding="utf-8")
+    with pytest.raises(EmptyDocumentError):
+        parse_file(str(tmp_path / "empty.md"))
+    with pytest.raises(DocumentStorageError):
+        parse_file(str(tmp_path / "missing.html"))
 
 
 def test_docx_footnotes_and_endnotes_stay_with_body_and_table(tmp_path):
@@ -153,9 +190,8 @@ def test_pdf_does_not_discard_corrupt_page_if_ocr_returns_nothing(tmp_path, monk
                         lambda path, full_page=False, **kwargs:
                         SimpleNamespace(pages={1: None}, export_to_dict=lambda: {},
                                         export_to_markdown=lambda **kw: "" if full_page else "rk�"))
-    result = parse_file(str(tmp_path / "source.pdf"))
-    assert not result["text"]
-    assert "文本缺失" in result["error"]
+    with pytest.raises(document_parser.PdfParseError, match="文本缺失"):
+        parse_file(str(tmp_path / "source.pdf"))
 
 
 def test_pdf_evidence_uses_only_selected_page_and_exact_text():
@@ -190,10 +226,12 @@ def test_pdf_assets_are_content_addressed():
 
 def test_pdf_runtime_unavailable_is_not_an_invalid_document(tmp_path, monkeypatch):
     monkeypatch.setenv("GMS_PDF_PYTHON", str(tmp_path / "missing-python"))
-    result = parse_file(str(tmp_path / "source.pdf"))
-    assert not result["text"]
-    assert result["error_status"] == 503
-    assert "解析解释器不可用" in result["error"]
+    from foundation.document_parser import DocumentDependencyError, document_api_error
+
+    with pytest.raises(DocumentDependencyError, match="解析解释器不可用") as raised:
+        parse_file(str(tmp_path / "source.pdf"))
+    assert raised.value.status_code == 503
+    assert document_api_error(raised.value).code == "DEPENDENCY_UNAVAILABLE"
 
 
 def test_pdf_explicit_decoder_selected_on_any_controller_version(tmp_path, monkeypatch):

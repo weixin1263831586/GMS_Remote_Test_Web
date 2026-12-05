@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
 from features.kkagent import model_catalog_fingerprint
 from features.retrieval import embedding_configuration_issue
+from foundation.document_parser import DocumentParseError, document_api_error
 from foundation.errors import handle_api_errors
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response, success_response
@@ -763,8 +764,6 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
                                               file_path=str(path), filename=name, policy_import=policy_import)
             if not doc:
                 return error_response("文档不存在", 404)
-            if doc.get("error"):
-                return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
             report_upload("finalizing", 95)
             if policy_import:
                 try:
@@ -774,6 +773,8 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
                     return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
             finish_upload("completed")
             return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
+    except DocumentParseError as exc:
+        raise document_api_error(exc) from exc
     except ImportedDocumentReadOnlyError as exc:
         return error_response(str(exc), 409)
 
@@ -802,32 +803,33 @@ async def upload_doc_file(
         if not model_catalog_hash:
             return error_response('当前模型目录无法验证', 422)
     limit = MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE
-    with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
-        async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
-            doc = await decode_upload(
-                request,
-                _service.create_doc_from_file,
-                user_id,
-                space_id=resolved,
-                parent_id=parent_id,
-                file_path=str(tmp_path),
-                filename=safe_name,
-                tags=tags,
-                policy_import=policy_import,
-            )
-        if doc.get("error"):
-            return error_response(doc["error"], 503 if doc.get("error_status") == 503 else 400)
-        report_upload("finalizing", 95)
-        if policy_import and doc.get("import_status") != "existing_version":
-            try:
-                await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
-            except (OSError, sqlite3.Error, ValueError):
-                finish_upload("partial")
-                return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
-        message = {"duplicate": "文件已存在，未重复导入",
-                   "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
-        finish_upload("completed")
-        return success_response(data=with_access(doc, request, user_id), message=message)
+    try:
+        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
+            async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
+                doc = await decode_upload(
+                    request,
+                    _service.create_doc_from_file,
+                    user_id,
+                    space_id=resolved,
+                    parent_id=parent_id,
+                    file_path=str(tmp_path),
+                    filename=safe_name,
+                    tags=tags,
+                    policy_import=policy_import,
+                )
+            report_upload("finalizing", 95)
+            if policy_import and doc.get("import_status") != "existing_version":
+                try:
+                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
+                except (OSError, sqlite3.Error, ValueError):
+                    finish_upload("partial")
+                    return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
+            message = {"duplicate": "文件已存在，未重复导入",
+                       "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
+            finish_upload("completed")
+            return success_response(data=with_access(doc, request, user_id), message=message)
+    except DocumentParseError as exc:
+        raise document_api_error(exc) from exc
 
 
 @personal_router.post("/ask")

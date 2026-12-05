@@ -100,9 +100,9 @@ def main():
                 shutil.copyfile(original, snapshot)
                 if file_sha256(snapshot) != row["original_sha256"]:
                     raise ValueError("original_changed")
+                # A typed DocumentParseError carries its own category; the
+                # generic handler reports its class name.
                 parsed = parse_file(str(snapshot))
-                if not parsed["text"]:
-                    raise ValueError(parsed.get("error") or "document_parse_failed")
                 changed = parsed["text"] != row["content_md"]
                 verification = verify_reparse(snapshot, row, parsed, scratch) if args.verify_index else {}
                 if store:

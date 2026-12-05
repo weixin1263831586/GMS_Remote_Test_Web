@@ -28,6 +28,7 @@ from foundation.document_progress import (
     document_progress,
     emit_document_progress,
 )
+from foundation.error_model import ApiError
 from foundation.processes import _kill_process_group
 
 
@@ -45,12 +46,109 @@ _CONVERSION_LOCK = Lock()
 _CID = re.compile(r"\(cid:\d+\)", re.IGNORECASE)
 
 
-class PdfParseError(ValueError):
+# Category -> API outcome for every non-cancelled document failure. A user-side
+# cause (unsupported format, damaged or oversized document, no extractable text)
+# is a 4xx that retrying the same upload cannot fix; a Controller-side cause
+# (staged file unreadable, missing decoder dependency, decoder timeout) is a 5xx
+# so agents retry or escalate instead of blaming the upload. Cooperative
+# cancellation (DocumentDecodeCancelledError) is not a parse error.
+DOCUMENT_ERROR_STATUSES = {
+    "unsupported_format": 400,
+    "corrupt_document": 400,
+    "no_extractable_text": 400,
+    "document_too_large": 413,
+    "storage_error": 503,
+    "dependency_unavailable": 503,
+    "timeout": 504,
+}
+
+
+class DocumentParseError(ValueError):
+    """A document cannot safely be used as searchable evidence.
+
+    Consumers catch this base class; ``category`` decides the API outcome and
+    ``detail`` names the failing step without reflecting document content.
+    """
+
+    category = "corrupt_document"
+
+    def __init__(self, message: str, *, detail: str | None = None):
+        super().__init__(message)
+        self.detail = detail
+
+    @property
+    def status_code(self) -> int:
+        return DOCUMENT_ERROR_STATUSES[self.category]
+
+
+class UnsupportedDocumentError(DocumentParseError):
+    category = "unsupported_format"
+
+
+class CorruptDocumentError(DocumentParseError):
+    """The uploaded bytes are not a readable document of their claimed format."""
+
+
+class DocumentTooLargeError(DocumentParseError):
+    category = "document_too_large"
+
+
+class EmptyDocumentError(DocumentParseError):
+    category = "no_extractable_text"
+
+
+class DocumentStorageError(DocumentParseError):
+    category = "storage_error"
+
+
+class DocumentDependencyError(DocumentParseError):
+    category = "dependency_unavailable"
+
+
+class DocumentParseTimeoutError(DocumentParseError):
+    category = "timeout"
+
+
+class PdfParseError(CorruptDocumentError):
     """A PDF cannot safely be used as searchable evidence."""
 
 
-class PdfRuntimeUnavailableError(PdfParseError):
+class PdfRuntimeUnavailableError(DocumentDependencyError):
     """The local PDF decoder runtime is unavailable; the input is not at fault."""
+
+
+# Reconstitute a decoder child's typed failure from its category name.
+_ERROR_TYPES = {
+    cls.category: cls for cls in (
+        UnsupportedDocumentError, CorruptDocumentError, DocumentTooLargeError, EmptyDocumentError,
+        DocumentStorageError, DocumentDependencyError, DocumentParseTimeoutError,
+    )
+}
+
+
+def document_error(category: str, message: str, *, detail: str | None = None) -> DocumentParseError:
+    """Return the typed parse error for ``category`` (unknown -> corrupt document)."""
+    return _ERROR_TYPES.get(category, PdfParseError)(message, detail=detail)
+
+
+def document_api_error(exc: DocumentParseError) -> ApiError:
+    """Map a typed parse failure to the public error envelope.
+
+    The category travels in ``details`` so clients and agents can tell an
+    unsupported or damaged upload from a Controller-side storage, dependency or
+    timeout failure without parsing the message.
+    """
+    details = {"category": exc.category, **({"detail": exc.detail} if exc.detail else {})}
+    status = exc.status_code
+    if status == 413:
+        return ApiError.payload_too_large(str(exc), details=details)
+    if status == 503:
+        return ApiError.dependency_unavailable(
+            str(exc), details=details, next_actions=({"action": "retry later"}, {"action": "contact administrator"},),
+        )
+    if status == 504:
+        return ApiError.dependency_timeout(str(exc), details=details)
+    return ApiError.malformed_request(str(exc), details=details)
 
 
 def has_broken_text(text: str) -> bool:
@@ -96,8 +194,10 @@ def _page_count(path: Path) -> int:
     # pypdf is used only for preflight; its text extraction is not a fallback.
     from pypdf import PdfReader
 
-    if not path.is_file() or path.stat().st_size > MAX_PDF_BYTES:
-        raise PdfParseError("PDF 文件不存在或超过大小限制")
+    if not path.is_file():
+        raise DocumentStorageError("PDF 暂存文件不存在", detail="missing")
+    if path.stat().st_size > MAX_PDF_BYTES:
+        raise DocumentTooLargeError("PDF 文件超过大小限制")
     with path.open("rb") as stream:
         reader = PdfReader(stream)
         if reader.is_encrypted:
@@ -285,17 +385,22 @@ def _parse_isolated(root, executable, path, include_structure):
                         _kill_process_group(process)
                 check_document_cancelled()
                 _forward_decoder_progress(progress, previous)
-                if process.returncode or not output.is_file() or output.stat().st_size > 100 * 1024 * 1024:
-                    raise PdfRuntimeUnavailableError("独立 PDF 解析进程失败或结果超限，请管理员检查解析环境及日志")
+                if process.returncode or not output.is_file():
+                    raise PdfRuntimeUnavailableError("独立 PDF 解析进程失败，请管理员检查解析环境及日志")
+                if output.stat().st_size > 100 * 1024 * 1024:
+                    raise DocumentTooLargeError("PDF 解析产物超过大小限制")
             result = json.loads(output.read_text(encoding="utf-8"))
             if result.get("error"):
-                error_type = PdfRuntimeUnavailableError if result.get("runtime_unavailable") else PdfParseError
-                raise error_type(result["error"])
+                # Older decoders publish only the runtime flag.
+                category = result.get("category") or (
+                    "dependency_unavailable" if result.get("runtime_unavailable") else "corrupt_document"
+                )
+                raise document_error(category, result["error"])
             return ParsedPdf(result["markdown"], result["structure"])
-    except (DocumentDecodeCancelledError, PdfParseError):
+    except (DocumentDecodeCancelledError, DocumentParseError):
         raise
     except subprocess.TimeoutExpired as exc:
-        raise PdfRuntimeUnavailableError("独立 PDF 解析超时，请检查文件及解析环境") from exc
+        raise DocumentParseTimeoutError("PDF 解析超时，请检查文件及解析环境") from exc
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         logger.warning("Isolated PDF decoder failed: %s", type(exc).__name__)
         raise PdfRuntimeUnavailableError("独立 PDF 解析进程异常，请管理员检查本地解析环境") from exc
@@ -369,7 +474,7 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                                  "start": start, "end": start + len(part)})
                 total += len(part) + 2
                 if total > MAX_PDF_CHARS:
-                    raise PdfParseError("PDF 解析文本超过大小限制")
+                    raise DocumentTooLargeError("PDF 解析文本超过大小限制")
                 parts.append(part)
                 emit_document_progress("exporting", completed=number, total=count)
             emit_document_progress("serializing")
@@ -379,9 +484,9 @@ def _parse_local(path: str | Path, *, include_structure: bool = True) -> ParsedP
                          "pages": page_map, "native": native, "ocr_overrides": overrides, "assets": assets,
                          "bookmarks": _pdf_bookmarks(path, count) if include_structure else []}
             if include_structure and len(json.dumps(structure, ensure_ascii=False).encode("utf-8")) > MAX_STRUCTURE_BYTES:
-                raise PdfParseError("PDF 结构化解析产物超过大小限制")
+                raise DocumentTooLargeError("PDF 结构化解析产物超过大小限制")
             return ParsedPdf("\n\n".join(parts), structure if include_structure else {})
-    except (DocumentDecodeCancelledError, PdfParseError):
+    except (DocumentDecodeCancelledError, DocumentParseError):
         raise
     except ImportError as exc:
         logger.warning("PDF decoder dependency import failed: %s", exc.name or type(exc).__name__)
@@ -413,8 +518,9 @@ def _decoder_main():
         with document_progress(publish):
             result = _parse_local(path, include_structure=include == "1")
         payload = {"markdown": result.markdown, "structure": result.structure}
-    except PdfParseError as exc:
-        payload = {"error": str(exc), "runtime_unavailable": isinstance(exc, PdfRuntimeUnavailableError)}
+    except DocumentParseError as exc:
+        payload = {"error": str(exc), "category": exc.category,
+                   "runtime_unavailable": isinstance(exc, DocumentDependencyError)}
     Path(output).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return 0
 

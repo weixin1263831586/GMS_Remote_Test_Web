@@ -146,9 +146,6 @@ class KnowledgeService:
         with document_progress(report_parser_progress):
             parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
-        if not text:
-            return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
-                    **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
         check_document_cancelled()
         report_upload("saving", 85)
         doc = self.store.create_doc(
@@ -173,9 +170,6 @@ class KnowledgeService:
         with document_progress(report_parser_progress):
             parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
-        if not text:
-            return {"error": parsed.get("error") or f"无法从文件 {filename} 提取文本",
-                    **({"error_status": 503} if parsed.get("error_status") == 503 else {})}
         check_document_cancelled()
         report_upload("saving", 85)
         return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
