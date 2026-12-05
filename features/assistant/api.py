@@ -1,6 +1,5 @@
 """Conversation Agent router for guided GMS Remote Test workflows."""
 
-import asyncio
 import logging
 import re
 import uuid
@@ -43,9 +42,11 @@ from features.assistant.session_registry import (
     _agent_monitor_tasks,
     _agent_sessions,
     _session_directory,
+    cancel_monitor_task,
     cleanup_due,
     delete_session,
     session_owned_by,
+    start_monitor_task,
 )
 from features.assistant.session_registry import (
     _restore_session_from_transcript as _restore_session_from_transcript,
@@ -604,23 +605,22 @@ async def get_agent_session(session_id: str, request: Request):
         # Controller 重启后内存会话丢失；优先从落盘对话记录恢复消息正文，
         # 活跃运行再叠加持久锚点续接监控协程直到任务终态。
         session = _restore_session(session_id, client_id, owner_id)
-        if session and session_id not in _agent_monitor_tasks:
+        if session and (session_id not in _agent_monitor_tasks or _agent_monitor_tasks[session_id].done()):
             request_shim = AgentRequestShim(request)
             redmine_active = bool((session.get("active_run") or {}).get("redmine_run_id"))
             begin_monitor_recovery(session, session.get("active_run") or {})
             if redmine_active:
                 from features.assistant.redmine_analysis import monitor_redmine_run
 
-                task = asyncio.create_task(monitor_redmine_run(session_id, request_shim, session['active_run'].get('monitor_token')))
+                start_monitor_task(session_id, monitor_redmine_run(session_id, request_shim, session['active_run'].get('monitor_token')))
             elif (session.get("active_run") or {}).get("automation_run_id"):
                 # 工作流 run 只在锚点保留 automation_run_id，监控续接走
                 # workflow 监视器（token=None 与恢复锚点 active_run 匹配）。
                 from features.assistant.workflow_execution import monitor_workflow_run
 
-                task = asyncio.create_task(monitor_workflow_run(session_id, request_shim, session['active_run'].get('monitor_token')))
+                start_monitor_task(session_id, monitor_workflow_run(session_id, request_shim, session['active_run'].get('monitor_token')))
             else:
-                task = asyncio.create_task(_monitor_agent_run(session_id, request_shim, session['active_run'].get('monitor_token')))
-            _agent_monitor_tasks[session_id] = task
+                start_monitor_task(session_id, _monitor_agent_run(session_id, request_shim, session['active_run'].get('monitor_token')))
         if not session:
             # 无活跃运行的重启恢复：从落盘记录重建只读对话历史。
             session = _restore_session_from_transcript(session_id, client_id, owner_id)
@@ -633,7 +633,7 @@ async def get_agent_session(session_id: str, request: Request):
         from features.assistant.redmine_analysis import monitor_redmine_run
 
         begin_monitor_recovery(session, active)
-        _agent_monitor_tasks[session_id] = asyncio.create_task(monitor_redmine_run(
+        start_monitor_task(session_id, monitor_redmine_run(
             session_id, AgentRequestShim(request), active.get("monitor_token"),
         ))
     return success_response({"session": _session_payload(session)})
@@ -672,9 +672,7 @@ async def cancel_agent_session(session_id: str, request: Request):
         session = _restore_session(session_id, client_id, owner_id)
     if not session_owned_by(session, owner_id):
         return success_response(_expired_session_payload(session_id), "Agent session expired")
-    task = _agent_monitor_tasks.pop(session_id, None)
-    if task and not task.done():
-        task.cancel()
+    cancel_monitor_task(session_id)
     redmine_active = bool((session.get("active_run") or {}).get("redmine_run_id"))
     _finish_run_state(session, "cancelled")
     from features.assistant.project_agent import cancel_project_turn

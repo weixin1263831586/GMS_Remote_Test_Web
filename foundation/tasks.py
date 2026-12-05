@@ -114,6 +114,38 @@ async def renew_lease_until_lost(
             on_error()
 
 
+def cancel_keyed_task(tasks: dict, key: str, *, detach: bool = True) -> None:
+    """Cancel the registered operation; optionally keep it busy while unwinding."""
+    task = tasks.pop(key, None) if detach else tasks.get(key)
+    if task is not None and not task.done():
+        task.cancel()
+
+
+def finish_keyed_task(tasks: dict, key: str, task: asyncio.Task) -> None:
+    """Only the owning task may clear its registry slot."""
+    if tasks.get(key) is task:
+        tasks.pop(key, None)
+
+
+def start_keyed_task(tasks: dict, key: str, operation, *, on_done=None) -> asyncio.Task:
+    """Replace a keyed task; also reclaim tasks cancelled before their first tick."""
+    cancel_keyed_task(tasks, key)
+    task = asyncio.create_task(operation)
+    tasks[key] = task
+
+    def completed(done):
+        finish_keyed_task(tasks, key, done)
+        if not done.cancelled():
+            error = done.exception()
+            if error is not None:
+                logging.getLogger(__name__).error("Registered background task failed: %s", type(error).__name__)
+        if on_done is not None:
+            on_done(done)
+
+    task.add_done_callback(completed)
+    return task
+
+
 class SingleFlightTask:
     """Own one asynchronous operation and prevent duplicate concurrent starts."""
 

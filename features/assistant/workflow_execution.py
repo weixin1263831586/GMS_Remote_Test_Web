@@ -31,6 +31,7 @@ from features.assistant.session_registry import (
     _agent_monitor_tasks,
     _agent_sessions,
     _now_iso,
+    start_monitor_task,
 )
 from features.assistant.session_registry import (
     finish_run_state as _finish_run_state,
@@ -49,6 +50,7 @@ from features.assistant.workflow_draft import (
     summarize_draft,
     update_draft,
 )
+from foundation.tasks import finish_keyed_task
 from foundation.error_model import record_internal_error
 from foundation.execution_spec import suite_type_for_test
 
@@ -565,13 +567,9 @@ async def execute_workflow_plan(
          "progress": workflow_run_progress(run)},
     )
     request_shim = AgentRequestShim(request)
-    old_task = _agent_monitor_tasks.pop(session["session_id"], None)
-    if old_task and not old_task.done():
-        old_task.cancel()
-    task = asyncio.create_task(
-        monitor_workflow_run(session["session_id"], request_shim, monitor_token)
+    task = start_monitor_task(
+        session["session_id"], monitor_workflow_run(session["session_id"], request_shim, monitor_token)
     )
-    _agent_monitor_tasks[session["session_id"]] = task
     session["monitor_task_id"] = id(task)
     return {"success": True, "automation_run_id": run.get("id")}
 
@@ -677,8 +675,7 @@ async def monitor_workflow_run(
             err = record_internal_error(logger, "工作流监控", "[Agent] workflow monitor failed")
             _append_step(session, "工作流监控异常", "error", err)
     finally:
-        if _agent_monitor_tasks.get(session_id) is asyncio.current_task():
-            _agent_monitor_tasks.pop(session_id, None)
+        finish_keyed_task(_agent_monitor_tasks, session_id, asyncio.current_task())
 
 
 async def handle_workflow_plan_message(

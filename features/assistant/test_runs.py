@@ -31,6 +31,7 @@ from features.assistant.session_registry import (
     _agent_monitor_tasks,
     _agent_sessions,
     _now_iso,
+    start_monitor_task,
 )
 from features.assistant.session_registry import (
     finish_run_state as _finish_run_state,
@@ -43,6 +44,7 @@ from features.assistant.session_registry import (
 )
 from features.assistant.workspace import _is_local_worker_id, _local_worker_id
 from features.users import owner_id_from_request
+from foundation.tasks import finish_keyed_task
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.error_model import record_internal_error
 from foundation.runtime_contracts import TestStartRequest
@@ -380,8 +382,7 @@ async def _monitor_agent_run(
             logger.debug("旧 Agent 监控任务被新一轮监控替换，跳过终态清理", exc_info=True)
     finally:
         # 只有任务表里登记的仍是自己时才移除，避免旧任务退出时误删新任务。
-        if _agent_monitor_tasks.get(session_id) is asyncio.current_task():
-            _agent_monitor_tasks.pop(session_id, None)
+        finish_keyed_task(_agent_monitor_tasks, session_id, asyncio.current_task())
 
 
 async def _execute_plan(session: dict[str, Any], request: Request, plan: dict[str, Any]) -> dict[str, Any]:
@@ -421,13 +422,9 @@ async def _execute_plan(session: dict[str, Any], request: Request, plan: dict[st
 
     session["status"] = "monitoring"
     _append_message(session, "assistant", "测试已启动，我会继续监控完成状态，并按计划处理 retry/分析。")
-    old_task = _agent_monitor_tasks.pop(session["session_id"], None)
-    if old_task and not old_task.done():
-        old_task.cancel()
-    task = asyncio.create_task(
-        _monitor_agent_run(session["session_id"], request_shim, monitor_token)
+    task = start_monitor_task(
+        session["session_id"], _monitor_agent_run(session["session_id"], request_shim, monitor_token)
     )
-    _agent_monitor_tasks[session["session_id"]] = task
     session["monitor_task_id"] = id(task)
     return payload
 
