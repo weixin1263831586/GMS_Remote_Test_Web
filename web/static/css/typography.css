@@ -4,8 +4,8 @@
 @import url("/static/css/typography/roles-and-pages.css?v=20261205-sidebar-list-v13");
 @import url("/static/css/typography/shell-layout.css?v=20261205-sidebar-list-v13");
 @import url("/static/css/typography/shell-workspaces.css?v=20261205-sidebar-list-v13");
-@import url("/static/css/typography/shared-diagrams.css?v=20261205-select-picker");
-@import url("/static/css/typography/inline-and-exceptions.css?v=20261205-select-picker");
+@import url("/static/css/typography/shared-diagrams.css?v=20261205-sidebar-list-v13");
+@import url("/static/css/typography/inline-and-exceptions.css?v=20261205-sidebar-list-v13");
 /* Normal UI: buttons/tables/forms/body/descriptions 12px. Only compact
    status/diagram glyphs, serial/xterm grids, code and icons are approved exceptions.
    Role selectors belong exclusively to the five imported rule files. */
