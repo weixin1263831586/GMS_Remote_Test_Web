@@ -6,18 +6,18 @@
                 </div>
             {% include 'components/page-header-end.html' %}
             <div class="kb-layout ui-workspace-grid ui-workspace-resizable">
-                <div class="ui-workspace-panel">
-                    <div class="pane-bar spread ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
-                        <span class="pane-title">知识库</span>
+                <div class="ui-workspace-panel ui-sidebar-list">
+                    <div class="pane-bar spread ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading">
+                        <span class="pane-title ui-sidebar-title">知识库</span>
                         <button class="btn-xs ui-icon-button ui-icon-button--dense ui-workspace-control" data-click="kbNewSpace" type="button" aria-label="新建知识库" title="新建知识库"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#plus"></use></svg></button>
                     </div>
-                    <div id="kb-space-list"></div>
-                    <div class="pane-bar ui-workspace-toolbar ui-workspace-divider">
+                    <div id="kb-space-list" class="ui-sidebar-body ui-sidebar-body--intrinsic"></div>
+                    <div class="pane-bar ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
                         <input type="text" id="kb-search-input" class="combo-box pane-grow ui-workspace-control" placeholder="搜索文档、标签、附件..." data-keydown="kbSearch" data-key="Enter" />
                         <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="kbSearch">搜索</button>
                     </div>
-                    <div class="pane-bar ui-workspace-toolbar kb-directory-heading">
-                        <span class="pane-title">目录</span>
+                    <div class="pane-bar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading kb-directory-heading">
+                        <span class="pane-title ui-sidebar-title">目录</span>
                         <span class="ui-meta pane-grow" data-kb-space-readonly title="公共知识库 · 仅管理员可修改" hidden>公共知识库 · 仅管理员可修改</span>
                         <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="kbNewFolder" hidden>新目录</button>
                         <button class="btn-xs btn-primary ui-workspace-control" data-busy-size="short" data-click="kbNewDoc" hidden>新文档</button>
@@ -35,8 +35,8 @@
                             </select>
                         </span>
                     </div>
-                    <div id="kb-tree" class="ui-workspace-scroll"></div>
-                    <div id="kb-doc-list" class="ui-workspace-scroll" hidden></div>
+                    <div id="kb-tree" class="ui-workspace-scroll ui-sidebar-body"></div>
+                    <div id="kb-doc-list" class="ui-workspace-scroll ui-sidebar-body" hidden></div>
                 </div>
                 <div class="ui-workspace-panel">
                     <div id="kb-editor">

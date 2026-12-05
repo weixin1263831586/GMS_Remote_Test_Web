@@ -699,11 +699,6 @@ body.apk-resizing {
     background: rgba(0, 0, 0, 0.08);
 }
 .agent-send-actions .is-execute { background: var(--success-color); }
-#kb-space-list { padding: 6px; overflow-y: auto; }
-#kb-tree { flex: 1; padding: 4px 6px; overflow-y: auto; }
-#kb-doc-list { flex: 1; padding: 4px 6px; overflow-y: auto; overflow-x: hidden; }
-#kb-tree { overflow-x: hidden; }
-#page-notes :is(#kb-tree, #kb-doc-list)[hidden] { display: none; }
 #kb-editor {
     display: flex;
     flex: 1;

@@ -158,7 +158,7 @@
 }
 #page-apk-analysis.page-ui-rework .apk-source-tree { border-right: 1px solid var(--border-color); }
 /* 套件浏览器：左目录右文件，沿用原筛选和文件操作。 */
-#page-test-suites.page-ui-rework :is(.suite-suite-item, .suite-file-row).active {
+#page-test-suites.page-ui-rework .suite-file-row.active {
     border-color: var(--primary-color);
     background: color-mix(in srgb, var(--primary-color) 9%, var(--card-bg));
 }
@@ -183,15 +183,12 @@
 #page-notes :is(.kb-layout, [data-kb-reset], .kb-directory-heading > [hidden])[hidden] { display: none; }
 
 /* 知识空间目录和搜索结果共用单行导航。 */
-#page-notes .kb-nav-button { display: flex; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; margin-bottom: var(--ui-spacing-xs); justify-content: flex-start; text-align: left; }
-#page-notes .kb-nav-node { padding-left: min(var(--kb-indent, 6px), 48px); }
 #page-notes .kb-directory-heading { gap:var(--ui-spacing-xs); }
 #page-notes .kb-directory-heading > .pane-title { flex:1 0 auto; white-space:nowrap; }
 #page-notes .kb-directory-heading > [data-click],
 #page-notes .kb-directory-heading > .ui-icon-select { flex:0 0 auto; white-space:nowrap; }
 #page-notes .kb-directory-heading > [data-kb-space-readonly] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#page-notes .kb-tree-row { display:flex; align-items:center; gap:var(--ui-spacing-xs); margin-inline-start:var(--kb-indent); margin-block-end:var(--ui-spacing-xs); position:relative; }
-#page-notes .kb-tree-row .kb-nav-node { flex:1 1 0; min-width:0; margin:0; padding-inline-start:6px; }
+#page-notes .kb-tree-row { margin-inline-start:var(--kb-indent); position:relative; }
 #page-notes .kb-folder-toggle, #page-notes .kb-folder-delete { flex:0 0 auto; }
 #page-notes .kb-folder-toggle .ui-icon { width:14px; height:14px; }
 #page-notes .kb-folder-toggle[aria-expanded="true"] .ui-icon { transform:rotate(90deg); }
@@ -200,25 +197,16 @@
 #page-notes .kb-tree-row.kb-drop-before::before, #page-notes .kb-tree-row.kb-drop-after::after { content:""; position:absolute; inset-inline:0; height:2px; background:var(--primary-color); pointer-events:none; z-index:1; }
 #page-notes .kb-tree-row.kb-drop-before::before { top:-2px; }
 #page-notes .kb-tree-row.kb-drop-after::after { bottom:-2px; }
-#page-notes .kb-nav-label { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Keep the real extension visible when a long imported filename is clipped. */
 #page-notes .kb-file-name { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: top; }
 #page-notes .kb-file-stem { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #page-notes .kb-file-suffix { flex: 0 0 auto; white-space: nowrap; }
 #page-notes .kb-nav-count { flex: 0 0 auto; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
-#page-notes .kb-nav-button.is-selected { border-color: var(--primary-color); }
-#page-notes .kb-nav-button[data-click="kbOpenDoc"].is-selected {
-    background: color-mix(in srgb, var(--primary-color) 15%, var(--card-bg));
-    color: var(--text-primary);
-}
 #page-notes .kb-nav-button[data-click="kbOpenDoc"].is-loading::after {
     content: "…";
     flex: 0 0 auto;
     color: var(--primary-light);
 }
-#page-notes #kb-space-list { overflow-x: hidden; }
-#page-notes .kb-space-row { display:grid; grid-template-columns:minmax(0,1fr) var(--ui-control-height-dense); align-items:center; gap:var(--ui-spacing-xs); margin-block-end:var(--ui-spacing-xs); }
-#page-notes .kb-space-row .kb-nav-button { min-width:0; margin:0; }
 #page-notes .kb-space-row .kb-nav-count { min-width:5ch; text-align:right; }
 
 /* 知识空间编辑区。 */
@@ -450,34 +438,11 @@
 #page-test-suites .suite-download-label small {
      color: var(--text-muted);
 }
-#page-test-suites .suite-sidebar-heading {
-    display: inline-flex; align-items: center; gap: var(--ui-spacing-sm);
-    white-space: nowrap;
-}
-#page-test-suites .suite-browser-count {
-    min-width: 22px; border-radius: var(--ui-radius-control); padding: 2px 6px;
-    background: color-mix(in srgb, var(--primary-color) 23%, transparent);
-    color: var(--primary-light); text-align: center;
-}
-#page-test-suites .suite-browser-filter { display: block; width: 100%; min-width: 0; }
-#page-test-suites.page-ui-rework .suite-suite-item {
-    border-color: transparent;
-    background: var(--light-bg); cursor: pointer;
-}
-#page-test-suites.page-ui-rework .suite-suite-item:hover {
-    background: var(--lighter-bg); border-color: var(--border-color);
-}
-#page-test-suites.page-ui-rework .suite-suite-item.active {
-    background: color-mix(in srgb, var(--primary-color) 16%, var(--card-bg));
-    border-color: color-mix(in srgb, var(--primary-color) 60%, var(--border-color));
-    box-shadow: inset 3px 0 0 var(--primary-color);
-}
+#page-test-suites .suite-suite-item { cursor: pointer; }
 #page-test-suites .suite-type-badge {
     min-width: 46px; border: 0;
 }
-#page-test-suites .suite-online-dot {
-    width: 6px; height: 6px; border-radius: 50%; background: var(--success-color);
-}
+
 #page-test-suites .suite-browser-main { container-type: inline-size; container-name: suite-panel; }
 #page-test-suites.page-ui-rework .suite-browser-header { flex-wrap: nowrap; }
 #page-test-suites .suite-browser-identity {

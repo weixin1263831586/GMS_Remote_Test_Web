@@ -3,12 +3,7 @@
 .agent-layout.agent-layout-with-sessions { grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 5fr) minmax(0, 1fr); }
 
 .agent-heading-status { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px 12px; }
-.agent-session-search .entry-field { width: 100%; min-width: 0; }
-.agent-session-empty { margin: auto; }
-.agent-session-item { background: var(--card-bg); overflow: hidden; }
-.agent-session-item.active { border-color: color-mix(in srgb, var(--primary-color) 55%, var(--border-color)); background: color-mix(in srgb, var(--primary-color) 8%, var(--card-bg)); }
 .agent-session-item.live .agent-session-status { color: var(--success-color); }
-.agent-session-meta { display: flex; justify-content: space-between; gap: 6px; min-width: 0; color: var(--text-muted);  }
 .agent-session-status { flex: none; white-space: nowrap; }
 .agent-session-time { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .agent-session-delete { border: 0; border-left: 1px solid var(--border-light); background: transparent; color: var(--text-muted); cursor: pointer; }

@@ -436,3 +436,7 @@ html[data-ui-type-root="update-radar"] :is(.radar-subtitle,.radar-added,.radar-m
 
 /* Two 16px text lines + 2px gap + 8px inset + 2px border = 44px. */
 .ui-compact-list-copy > * { line-height: 16px; }
+
+.ui-sidebar-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
+.ui-sidebar-count { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
+.ui-sidebar-list :is(.ui-sidebar-footer, .ui-sidebar-empty) { font-size: var(--ui-type-size-small); }

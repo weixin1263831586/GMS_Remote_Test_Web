@@ -326,8 +326,114 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     background: var(--card-bg);
     box-shadow: none;
 }
-/* Compact navigation cards: two single-line text rows, optional badge/action.
-   Keep geometry separate from business-specific selected/status colors. */
+/* Sidebar lists compose the existing workspace panel/toolbar/scroll roles.
+   Single-line tree entries and two-line cards share surface and state styling. */
+.ui-sidebar-list > :is(.ui-sidebar-heading, .ui-sidebar-search, .ui-sidebar-footer) {
+    flex: 0 0 auto;
+    min-width: 0;
+}
+.ui-sidebar-list > .ui-sidebar-heading {
+    justify-content: space-between;
+    background: var(--light-bg);
+}
+.ui-sidebar-title {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    gap: var(--ui-spacing-sm);
+    white-space: nowrap;
+}
+.ui-sidebar-count {
+    min-width: 22px;
+    border-radius: var(--ui-radius-control);
+    padding: 2px 6px;
+    background: color-mix(in srgb, var(--primary-color) 23%, transparent);
+    color: var(--primary-light);
+    text-align: center;
+}
+.ui-sidebar-list > .ui-sidebar-search {
+    padding: 3px var(--ui-compact-list-inset);
+}
+.ui-sidebar-search > input {
+    flex: 1 1 0;
+    width: 100%;
+    min-width: 0;
+}
+.ui-sidebar-list > .ui-sidebar-body {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    padding: var(--ui-compact-list-inset);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+.ui-sidebar-list > .ui-sidebar-body--intrinsic {
+    flex: 0 1 auto;
+    max-height: 35%;
+}
+.ui-sidebar-body[hidden] { display: none; }
+.ui-sidebar-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-compact-list-gap);
+    margin-block-end: var(--ui-compact-list-gap);
+    min-width: 0;
+}
+.ui-sidebar-body .ui-sidebar-entry {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex: 1 1 0;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: var(--ui-control-height-dense);
+    padding-inline: var(--ui-compact-list-content-gap);
+    margin-block-end: var(--ui-compact-list-gap);
+    text-align: start;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.ui-sidebar-row > .ui-sidebar-entry { margin-block-end: 0; }
+.ui-sidebar-label {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ui-sidebar-body :is(.ui-compact-list-item, .ui-sidebar-entry) {
+    border: 1px solid transparent;
+    border-radius: var(--ui-radius-card);
+    background: var(--light-bg);
+    color: var(--text-primary);
+}
+.ui-sidebar-body :is(.ui-compact-list-item, .ui-sidebar-entry):hover {
+    background: var(--lighter-bg);
+    border-color: var(--border-color);
+}
+.ui-sidebar-body :is(.ui-compact-list-item, .ui-sidebar-entry):is(.active, .is-selected) {
+    background: color-mix(in srgb, var(--primary-color) 16%, var(--card-bg));
+    border-color: color-mix(in srgb, var(--primary-color) 60%, var(--border-color));
+    box-shadow: inset 3px 0 0 var(--primary-color);
+}
+.ui-sidebar-body > .ui-sidebar-empty {
+    flex: 0 0 auto;
+    margin: 0;
+    padding: var(--ui-spacing-sm);
+    text-align: center;
+    color: var(--text-secondary);
+}
+.ui-sidebar-status-dot {
+    flex: 0 0 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--success-color);
+}
+/* Compact navigation cards: two single-line text rows, optional badge/action. */
 .ui-compact-list {
     box-sizing: border-box;
     display: flex;
@@ -362,6 +468,12 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+}
+.ui-compact-list-copy > .ui-compact-list-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ui-compact-list-content-gap);
+    color: var(--text-muted);
 }
 button.ui-compact-list-copy {
     padding: 0;

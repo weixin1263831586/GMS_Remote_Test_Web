@@ -899,6 +899,58 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+
+    def test_three_sidebar_templates_share_header_search_and_content_insets(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width in (1792, 1440, 960):
+                page.set_viewport_size({"width": width, "height": 856})
+                result = page.evaluate("""() => {
+                    const pages = [...document.querySelectorAll('.main-container > .page-content')];
+                    const active = pages.map(el => el.classList.contains('active'));
+                    const result = {};
+                    try {
+                        for (const name of ['test-suites', 'agent', 'notes']) {
+                            const root = document.getElementById('page-' + name);
+                            pages.forEach(el => el.classList.toggle('active', el === root));
+                            const panel = root.querySelector('.ui-sidebar-list');
+                            const heading = panel.querySelector('.ui-sidebar-heading');
+                            const search = panel.querySelector('.ui-sidebar-search');
+                            const body = panel.querySelector('.ui-sidebar-body');
+                            const box = el => el.getBoundingClientRect();
+                            const css = el => getComputedStyle(el);
+                            const input = search.querySelector('input');
+                            result[name] = { heading: box(heading).height, search: box(search).height,
+                                input: box(input).height, inset: css(search).paddingInlineStart,
+                                bodyInset: css(body).paddingInlineStart,
+                                background: css(heading).backgroundColor,
+                                headingBorder: css(heading).borderBottomWidth,
+                                searchBorder: css(search).borderBottomWidth,
+                                bodyOverflow: css(body).overflowY,
+                                panelWidth: box(panel).width,
+                                inputFits: box(input).right <= box(panel).right + 1 };
+                        }
+                    } finally {
+                        pages.forEach((el, i) => el.classList.toggle('active', active[i]));
+                    }
+                    return result;
+                }""")
+                for name, item in result.items():
+                    with self.subTest(width=width, page=name):
+                        self.assertAlmostEqual(item["heading"], 36, delta=1, msg=str(item))
+                        self.assertAlmostEqual(item["search"], 36, delta=1, msg=str(item))
+                        self.assertAlmostEqual(item["input"], 28, delta=1, msg=str(item))
+                        self.assertEqual(item["inset"], "4px", item)
+                        self.assertEqual(item["bodyInset"], "4px", item)
+                        self.assertEqual(item["bodyOverflow"], "auto", item)
+                        self.assertTrue(item["inputFits"], item)
+                        self.assertEqual(item["background"], result["test-suites"]["background"], item)
+                        self.assertEqual(item["headingBorder"], result["test-suites"]["headingBorder"], item)
+                        self.assertEqual(item["searchBorder"], result["test-suites"]["searchBorder"], item)
+        finally:
+            page.close()
+
     def test_knowledge_two_panes_and_long_directory_names(self):
         page = self.new_page()
         try:
@@ -919,11 +971,14 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 const box = node.getBoundingClientRect();
                 const tree = node.closest('#kb-tree');
                 return {overflow: label.scrollWidth > label.clientWidth,
+                        height: box.height, shared: node.classList.contains("ui-sidebar-entry"),
                         ellipsis: getComputedStyle(label).textOverflow,
                         contained: box.right <= tree.getBoundingClientRect().right,
                         horizontal: tree.scrollWidth - tree.clientWidth};
             }""")
             self.assertTrue(geometry["overflow"], geometry)
+            self.assertTrue(geometry["shared"], geometry)
+            self.assertAlmostEqual(geometry["height"], 28, delta=1)
             self.assertEqual(geometry["ellipsis"], "ellipsis")
             self.assertTrue(geometry["contained"], geometry)
             self.assertLessEqual(geometry["horizontal"], 1, geometry)

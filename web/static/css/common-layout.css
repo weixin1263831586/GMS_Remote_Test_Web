@@ -580,15 +580,11 @@
     grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr);
     overflow: hidden;
 }
-.suite-browser-toolbar,
 .suite-browser-header { justify-content: space-between; }
-.suite-browser-count,
 .suite-browser-path {
     color: var(--text-secondary);
 
 }
-.suite-browser-filter { padding: 8px 10px; flex-shrink: 0; }
-.suite-browser-list,
 .suite-file-list {
     flex: 1 1 auto;
     overflow-y: auto;

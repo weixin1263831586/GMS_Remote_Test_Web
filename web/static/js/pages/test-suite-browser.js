@@ -166,7 +166,7 @@ async function initTestSuiteBrowserPage(signal = window.GmsPageLifecycle?.signal
 async function initTestSuiteBrowserPageOnce(signal) {
     const listEl = $('suite-browser-list');
     if (listEl && !suiteBrowserInitialized) {
-        listEl.innerHTML = '<div class="suite-empty">正在加载...</div>';
+        listEl.innerHTML = '<div class="suite-empty ui-sidebar-empty">正在加载...</div>';
     }
 
     await loadSuiteWorkerSelector(signal);
@@ -489,7 +489,7 @@ function renderTestSuiteBrowserList() {
     }
 
     if (suites.length === 0) {
-        listEl.innerHTML = '<div class="suite-empty">没有匹配的测试套件</div>';
+        listEl.innerHTML = '<div class="suite-empty ui-sidebar-empty">没有匹配的测试套件</div>';
         return;
     }
 

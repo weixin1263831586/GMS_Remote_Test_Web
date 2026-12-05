@@ -157,7 +157,6 @@ html[data-ui-type-root="shell"] .tool-icon { font-size: var(--ui-type-size-stat)
 html[data-ui-type-root="shell"] .tool-url { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .tool-actions button { font-size: var(--ui-type-size-small); }
 @media (max-width: 768px) { html[data-ui-type-root="shell"] .tool-icon { font-size: var(--ui-type-size-page); } }
-html[data-ui-type-root="shell"] .suite-browser-count,
 html[data-ui-type-root="shell"] .suite-browser-path { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .suite-browser-filter { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .suite-suite-name,

@@ -508,6 +508,28 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertIn('class="ui-header-host-field', page)
             self.assertIn('class="header-host-select entry-field"', page)
 
+
+    def test_sidebar_list_roles_cover_suite_agent_and_knowledge(self):
+        shared = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in ("ui-sidebar-list", "ui-sidebar-heading", "ui-sidebar-search",
+                     "ui-sidebar-body", "ui-sidebar-entry", "ui-sidebar-row",
+                     "ui-sidebar-empty", "ui-sidebar-footer"):
+            self.assertIn("." + role, shared)
+        for page in ("test-suites.html", "agent.html", "notes.html"):
+            source = (ROOT / "web/shell/pages" / page).read_text(encoding="utf-8")
+            for role in ("ui-sidebar-list", "ui-sidebar-heading", "ui-sidebar-title",
+                         "ui-sidebar-search", "ui-sidebar-body"):
+                self.assertIn(role, source, page)
+        knowledge = (ROOT / "web/static/js/shell/shell-personal-knowledge.js").read_text(encoding="utf-8")
+        for role in ("ui-sidebar-row", "ui-sidebar-entry", "ui-sidebar-label"):
+            self.assertIn(role, knowledge)
+        workspace = (CSS / "workspace-panels.css").read_text(encoding="utf-8")
+        other = (CSS / "other-workspaces.css").read_text(encoding="utf-8")
+        self.assertNotIn(".agent-session-item.active {", workspace)
+        self.assertNotIn(".suite-suite-item.active {", other)
+        self.assertNotIn(".kb-nav-button.is-selected {", other)
+        self.assertNotIn("#kb-space-list {", (CSS / "common-page.css").read_text(encoding="utf-8"))
+
     def test_workspace_sidebar_roles(self):
         for filename, selector in (
             ("workspace-panels.css", ".agent-layout.agent-layout-with-sessions"),

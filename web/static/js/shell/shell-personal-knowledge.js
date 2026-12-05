@@ -628,9 +628,9 @@
             const box = document.getElementById('kb-space-list');
             if (!box) return;
             box.innerHTML = kbState.spaces.map(sp => `
-                <div class="kb-space-row">
-                    <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${escapeHtml(sp.space_id)}">
-                        <span class="kb-nav-label" title="${escapeHtml(sp.name)}">${escapeHtml(sp.name)}</span><span class="kb-nav-count">(${Number(sp.doc_count) || 0})</span>
+                <div class="kb-space-row ui-sidebar-row">
+                    <button class="btn-xs kb-nav-button ui-sidebar-entry${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${escapeHtml(sp.space_id)}">
+                        <span class="kb-nav-label ui-sidebar-label" title="${escapeHtml(sp.name)}">${escapeHtml(sp.name)}</span><span class="kb-nav-count">(${Number(sp.doc_count) || 0})</span>
                     </button>
                     <button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-click="kbDeleteSpace" data-a0="${escapeHtml(sp.space_id)}" aria-label="${kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库：' + escapeHtml(sp.name)}" title="${kbCanDeleteSpace(sp) ? (kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库') : '无删除权限：公共知识库仅管理员可修改'}"${kbCanDeleteSpace(sp) ? '' : ' disabled'}><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>
                 </div>
@@ -704,10 +704,10 @@
                     const expanded = !kbState.collapsedFolders.has(n.node_id);
                     return `
                         <div class="kb-tree-node">
-                            <div class="kb-tree-row" data-kb-node="${id}" style="--kb-indent:${Math.min(depth * 14, 56)}px">
+                            <div class="kb-tree-row ui-sidebar-row" data-kb-node="${id}" style="--kb-indent:${Math.min(depth * 14, 56)}px">
                                 ${isDoc ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense kb-folder-toggle" data-kb-toggle="${id}" aria-expanded="${expanded}" aria-controls="kb-children-${id}" aria-label="${expanded ? '折叠' : '展开'}目录：${escapeHtml(n.title)}"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg></button>`}
-                                <button type="button" class="btn-xs kb-nav-button kb-nav-node${active ? ' is-selected' : ''}" draggable="${canManage && field === 'manual'}" data-click="${click}" data-a0="${clickArg}">
-                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label" title="${escapeHtml(kbDocumentName(n))}">${kbDocumentNameMarkup(n)}</span>
+                                <button type="button" class="btn-xs kb-nav-button ui-sidebar-entry kb-nav-node${active ? ' is-selected' : ''}" draggable="${canManage && field === 'manual'}" data-click="${click}" data-a0="${clickArg}">
+                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label ui-sidebar-label" title="${escapeHtml(kbDocumentName(n))}">${kbDocumentNameMarkup(n)}</span>
                                     ${isDoc ? '' : `<span class="kb-nav-count" title="含子目录的文档总数">(${countDocs(n.node_id)})</span>`}
                                 </button>
                                 ${isDoc || !canManage ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-kb-delete="${id}" aria-label="删除目录：${escapeHtml(n.title)}" title="删除目录"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>`}
@@ -717,7 +717,7 @@
                     `;
                 }).join('');
             }
-            tree.innerHTML = `<button class="btn-xs kb-nav-button${kbState.currentParent ? '' : ' is-selected'}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="ui-empty-state ui-empty-state--compact" data-ui-type-size="body">暂无目录</div>');
+            tree.innerHTML = `<button class="btn-xs kb-nav-button ui-sidebar-entry${kbState.currentParent ? '' : ' is-selected'}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="ui-empty-state ui-sidebar-empty" data-ui-type-size="body">暂无目录</div>');
             tree.scrollTop = scroll;
             kbSyncNavSelection();
         }
@@ -872,13 +872,13 @@
                 const docs = data.docs || data.items || [];
                 if (!box) return;
                 if (!docs.length) {
-                    box.innerHTML = '<div class="ui-empty-state">暂无文档</div>';
+                    box.innerHTML = '<div class="ui-empty-state ui-sidebar-empty">暂无文档</div>';
                     kbState.docsLoaded = true;
                     return;
                 }
                 box.innerHTML = docs.map(doc => `
-                    <button type="button" class="btn-xs kb-nav-button kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${escapeHtml(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${escapeHtml(doc.doc_id)}">
-                        <span aria-hidden="true">📄</span><span class="kb-nav-label" title="${escapeHtml(kbDocumentName(doc))}">${kbDocumentNameMarkup(doc)}</span>
+                    <button type="button" class="btn-xs kb-nav-button ui-sidebar-entry kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${escapeHtml(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${escapeHtml(doc.doc_id)}">
+                        <span aria-hidden="true">📄</span><span class="kb-nav-label ui-sidebar-label" title="${escapeHtml(kbDocumentName(doc))}">${kbDocumentNameMarkup(doc)}</span>
                     </button>
                 `).join('');
                 kbState.docsLoaded = true;

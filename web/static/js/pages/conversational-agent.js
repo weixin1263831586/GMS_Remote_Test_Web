@@ -944,7 +944,7 @@ function renderAgentSessionDirectory() {
     const items = agentSessionDirectory.filter(item =>
         !keyword || String(item.title || '').toLowerCase().includes(keyword));
     if (!items.length) {
-        listEl.innerHTML = `<div class="agent-session-empty ui-empty-state">${keyword ? '没有匹配的会话' : '暂无历史会话'}</div>`;
+        listEl.innerHTML = `<div class="agent-session-empty ui-empty-state ui-sidebar-empty">${keyword ? '没有匹配的会话' : '暂无历史会话'}</div>`;
         return;
     }
     listEl.innerHTML = items.map(item => {
@@ -955,7 +955,7 @@ function renderAgentSessionDirectory() {
                 <button type="button" class="agent-session-main ui-compact-list-copy" data-click="switchAgentSession"
                     data-a0="${escapeJsAttr(item.session_id)}" title="${escapeHtml(item.title)}">
                     <span class="agent-session-title">${escapeHtml(item.title || '未命名会话')}</span>
-                    <span class="agent-session-meta">
+                    <span class="agent-session-meta ui-compact-list-meta">
                         <span class="agent-session-status">${escapeHtml(item.active ? '运行中' : getAgentStatusLabel(item.status))}</span>
                         <span class="agent-session-time">${escapeHtml(time)}</span>
                     </span>

@@ -163,9 +163,6 @@ html[data-ui-type-root="shell"] .inventory-footer { font-size: var(--ui-type-siz
 
 /* web/static/css/workspace-panels.css */
 html[data-ui-type-root="shell"] .agent-conversation-heading strong { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] .agent-sessions-heading strong { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] .agent-session-search .entry-field { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] .agent-session-empty { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] .agent-session-main { font: inherit; }
 html[data-ui-type-root="shell"] .agent-session-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] .agent-session-meta { font-size: var(--ui-type-size-small); }
@@ -212,10 +209,7 @@ html[data-ui-type-root="shell"] #page-api-docs .api-notes li { font-size: var(--
 /* Newly added suite-workspace text rules (centralized). */
 html[data-ui-type-root="shell"] #page-test-suites .suite-download-label strong { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-download-label small { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] #page-test-suites .suite-sidebar-heading { font-weight: var(--ui-type-weight-semibold); font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] #page-test-suites .suite-browser-count { font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-suite-name { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #page-test-suites .suite-sidebar-footer { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-browser-title { font-size: var(--ui-type-size-card) !important; }
 html[data-ui-type-root="shell"] #page-test-suites .suite-browser-path { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-browser-actions .btn-xs { font-size: var(--ui-type-size-small); }
