@@ -1,17 +1,22 @@
 // Automation page devices chunk; loaded by page.html in dependency order.
 
-async function loadDevices(forceRefresh = false) {
+async function loadDevices(forceRefresh = false, {signal} = {}) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', async () => {
-            if (await loadDevices(forceRefresh)) toast('设备列表已刷新');
+            if (await loadDevices(forceRefresh, {signal})) toast('设备列表已刷新');
         });
     }
+    return withAtsRead('devices', signal, currentSignal => readDevices(forceRefresh, currentSignal));
+}
+
+async function readDevices(forceRefresh, signal) {
     try {
         const workerId = selectedWorkerId();
         const endpoint = isLocalAutomationWorker(workerId)
             ? `/api/devices/list?force_refresh=${forceRefresh ? '1' : '0'}`
             : `/api/cluster/devices?worker_id=${encodeURIComponent(workerId)}`;
-        const payload = await window.GmsApi.requestJson(endpoint, {cache: 'no-store'});
+        const payload = await window.GmsApi.requestJson(endpoint, {cache: 'no-store', signal});
+        if (signal.aborted || workerId !== selectedWorkerId()) return false;
         connectedDevices = isLocalAutomationWorker(workerId) ? payload : (payload.devices || []);
         const items = Array.isArray(connectedDevices) ? connectedDevices : [];
         qs('automation-device-list').innerHTML = items.length
@@ -39,21 +44,26 @@ async function loadDevices(forceRefresh = false) {
                 return `<label class="checkbox-item${unavailable || flashUnsupported ? ' muted' : ''}"><input type="checkbox" value="${esc(id)}" data-transport="${esc(transport)}" data-base-disabled="${unavailable ? 'true' : 'false'}"${unavailable || flashUnsupported ? ' disabled' : ''} data-change="handleDeviceSelection" data-r0="el"> <span title="${esc(label)}">${esc(label)}</span></label>`;
             }).join('')
             : '<div class="muted">未发现设备</div>';
-        await applyAutomationWorkspaceContext(atsWorkspaceContext);
+        restoreAtsDeviceSelection();
         handleFlashModeChange({invalidate: false});
         updateStepIndicators();
         return true;
-    } catch (err) { toast(err.message); return false; }
+    } catch (err) { if (!signal.aborted) toast(err.message); return false; }
 }
 
-async function loadTestSuitesForAutomation() {
+async function loadTestSuitesForAutomation({signal} = {}) {
+    return withAtsRead('suites', signal, readTestSuitesForAutomation);
+}
+
+async function readTestSuitesForAutomation(signal) {
     try {
         const previousType = qs('automation-test-type')?.value || '';
         const previousSuite = qs('automation-test-suite')?.value || '';
         const workerId = selectedWorkerId();
         const endpoint = isLocalAutomationWorker(workerId) ? '/api/test/suites'
             : `/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`;
-        const data = await window.GmsApi.requestJson(endpoint, {cache: 'no-store'});
+        const data = await window.GmsApi.requestJson(endpoint, {cache: 'no-store', signal});
+        if (signal.aborted || workerId !== selectedWorkerId()) return false;
         testSuites = (data.suites || data.data?.suites || [])
             .filter(suite => suite.available !== false)
             .map(suite => ({...suite,
@@ -63,7 +73,7 @@ async function loadTestSuitesForAutomation() {
             .map(type => `<option value="${type}">${type}</option>`).join('');
         setSelectValue('automation-test-type', TEST_TYPE_OPTIONS.includes(previousType) ? previousType : 'CTS');
         renderSuiteOptions(atsWorkspaceContext.suite_path || previousSuite);
-    } catch (err) { toast(err.message); return false; }
+    } catch (err) { if (!signal.aborted) toast(err.message); return false; }
 }
 
 function renderSuiteOptions(preferredSuite = '') {

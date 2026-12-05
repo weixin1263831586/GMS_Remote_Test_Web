@@ -22,6 +22,7 @@ from features.retrieval import embedding_configuration_issue
 from foundation.errors import handle_api_errors
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response, success_response
+from foundation.tasks import run_owned_thread
 from foundation.uploads import save_upload_to_path
 
 from .evidence_bundle import retrieve_personal_bundle
@@ -721,7 +722,7 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
             report_upload("finalizing", 95)
             if policy_import:
                 try:
-                    await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
+                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
                 except (OSError, sqlite3.Error, ValueError):
                     finish_upload("partial")
                     return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
@@ -773,7 +774,7 @@ async def upload_doc_file(
         report_upload("finalizing", 95)
         if policy_import and doc.get("import_status") != "existing_version":
             try:
-                await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
+                await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
             except (OSError, sqlite3.Error, ValueError):
                 finish_upload("partial")
                 return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})

@@ -58,8 +58,13 @@ async function api(path, options) {
     return result.data;
 }
 
-async function loadProfiles() {
-    const data = await api('/api/automation/profiles?enabled_only=true');
+async function loadProfiles({signal} = {}) {
+    return withAtsRead('profiles', signal, readProfiles);
+}
+
+async function readProfiles(signal) {
+    const data = await api('/api/automation/profiles?enabled_only=true', {signal});
+    if (signal.aborted) return false;
     atsProfiles = data.items || [];
     refreshHistoryFilterOptions();
     const select = qs('automation-profile');
@@ -161,18 +166,28 @@ function registeredWorkspaces(server) {
         && String(source.repo_root || '').startsWith(root + '/')
         && !String(source.repo_root).split('/').includes('..')).map(source => source.repo_root))];
 }
-async function refreshRegisteredBuildWorkspaces() {
-    const sources = await api('/api/sdk/manage/sources');
+async function refreshRegisteredBuildWorkspaces({signal} = {}) {
+    return withAtsRead('registered-build-sources', signal, readRegisteredBuildWorkspaces);
+}
+
+async function readRegisteredBuildWorkspaces(signal) {
+    const sources = await api('/api/sdk/manage/sources', {signal});
+    if (signal.aborted) return false;
     registeredBuildSources = Array.isArray(sources?.sources) ? sources.sources : [];
     const select = qs('build-workspace');
     const values = [...select.options].map(option => option.value).filter(Boolean);
     renderBuildWorkspaces([...new Set([...values, ...registeredWorkspaces(selectedBuildServer())])], select.value);
 }
-async function loadBuildConfig() {
+async function loadBuildConfig({signal} = {}) {
+    return withAtsRead('build-config', signal, readBuildConfig);
+}
+
+async function readBuildConfig(signal) {
     const [servers, templates, sources] = await Promise.all([
-        api('/api/build/servers'), api('/api/build/templates?enabled_only=true'),
-        api('/api/sdk/manage/sources').catch(() => ({sources: []})),
+        api('/api/build/servers', {signal}), api('/api/build/templates?enabled_only=true', {signal}),
+        api('/api/sdk/manage/sources', {signal}).catch(() => ({sources: []})),
     ]);
+    if (signal.aborted) return false;
     registeredBuildSources = Array.isArray(sources?.sources) ? sources.sources : [];
     buildServers = servers.items || [];
     buildTemplates = templates.items || [];

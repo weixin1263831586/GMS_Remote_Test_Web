@@ -379,3 +379,41 @@ def test_async_command_cancel_waits_for_cooperative_channel_cleanup():
         assert channel.close_calls == 1
 
     asyncio.run(run())
+
+
+def test_stream_cancel_during_recv_drains_before_channel_close():
+    import threading
+
+    entered, proceed = threading.Event(), threading.Event()
+
+    class DelayedReceive(_EndlessOutputChannel):
+        def recv(self, size):
+            entered.set()
+            assert proceed.wait(5)
+            assert self.close_calls == 0
+            return super().recv(size)
+
+    channel = DelayedReceive()
+
+    async def run():
+        async def log(*_args):
+            pass
+
+        task = asyncio.create_task(SSHExecutor().run_stream(_FakeSSH(channel), "fake", log, timeout=5))
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+            assert channel.close_calls == 0
+        finally:
+            proceed.set()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("cancelled stream returned normally")
+        assert channel.close_calls == 1
+
+    asyncio.run(run())

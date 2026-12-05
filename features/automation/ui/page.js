@@ -293,7 +293,7 @@ async function loadAll(silent = false) {
     return loadAtsData(silent, false);
 }
 
-async function loadAtsData(silent, initial) {
+async function loadAtsData(silent, initial, signal) {
     const failures = [];
     const pane = activeWorkflowPane;
     const current = () => window.GmsEmbeddedWorkspace.isVisible() && activeWorkflowPane === pane;
@@ -302,12 +302,15 @@ async function loadAtsData(silent, initial) {
             if (result.status === 'rejected') failures.push(result.reason?.message || String(result.reason));
             else if (result.value === false) failures.push('部分数据读取失败');
         }
+        signal?.throwIfAborted();
     }
     if (initial) {
-        await settle([loadDashboard(), loadBuildConfig(), loadClusterWorkers(), loadWorkerStatus(), loadOpsStatus()]);
-        await settle([loadTestSuitesForAutomation()]);
-        await settle([loadDevices(false), loadProfiles(), loadRuns(), loadBuildJobs()]);
-        await settle([applyAutomationWorkspaceContext(atsWorkspaceContext)]);
+        const options = {signal};
+        signal.throwIfAborted();
+        await settle([loadDashboard(options), loadBuildConfig(options), loadClusterWorkers(options), loadWorkerStatus(options), loadOpsStatus(options)]);
+        await settle([loadTestSuitesForAutomation(options)]);
+        await settle([loadDevices(false, options), loadProfiles(options), loadRuns(options), loadBuildJobs(options)]);
+        await settle([applyAutomationWorkspaceContext(atsWorkspaceContext, false, options)]);
     } else {
         await settle([loadWorkerStatus(), loadOpsStatus()]);
         if (!current()) return;
@@ -334,8 +337,8 @@ async function loadAtsData(silent, initial) {
         if (current() && activeWorkflowPane === 'events' && selectedRunId) await settle([loadRuns(), refreshSelectedEvents()]);
         if (!current()) return;
     }
-    if (activeWorkflowPane === 'plans') await settle([loadTestPlans()]);
-    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents(), loadOpsDisk()]);
+    if (activeWorkflowPane === 'plans') await settle([loadTestPlans({signal})]);
+    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents({signal}), loadOpsDisk({signal})]);
     if (!initial && !current()) return;
     if (failures.length) {
         if (initial) throw new Error(failures.join('；'));
@@ -391,6 +394,9 @@ function syncAutomationAutoRefresh(event) {
         automationRefreshInterval = null;
         return;
     }
+    if (!atsInitialFlight && document.documentElement.dataset.initialDataState === 'cancelled') {
+        startAtsInitialData();
+    }
     automationRefreshInterval ??= window.gmsStartPolling(refreshAutomationActivity, {
         interval: 8000, immediate: automationRefreshStarted
     });
@@ -426,15 +432,22 @@ function startAtsInitialData() {
     const refresh = document.querySelector('.ats-actions [data-click="loadAll"]');
     createActions.forEach(button => { button.disabled = true; });
     if (refresh) refresh.disabled = true;
-    const pending = window.GmsEmbeddedWorkspace.trackInitialData(loadAtsData(true, true));
+    const signal = atsReads.begin('initial');
+    const pending = window.GmsEmbeddedWorkspace.trackInitialData(loadAtsData(true, true, signal));
     atsInitialFlight = pending.then(() => {
         createActions.forEach(button => { button.disabled = false; });
         focusRunFromDeepLink();
     }, error => {
-        toast('初始化未完成，请刷新重试：' + error.message);
+        if (!signal.aborted) toast('初始化未完成，请刷新重试：' + error.message);
     }).finally(() => {
+        atsReads.finish('initial', signal);
         atsInitialFlight = null;
         if (refresh) refresh.disabled = false;
+        if (signal.aborted && !window.GmsDocumentAbort.signal.aborted && window.GmsEmbeddedWorkspace.isVisible()) {
+            queueMicrotask(() => {
+                if (!atsInitialFlight && document.documentElement.dataset.initialDataState === 'cancelled') startAtsInitialData();
+            });
+        }
     });
     return atsInitialFlight;
 }
