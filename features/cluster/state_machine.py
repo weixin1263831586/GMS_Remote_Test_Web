@@ -37,6 +37,38 @@ CLUSTER_JOB = register_task_kind(TaskKindContract(
 ))
 
 
+# Worker commands keep their own delivery machine. Firmware flashing, AOA,
+# screenshots and every other device action run as one of these commands, so
+# their lifecycle is this contract; a late acknowledgement after a re-queue is
+# reconciliation in the ack handler, not a forward transition.
+DEVICE_COMMAND = register_task_kind(TaskKindContract(
+    kind="device_command",
+    transitions={
+        "queued": {"delivered", "cancelled"},
+        # An unacknowledged poll is re-queued; a remote Worker may report
+        # running or a terminal state straight after delivery.
+        "delivered": {"queued", "accepted", "running", "completed", "failed", "cancelled"},
+        "accepted": {"running", "completed", "failed", "cancelled"},
+        "running": {"completed", "failed", "cancelled"},
+        "completed": set(),
+        "failed": set(),
+        "cancelled": set(),
+    },
+    phases={
+        "queued": TaskPhase.QUEUED,
+        "delivered": TaskPhase.QUEUED,
+        "accepted": TaskPhase.RUNNING,
+        "running": TaskPhase.RUNNING,
+        "completed": TaskPhase.SUCCEEDED,
+        "failed": TaskPhase.FAILED,
+        "cancelled": TaskPhase.CANCELLED,
+    },
+    terminal=frozenset({"completed", "failed", "cancelled"}),
+    resumable=frozenset({"delivered"}),
+    cancellable=frozenset({"queued", "delivered", "accepted", "running"}),
+))
+
+
 class InvalidJobTransitionError(ValueError):
     pass
 

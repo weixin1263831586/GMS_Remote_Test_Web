@@ -7,6 +7,7 @@ from dataclasses import asdict
 from urllib.parse import urlsplit
 
 from foundation.redaction import redact_sensitive_text
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind
 from foundation.timestamps import utc_iso_offset as utc_now
 
 from . import mainline_records as mr
@@ -18,6 +19,24 @@ from .parsing import stable_hash
 from .repository import connect
 from .sources import MAINLINE, select_sources
 from .update_records import bulletin_detail_coverage, record_change, sync_source
+
+
+# An update-center scan keeps the same machine as the radar scan: a run that
+# stopped without completing is reported as interrupted, never as a success.
+GMS_UPDATE_SCAN = register_task_kind(TaskKindContract(
+    kind='gms_update_scan',
+    transitions={'running': {'completed', 'partial', 'failed', 'interrupted'}},
+    phases={
+        'running': TaskPhase.RUNNING,
+        'completed': TaskPhase.SUCCEEDED,
+        'partial': TaskPhase.PARTIAL,
+        'failed': TaskPhase.FAILED,
+        'interrupted': TaskPhase.FAILED,
+    },
+    terminal=frozenset({'completed', 'partial', 'failed', 'interrupted'}),
+    resumable=frozenset({'running'}),
+    cancellable=frozenset({'running'}),
+))
 
 
 # Bump whenever parser semantics change. A new parser is a reindex, not

@@ -11,6 +11,7 @@ from typing import Any, TypedDict
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
 from foundation.log_setup import request_correlation
+from foundation.task_lifecycle import is_terminal
 from foundation.timestamps import utc_iso, utc_now
 
 from ..state_machine import InvalidJobTransitionError
@@ -563,10 +564,10 @@ class ClusterCommandRepositoryMixin:
                 return None
             current_status = current["status"]
             incoming_status = data["status"]
-            terminal = {"completed", "failed", "cancelled"}
+            terminal_status = is_terminal("device_command", current_status)
             progress_rank = {"queued": 0, "delivered": 1, "accepted": 2, "running": 3}
             if (
-                current_status in terminal
+                terminal_status
                 or progress_rank.get(incoming_status, 4)
                 < progress_rank.get(current_status, 0)
             ):

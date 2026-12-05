@@ -8,6 +8,7 @@ import features.build.models
 import features.cluster.state_machine
 import features.diagnosis.repository
 import features.gms.radar.repository
+import features.gms.scanner
 import features.knowledge.upload_progress
 import features.redmine.evidence.store
 import features.redmine.repository.schema
@@ -27,8 +28,9 @@ from foundation.task_lifecycle import (
 class RegisteredContractTests(unittest.TestCase):
     def test_every_business_kind_declares_one_contract(self):
         self.assertTrue(
-            {"apk_analysis", "automation_run", "build_job", "cluster_job", "diagnosis", "evidence_snapshot",
-             "radar_scan", "redmine_scan", "suite_transfer", "knowledge_import"} <= set(registered_task_kinds())
+            {"apk_analysis", "automation_run", "build_job", "cluster_job", "device_command", "diagnosis",
+             "evidence_snapshot", "gms_update_scan", "radar_scan", "redmine_scan", "suite_transfer",
+             "knowledge_import"} <= set(registered_task_kinds())
         )
 
     def test_common_phases_cover_every_kind(self):
@@ -51,6 +53,17 @@ class RegisteredContractTests(unittest.TestCase):
         self.assertTrue(is_terminal("radar_scan", "partial"))
         self.assertFalse(can_resume("automation_run", "completed"))
         self.assertTrue(can_resume("automation_run", "testing"))
+
+    def test_device_commands_and_update_scans_follow_their_machines(self):
+        self.assertIs(common_phase("device_command", "delivered"), TaskPhase.QUEUED)
+        self.assertTrue(validate_transition("device_command", "delivered", "running"))
+        self.assertFalse(validate_transition("device_command", "queued", "completed"))
+        self.assertTrue(is_terminal("device_command", "cancelled"))
+        self.assertTrue(can_cancel("device_command", "running"))
+        self.assertFalse(can_cancel("device_command", "completed"))
+        self.assertTrue(validate_transition("gms_update_scan", "running", "interrupted"))
+        self.assertFalse(validate_transition("gms_update_scan", "interrupted", "completed"))
+        self.assertIs(common_phase("gms_update_scan", "partial"), TaskPhase.PARTIAL)
 
     def test_global_terminal_targets_stay_reachable(self):
         run = task_kind("automation_run")
