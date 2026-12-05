@@ -303,6 +303,61 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+
+    def test_compact_suite_list_uses_shared_two_line_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({"width": 1792, "height": 856})
+            metrics = page.evaluate("""async () => {
+                await document.fonts.ready;
+                const root = document.getElementById('page-test-suites');
+                const list = document.getElementById('suite-browser-list');
+                const pages = [...document.querySelectorAll('.main-container > .page-content')];
+                const active = pages.map(el => el.classList.contains('active'));
+                const oldNodes = [...list.childNodes];
+                const oldCache = _browserSuitesCache;
+                try {
+                    pages.forEach(el => el.classList.toggle('active', el === root));
+                    _browserSuitesCache = Array.from({length:9}, (_,i) => ({
+                        test_type: 'cts', version: '17_r' + i,
+                        tools_path: '/home/hcq/GMS-Suite/android-cts-17_r' + i + '/android-cts/tools',
+                        binary: 'cts-tradefed'
+                    }));
+                    renderTestSuiteBrowserList();
+                    const rows = [...list.querySelectorAll('.ui-compact-list-item')];
+                    const rect = el => el.getBoundingClientRect();
+                    const style = el => getComputedStyle(el);
+                    return {count: rows.length, inset: style(list).padding,
+                        gap: style(list).gap, width: rect(list).width,
+                        rows: rows.map((row,i) => ({
+                            height: rect(row).height, padding: style(row).padding,
+                            gap: i ? rect(row).top - rect(rows[i-1]).bottom : null,
+                            text: [...row.querySelectorAll('.ui-compact-list-copy > *')].map(el => ({
+                                height: rect(el).height, font: style(el).fontSize, nowrap: style(el).whiteSpace
+                            }))
+                        }))};
+                } finally {
+                    _browserSuitesCache = oldCache;
+                    list.replaceChildren(...oldNodes);
+                    pages.forEach((el,i) => el.classList.toggle('active',active[i]));
+                }
+            }""")
+            self.assertEqual(metrics["count"], 9, metrics)
+            self.assertEqual(metrics["inset"], "4px", metrics)
+            self.assertEqual(metrics["gap"], "4px", metrics)
+            for row in metrics["rows"]:
+                self.assertAlmostEqual(row["height"], 44, delta=1, msg=str(row))
+                self.assertEqual(row["padding"], "4px", row)
+                if row["gap"] is not None:
+                    self.assertAlmostEqual(row["gap"], 4, delta=1)
+                for line in row["text"]:
+                    self.assertEqual(line["font"], "12px", row)
+                    self.assertEqual(line["nowrap"], "nowrap", row)
+                    self.assertAlmostEqual(line["height"], 16, delta=1)
+        finally:
+            page.close()
+
     def test_all_shell_headers_reserve_control_height_without_frame_overlap(self):
         page = self.new_page()
         evidence = {}

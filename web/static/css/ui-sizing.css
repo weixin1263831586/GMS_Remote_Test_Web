@@ -29,6 +29,11 @@
     --ui-status-padding-inline: 6px;
     --ui-workspace-toolbar-height: 36px;
     --ui-workspace-navigation-width: 250px;
+    --ui-compact-list-item-height: 44px;
+    --ui-compact-list-inset: var(--ui-spacing-xs);
+    --ui-compact-list-gap: var(--ui-spacing-xs);
+    --ui-compact-list-content-gap: 6px;
+    --ui-compact-list-line-gap: 2px;
     --ui-workspace-aside-min: 305px;
     --ui-workspace-aside-max: 350px;
 

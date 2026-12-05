@@ -477,6 +477,25 @@ class UiSizingContractTests(unittest.TestCase):
                          "typography/shell-workspaces.css"):
             self.assertNotIn(".log-tab-btn", (CSS / filename).read_text(encoding="utf-8"))
 
+
+    def test_compact_list_geometry_is_shared_by_suite_and_agent(self):
+        shared = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in ("ui-compact-list", "ui-compact-list-item", "ui-compact-list-copy"):
+            self.assertIn("." + role + " {", shared)
+        self.assertIn("min-height: var(--ui-compact-list-item-height);", shared)
+        for html, js in (("test-suites.html", "test-suite-browser.js"),
+                         ("agent.html", "conversational-agent.js")):
+            self.assertIn("ui-compact-list", (ROOT / "web/shell/pages" / html).read_text(encoding="utf-8"))
+            source = (ROOT / "web/static/js/pages" / js).read_text(encoding="utf-8")
+            for role in ("ui-compact-list-item", "ui-compact-list-copy"):
+                self.assertIn(role, source)
+        for filename, selectors in (("other-workspaces.css", ("suite-suite-item", "suite-browser-list", "suite-suite-path")),
+                                    ("common-layout.css", ("suite-suite-item",)),
+                                    ("workspace-panels.css", ("agent-session-item", "agent-session-main", "agent-session-list"))):
+            for _, selector, body, _ in _css_leaf_rules((CSS / filename).read_text(encoding="utf-8")):
+                if any(name in selector for name in selectors):
+                    self.assertNotRegex(body, r"(?:^|;)\s*(?:min-height|height|padding(?:-[\w-]+)?|margin(?:-[\w-]+)?|gap)\s*:", selector)
+
     def test_workspace_sidebar_roles(self):
         for filename, selector in (
             ("workspace-panels.css", ".agent-layout.agent-layout-with-sessions"),
@@ -539,6 +558,9 @@ class UiSizingContractTests(unittest.TestCase):
             "tab-height": 42,
             "tab-height-narrow": 38,
             "workspace-navigation-width": 250,
+            "compact-list-item-height": 44,
+            "compact-list-content-gap": 6,
+            "compact-list-line-gap": 2,
             "workspace-aside-min": 305,
             "workspace-aside-max": 350,
             "segmented-inner-height": 26,

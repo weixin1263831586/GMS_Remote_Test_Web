@@ -496,7 +496,7 @@ function renderTestSuiteBrowserList() {
     listEl.innerHTML = '';
     suites.forEach(suite => {
         const row = document.createElement('div');
-        row.className = `suite-suite-item ${suite.tools_path === state.suiteBrowser.selectedSuitePath ? 'active' : ''}`;
+        row.className = `suite-suite-item ui-compact-list-item ${suite.tools_path === state.suiteBrowser.selectedSuitePath ? 'active' : ''}`;
         row.dataset.suitePath = suite.tools_path;
 
         const badge = document.createElement('span');
@@ -508,7 +508,7 @@ function renderTestSuiteBrowserList() {
         badge.dataset.type = suiteTypeColorKey(displayType);
 
         const main = document.createElement('div');
-        main.className = 'suite-suite-main';
+        main.className = 'suite-suite-main ui-compact-list-copy';
         main.innerHTML = `
             <div class="suite-suite-name">${escapeHtml(getSuiteDisplayName(suite))}</div>
             <div class="suite-suite-path">${escapeHtml(getSuiteReleasePath(suite))}</div>

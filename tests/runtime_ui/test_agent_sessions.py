@@ -301,6 +301,11 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.evaluate("switchPage('agent', null)")
             expect(page.locator(".agent-session-item")).to_have_count(3)
+            rows = page.locator(".agent-session-item").all()
+            for row in rows:
+                self.assertAlmostEqual(row.bounding_box()["height"], 44, delta=1)
+                self.assertEqual(row.evaluate("el => getComputedStyle(el).padding"), "4px")
+            self.assertAlmostEqual(rows[1].bounding_box()["y"] - rows[0].bounding_box()["y"], 48, delta=1)
             # 目录按 updated_at 倒序：running 会话最新在前。
             first_title = page.locator(".agent-session-item").first.locator(".agent-session-title")
             expect(first_title).to_have_text("跑 CtsWifiTestCases 并 retry")

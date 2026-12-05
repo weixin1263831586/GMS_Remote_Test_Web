@@ -326,6 +326,60 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     background: var(--card-bg);
     box-shadow: none;
 }
+/* Compact navigation cards: two single-line text rows, optional badge/action.
+   Keep geometry separate from business-specific selected/status colors. */
+.ui-compact-list {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-compact-list-gap);
+    padding: var(--ui-compact-list-inset);
+}
+.ui-compact-list-item {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    min-width: 0;
+    min-height: var(--ui-compact-list-item-height);
+    gap: var(--ui-compact-list-content-gap);
+    margin: 0;
+    padding: var(--ui-compact-list-inset);
+    border: 1px solid var(--border-color);
+    border-radius: var(--ui-radius-card);
+}
+.ui-compact-list-copy {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    gap: var(--ui-compact-list-line-gap);
+}
+.ui-compact-list-copy > * {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+button.ui-compact-list-copy {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.ui-compact-list-action {
+    flex: 0 0 auto;
+    width: var(--ui-control-height-dense);
+    height: var(--ui-control-height-dense);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
 /* Shared stacked workspace: framed toolbar, content and optional subpanels. */
 .ui-workspace-stack:not([hidden]) {
     display: flex;

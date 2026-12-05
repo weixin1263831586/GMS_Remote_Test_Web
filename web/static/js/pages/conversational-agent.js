@@ -951,8 +951,8 @@ function renderAgentSessionDirectory() {
         const active = item.session_id === agentSessionId;
         const time = formatAgentTime(item.updated_at) || formatAgentTime(item.created_at);
         return `
-            <div class="agent-session-item${active ? ' active' : ''}${item.active ? ' live' : ''}">
-                <button type="button" class="agent-session-main" data-click="switchAgentSession"
+            <div class="agent-session-item ui-compact-list-item${active ? ' active' : ''}${item.active ? ' live' : ''}">
+                <button type="button" class="agent-session-main ui-compact-list-copy" data-click="switchAgentSession"
                     data-a0="${escapeJsAttr(item.session_id)}" title="${escapeHtml(item.title)}">
                     <span class="agent-session-title">${escapeHtml(item.title || '未命名会话')}</span>
                     <span class="agent-session-meta">
@@ -960,7 +960,7 @@ function renderAgentSessionDirectory() {
                         <span class="agent-session-time">${escapeHtml(time)}</span>
                     </span>
                 </button>
-                <button type="button" class="agent-session-delete" data-click="deleteAgentSessionItem"
+                <button type="button" class="agent-session-delete ui-compact-list-action" data-click="deleteAgentSessionItem"
                     data-a0="${escapeJsAttr(item.session_id)}" title="删除会话" aria-label="删除会话">${GmsUi.icon('trash')}</button>
             </div>
         `;
