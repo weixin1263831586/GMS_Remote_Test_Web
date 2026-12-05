@@ -1233,32 +1233,11 @@ select option {
 }
 
 /* ==================== Responsive ==================== */
-@media (max-width: 1400px) {
-    .input-container {
-        grid-template-columns: 1fr 1fr;
-    }
-
-    .right-frame {
-        grid-column: 1 / -1;
-        display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
-        gap: 5px;
-    }
-}
-
 @media (max-width: 1024px) {
     .middle-row {
         grid-template-columns: 1fr;
     }
 
-    .input-container {
-        grid-template-columns: 1fr;
-    }
-
-    .right-frame {
-        display: flex;
-        flex-direction: column;
-    }
 }
 
 
