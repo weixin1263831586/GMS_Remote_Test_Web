@@ -20,6 +20,7 @@ from features.auth import (
     require_permission,
 )
 from features.retrieval import embedding_configuration_issue
+from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.responses import error_response, success_response
 
@@ -170,7 +171,7 @@ def reindex_external(request: Request):
         return error_response(str(exc), 409)
     except Exception as exc:
         logger.warning("external knowledge reindex failed: %s", exc)
-        return error_response("外部知识索引重建失败", 502)
+        return ApiError.dependency_unavailable("外部知识索引重建失败").to_response()
     return success_response(data=data, message="External knowledge reindex complete")
 
 
@@ -196,7 +197,7 @@ def approve_external_revision(request: Request):
         return error_response(str(exc), 409)
     except Exception as exc:
         logger.warning("external knowledge revision approval failed: %s", exc)
-        return error_response("批准 revision 失败", 502)
+        raise  # approval is a state change; let handle_api_errors classify the fault
     return success_response(data=data, message="Revision approved; run reindex to apply")
 
 
@@ -294,7 +295,7 @@ def sync_web_source(request: Request, source_id: str):
         data = WebKnowledgeProvider().sync(source_id)
     except Exception as exc:
         logger.warning("Web knowledge synchronization failed: %s", type(exc).__name__)
-        return error_response("知识源同步失败；请检查网址、访问权限和文档格式，已有索引未覆盖", 502)
+        return ApiError.dependency_unavailable("知识源同步失败；请检查网址、访问权限和文档格式，已有索引未覆盖").to_response()
     return success_response(data=data)
 
 
@@ -323,7 +324,7 @@ def sync_semantic_index(request: Request, source_id: str, batch_size: int = Quer
         result = WebKnowledgeProvider().sync_semantic(source_id, batch_size=batch_size)
     except Exception as exc:
         logger.warning("Local semantic index synchronization failed: %s", type(exc).__name__)
-        return error_response("本地语义索引未完成，请检查模型配置和网页知识来源", 502)
+        return ApiError.dependency_unavailable("本地语义索引未完成，请检查模型配置和网页知识来源").to_response()
     return success_response(data=result)
 
 
@@ -358,7 +359,7 @@ def sync_wiki_semantic_index(request: Request, batch_size: int = Query(128, ge=1
         return success_response(data=provider.sync_semantic(batch_size=batch_size))
     except Exception as exc:
         logger.warning("Wiki semantic index synchronization failed: %s", type(exc).__name__)
-        return error_response("语义索引未完成，请检查本地模型及已批准的 Wiki 索引", 502)
+        return ApiError.dependency_unavailable("语义索引未完成，请检查本地模型及已批准的 Wiki 索引").to_response()
 
 
 class PartnerGrantRequest(BaseModel):

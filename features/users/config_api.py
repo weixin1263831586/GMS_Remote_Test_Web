@@ -227,7 +227,7 @@ async def update_external_services_config(
     external = dict(config_manager.load_config().get("external_services") or {})
     external["gms_assistant_url"] = url
     if not config_manager.update_runtime_config({"external_services": external}):
-        return error_response("保存 GMS助手配置失败", status_code=500)
+        return ApiError.dependency_unavailable("保存 GMS助手配置失败").to_response()
     return success_response({"gms_assistant_url": url})
 
 @router.get("/api/config/read")
@@ -352,7 +352,7 @@ async def update_config(
     if config_manager.update_runtime_config(runtime_updates):
         return success_response()
     else:
-        return error_response("保存配置失败", status_code=500)
+        return ApiError.dependency_unavailable("保存配置失败").to_response()
 
 
 # ==================== Client SSH Credentials ====================
@@ -408,7 +408,7 @@ async def upsert_client_ssh_credential(
 
     if config_manager.upsert_device_host_password(device_host, password):
         return success_response(message="凭据已保存")
-    return error_response("保存凭据失败", status_code=500)
+    return ApiError.dependency_unavailable("保存凭据失败").to_response()
 
 
 @router.delete("/api/config/client-ssh-credentials")
@@ -427,7 +427,7 @@ async def delete_client_ssh_credential(
     # （user@host 拆分与匹配都在 ConfigManager 内部完成。）
     if config_manager.delete_client_ssh_credential(device_host):
         return success_response(message="凭据已删除")
-    return error_response("删除凭据失败", status_code=500)
+    return ApiError.dependency_unavailable("删除凭据失败").to_response()
 
 
 # ==================== Static Routes ====================
@@ -517,7 +517,7 @@ async def update_static_routes_config(
 
     payload = {'enabled': next_enabled, 'routes': routes}
     if not config_manager.update_runtime_config({'static_routes': payload}):
-        return error_response("保存路由配置失败", status_code=500)
+        return ApiError.dependency_unavailable("保存路由配置失败").to_response()
     config_manager.invalidate_cache()
 
     applied = apply_static_routes({'static_routes': payload})

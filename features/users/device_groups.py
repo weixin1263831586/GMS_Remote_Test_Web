@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from foundation.cluster_port import ClusterServiceContract
+from foundation.error_model import ApiError
 from foundation.private_config import atomic_write_json
 from foundation.responses import error_response, success_response
 
@@ -341,7 +342,7 @@ def _mutate_device_groups_locked(
             return invalid
 
     if not save_device_groups(username, groups):
-        return error_response('保存设备分组失败', status_code=500)
+        return ApiError.dependency_unavailable('保存设备分组失败').to_response()
     return success_response({'groups': groups})
 
 

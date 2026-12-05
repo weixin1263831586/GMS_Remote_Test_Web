@@ -17,13 +17,13 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
 
 from features.auth import (
     require_human_principal,
     require_role_when_auth_required,
 )
 from features.users import owner_id_from_request
+from foundation.error_model import ApiError
 
 from .api import (
     _clear_stats_caches,
@@ -154,7 +154,6 @@ async def add_org_member(
         )
         if not config_manager.save_redmine_dashboard_config(
                 denormalize_redmine_dashboard_config(dashboard_cfg)):
-            return JSONResponse(status_code=500, content={
-                "success": False, "error": "failed to save department membership"})
+            return ApiError.dependency_unavailable("failed to save department membership").to_response()
         _clear_stats_caches()
     return {"success": True, "data": result}

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 
 from features.users import owner_id_from_request
 from foundation.config import TOOLS_DATA_FILE
+from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.private_config import write_private_json
 from foundation.responses import error_response
@@ -134,7 +135,7 @@ async def save_user_tools(request: Request):
             logger.info(f"[ToolsData] Saved tools data for {client_id}")
             return JSONResponse(content={'success': True})
         else:
-            return error_response('Failed to save tools data', status_code=500)
+            return ApiError.dependency_unavailable('Failed to save tools data').to_response()
 
     except Exception:
         logger.exception("[ToolsData] Error in save_user_tools")
@@ -221,7 +222,7 @@ async def sync_user_tools(request: Request):
 
         if use_local:
             if not _save_user_tools_entry(all_tools_data, client_id, local_tools, request):
-                return error_response('Failed to save tools data', status_code=500)
+                return ApiError.dependency_unavailable('Failed to save tools data').to_response()
             merged_tools = local_tools
             source = 'local'
             last_updated = all_tools_data.get(client_id, {}).get('last_updated')

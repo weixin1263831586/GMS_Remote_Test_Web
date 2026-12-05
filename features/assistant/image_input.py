@@ -12,6 +12,7 @@ from PIL import Image, ImageOps
 
 from features.kkagent import UniversalAIAnalyzer
 from features.users import runtime as users_runtime
+from foundation.error_model import ApiError
 from foundation.responses import error_response, success_response
 
 from .session_log import _append_message, _append_step, _persist_transcript, session_payload, update_step
@@ -116,7 +117,7 @@ async def analyze_image_turn(session: dict, message: str, values: list[str]):
                 return error_response("图片分析已取消", 409)
             if not result.get("success"):
                 update_step(session, step_id, "error", "视觉模型调用失败")
-                return error_response("视觉模型调用失败，请检查模型配置或重试；图片未转发到其他模型", 502)
+                return ApiError.dependency_unavailable("视觉模型调用失败，请检查模型配置或重试；图片未转发到其他模型").to_response()
             try:
                 attachments = save_session_images(session, images)
             except (OSError, ValueError):

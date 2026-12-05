@@ -22,6 +22,7 @@ from features.auth import require_elevated_admin, require_human_principal, requi
 from features.kkagent import model_catalog_fingerprint
 from features.retrieval import embedding_configuration_issue
 from foundation.document_parser import DocumentParseError, document_api_error
+from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response, success_response
@@ -636,7 +637,7 @@ async def sync_personal_semantic(request: Request, batch_size: int = Query(128, 
         result = await asyncio.to_thread(
             lambda: PersonalSemantic(_service.store, owner).sync(batch_size=batch_size))
     except Exception:
-        return error_response("知识空间语义索引未完成，请检查本地模型配置", 502)
+        return ApiError.dependency_unavailable("知识空间语义索引未完成，请检查本地模型配置").to_response()
     return success_response(data=result)
 
 

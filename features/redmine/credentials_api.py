@@ -15,6 +15,7 @@ from features.redmine.api import (
     _owner_id_from_request,
     get_redmine_config_for_request,
 )
+from foundation.error_model import ApiError
 
 
 router = APIRouter(prefix="/api/redmine-agent")
@@ -77,11 +78,11 @@ async def save_credentials(request: Request):
         return JSONResponse(status_code=400, content={"success": False, "error": "需要用户名/密码或 API Key"})
     manager = get_redmine_config_for_request(request)
     if username and password and not manager.save_redmine_credentials(username, password):
-        return JSONResponse(status_code=500, content={"success": False, "error": "保存凭据失败"})
+        return ApiError.dependency_unavailable("保存凭据失败").to_response()
     # An omitted or empty value leaves the saved API Key unchanged.
     # Deletion needs a dedicated explicit operation, not an empty form field.
     if api_key and not getattr(manager, "save_redmine_api_key", lambda _k: False)(api_key):
-        return JSONResponse(status_code=500, content={"success": False, "error": "保存 API Key 失败"})
+        return ApiError.dependency_unavailable("保存 API Key 失败").to_response()
     redmine_api._clear_stats_caches()
     _audit_credentials_write(request, user)
     return {"success": True}

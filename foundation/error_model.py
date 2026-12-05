@@ -33,6 +33,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from foundation.log_setup import request_correlation
 
@@ -52,6 +53,21 @@ API_ERROR_CODES: dict[str, int] = {
     'DEPENDENCY_UNAVAILABLE': 503,
     'DEPENDENCY_TIMEOUT': 504,
 }
+
+
+# 状态码 → 统一错误码（API_ERROR_CODES 的反向表）。失败 envelope 始终带 code，
+# 调用方按 code 而不是文案分支；同一状态码有多个语义码时取最通用的一个，
+# 路由若需要更精确的语义应直接构造 ApiError。
+_DEFAULT_CODE_BY_STATUS = {status: code for code, status in API_ERROR_CODES.items()}
+assert len(_DEFAULT_CODE_BY_STATUS) == len(API_ERROR_CODES), "several codes share one status"
+
+
+def error_code_for_status(status_code: int) -> str:
+    """Return the shared error code a bare status code maps to."""
+    return _DEFAULT_CODE_BY_STATUS.get(int(status_code)) or (
+        "INTERNAL_ERROR" if status_code >= 500 else "MALFORMED_REQUEST"
+    )
+
 
 
 @dataclass(frozen=True)
@@ -202,6 +218,23 @@ def register_api_error_handler(app: FastAPI) -> None:
     ) -> JSONResponse:
         """Keep FastAPI's validation status and expose the shared error envelope."""
         return ApiError.invalid_semantics(format_validation_errors(exc.errors())).to_response()
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        """Infrastructure failures raised as HTTPException carry the shared envelope.
+
+        A 5xx raised from a service layer that has no ApiError in scope still
+        has to tell agents 502 (remote Worker/SSH) from 503 (dependency) and
+        504 (timeout); FastAPI's bare ``{"detail"}`` body has no ``code``. A
+        ``detail`` that is already a dict is a structured payload and passes
+        through unchanged, as do 4xx responses.
+        """
+        status, detail = exc.status_code, exc.detail
+        if status < 500 or not isinstance(detail, str):
+            # Client errors and structured payloads keep FastAPI's own shape.
+            return JSONResponse(status_code=status, content={"detail": detail}, headers=exc.headers)
+        payload = {"success": False, "error": detail, "code": error_code_for_status(status), "detail": detail}
+        return JSONResponse(status_code=status, content=payload, headers=exc.headers)
 
 
 
