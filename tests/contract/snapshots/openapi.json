@@ -2745,6 +2745,12 @@
             "title": "Module",
             "type": "string"
           },
+          "report_id": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Report Id",
+            "type": "string"
+          },
           "report_name": {
             "default": "",
             "title": "Report Name",
@@ -7764,7 +7770,7 @@
     },
     "/api/burn/gsi": {
       "post": {
-        "description": "GSI burning using run_GSI_Burn.sh script.",
+        "description": "Finish an accepted burn even if its HTTP response is abandoned.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24052,7 +24058,7 @@
     },
     "/api/reports/diagnose": {
       "post": {
-        "description": "Diagnose one report failure and locate matching suite APK/JAR source.",
+        "description": "Expose the shared diagnosis service through the existing API envelope.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24084,6 +24090,43 @@
           }
         },
         "summary": "Diagnose Report Failure"
+      }
+    },
+    "/api/reports/diagnosis/{diagnosis_id}": {
+      "get": {
+        "description": "Read a historical receipt, with current report permission rechecked.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "diagnosis_id",
+            "required": true,
+            "schema": {
+              "title": "Diagnosis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Report Diagnosis Receipt"
       }
     },
     "/api/reports/download": {

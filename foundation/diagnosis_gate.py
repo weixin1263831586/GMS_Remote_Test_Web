@@ -78,7 +78,7 @@ def confirmed_source_errors(gate: dict[str, Any], result: dict[str, Any] | None)
                 set(binding.get("evidence_ids") or []) & reproducible_ids
                 for binding in bindings
             )
-            if reproducible_ids and bindings and not bound_to_reproducible:
+            if not bound_to_reproducible:
                 errors.append(
                     "root_cause_type=confirmed claims evidence but none of the "
                     "cited evidence references the reproducible source call; "

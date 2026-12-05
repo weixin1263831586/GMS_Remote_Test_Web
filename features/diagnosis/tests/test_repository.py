@@ -38,3 +38,21 @@ def test_startup_reconciliation_only_closes_unfinished_receipts(tmp_path):
     assert restarted.reconcile_interrupted() == 0
     with pytest.raises(ValueError):
         restarted.finish(interrupted, "owner-a", "actor-a", "completed", {})
+
+
+def test_expired_lease_cannot_publish_or_renew(tmp_path):
+    from foundation.database import connect_sqlite
+
+    path = tmp_path / "diagnosis" / "runs.sqlite3"
+    repo = DiagnosisRepository(path)
+    key = repo.begin("owner", "actor", "report")
+    assert repo.renew(key, "owner", "actor")
+    assert not repo.renew(key, "owner", "other")
+    with connect_sqlite(path) as conn:
+        conn.execute("UPDATE diagnosis_leases SET expires_at=0 WHERE diagnosis_id=?", (key,))
+    assert not repo.renew(key, "owner", "actor")
+    with pytest.raises(ValueError):
+        repo.finish(key, "owner", "actor", "completed", {})
+    receipt = repo.get(key, "owner", "actor")
+    assert receipt["status"] == "failed"
+    assert receipt["result"]["reason"] == "lease_expired"

@@ -11,7 +11,7 @@ from features.sdk import search_indexed_source
 from foundation.config import settings
 from foundation.diagnosis_version import report_version_context
 from foundation.redaction import redact_sensitive_text
-from foundation.tasks import run_owned_thread
+from foundation.tasks import renew_lease_until_lost, run_owned_thread
 
 from .access import principal_has_reports_read
 from .ai_diagnosis import public_provider_error
@@ -50,7 +50,7 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         owner = principal.resource_owner_id
         if not owner:
             raise HTTPException(404, "Report not found")
-        report = await asyncio.to_thread(
+        report = await run_owned_thread(
             test_report_db.get_report, request.report_id, owner_id=owner,
         )
         if not report:
@@ -58,7 +58,9 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
     if report is None:
         return await _diagnose(request, http_request, report)
     owner, actor = principal.resource_owner_id, principal.actor_id
-    repository = await asyncio.to_thread(_diagnosis_repository)
+    repository = await run_owned_thread(_diagnosis_repository)
+    await run_owned_thread(repository.recover_expired, owner, actor)
+    heartbeat = None
     identifier = None
     status = "failed"
     receipt = {}
@@ -71,6 +73,9 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
 
     try:
         await run_owned_thread(begin)
+        heartbeat = asyncio.create_task(renew_lease_until_lost(
+            lambda: repository.renew(identifier, owner, actor), interval=30,
+        ))
         result = await _diagnose(request, http_request, report)
         conclusion = result["read_model"]["conclusion"]
         receipt = {"conclusion_status": conclusion["status"],
@@ -81,13 +86,18 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         status = "cancelled"
         raise
     finally:
-        if identifier is not None:
-            try:
-                await run_owned_thread(repository.finish, identifier, owner, actor, status, receipt)
-            except Exception:
-                if status == "completed":
-                    raise
-                logger.exception("Failed to finalize diagnosis receipt")
+        try:
+            if identifier is not None:
+                try:
+                    await run_owned_thread(repository.finish, identifier, owner, actor, status, receipt)
+                except Exception:
+                    if status == "completed":
+                        raise
+                    logger.exception("Failed to finalize diagnosis receipt")
+        finally:
+            if heartbeat is not None:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
     result["diagnosis_id"] = identifier
     return result
 
@@ -101,9 +111,9 @@ async def get_diagnosis_receipt(identifier: str, http_request: Request) -> dict:
     if not principal_has_reports_read(principal):
         raise ReportDiagnosisPermissionError("reports.read required")
     owner, actor = principal.resource_owner_id, principal.actor_id
-    repository = await asyncio.to_thread(_diagnosis_repository)
-    receipt = await asyncio.to_thread(repository.get, identifier, owner, actor)
-    if not receipt or not await asyncio.to_thread(
+    repository = await run_owned_thread(_diagnosis_repository)
+    receipt = await run_owned_thread(repository.get, identifier, owner, actor)
+    if not receipt or not await run_owned_thread(
         test_report_db.get_report, receipt["report_id"], owner_id=owner,
     ):
         raise HTTPException(404, "Diagnosis not found")
@@ -122,7 +132,7 @@ async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, repo
         try:
             if dependencies.resolve_suite_target is None:
                 raise RuntimeError("Suite target resolver is not configured")
-            return await asyncio.to_thread(
+            return await run_owned_thread(
                 dependencies.resolve_suite_target,
                 config_manager.load_config(),
                 test_type=request.test_type,
@@ -159,7 +169,7 @@ async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, repo
             background_query, android_api_level=background_api_level,
         )
         try:
-            context = await asyncio.to_thread(
+            context = await run_owned_thread(
                 retrieve_public_cdd_context, background_query, android_api_level=background_api_level,
                 existing_hits=background_hits,
             )
@@ -178,7 +188,7 @@ async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, repo
         search_terms.extend(keywords[:3])
 
         source_search_coros = [
-            asyncio.to_thread(search_indexed_source, term, failure_location, 5, request.android_version or '')
+            run_owned_thread(search_indexed_source, term, failure_location, 5, request.android_version or '')
             for term in dict.fromkeys(search_terms) if term
         ]
         if source_search_coros:
@@ -200,7 +210,7 @@ async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, repo
     async def _collect_linked(provider):
         if not report or provider is None:
             return EvidenceBatch([], "empty_or_unavailable")
-        result = await asyncio.to_thread(provider, http_request, report, keywords)
+        result = await run_owned_thread(provider, http_request, report, keywords)
         entries = result.get("entries") or []
         # A retained snapshot/attempt is only a bounded candidate for this testcase.
         return EvidenceBatch(entries, "partial" if entries else "empty_or_unavailable")
@@ -216,7 +226,7 @@ async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, repo
                                for signal in entry.get("signals", [])})
         # Private attachments, identifiers and historical cases remain outside model egress.
         try:
-            return await asyncio.to_thread(
+            return await run_owned_thread(
                 analyze_with_ai, request.test_name, request.error_message or "",
                 request.stack_trace or "", request.module or "", class_names,
                 retrieval_context=background[1], source_candidates=candidates,

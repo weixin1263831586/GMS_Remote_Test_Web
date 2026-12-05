@@ -119,9 +119,9 @@ class DiagnosisPayloadTests(unittest.TestCase):
         """编排返回的 payload 必须带 system_background_results（分栏命名）。"""
         import inspect
 
-        from features.reports import diagnose_report
+        from features.reports.diagnosis_service import _diagnose
 
-        source = inspect.getsource(diagnose_report)
+        source = inspect.getsource(_diagnose)
         tree = ast.parse(source)
         self.assertTrue(any(
             isinstance(node, ast.Dict)
@@ -134,9 +134,9 @@ class DiagnosisPayloadTests(unittest.TestCase):
         """编排必须把报告上下文的 API level 传给第五路召回（版本贯通回归）。"""
         import inspect
 
-        from features.reports import diagnose_report
+        from features.reports.diagnosis_service import _diagnose
 
-        source = inspect.getsource(diagnose_report)
+        source = inspect.getsource(_diagnose)
         self.assertIn("android_api_level_from_request", source)
 
 

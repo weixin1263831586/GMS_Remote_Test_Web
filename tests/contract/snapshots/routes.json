@@ -2985,6 +2985,12 @@
     "methods": [
       "GET"
     ],
+    "path": "/api/reports/diagnosis/{diagnosis_id}"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/api/reports/download"
   },
   {

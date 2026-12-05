@@ -6,6 +6,7 @@ import hashlib
 from foundation.diagnosis_evidence import fault_signals
 
 from .api import service
+from .artifacts_api import _artifact_root
 from .jobs.api import _require_job_access
 
 
@@ -24,7 +25,7 @@ def collect_report_artifacts(request, report: dict, keywords: list[str]) -> dict
     if not job or job.get("owner_id") != report.get("owner_id"):
         return {"entries": [], "coverage_complete": False}
     _require_job_access(request, job)
-    root = (repository.db_path.parent / "artifacts").resolve()
+    root = _artifact_root().resolve()
     artifacts = [
         item for item in repository.list_artifacts(job_id)
         if item.get("attempt_id") == attempt_id

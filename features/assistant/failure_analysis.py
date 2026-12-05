@@ -307,7 +307,7 @@ async def _run_failure_analysis_pipeline(
     session: dict[str, Any], plan: dict[str, Any], report: dict[str, Any],
     request: AgentRequestShim,
 ) -> dict[str, Any]:
-    """Analyze report failures, diagnose the first failure, and optionally inspect APK source."""
+    """Diagnose a bounded set of distinct failures; retain explicit coverage."""
     report_timestamp = report.get("timestamp", "")
     analysis = await _analyze_saved_report(session, report_timestamp, request)
     if not analysis:
@@ -324,8 +324,27 @@ async def _run_failure_analysis_pipeline(
         return result
 
     primary_failure = failures[0]
-    diagnosis = await _diagnose_report_failure(session, report, analysis, primary_failure, request)
+    # Only identical inputs in this report share a diagnosis, not similar symptoms.
+    unique = {}
+    for failure in failures:
+        key = tuple(failure.get(field) or "" for field in
+                    ("module", "test_name", "error_message", "stack_trace"))
+        unique.setdefault(key, []).append(failure)
+    groups = list(unique.values())
+    selected = groups[:5]
+    diagnoses = []
+    for group in selected:
+        outcome = await _diagnose_report_failure(session, report, analysis, group[0], request)
+        diagnoses.append({"failure_indices": [item["index"] for item in group], "diagnosis": outcome})
+    diagnosis = diagnoses[0]["diagnosis"]
     result["diagnosis"] = diagnosis
+    result["diagnoses"] = diagnoses
+    result["diagnosis_coverage"] = {
+        "total_failures": len(failures), "distinct_groups": len(groups),
+        "attempted_groups": len(selected),
+        "completed_groups": sum(item["diagnosis"] is not None for item in diagnoses),
+        "omitted_groups": len(groups) - len(selected),
+    }
 
     apk_result = None
     if diagnosis and (plan.get("policy") or {}).get("apk_source_analysis"):
@@ -338,9 +357,10 @@ async def _run_failure_analysis_pipeline(
     message_lines = [
         f"报告分析完成：{report_timestamp}",
         f"- 失败用例数: {len(failures)}",
+        f"- 诊断分组: {result['diagnosis_coverage']['completed_groups']}/{len(groups)}（最多5组；其余未诊断）",
         f"- 首个失败: {primary_failure.get('test_name') or 'Unknown'}",
         f"- 模块: {primary_failure.get('module') or '未知'}",
-        f"- 根因: {root_cause}",
+        f"- 首组候选根因: {root_cause}",
     ]
     if apk_result:
         snippet = apk_result.get("snippet") or {}
