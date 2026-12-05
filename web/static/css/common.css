@@ -932,13 +932,6 @@ body {
 
 .pane-bar.spread { justify-content: space-between; }
 .pane-bar.end { align-items: flex-end; }
-.pane-label {
-    padding: 8px 10px;
-    border-top: 1px solid var(--border-color);
-    color: var(--text-secondary);
-
-
-}
 .pane-grow { flex: 1; min-width: 0; }
 
 /* 页面标题行公共规范：24px 动作按钮点击目标（只看关注/外部知识库共用）。 */
