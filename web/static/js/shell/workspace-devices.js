@@ -890,7 +890,7 @@ async function refreshTestSuites() {
     }
 }
 
-function renderTestSuitesDropdown() {
+function renderTestSuitesDropdown({persistSelection = false} = {}) {
     const selectElement = document.getElementById('test-suite');
 
     // Capture the user's current selection BEFORE clearing the DOM.
@@ -951,7 +951,7 @@ function renderTestSuitesDropdown() {
         return;
     }
     if (currentTestType) {
-        autoSelectTestSuite(currentTestType);
+        autoSelectTestSuite(currentTestType, {persist: persistSelection});
     }
 }
 

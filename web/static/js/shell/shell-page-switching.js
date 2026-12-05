@@ -942,7 +942,7 @@
             if (!pageEl.querySelector('.embedded-frame-shell')) pageEl.dataset.layoutState = 'ready';
             ensureLazyFrameLoaded(pageName);
             window.GmsWorkspace?.setActivePage(pageName);
-            window.GmsWorkspace?.update({origin_page: pageName}, {source: 'navigation'});
+            window.GmsWorkspace?.update({origin_page: pageName}, {source: 'navigation', persist: !options.initial});
             window.GmsWorkspace?.postToFrame(pageName);
             if (document.readyState !== 'complete') {
                 window.__shellPageSwitchedBeforeLoad = true;

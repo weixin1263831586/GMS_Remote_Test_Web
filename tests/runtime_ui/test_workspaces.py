@@ -13,12 +13,9 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
         methods = []
 
         def workspace_context(route):
-            # Only the boot read is under test. Context persistence (PATCH) that
-            # follows initialization is legitimate traffic and must not affect
-            # the retry accounting.
-            if route.request.method != "GET":
-                route.continue_()
-                return
+            # Boot may only read the context. Restoring a page, a suite or a
+            # recovered job is local state until the user changes something, so
+            # any PATCH during initialization is a regression.
             methods.append(route.request.method)
             if len(methods) == 1:
                 route.fulfill(status=503, json={"success": False, "code": "DEPENDENCY_UNAVAILABLE"})

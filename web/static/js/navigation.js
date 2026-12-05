@@ -407,7 +407,9 @@ function initEventListeners() {
     $('test-type').addEventListener('change', onTestTypeChange);
     $('test-suite')?.addEventListener('change', event => {
         const suitePath = String(event.target.value || '');
-        window.GmsWorkspace?.update({suite_path: suitePath, suite_key: suitePath}, {source: 'test'});
+        window.GmsWorkspace?.update({suite_path: suitePath, suite_key: suitePath}, {
+            source: 'test', persist: event.detail?.persist !== false,
+        });
     });
 
     $('test-module').addEventListener('input', onInputChange);
@@ -482,7 +484,7 @@ function onTestTypeChange() {
         addLogEntry('测试类型已更改，清空测试报告', 'info');
     }
 
-    renderTestSuitesDropdown();
+    renderTestSuitesDropdown({persistSelection: true});
 }
 
 // Whether the currently selected suite still exists in the fresh list.
@@ -502,7 +504,7 @@ function currentTestSuiteStillValid(selectedPath, testType) {
     return selectedType === requested;
 }
 
-function autoSelectTestSuite(testType) {
+function autoSelectTestSuite(testType, {persist = true} = {}) {
     // 手动选择保持不变；首次进入或类型变更才自动选最新
     // （有效性判定见 currentTestSuiteStillValid）。
     const selectElement = document.getElementById('test-suite');
@@ -608,7 +610,7 @@ function autoSelectTestSuite(testType) {
         });
 
         const latestSuite = matchingSuites[0];
-        publishSelectedSuite(latestSuite.tools_path);
+        publishSelectedSuite(latestSuite.tools_path, persist);
 
         debugLog(`[autoSelectTestSuite] 已选择套件:`, {
             version: latestSuite.version,
@@ -617,15 +619,15 @@ function autoSelectTestSuite(testType) {
         });
     } else {
         addLogEntry(`未找到 ${testType} 类型的测试套件`, 'warning');
-        publishSelectedSuite('');
+        publishSelectedSuite('', persist);
     }
 }
 
-function publishSelectedSuite(suitePath) {
+function publishSelectedSuite(suitePath, persist) {
     const selectElement = document.getElementById('test-suite');
     if (!selectElement) return;
     selectElement.value = suitePath;
-    selectElement.dispatchEvent(new Event('change', { bubbles: true }));
+    selectElement.dispatchEvent(new CustomEvent('change', {bubbles: true, detail: {persist}}));
 }
 
 async function saveLocalServer(value) {

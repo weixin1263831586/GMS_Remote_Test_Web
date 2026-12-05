@@ -137,7 +137,7 @@ function startStatusPolling() {
                     window.GmsWorkspace?.update({
                         cluster_job_id: recoveredJob.id,
                         attempt_id: recoveredJob.attempt_id || ''
-                    }, {source: 'test-durable-recovery'});
+                    }, {source: 'test-durable-recovery', persist: false});
                     pollRequested = true;
                     return;
                 }
@@ -267,7 +267,7 @@ async function checkInitialTestStatus(signal) {
                 updateTestToggleButton(false);
                 window.GmsWorkspace?.update(
                     {cluster_job_id: '', attempt_id: ''},
-                    {source: 'test-recovery-missing'}
+                    {source: 'test-recovery-missing', persist: false}
                 );
                 return;
             }
@@ -297,7 +297,7 @@ async function checkInitialTestStatus(signal) {
             state.clusterJobId = '';
             window.GmsWorkspace?.update(
                 {cluster_job_id: '', attempt_id: ''},
-                {source: 'test-recovery-terminal'}
+                {source: 'test-recovery-terminal', persist: false}
             );
         }
         if (state.clusterJobId || state.testStarting || state.testStopping) return;
@@ -316,7 +316,7 @@ async function checkInitialTestStatus(signal) {
             window.GmsWorkspace?.update({
                 cluster_job_id: recoveredJob.id,
                 attempt_id: recoveredJob.attempt_id || ''
-            }, {source: 'test-initial-durable-recovery'});
+            }, {source: 'test-initial-durable-recovery', persist: false});
             wakeTestStatusPolling();
         }
         updateTestToggleButton(state.testing);
