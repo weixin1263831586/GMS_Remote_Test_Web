@@ -455,7 +455,7 @@ async function postFormDataWithProgress(url, formData, onProgress, activityToken
         currentReportUploadRequest.abort();
     }
 
-    const xhr = new XMLHttpRequest();
+    const xhr = window.gmsCreateXhr();
     currentReportUploadRequest = xhr;
     const isCurrent = () => generation === reportUploadGeneration && currentReportUploadRequest === xhr;
     const abortError = () => Object.assign(new Error('上传已取消'), {name: 'AbortError'});

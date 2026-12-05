@@ -1759,7 +1759,7 @@
 
         function kbUploadTransport(uploadId, onProgress) {
             return async (url, options) => {
-                const xhr = new XMLHttpRequest();
+                const xhr = window.gmsCreateXhr();
                 await window.gmsSendXhr(xhr, options.method, url, options.body, {
                     headers: {'X-GMS-Upload-ID': uploadId},
                     signal: options.signal,

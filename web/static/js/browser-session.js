@@ -225,6 +225,13 @@
     // aborting early lets the caller retry instead of waiting it out.
     const UPLOAD_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 
+    // Allocate native XHRs only here. The caller can attach view-specific
+    // listeners before the shared sender opens the request.
+    window.gmsCreateXhr = function () {
+        requireActiveDocument();
+        return new XMLHttpRequest();
+    };
+
     // Send a caller-owned XHR and settle it once, so every XHR path ends the
     // way fetch does. Resolves with the finished ``xhr`` only while the
     // document and ``signal`` are still active (a late response is dropped,
@@ -269,8 +276,8 @@
                 arm(responseTimeoutMs, 'response');
             };
             try {
-                trackApiXhr(xhr, method, url);
                 signal?.throwIfAborted();
+                trackApiXhr(xhr, method, url);
                 for (const [name, value] of Object.entries(headers || {})) {
                     if (value !== undefined && value !== null) xhr.setRequestHeader(name, value);
                 }
@@ -280,6 +287,7 @@
                     onUploadProgress?.(event);
                     if (event.lengthComputable && event.loaded >= event.total) uploaded();
                 });
+                xhr.upload.addEventListener('load', uploaded, {once: true});
                 xhr.addEventListener('readystatechange', () => {
                     if (xhr.readyState >= XMLHttpRequest.HEADERS_RECEIVED) uploaded();
                 });

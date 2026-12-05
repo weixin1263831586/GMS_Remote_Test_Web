@@ -155,7 +155,7 @@ async function uploadGsiVendorBootToTestHost(file) {
 
     const uploadWorkerId = selectedClusterWorker() || workspaceWorkerId();
     addWorkerLog(uploadWorkerId, `正在上传Vendor Boot镜像到测试主机: ${file.name}`, 'info');
-    const xhr = new XMLHttpRequest();
+    const xhr = window.gmsCreateXhr();
     await window.gmsSendXhr(xhr, 'POST', '/api/terminal/push', formData, {
         onUploadProgress: (e) => {
             if (!e.lengthComputable) return;

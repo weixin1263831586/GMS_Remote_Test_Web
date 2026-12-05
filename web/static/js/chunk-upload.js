@@ -126,7 +126,7 @@ async function uploadFileInChunks(file, url, options = {}) {
         if (contentFingerprint) formData.append('content_fingerprint', contentFingerprint);
         appendExtraFields(formData);
 
-        const xhr = new XMLHttpRequest();
+        const xhr = window.gmsCreateXhr();
         await window.gmsSendXhr(xhr, 'POST', url, formData, {headers, signal, responseTimeoutMs: STATUS_RESPONSE_TIMEOUT_MS});
         signal.throwIfAborted();
         let result = {};
@@ -172,7 +172,7 @@ async function uploadFileInChunks(file, url, options = {}) {
         appendExtraFields(formData);
 
         try {
-            const xhr = new XMLHttpRequest();
+            const xhr = window.gmsCreateXhr();
             await window.gmsSendXhr(xhr, 'POST', url, formData, {
                 headers,
                 signal,
@@ -353,7 +353,7 @@ async function uploadFileRegular(file, url, options = {}) {
 
     const formData = new FormData();
     formData.append('file', file);
-    const xhr = new XMLHttpRequest();
+    const xhr = window.gmsCreateXhr();
     try {
         await window.gmsSendXhr(xhr, 'POST', url, formData, {
             signal,

@@ -356,7 +356,7 @@ async function submitFirmwareBurn() {
             appendAoaOptions(formData);
             lockDevicesInUI(devices);
             // 使用XMLHttpRequest提交服务器路径烧写请求
-            const xhr = new XMLHttpRequest();
+            const xhr = window.gmsCreateXhr();
             const sending = window.gmsSendXhr(xhr, 'POST', `/api/burn/firmware?devices=${encodeURIComponent(devices.join(','))}`, formData);
             // 烧写请求发出时立即提示已启动。
             // 否则会被后端烧写完成的通知晚到，导致时序颠倒。

@@ -29,7 +29,7 @@ async function handleUploadFile() {
         }
 
         // Use XMLHttpRequest for upload progress
-        const xhr = new XMLHttpRequest();
+        const xhr = window.gmsCreateXhr();
         const resetProgress = () => {
             progressFill.style.width = '0%';
             progressInfo.textContent = '';

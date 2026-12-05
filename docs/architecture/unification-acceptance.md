@@ -66,3 +66,4 @@
 - 删除 GMS 助手过期的根级 /assets/*、/api/public/*、/public/* 兼容代理；生产原生聊天文档保留 GET /public/agents/{agent_id}/chat，API 和静态资源使用 /gms-assistant/。显式开发模式的协议路由仍需上游实机核验后决定是否移除。
 
 - SSH 异步执行、知识导入及报告暂存解析复用 foundation/tasks.py 的线程所有权机制，取消后等待后台线程退出再回收调用方资源；SSH 流式建连复用取消安全获取机制，迟到的 channel 按原有所有权关闭。报告解析工作区接入 TaskResourceScope。线程取消为协作式，不等价于终止脱离 SSH 会话的远端进程。新增取消竞态测试，待 CI。
+- 浏览器原生 XHR 构造集中于 browser-session.js，六个业务文件全部迁移至 gmsCreateXhr；删除文件级 XHR 构造登记，门禁同时验证发送句柄和禁止直接 open/send。公共上传完成事件切换至响应超时阶段，取消信号在 open 前检查。待全量浏览器回归。
