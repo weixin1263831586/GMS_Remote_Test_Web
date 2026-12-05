@@ -626,12 +626,6 @@
     white-space: nowrap;
 }
 .suite-suite-path { color: var(--text-secondary); }
-.suite-file-path {
-    color: var(--text-secondary);
-
-    margin-top: 2px;
-    word-break: break-all;
-}
 .suite-browser-breadcrumb {
     padding: 8px 10px;
     border-bottom: 1px solid var(--border-color);

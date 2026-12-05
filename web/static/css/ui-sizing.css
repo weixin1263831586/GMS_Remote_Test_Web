@@ -92,7 +92,6 @@
     border-top: 1px solid var(--border-color);
     color: var(--text-secondary);
 }
-.ui-workspace-footer--fill > .ui-workspace-control { flex: 1 1 0; min-width: 0; }
 .ui-workspace-footer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-workspace-toolbar .ui-workspace-control,
 .ui-control.ui-control--dense {

@@ -698,7 +698,6 @@ body.apk-resizing {
     overflow-y: auto;
     background: rgba(0, 0, 0, 0.08);
 }
-.agent-send-actions .is-execute { background: var(--success-color); }
 #kb-editor {
     display: flex;
     flex: 1;

@@ -151,7 +151,7 @@
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
     .stats-section { margin-bottom:var(--ui-spacing-lg); }
-    .stats-section[id], .dept-user-block[id], .project-user-block[id] { scroll-margin-top:56px; }
+    .stats-section[id], .dept-user-block[id] { scroll-margin-top:56px; }
     .stats-section h2 {  margin:0 0 10px; }
     .dashboard-summary-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:12px; flex-wrap:wrap; min-height:30px; }
     .dashboard-summary-title { margin:0 0 10px; line-height:30px; }
@@ -331,7 +331,6 @@
     /* 关键结论 claim 行:徽章 + EV 引用 chip + 正文。 */
     .analysis-doc .claim-badge { margin-right:var(--ui-spacing-xs); vertical-align:middle; }
     .analysis-doc .claim-ref { display:inline-block; margin-right:4px; padding:0 6px; border-radius:8px;  color:#7dd3fc; background:#0c4a6e59; }
-    .analysis-doc .claim-text { color:var(--text-secondary); }
     .daily-brief-meta-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:8px 14px !important;  color:var(--text-secondary); }
     .daily-brief-meta-row b { color:#c9d4e0; }
     .daily-brief-quality-chip { margin-left:auto; padding:1px 9px; border-radius:10px;   white-space:nowrap; }

@@ -211,10 +211,6 @@
 .architecture-v2 .arch-scene-bottom-card tr:last-child :is(th,td){border-bottom:0}
 .architecture-v2 .arch-scene-platform-bottom .arch-v2-info-panel{background:linear-gradient(145deg,#202035,#171925)}
 .architecture-v2 .arch-scene-platform-bottom .arch-v2-info-panel h2{border-bottom-color:#51446f}
-.architecture-v2 .arch-scene-canonical{margin-top:12px}
-.architecture-v2 .arch-scene-canonical>.arch-v2-svg-frame{
-  margin:12px;max-width:calc(100% - 24px);
-}
 .architecture-v2 .arch-scene-canonical:not([open])>.arch-v2-svg-frame{display:none}
 @media(max-width:1380px){
   .architecture-v2 .arch-scene-layout{grid-template-columns:minmax(0,1fr)}

@@ -15,9 +15,6 @@
 .page-ui-rework :is(.entry-field, .combo-box, .suite-browser-filter, .suite-file-search, .apk-search-input):focus-visible {
     outline: 2px solid var(--primary-color); outline-offset: 1px;
 }
-.page-ui-rework .pane-label {
-    background: var(--light-bg); border-bottom-color: var(--border-color);
-}
 .page-ui-rework :is(.pane-title, .suite-browser-title, .report-section-head) {
     color: var(--text-primary);
 }

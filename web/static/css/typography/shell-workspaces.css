@@ -76,8 +76,6 @@ html[data-ui-type-root="shell"] #page-report-analysis .report-failure-case { fon
 html[data-ui-type-root="shell"] #page-report-analysis .report-failure-preview { font: var(--ui-type-size-compact)/1.45 var(--ui-type-font-mono); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-failure-status { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-detail-heading { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="shell"] #page-report-analysis .report-detail-field { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="shell"] #page-report-analysis .report-detail-field > .report-detail-value { font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="shell"] #page-report-analysis .report-stack { font: var(--ui-type-size-compact)/1.55 var(--ui-type-font-mono); }
 @media (max-width: 600px) { html[data-ui-type-root="shell"] #page-report-analysis .report-failure-header-actions .report-failure-action { font-size: var(--ui-type-size-small); } }
 
@@ -221,7 +219,6 @@ html[data-ui-type-root="shell"] #page-test-suites .suite-file-description,
 html[data-ui-type-root="shell"] #page-test-suites .suite-file-size { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-file-type { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="shell"] #page-test-suites .suite-file-actions .btn-xs { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="shell"] #page-test-suites .suite-browser-footer { font-size: var(--ui-type-size-small); }
 
 /* Reports table is rendered by JavaScript: no inline typography overrides. */
 html[data-ui-type-root="shell"] #reports-table-body td { font-size: var(--ui-type-size-small); }

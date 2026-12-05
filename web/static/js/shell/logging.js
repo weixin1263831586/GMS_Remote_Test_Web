@@ -52,9 +52,6 @@ function addNormalizedLogEntry(log) {
     addLogEntry(entry.message, entry.type, true, entry.source, entry.worker_id, entry.job_id, entry.timestamp);
 }
 
-function getLogDisplayLimit() {
-    return parseInt(localStorage.getItem('gms-log-history-limit')) || 100;
-}
 function getLogMaxEntries() {
     return parseInt(localStorage.getItem('gms-log-max-entries')) || 1000;
 }
