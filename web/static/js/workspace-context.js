@@ -205,6 +205,18 @@
         return initializePromise;
     }
 
+    async function readInitialContext() {
+        const read = () => window.GmsApi.requestJson('/api/users/workspace-context', {
+            cache: 'no-store', timeoutMs: 10000,
+        });
+        try {
+            return await read();
+        } catch (error) {
+            if (!window.GmsApi.isTemporarilyUnavailable(error)) throw error;
+            return read();
+        }
+    }
+
     async function initializeFromServer() {
         let clusterStatus = null;
         if (window.state?.authRequired && !window.state?.authReady) {
@@ -213,8 +225,8 @@
         try {
             let payload;
             [payload, clusterStatus] = await Promise.all([
-                window.GmsApi.requestJson('/api/users/workspace-context', {cache: 'no-store'}),
-                window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store'}).catch(() => null),
+                readInitialContext(),
+                window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store', timeoutMs: 10000}).catch(() => null),
             ]);
             if (clusterStatus) {
                 localWorkerId = String(clusterStatus.local_worker_id || localWorkerId);

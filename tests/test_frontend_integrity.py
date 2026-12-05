@@ -592,7 +592,7 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertNotIn("new XMLHttpRequest()", chunks)
         self.assertEqual(chunks.count("window.gmsCreateXhr()"), chunks.count("await window.gmsSendXhr("))
         self.assertGreater(chunks.count("window.gmsCreateXhr()"), 0)
-        self.assertIn("if (error?.name === 'AbortError')", chunks)
+        self.assertIn("if (signal.aborted || error?.name === 'AbortError')", chunks)
         self.assertIn("const uploadError = error instanceof Error", chunks)
         self.assertIn("formData.append('chunk_size', chunkSize)", chunks)
         self.assertIn("chunk-upload.js?v=20260910-elev-recovery", shell)
@@ -905,7 +905,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("await loadTestSuites(true)", navigation_text)
         self.assertIn("setActionButtonBusy(button, true, '刷新中')", navigation_text)
         self.assertIn("setActionButtonBusy(button, false)", navigation_text)
-        self.assertIn("if (forceRefresh) return loadTestSuites(true)", navigation_text)
+        self.assertIn("if (forceRefresh || testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh, {signal})",
+                      navigation_text)
 
     def test_single_mode_hides_multi_host_controls_and_sidebar_has_descriptions(self):
         main_text = read_shell_bundle()

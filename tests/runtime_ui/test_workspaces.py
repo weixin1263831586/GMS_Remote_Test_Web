@@ -8,6 +8,31 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeWorkspacesTests(RuntimeUiHarness):
+    def test_workspace_boot_retries_read_after_temporary_dependency_failure(self):
+        page = self.new_page()
+        methods = []
+
+        def workspace_context(route):
+            # Only the boot read is under test. Context persistence (PATCH) that
+            # follows initialization is legitimate traffic and must not affect
+            # the retry accounting.
+            if route.request.method != "GET":
+                route.continue_()
+                return
+            methods.append(route.request.method)
+            if len(methods) == 1:
+                route.fulfill(status=503, json={"success": False, "code": "DEPENDENCY_UNAVAILABLE"})
+            else:
+                route.continue_()
+
+        try:
+            page.route("**/api/users/workspace-context", workspace_context)
+            self.goto_shell(page)
+            self.assertTrue(page.evaluate("async () => { await GmsWorkspace.ready; return GmsWorkspace.initialized; }"))
+            self.assertEqual(methods, ["GET", "GET"])
+        finally:
+            page.close()
+
     def test_knowledge_upload_opens_native_chooser_and_accepts_drop(self):
         page = self.new_page()
         uploads = []

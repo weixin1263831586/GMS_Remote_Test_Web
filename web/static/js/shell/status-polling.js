@@ -1,6 +1,3 @@
-// Shell 模块：状态轮询与初始状态检查（从 navigation.js 拆分）。
-// 依赖 api.js 的 apiCall 与 shell/logging.js 的日志函数；均为全局函数。
-
 function startStatusPolling() {
     stopTestStatusPolling();
     let shownPyudevWarning = false;
@@ -198,11 +195,8 @@ function startStatusPolling() {
 
         } catch (error) {
             if (stopped || isApiRequestCancelled(error, documentSignal)) return;
-            // fetch 自身失败（服务重启、断网、休眠唤醒）是预期内的瞬态现象：
-            // 只在用户日志里提示一次并指数退避到 30s 等待服务回来，不打
-            // console.error。带 HTTP 状态的错误（401/403/5xx）才是需要暴露的
-            // 程序/会话问题，仍然照原样报出。
-            if (error?.network) {
+            // Report a transport or dependency outage once while polling backs off.
+            if (window.GmsApi.isTemporarilyUnavailable(error)) {
                 if (!networkOutage) {
                     networkOutage = true;
                     debugLog('[StatusPolling] Controller unreachable; backing off until it returns');
@@ -247,36 +241,24 @@ function startStatusPolling() {
     wakeTestStatusPolling();
 }
 
-async function checkInitialTestStatus() {
+async function checkInitialTestStatus(signal) {
     try {
         const workspace = await (window.GmsWorkspace?.ready || Promise.resolve({}));
+        signal?.throwIfAborted();
         const savedClusterJob = window.gmsReadPrivateStorage('active_cluster_job', true) || workspace.cluster_job_id || '';
+        const requestOptions = {background: true, signal, timeoutMs: 10000, silentToast: true};
         if (savedClusterJob) {
-            if (state.clusterJobId !== savedClusterJob) {
-                state.clusterJobId = savedClusterJob;
-                resetClusterEventCursor();
-            }
+            const activeJobAtStart = state.clusterJobId;
             let response;
             try {
-                response = await apiCall(`/api/cluster/jobs/${encodeURIComponent(savedClusterJob)}`, 'GET', null, {background: true});
+                response = await apiCall(`/api/cluster/jobs/${encodeURIComponent(savedClusterJob)}`, 'GET', null, requestOptions);
             } catch (fetchError) {
-                // 网络错误或 job 不存在：清理残留状态，不阻塞页面初始化。
-                debugLog('[Init] Failed to fetch cluster job, clearing stale state:', fetchError);
-                window.gmsRemovePrivateStorage('active_cluster_job', true);
-                state.clusterJobId = '';
-                state.testing = false;
-                state.testStarting = false;
-                state.testStopping = false;
-                updateTestToggleButton(false);
-                window.GmsWorkspace?.update(
-                    {cluster_job_id: '', attempt_id: ''},
-                    {source: 'test-recovery-failed'}
-                );
-                return;
+                if (fetchError?.status !== 404) throw fetchError;
             }
+            signal?.throwIfAborted();
+            if (state.clusterJobId !== activeJobAtStart) return;
             const jobStatus = response?.job?.status;
             if (!jobStatus) {
-                // Job 不存在或响应异常：清理残留状态。
                 window.gmsRemovePrivateStorage('active_cluster_job', true);
                 state.clusterJobId = '';
                 state.testing = false;
@@ -304,6 +286,9 @@ async function checkInitialTestStatus() {
                     state.clusterJobId = '';
                     resetClusterEventCursor();
                     window.gmsRemovePrivateStorage('active_cluster_job', true);
+                } else if (state.clusterJobId !== savedClusterJob) {
+                    state.clusterJobId = savedClusterJob;
+                    resetClusterEventCursor();
                 }
                 wakeTestStatusPolling();
                 return;
@@ -315,35 +300,32 @@ async function checkInitialTestStatus() {
                 {source: 'test-recovery-terminal'}
             );
         }
-        const status = await apiCall('/api/test/status?logs=false', 'GET', null, {timeoutMs: 10000, silentToast: true});
+        if (state.clusterJobId || state.testStarting || state.testStopping) return;
+        const workerAtStart = workspaceWorkerId();
+        const status = await apiCall('/api/test/status?logs=false', 'GET', null, requestOptions);
+        signal?.throwIfAborted();
+        if (workerAtStart !== workspaceWorkerId() || state.clusterJobId || state.testStarting || state.testStopping) return;
         const activeJobs = Array.isArray(status.active_jobs) ? status.active_jobs : [];
-        if (activeJobs.length) {
-            // 只恢复属于当前选中主机的活跃任务，不把用户切到别的 worker。
-            const recoveredJob = activeJobs.find(job => job.worker_id === workspaceWorkerId());
-            if (recoveredJob) {
-                state.clusterJobId = recoveredJob.id;
-                resetClusterEventCursor();
-                state.testStopping = recoveredJob.status === 'stopping';
-                state.testing = true;
-                window.gmsWritePrivateStorage('active_cluster_job', recoveredJob.id, true);
-                window.GmsWorkspace?.update({
-                    cluster_job_id: recoveredJob.id,
-                    attempt_id: recoveredJob.attempt_id || ''
-                }, {source: 'test-initial-durable-recovery'});
-                updateTestToggleButton(true);
-                wakeTestStatusPolling();
-                return;
-            }
+        const recoveredJob = activeJobs.find(job => job.worker_id === workerAtStart);
+        state.testing = Boolean(recoveredJob);
+        state.testStopping = recoveredJob?.status === 'stopping';
+        if (recoveredJob) {
+            state.clusterJobId = recoveredJob.id;
+            resetClusterEventCursor();
+            window.gmsWritePrivateStorage('active_cluster_job', recoveredJob.id, true);
+            window.GmsWorkspace?.update({
+                cluster_job_id: recoveredJob.id,
+                attempt_id: recoveredJob.attempt_id || ''
+            }, {source: 'test-initial-durable-recovery'});
+            wakeTestStatusPolling();
         }
-        // 只根据当前选中主机的活跃 job 来判断测试状态。
-        const initialWorkerActiveJobs = activeJobs.filter(j => j.worker_id === workspaceWorkerId());
-        const initialWorkerRunning = initialWorkerActiveJobs.length > 0;
-        state.testing = initialWorkerRunning;
-        state.testStarting = false;
-        state.testStopping = false;
-        updateTestToggleButton(initialWorkerRunning);
-        if (initialWorkerRunning) wakeTestStatusPolling();
+        updateTestToggleButton(state.testing);
     } catch (error) {
+        if (isApiRequestCancelled(error, signal)) return;
+        if (window.GmsApi.isTemporarilyUnavailable(error)) {
+            debugLog('[StatusPolling] Initial status unavailable; periodic polling will recover:', error);
+            return;
+        }
         console.error('Failed to check initial test status:', error);
     }
 }

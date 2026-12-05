@@ -760,8 +760,8 @@
                         .then(() => { signal.throwIfAborted(); return loadDevices(false, {signal}); })
                         .catch(() => {}));
                 }
-                if (typeof loadTestSuites === 'function') backgroundTasks.push(loadTestSuites(false).catch(() => {}));
-                if (typeof checkInitialTestStatus === 'function') backgroundTasks.push(checkInitialTestStatus().catch(() => {}));
+                if (typeof loadTestSuites === 'function') backgroundTasks.push(loadTestSuites(false, {signal}).catch(() => {}));
+                if (typeof checkInitialTestStatus === 'function') backgroundTasks.push(checkInitialTestStatus(signal));
             }
             if (pageName === 'terminal') {
                 if (!await ensureTerminalElevation()) return;

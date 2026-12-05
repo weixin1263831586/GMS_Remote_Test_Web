@@ -789,14 +789,15 @@ let testSuitesCache = [];
 let _loadSuitesPromise = null;
 let testSuitesWorkerId = '';
 
-async function loadTestSuites(forceRefresh = false) {
+async function loadTestSuites(forceRefresh = false, {signal} = {}) {
     await (window.GmsWorkspace?.ready || Promise.resolve());
+    signal?.throwIfAborted();
     const requestedWorker = workspaceWorkerId();
     // 如果有正在进行的请求，等待它完成
     if (_loadSuitesPromise) {
         await _loadSuitesPromise;
-        if (testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh);
-        if (forceRefresh) return loadTestSuites(true);
+        signal?.throwIfAborted();
+        if (forceRefresh || testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh, {signal});
         return testSuitesCache;
     }
 
@@ -809,7 +810,7 @@ async function loadTestSuites(forceRefresh = false) {
             let response;
             if (isLocalWorkspaceWorker(requestedWorker)) {
                 const url = forceRefresh ? '/api/test/suites?force_refresh=1' : '/api/test/suites';
-                response = await apiCall(url);
+                response = await apiCall(url, 'GET', null, {signal});
             } else {
                 // forceRefresh 时触发真正的 Worker 端套件扫描（refresh
                 // 命令回写 Controller），随后读取回写后的清单——否则
@@ -828,7 +829,7 @@ async function loadTestSuites(forceRefresh = false) {
                     }
                 }
                 const payload = await window.GmsApi.requestJson(
-                    `/api/cluster/suites?worker_id=${encodeURIComponent(requestedWorker)}`, {cache: 'no-store'}
+                    `/api/cluster/suites?worker_id=${encodeURIComponent(requestedWorker)}`, {cache: 'no-store', signal}
                 );
                 response = {
                     success: true,
@@ -843,6 +844,7 @@ async function loadTestSuites(forceRefresh = false) {
                 };
             }
 
+            signal?.throwIfAborted();
             if (response.suites) {
                 if (workspaceWorkerId() !== requestedWorker) return testSuitesCache;
                 testSuitesCache = response.suites || [];
@@ -861,6 +863,7 @@ async function loadTestSuites(forceRefresh = false) {
                 showToast('加载测试套件失败', 'error');
             }
         } catch (error) {
+            if (isApiRequestCancelled(error, signal)) return testSuitesCache;
             console.error('[loadTestSuites] 错误:', error);
             showToast('加载测试套件失败: ' + error.message, 'error');
         } finally {

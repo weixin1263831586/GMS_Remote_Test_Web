@@ -704,6 +704,25 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_initial_status_preserves_saved_job_during_connection_failure(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.route("**/api/cluster/jobs/interrupted-connection", lambda route: route.abort("connectionrefused"))
+            saved = page.evaluate("""async () => {
+                stopTestStatusPolling();
+                await window.GmsWorkspace.ready;
+                gmsWritePrivateStorage('active_cluster_job', 'interrupted-connection', true);
+                await checkInitialTestStatus();
+                return gmsReadPrivateStorage('active_cluster_job', true);
+            }""")
+            self.assertEqual(saved, "interrupted-connection")
+            self.assertFalse(any("Failed to check initial test status" in error for error in errors), errors)
+        finally:
+            page.close()
+
     def test_status_polling_survives_controller_restart_without_error_noise(self):
         """A Controller restart makes fetch fail with no HTTP status.
 

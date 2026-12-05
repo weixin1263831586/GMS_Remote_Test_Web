@@ -63,7 +63,13 @@
         const callerSignal = init.signal ?? (input instanceof Request ? input.signal : null);
         const signal = callerSignal && callerSignal !== lifetime.signal
             ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal;
-        const response = await nativeFetch(input, {...init, headers, signal});
+        let response;
+        try {
+            response = await nativeFetch(input, {...init, headers, signal});
+        } catch (error) {
+            if (error instanceof TypeError) error.network = true;
+            throw error;
+        }
         if (response.headers.get('X-GMS-Identity-Changed') === '1') reloadIdentity();
         requireActiveRequest(signal);
         return response;
@@ -96,6 +102,10 @@
         requireActiveRequest,
         requestRaw,
         responseError,
+        isTemporarilyUnavailable(error) {
+            return error?.name === 'TimeoutError' || error?.network
+                || ['DEPENDENCY_UNAVAILABLE', 'DEPENDENCY_TIMEOUT', 'UPSTREAM_FAILURE'].includes(error?.code);
+        },
         async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, transport = window.GmsApi.requestRaw, ...init} = {}) {
             if (timeoutMs !== undefined) {
                 const timeout = AbortSignal.timeout(timeoutMs);
