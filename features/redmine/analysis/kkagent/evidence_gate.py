@@ -263,6 +263,7 @@ def evaluate_evidence_gate(
                 "evidence_id": item["evidence_id"],
                 "kind": item["kind"],
                 "reproducible": item["reproducible"],
+                "source_operation": item["source_operation"],
             }
             for item in trace.evidence_ledger()
         ],
