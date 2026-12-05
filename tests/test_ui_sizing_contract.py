@@ -541,6 +541,16 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertNotIn(".kb-nav-button.is-selected {", other)
         self.assertNotIn("#kb-space-list {", (CSS / "common-page.css").read_text(encoding="utf-8"))
 
+    def test_enter_search_has_no_redundant_submit_buttons(self):
+        suites = (ROOT / "web/shell/pages/test-suites.html").read_text(encoding="utf-8")
+        redmine = (ROOT / "features/redmine/ui/page.html").read_text(encoding="utf-8")
+        self.assertIn('data-keydown="handleSuiteFileSearchKeydown"', suites)
+        self.assertNotIn('data-click="searchSuiteFiles"', suites)
+        self.assertIn('data-click="clearSuiteFileSearch"', suites)
+        self.assertIn('data-keydown="submitCaseSearch" data-key="Enter"', redmine)
+        self.assertNotIn('data-click="loadCases">搜索', redmine)
+        self.assertNotIn(".suite-search-submit", (CSS / "other-workspaces.css").read_text(encoding="utf-8"))
+
     def test_workspace_sidebar_roles(self):
         for filename, selector in (
             ("workspace-panels.css", ".agent-layout.agent-layout-with-sessions"),

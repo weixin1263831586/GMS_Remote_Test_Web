@@ -36,6 +36,13 @@ function switchCaseView(view, {persist = true, load = true} = {}) {
   if (load) loadCases();
 }
 
+function submitCaseSearch(event) {
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  currentCaseOffset = 0;
+  return loadCases();
+}
+
 async function loadCases() {
   const search = (document.getElementById('caseSearchInput') || {}).value || '';
   try {

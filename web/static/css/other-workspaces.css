@@ -520,10 +520,6 @@
     background: color-mix(in srgb, var(--primary-color) 22%, var(--card-bg));
     border-color: color-mix(in srgb, var(--primary-color) 50%, var(--border-color));
 }
-#page-test-suites .suite-search-submit {
-    color: var(--text-on-accent); background: var(--primary-color);
-    border-color: var(--primary-color);
-}
 #page-test-suites .suite-file-table {
     display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
 }

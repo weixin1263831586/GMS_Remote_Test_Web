@@ -568,9 +568,10 @@ async function selectTestSuiteForBrowser(suitePath, path = '', options = {}) {
 }
 
 function handleSuiteFileSearchKeydown(event) {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
         event.preventDefault();
-        searchSuiteFiles();
+        return searchSuiteFiles();
     }
     if (event.key === 'Escape') {
         clearSuiteFileSearch();

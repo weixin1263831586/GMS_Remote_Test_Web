@@ -1099,6 +1099,15 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 if tab == "cases":
                     search = sidebar.locator("#caseSearchInput")
                     self.assertAlmostEqual(search.bounding_box()["height"], 28, delta=1)
+                    self.assertEqual(sidebar.locator(".ui-sidebar-search button").count(), 0)
+                    search.fill("CtsWifi")
+                    with page.expect_response(lambda response: "/api/redmine-agent/" in response.url
+                                              and "search=CtsWifi" in response.url):
+                        search.press("Enter")
+                    search.fill("")
+                    with page.expect_response(lambda response: "/api/redmine-agent/" in response.url
+                                              and "search=" in response.url):
+                        search.press("Enter")
                     self.assertTrue(sidebar.locator(".ui-segmented").is_visible())
                     page.evaluate("""() => renderFactsList([{
                         issue_id: 123, subject: 'Long case title '.repeat(30),

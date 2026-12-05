@@ -113,8 +113,7 @@
         </div>
       </div>
       <div class="ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
-        <input type="text" id="caseSearchInput" placeholder="搜索（模块/签名/关键词）..." data-keydown="loadCases" data-key="Enter" class="entry-field ui-workspace-control" aria-label="搜索工单事实和成熟案例">
-        <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="loadCases">搜索</button>
+        <input type="text" id="caseSearchInput" placeholder="模块/签名/关键词（回车搜索）" data-keydown="submitCaseSearch" data-key="Enter" data-r0="event" class="entry-field ui-workspace-control" aria-label="搜索工单事实和成熟案例">
       </div>
       <div id="casesList" class="ui-workspace-scroll ui-sidebar-body ui-compact-list"><div class="ui-sidebar-empty">点击顶部「📚 导入」结构化历史工单，导入后在此查看结构化结果。</div></div>
     </section>
@@ -338,7 +337,7 @@
 <script src="/redmine-agent/assets/settings.js"></script>
 <script src="/redmine-agent/assets/issues.js?v=20261204-lifecycle-closure"></script>
 <script src="/redmine-agent/assets/statistics.js"></script>
-<script src="/redmine-agent/assets/knowledge.js?v=20261203-live-actions"></script>
+<script src="/redmine-agent/assets/knowledge.js?v=20261205-enter-search"></script>
 <script src="/redmine-agent/assets/daily-brief-session.js?v=20261202-modal-residue"></script>
 <script src="/redmine-agent/assets/daily-brief-timeline.js"></script>
 <script src="/redmine-agent/assets/analysis-timeline.js?v=20261202-modal-residue"></script>
