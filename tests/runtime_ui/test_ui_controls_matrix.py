@@ -53,9 +53,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         if item["whiteSpace"] != "nowrap":
                             failures.append(f"{width}px {name}: wraps {item}")
                         if name == "apk-analysis":
-                            expected = 38 if width <= 850 else 42
-                            if abs(item["height"] - expected) > 1:
-                                failures.append(f"{width}px APK tab height {item} != {expected}")
+                            # The workspace tab strip shares the 36px top row.
+                            if abs(item["height"] - 36) > 1:
+                                failures.append(f"{width}px APK tab height {item} != 36")
                         elif item["height"] > 44:
                             failures.append(f"{width}px {name}: unexpectedly tall {item}")
                     # Inputs and their adjacent submit actions must stay aligned;
