@@ -47,7 +47,7 @@ from features.users import owner_id_from_request
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.error_model import record_internal_error
 from foundation.runtime_contracts import TestStartRequest
-from foundation.tasks import finish_keyed_task
+from foundation.tasks import finish_keyed_task, run_owned_thread
 
 
 logger = logging.getLogger(__name__)
@@ -197,13 +197,15 @@ async def _monitor_agent_run(
                 from features.cluster import get_cluster_service
 
                 repository = get_cluster_service().repository
-                job = repository.get_job(cluster_job_id)
+                job = await run_owned_thread(repository.get_job, cluster_job_id)
+                if not _monitor_run_is_current(session, monitor_token):
+                    return
                 if job:
                     # Presence of the background job proves tracking, not completion.
                     confirm_monitor_recovery(session, session.get("active_run") or {})
                 while job and job.get("status") in ACTIVE_JOB_STATUSES:
                     await asyncio.sleep(3)
-                    job = repository.get_job(cluster_job_id)
+                    job = await run_owned_thread(repository.get_job, cluster_job_id)
                 if not _monitor_run_is_current(session, monitor_token):
                     # 长等待期间被新一轮监控替换：不再读结果/写步骤。
                     return
@@ -220,7 +222,8 @@ async def _monitor_agent_run(
                 attempt_id = active_run.get("attempt_id") or job.get("current_attempt_id", "")
                 report = None
                 for _ in range(20):
-                    report = _report_for_cluster_job(
+                    report = await run_owned_thread(
+                        _report_for_cluster_job,
                         cluster_job_id,
                         attempt_id,
                         str(report_owner_id or ""),
@@ -313,7 +316,8 @@ async def _monitor_agent_run(
             # Older assistant runs lack a durable job ID. Only their saved
             # reports can be associated with this historical run.
             await asyncio.sleep(1)
-            report = _latest_report_for_client(
+            report = await run_owned_thread(
+                _latest_report_for_client,
                 report_owner_id, exclude_timestamp=baseline_report_timestamp
             )
             if not _monitor_run_is_current(session, monitor_token):
