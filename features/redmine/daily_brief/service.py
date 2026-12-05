@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Any
 
+from features.diagnosis import EvidenceBatch, run_diagnosis
 from foundation.timestamps import parse_utc, utc_iso, utc_now
 
 from ..ai_execution_ledger import AIExecutionLedger
@@ -951,16 +952,23 @@ class DailyBriefService:
                         f"从第 {checkpoint['attempt_no']} 次尝试的检查点恢复",
                         stage="resume",
                     )
-            await precollect_deep_evidence(
-                repository=self.repository, run=run, issue_id=issue_id,
-                analyzer=analyzer, entry=analyze_entry,
-            )
-            # 部署事实 hint：SDK 源可用性决定源码取证门禁是否强制
-            #（evidence_gate 降级依据），只进本次调用，不回写快照。
-            analyze_entry["sdk_sources_available"] = _sdk_sources_available()
-            outcome = await cancellation.analyze_with_persisted_cancel(
-                self.repository, run.run_id, analyzer,
-                analyze_entry,
+            async def collect_baseline():
+                await precollect_deep_evidence(
+                    repository=self.repository, run=run, issue_id=issue_id,
+                    analyzer=analyzer, entry=analyze_entry,
+                )
+                traces = analyze_entry.get("_precollected_tool_traces") or []
+                return EvidenceBatch(traces, "partial" if traces else "empty_or_unavailable")
+
+            async def synthesize(_batches):
+                analyze_entry["sdk_sources_available"] = _sdk_sources_available()
+                return await cancellation.analyze_with_persisted_cancel(
+                    self.repository, run.run_id, analyzer, analyze_entry,
+                )
+
+            outcome, _ = await run_diagnosis(
+                {"redmine_baseline": collect_baseline}, synthesize,
+                required=frozenset({"redmine_baseline"}),
             )
             # Batch snapshots are frozen, but ownership/status can change while
             # a long diagnosis is running.  Never publish a successful AI

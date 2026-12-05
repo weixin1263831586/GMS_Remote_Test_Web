@@ -6,6 +6,7 @@ import features.apk.service
 import features.automation.models
 import features.build.models
 import features.cluster.state_machine
+import features.diagnosis.repository
 import features.gms.radar.repository
 import features.knowledge.upload_progress
 import features.redmine.evidence.store
@@ -26,7 +27,7 @@ from foundation.task_lifecycle import (
 class RegisteredContractTests(unittest.TestCase):
     def test_every_business_kind_declares_one_contract(self):
         self.assertTrue(
-            {"apk_analysis", "automation_run", "build_job", "cluster_job", "evidence_snapshot",
+            {"apk_analysis", "automation_run", "build_job", "cluster_job", "diagnosis", "evidence_snapshot",
              "radar_scan", "redmine_scan", "suite_transfer", "knowledge_import"} <= set(registered_task_kinds())
         )
 

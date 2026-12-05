@@ -6,8 +6,10 @@ import asyncio
 from fastapi import HTTPException, Request
 
 from features.auth import require_authenticated_user
-from features.diagnosis import EvidenceBatch, run_diagnosis
+from features.diagnosis import DiagnosisRepository, EvidenceBatch, run_diagnosis
 from features.sdk import search_indexed_source
+from foundation.config import settings
+from foundation.diagnosis_version import report_version_context
 from foundation.redaction import redact_sensitive_text
 
 from .access import principal_has_reports_read
@@ -52,6 +54,47 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         )
         if not report:
             raise HTTPException(404, "Report not found")
+    if report is None:
+        return await _diagnose(request, http_request, report)
+    owner, actor = principal.resource_owner_id, principal.actor_id
+    repository = await asyncio.to_thread(_diagnosis_repository)
+    identifier = await asyncio.to_thread(repository.begin, owner, actor, request.report_id)
+    try:
+        result = await _diagnose(request, http_request, report)
+        conclusion = result["read_model"]["conclusion"]
+        receipt = {"conclusion_status": conclusion["status"],
+                   "version_status": result["source_version_status"],
+                   "evidence_collection": result["evidence_collection"]}
+    except asyncio.CancelledError:
+        await asyncio.to_thread(repository.finish, identifier, owner, actor, "cancelled", {})
+        raise
+    except Exception:
+        await asyncio.to_thread(repository.finish, identifier, owner, actor, "failed", {})
+        raise
+    await asyncio.to_thread(repository.finish, identifier, owner, actor, "completed", receipt)
+    result["diagnosis_id"] = identifier
+    return result
+
+
+def _diagnosis_repository() -> DiagnosisRepository:
+    return DiagnosisRepository(settings.data_root / "diagnosis" / "runs.sqlite3")
+
+
+async def get_diagnosis_receipt(identifier: str, http_request: Request) -> dict:
+    principal = require_authenticated_user(http_request)
+    if not principal_has_reports_read(principal):
+        raise ReportDiagnosisPermissionError("reports.read required")
+    owner, actor = principal.resource_owner_id, principal.actor_id
+    repository = await asyncio.to_thread(_diagnosis_repository)
+    receipt = await asyncio.to_thread(repository.get, identifier, owner, actor)
+    if not receipt or not await asyncio.to_thread(
+        test_report_db.get_report, receipt["report_id"], owner_id=owner,
+    ):
+        raise HTTPException(404, "Diagnosis not found")
+    return receipt
+
+
+async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, report: dict | None) -> dict:
     failure_location = StackTraceUtils.extract_failure_location(request.stack_trace or "", request.test_name)
     class_names = [c for c in (request.class_names or []) if c]
     if not class_names:
@@ -190,6 +233,7 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
     system_background_results, retrieval_context = batches["background"].value or ([], [])
     source_search_results = batches["source"].value or []
 
+    version_context = report_version_context(report, has_source_candidates=bool(source_search_results))
     diagnosis = {
         "test_name": request.test_name,
         "error_message": request.error_message,
@@ -209,7 +253,8 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         "source_search_results": source_search_results[:10],
         "evidence_collection": {name: batch.status for name, batch in batches.items()},
         "linked_evidence": (batches["device"].value or []) + (batches["redmine"].value or []),
-        "source_version_status": "candidate" if source_search_results else "unresolved",
+        "source_version_status": version_context["status"],
+        "version_context": version_context,
         "knowledge_base_results": kb_results[:8],
         # ADR 0014: 外部 Android 系统机制背景知识。命名刻意区别于
         # knowledge_base_results —— 这里是「Android 为什么这样工作」，

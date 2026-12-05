@@ -29,3 +29,15 @@ cluster_job_id/attempt_id 定位设备工件；复用 jobs.read/任务归属检�
 保留快照内检索，复用原有 scope 与快照 revision 校验，返回引用而非原文。
 这些关联均不声称覆盖完整；版本绑定、全量附件分析、精确时间线、诊断
 持久化、Redmine 编排和真实设备验收仍是独立未完成任务。
+
+
+## 公共门禁、版本与任务收口
+
+通用 claim/reference 绑定与 confirmed 源码条件迁入 foundation/diagnosis_gate.py；
+Redmine 保留工单专用门禁，报告使用公共保守结论策略。单号与晨报共享的
+_analyze_one 经 run_diagnosis 执行必需预采集与原 Analyzer，保留既有预算、
+取消、账本与 live owner 校验。版本比较迁入 foundation/diagnosis_version.py；
+报告返回服务端构建/套件上下文，未取得 Manifest 和构件映射不声称精确。
+稳定 Report ID 的任务写入 owner/actor 隔离 SQLite receipt，返回 diagnosis_id；
+GET /api/reports/diagnosis/{diagnosis_id} 重验当前报告权限，只返回历史状态，
+不重复保存原文。未实现跨证据版本自动复用、租约恢复、Redmine 账本持久化统一。

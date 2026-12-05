@@ -22,6 +22,7 @@ from foundation.diagnosis_read_model import (
     build_diagnosis_read_model,
     build_failure_cluster_stub,
 )
+from foundation.diagnosis_gate import report_conclusion_gate
 from foundation.failure_identity import failure_identity
 
 
@@ -120,16 +121,7 @@ def read_model_from_report_diagnosis(diagnosis: dict[str, Any] | None) -> dict[s
             })
     identity = _failure_identity_for(diagnosis)
     root_cause = ai_result.get("root_cause") or ""
-    # Model success alone is not independent root-cause verification.
-    status = "possible" if root_cause else "unknown"
-    missing = [ai_result["ai_error"]] if ai_result.get("ai_error") else []
-    if diagnosis.get("source_version_status") in {"candidate", "unresolved"}:
-        missing.append("Exact source revision not verified")
-    if any(status in {"partial", "failed", "empty_or_unavailable"} for status in
-           (diagnosis.get("evidence_collection") or {}).values()):
-        missing.append("Evidence collection is incomplete or unavailable")
-    if not root_cause and not missing:
-        missing = ["no root cause available from AI or rule fallback"]
+    gate = report_conclusion_gate(diagnosis)
 
     return build_diagnosis_read_model(
         producer="reports.diagnose",
@@ -151,9 +143,9 @@ def read_model_from_report_diagnosis(diagnosis: dict[str, Any] | None) -> dict[s
         conclusion=build_conclusion(
             summary=diagnosis.get("summary"),
             root_cause=root_cause,
-            status=status,
+            status=gate['status'],
             risk="high" if diagnosis.get("mainline_exempt") else "",
-            missing_information=missing,
+            missing_information=gate['missing_information'],
             provider={
                 "model": ai_result.get("ai_model") or "",
                 "provider": ai_result.get("ai_provider") or "",

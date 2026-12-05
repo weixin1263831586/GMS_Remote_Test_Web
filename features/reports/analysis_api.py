@@ -432,6 +432,19 @@ async def diagnose_report_failure(request: ReportDiagnosisRequest, http_request:
         return error_response("Report diagnosis failed", status_code=500)
 
 
+@router.get("/api/reports/diagnosis/{diagnosis_id}")
+async def get_report_diagnosis_receipt(diagnosis_id: str, request: Request):
+    """Read a historical receipt, with current report permission rechecked."""
+    from .diagnosis_service import ReportDiagnosisPermissionError, get_diagnosis_receipt
+
+    try:
+        return success_response(await get_diagnosis_receipt(diagnosis_id, request))
+    except HTTPException as exc:
+        return error_response(str(exc.detail), status_code=exc.status_code)
+    except ReportDiagnosisPermissionError:
+        return error_response("reports.read required", status_code=403)
+
+
 @router.delete("/api/reports/delete")
 async def delete_report(
     request: Request,

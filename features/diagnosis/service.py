@@ -5,10 +5,11 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 
 logger = logging.getLogger(__name__)
+_Result = TypeVar('_Result')
 
 
 @dataclass(frozen=True)
@@ -23,10 +24,10 @@ class EvidenceBatch:
 
 async def run_diagnosis(
     providers: Mapping[str, Callable[[], Awaitable[Any]]],
-    synthesize: Callable[[Mapping[str, EvidenceBatch]], Awaitable[dict]],
+    synthesize: Callable[[Mapping[str, EvidenceBatch]], Awaitable[_Result]],
     *,
     required: frozenset[str] = frozenset(),
-) -> tuple[dict, dict[str, EvidenceBatch]]:
+) -> tuple[_Result, dict[str, EvidenceBatch]]:
     """Collect authorized sources concurrently, then synthesize exactly once.
 
     Availability is not completeness or provenance. Domain adapters own
