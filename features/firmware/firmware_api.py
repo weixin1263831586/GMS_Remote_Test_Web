@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import time
+from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -30,6 +31,7 @@ from foundation.cluster_port import (
 from foundation.error_model import ApiError, record_internal_error
 from foundation.files import sha256_file, sha256_stream
 from foundation.responses import error_response, success_response
+from foundation.task_lifecycle import TaskResourceScope
 from foundation.uploads import upload_temp_root
 from foundation.websocket_registry import has_notification_target
 
@@ -1111,31 +1113,42 @@ async def burn_firmware(
             for route in usbip_flash_routes
             if str(route.get("device_host") or "").strip()
         })
-        for host in _resume_hosts:
-            with contextlib.suppress(Exception):
-                _resume_usbip_reconnect(device_host=host)
-        for device in devices:
-            with contextlib.suppress(Exception):
-                _resume_usbip_reconnect(
-                    device_id=str(device or "").strip(),
-                )
-        if usbip_reconnect_after_finish:
-            for device in devices:
-                _schedule_usbip_mode_reconnect(device, "adb")
-        if downloaded_firmware:
-            with contextlib.suppress(OSError):
-                os.remove(downloaded_firmware)
-        if merged_firmware and client_id:
-            chunk_uploads.clear_upload_progress(
-                runtime.global_state,
-                client_id,
-                merged_firmware.get("upload_id", ""),
-            )
-        chunk_uploads.release_burn_lock(burn_lock_path)
-        if burn_succeeded and merged_firmware:
-            chunk_uploads.remove_staged_upload(merged_firmware)
+        # Preserve the existing cleanup order; a failed reconnect or staged
+        # upload cleanup must not skip recovery/ownership release.
+        cleanup = TaskResourceScope("firmware-burn")
         if locked_devices and lock_owner_id:
-            with contextlib.suppress(Exception):
-                release_local_firmware_recovery(aoa_recovery)
-            with contextlib.suppress(Exception):
-                await runtime.release_firmware_devices(lock_owner_id, locked_devices)
+            cleanup.defer_async(
+                "device locks", partial(runtime.release_firmware_devices, lock_owner_id, locked_devices),
+            )
+            cleanup.defer("local recovery", partial(release_local_firmware_recovery, aoa_recovery))
+        if burn_succeeded and merged_firmware:
+            cleanup.defer("staged upload", partial(chunk_uploads.remove_staged_upload, merged_firmware))
+        cleanup.defer("burn lock", partial(chunk_uploads.release_burn_lock, burn_lock_path))
+        if merged_firmware and client_id:
+            cleanup.defer("upload progress", partial(
+                chunk_uploads.clear_upload_progress, runtime.global_state,
+                client_id, merged_firmware.get("upload_id", ""),
+            ))
+        if downloaded_firmware:
+            cleanup.defer("downloaded firmware", partial(os.remove, downloaded_firmware))
+        if usbip_reconnect_after_finish:
+            for device in reversed(devices):
+                cleanup.defer("schedule reconnect", partial(_schedule_usbip_mode_reconnect, device, "adb"))
+        for device in reversed(devices):
+            cleanup.defer("resume device", partial(_resume_usbip_reconnect, device_id=str(device or "").strip()))
+        for host in reversed(_resume_hosts):
+            cleanup.defer("resume host", partial(_resume_usbip_reconnect, device_host=host))
+        failures = await cleanup.release_async()
+        fatal_error = None
+        for step, error in failures:
+            logger.warning("Firmware cleanup failed (%s): %s", step, type(error).__name__)
+            # Preserve the prior fatal/nonfatal policy, but only raise after
+            # every independent cleanup has been attempted.
+            if fatal_error is None and (
+                not isinstance(error, Exception)
+                or step in {"staged upload", "burn lock", "upload progress", "schedule reconnect"}
+                or (step == "downloaded firmware" and not isinstance(error, OSError))
+            ):
+                fatal_error = error
+        if fatal_error is not None:
+            raise fatal_error

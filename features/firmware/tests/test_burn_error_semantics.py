@@ -111,6 +111,40 @@ class BurnErrorSemanticsTests(unittest.TestCase):
         self.client.close()
         self.runtime_directory.cleanup()
 
+    def test_cleanup_failure_does_not_skip_later_cleanup(self):
+        """A failed upload-lock cleanup still runs the device release callback."""
+        released = []
+
+        async def track_release(owner, devices):
+            released.append((owner, devices))
+
+        runtime.configure_runtime(
+            release_firmware_devices=track_release,
+            store_notification=lambda *args, **kwargs: None,
+        )
+        async def fail_batch(**_kwargs):
+            return [{"device": "D1", "success": False, "stage": "FLASHING",
+                     "exit_code": 1, "error": "burn failed"}], "burn failed"
+
+        async def no_routes(_devices):
+            return [], None
+
+        with (
+            patch.object(firmware_api, "_prepare_usbip_firmware_routes", new=no_routes),
+            patch.object(firmware_api, "_device_flash_protocols", return_value={"D1": "rockusb-loader"}),
+            patch.object(firmware_api, "_run_local_firmware_batch", new=fail_batch),
+            patch.object(firmware_api, "validate_remote_update_image",
+                         return_value=SimpleNamespace(valid=True, message="")),
+            patch("scp.SCPClient"),
+            patch.object(firmware_api.chunk_uploads, "release_burn_lock",
+                         side_effect=RuntimeError("cleanup failed")),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.post("/api/burn/firmware?devices=D1",
+                                 data={"firmware_path": "/tmp/update.img"})
+        self.assertEqual(len(released), 1)
+        self.assertEqual(released[0][1], ["D1"])
+
     def test_upgrade_tool_burn_failure_maps_to_upstream_502(self):
         """烧写执行失败（upgrade_tool 输出 Download Firmware Fail）按 502 语义返回。"""
         fake_ssh = FakeSshManager("__GMS_REMOTE_FILE_FOUND__\n")
