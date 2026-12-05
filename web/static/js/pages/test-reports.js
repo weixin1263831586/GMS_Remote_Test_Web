@@ -58,7 +58,7 @@ async function loadReportWorkersOnce() {
 
 function requestReportsData(url) {
     if (reportsRequests.has(url)) return reportsRequests.get(url);
-    const request = window.GmsApi.requestJson(url, {cache: 'no-store'})
+    const request = window.GmsApi.requestJson(url, {cache: 'no-store', page: 'reports'})
         .finally(() => reportsRequests.delete(url));
     reportsRequests.set(url, request);
     return request;

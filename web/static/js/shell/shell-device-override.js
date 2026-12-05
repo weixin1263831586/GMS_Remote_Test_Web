@@ -396,7 +396,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('packages_with_path', {}, context)
-                    : await window.GmsApi.requestRaw('/api/config-explorer/packages-with-path?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestJson('/api/config-explorer/packages-with-path?device_id=' + encodeURIComponent(context.serial), { page: 'devices' });
                 if (!dcfgContextIsCurrent(context)) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedRows) showToast('应用列表刷新失败: ' + (j.error || '加载失败'), 'error');
@@ -482,11 +482,12 @@
                         'POST'
                     );
                 } else {
-                    j = await window.GmsApi.requestRaw('/api/config-explorer/decompile', {
+                    j = await window.GmsApi.requestJson('/api/config-explorer/decompile', {
+                        page: 'devices',
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ device_id: context.serial, path: path })
-                    }).then(r => r.json());
+                    });
                 }
                 if (!dcfgContextIsCurrent(context)) return;
                 if (!j.success) { showToast('反编译失败: ' + (j.error || j.message || '未知错误'), 'error'); if (btn) { btn.disabled = false; btn.textContent = '🔍 反编译'; } return; }
@@ -553,7 +554,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('features', {}, context)
-                    : await window.GmsApi.requestRaw('/api/config-explorer/features?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestJson('/api/config-explorer/features?device_id=' + encodeURIComponent(context.serial), { page: 'devices' });
                 if (!dcfgContextIsCurrent(context)) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedRows) showToast('特性列表刷新失败: ' + (j.error || '加载失败'), 'error');
@@ -615,7 +616,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('props', {}, context)
-                    : await window.GmsApi.requestRaw('/api/config-explorer/props?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestJson('/api/config-explorer/props?device_id=' + encodeURIComponent(context.serial), { page: 'devices' });
                 if (!dcfgContextIsCurrent(context)) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedRows) showToast('属性列表刷新失败: ' + (j.error || '加载失败'), 'error');
@@ -663,7 +664,7 @@
             try {
                 const j = context.remote
                     ? await dcfgInspect('packages_all', {}, context)
-                    : await window.GmsApi.requestRaw('/api/config-explorer/packages/all?device_id=' + encodeURIComponent(context.serial)).then(r => r.json());
+                    : await window.GmsApi.requestJson('/api/config-explorer/packages/all?device_id=' + encodeURIComponent(context.serial), { page: 'devices' });
                 if (!dcfgContextIsCurrent(context)) return;
                 const pkgs = (context.remote ? j.packages : j.data?.packages) || [];
                 // 常带 config 的包置顶，方便快速选择
@@ -720,7 +721,7 @@
                         with_effective: withEffective,
                         effective_limit: 0
                     }, context)
-                    : await window.GmsApi.requestRaw('/api/config-explorer?' + params).then(r => r.json());
+                    : await window.GmsApi.requestJson('/api/config-explorer?' + params, { page: 'devices' });
                 if (!dcfgContextIsCurrent(context) || queryId !== dcfgQueryRequestId) return;
                 if (dcfgPayloadFailed(j, context.remote)) {
                     if (hadRenderedResults) {

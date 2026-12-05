@@ -106,7 +106,16 @@
             return error?.name === 'TimeoutError' || error?.network
                 || ['DEPENDENCY_UNAVAILABLE', 'DEPENDENCY_TIMEOUT', 'UPSTREAM_FAILURE'].includes(error?.code);
         },
-        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, transport = window.GmsApi.requestRaw, ...init} = {}) {
+        // Page-scoped reads: a read that names its page dies on the next page
+        // switch instead of landing in a page the user already left. Callers
+        // that must outlive a switch (identity, elevation) keep the document
+        // scope by omitting `page`.
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, page, transport = window.GmsApi.requestRaw, ...init} = {}) {
+            if (page !== undefined && init.signal === undefined) {
+                const lifecycle = window.GmsPageLifecycle;
+                const scopeSignal = typeof lifecycle?.signalFor === 'function' ? lifecycle.signalFor(page) : null;
+                if (scopeSignal) init.signal = scopeSignal;
+            }
             if (timeoutMs !== undefined) {
                 const timeout = AbortSignal.timeout(timeoutMs);
                 init.signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;

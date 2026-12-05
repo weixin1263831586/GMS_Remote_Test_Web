@@ -264,11 +264,11 @@ async function confirmAndSendRedmineReply(modalId) {
         }
     }
 
-    window.GmsApi.requestRaw('/api/redmine/reply', {
+    window.GmsApi.requestJson('/api/redmine/reply', {
+        page: 'api-docs',
         method: 'POST',
         body: formData
     })
-    .then(response => response.json())
     .then(result => {
         if (result.success) {
             const replyData = result.data || {};

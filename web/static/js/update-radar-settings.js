@@ -9,6 +9,7 @@
     async function request(method, body) {
         try {
             const result = await window.GmsApi.requestJson('/api/gms-update-radar/settings', {
+                page: 'gms-update-radar',
                 method,
                 requireSuccess: true,
                 ...(body ? {headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {})

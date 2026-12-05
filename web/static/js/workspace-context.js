@@ -110,7 +110,7 @@
         persistPromise = (async () => {
             try {
                 const payload = await window.GmsApi.requestJson('/api/users/workspace-context', {
-                    method: 'PATCH', cache: 'no-store',
+                    page: 'main', method: 'PATCH', cache: 'no-store',
                     headers: {'Content-Type': 'application/json'}, body: JSON.stringify(persistedContext),
                 });
                 const serverContext = payload?.data?.context;
@@ -184,7 +184,7 @@
     async function loadClusterStatus() {
         const status = await clusterStatusReady;
         if (status) return status;
-        return window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store'});
+        return window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store', page: 'main'});
     }
 
     async function loadClusterWorkers(forceRefresh = false) {
@@ -193,7 +193,7 @@
                 && Date.now() - Number(cached.loadedAt || 0) < 5000) {
             return cached.workers;
         }
-        const payload = await window.GmsApi.requestJson('/api/cluster/workers', {cache: 'no-store'});
+        const payload = await window.GmsApi.requestJson('/api/cluster/workers', {cache: 'no-store', page: 'main'});
         const workers = Array.isArray(payload.workers) ? payload.workers : [];
         window.clusterWorkersSnapshot = {workers, loadedAt: Date.now()};
         return workers;
@@ -207,7 +207,7 @@
 
     async function readInitialContext() {
         const read = () => window.GmsApi.requestJson('/api/users/workspace-context', {
-            cache: 'no-store', timeoutMs: 10000,
+            page: 'main', cache: 'no-store', timeoutMs: 10000,
         });
         try {
             return await read();
@@ -226,7 +226,7 @@
             let payload;
             [payload, clusterStatus] = await Promise.all([
                 readInitialContext(),
-                window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store', timeoutMs: 10000}).catch(() => null),
+                window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store', timeoutMs: 10000, page: 'main'}).catch(() => null),
             ]);
             if (clusterStatus) {
                 localWorkerId = String(clusterStatus.local_worker_id || localWorkerId);

@@ -79,6 +79,7 @@ function closeFirmwareShareModal() {
 
 async function firmwareShareApi(path, options = {}) {
     return window.GmsApi.requestJson(path, {
+        page: 'devices',
         credentials: 'same-origin',
         headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
         elevation: '管理远端固件分享',
@@ -151,6 +152,7 @@ async function firmwareShareApiWithAuth(path, body, host) {
         body: JSON.stringify({ ...body, ...(password ? { password } : {}) }),
     });
     const send = password => window.GmsApi.requestJson(path, {
+        page: 'devices',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         elevation: '访问远端固件主机',
