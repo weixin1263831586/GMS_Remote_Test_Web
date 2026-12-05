@@ -379,7 +379,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual(metrics["gap"], "4px", metrics)
             for row in metrics["rows"]:
                 self.assertAlmostEqual(row["height"], 44, delta=1, msg=str(row))
-                self.assertEqual(row["padding"], "4px", row)
+                self.assertEqual(row["padding"], "4px 6px", row)
                 if row["gap"] is not None:
                     self.assertAlmostEqual(row["gap"], 4, delta=1)
                 for line in row["text"]:
@@ -1011,6 +1011,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                 const tree = node.closest('#kb-tree');
                 return {overflow: label.scrollWidth > label.clientWidth,
                         height: box.height, shared: node.classList.contains("ui-sidebar-entry"),
+                        paddingStart: getComputedStyle(node).paddingInlineStart,
+                        paddingEnd: getComputedStyle(node).paddingInlineEnd,
                         ellipsis: getComputedStyle(label).textOverflow,
                         contained: box.right <= tree.getBoundingClientRect().right,
                         horizontal: tree.scrollWidth - tree.clientWidth};
@@ -1018,6 +1020,8 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertTrue(geometry["overflow"], geometry)
             self.assertTrue(geometry["shared"], geometry)
             self.assertAlmostEqual(geometry["height"], 28, delta=1)
+            self.assertEqual(geometry["paddingStart"], "6px", geometry)
+            self.assertEqual(geometry["paddingEnd"], "6px", geometry)
             self.assertEqual(geometry["ellipsis"], "ellipsis")
             self.assertTrue(geometry["contained"], geometry)
             self.assertLessEqual(geometry["horizontal"], 1, geometry)

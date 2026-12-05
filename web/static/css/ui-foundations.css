@@ -389,7 +389,7 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     min-width: 0;
     max-width: 100%;
     height: var(--ui-control-height-dense);
-    padding-inline: var(--ui-compact-list-content-gap);
+    padding-inline: var(--ui-compact-list-item-inline-inset);
     margin-block-end: var(--ui-compact-list-gap);
     text-align: start;
     overflow: hidden;
@@ -450,7 +450,8 @@ button[data-busy-size="long"] { --ui-action-reserved-width: var(--ui-action-widt
     min-height: var(--ui-compact-list-item-height);
     gap: var(--ui-compact-list-content-gap);
     margin: 0;
-    padding: var(--ui-compact-list-inset);
+    padding-block: var(--ui-compact-list-inset);
+    padding-inline: var(--ui-compact-list-item-inline-inset);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
 }

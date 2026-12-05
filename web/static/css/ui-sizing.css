@@ -31,6 +31,7 @@
     --ui-workspace-navigation-width: 250px;
     --ui-compact-list-item-height: 44px;
     --ui-compact-list-inset: var(--ui-spacing-xs);
+    --ui-compact-list-item-inline-inset: 6px;
     --ui-compact-list-gap: var(--ui-spacing-xs);
     --ui-compact-list-content-gap: 6px;
     --ui-compact-list-line-gap: 2px;

@@ -483,6 +483,12 @@ class UiSizingContractTests(unittest.TestCase):
         for role in ("ui-compact-list", "ui-compact-list-item", "ui-compact-list-copy"):
             self.assertIn("." + role + " {", shared)
         self.assertIn("min-height: var(--ui-compact-list-item-height);", shared)
+        for selector in (".ui-compact-list-item", ".ui-sidebar-body .ui-sidebar-entry"):
+            rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", shared)
+            self.assertIsNotNone(rule, selector)
+            self.assertIn("padding-inline: var(--ui-compact-list-item-inline-inset);", rule[1])
+        compact = re.search(r"\.ui-compact-list-item\s*\{([^}]*)\}", shared)
+        self.assertIn("padding-block: var(--ui-compact-list-inset);", compact[1])
         for html, js in (("test-suites.html", "test-suite-browser.js"),
                          ("agent.html", "conversational-agent.js")):
             self.assertIn("ui-compact-list", (ROOT / "web/shell/pages" / html).read_text(encoding="utf-8"))
@@ -598,6 +604,7 @@ class UiSizingContractTests(unittest.TestCase):
             "tab-height-narrow": 38,
             "workspace-navigation-width": 250,
             "compact-list-item-height": 44,
+            "compact-list-item-inline-inset": 6,
             "compact-list-content-gap": 6,
             "compact-list-line-gap": 2,
             "workspace-aside-min": 305,

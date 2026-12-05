@@ -304,7 +304,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             rows = page.locator(".agent-session-item").all()
             for row in rows:
                 self.assertAlmostEqual(row.bounding_box()["height"], 44, delta=1)
-                self.assertEqual(row.evaluate("el => getComputedStyle(el).padding"), "4px")
+                self.assertEqual(row.evaluate("el => getComputedStyle(el).padding"), "4px 6px")
             self.assertAlmostEqual(rows[1].bounding_box()["y"] - rows[0].bounding_box()["y"], 48, delta=1)
             # 目录按 updated_at 倒序：running 会话最新在前。
             first_title = page.locator(".agent-session-item").first.locator(".agent-session-title")
