@@ -61,7 +61,7 @@ function renderFactsList(items, total) {
   box.innerHTML = items.map(f => {
     const sig = f.error_signature ? `<span class="case-sig">${esc(f.error_signature)}</span>` : '';
     const scope = [f.chip_platform, f.android_version, f.certification_type, f.module].filter(Boolean).map(esc).join(' / ');
-    const conf = f.confidence ? `<span class="muted" style="float:right">置信度 ${f.confidence}</span>` : '';
+    const conf = f.confidence ? `<span class="muted case-confidence">置信度 ${esc(f.confidence)}</span>` : '';
     return `<div class="case-card ui-compact-list-item ${selectedCaseEntry === `showCaseFact:${f.issue_id}` ? 'active' : ''}" data-click="showCaseFact" data-a0="${f.issue_id}">
       <div class="ui-compact-list-copy"><div class="case-head"><span class="case-status ui-status is-warning draft">${renderRedmineIssueLink(f.issue_id)}</span>${sig}${conf}</div>
       <div class="case-title" title="${esc(f.subject || '-')}">${esc(f.subject || '-')}</div>

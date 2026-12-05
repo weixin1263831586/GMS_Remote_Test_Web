@@ -1,6 +1,8 @@
 /* 知识库案例与工单工作台。 */
     .case-card { cursor:pointer; }
-    .case-head { display:flex; gap:var(--ui-compact-list-content-gap); align-items:center; min-width:0; }
+    .case-card .case-head { display:flex; gap:var(--ui-compact-list-content-gap); align-items:center; min-width:0; }
+    .case-head > :is(.case-status, .case-confidence) { flex-shrink:0; }
+    .case-head > .case-confidence { margin-inline-start:auto; }
     .case-head > .case-sig { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .case-sig {  padding:2px 6px; border-radius:4px; background:var(--lighter-bg); color:var(--primary-light); }
     .case-title {   color:var(--text-primary); }

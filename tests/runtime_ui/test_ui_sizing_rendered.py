@@ -1100,6 +1100,25 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     search = sidebar.locator("#caseSearchInput")
                     self.assertAlmostEqual(search.bounding_box()["height"], 28, delta=1)
                     self.assertTrue(sidebar.locator(".ui-segmented").is_visible())
+                    page.evaluate("""() => renderFactsList([{
+                        issue_id: 123, subject: 'Long case title '.repeat(30),
+                        error_signature: 'signature '.repeat(30), confidence: 0.9,
+                        problem_summary: 'summary'
+                    }], 1)""")
+                    entry = sidebar.locator(".ui-compact-list-item").first
+                    self.assertTrue(entry.is_visible())
+                    geometry = entry.evaluate("""el => {
+                        const title = el.querySelector('.case-title');
+                        const body = el.closest('.ui-sidebar-body');
+                        return { contained: el.getBoundingClientRect().right <= body.getBoundingClientRect().right,
+                            ellipsis: getComputedStyle(title).textOverflow,
+                            overflow: title.scrollWidth > title.clientWidth };
+                    }""")
+                    self.assertTrue(geometry["contained"], geometry)
+                    self.assertTrue(geometry["overflow"], geometry)
+                    self.assertEqual(geometry["ellipsis"], "ellipsis")
+                    page.evaluate("selectCaseEntry('showCaseFact', 123)")
+                    self.assertTrue(entry.evaluate("el => el.classList.contains('active')"))
                 box = handle.bounding_box()
                 page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 80)
                 page.mouse.down()
