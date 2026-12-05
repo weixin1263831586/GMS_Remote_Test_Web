@@ -19,8 +19,14 @@ async def test_permission_denial_precedes_evidence_collection(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_source_collection_precedes_model_and_is_not_version_proof(monkeypatch):
-    monkeypatch.setattr(diagnosis_service, "require_authenticated_user", lambda _: object())
+async def test_source_collection_precedes_model_and_is_not_version_proof(monkeypatch, tmp_path):
+    from features.diagnosis import DiagnosisRepository
+
+    repository = DiagnosisRepository(tmp_path / "diagnosis" / "runs.sqlite3")
+    monkeypatch.setattr(diagnosis_service, "_diagnosis_repository", lambda: repository)
+    monkeypatch.setattr(diagnosis_service, "require_authenticated_user", lambda _: SimpleNamespace(
+        resource_owner_id="owner", actor_id="actor",
+    ))
     monkeypatch.setattr(diagnosis_service, "principal_has_reports_read", lambda _: True)
     monkeypatch.setattr(diagnosis_service, "dependencies", SimpleNamespace(
         resolve_suite_target=lambda *a, **k: {"suite": "CTS"}, make_empty_suite_target=None,
@@ -43,6 +49,10 @@ async def test_source_collection_precedes_model_and_is_not_version_proof(monkeyp
     assert result["evidence_collection"]["background"] == "empty_or_unavailable"
     assert model.call_args.kwargs["source_candidates"][0]["path"] == "Test.java"
     assert result["read_model"]["conclusion"]["status"] == "possible"
+    receipt = await diagnosis_service.get_diagnosis_receipt(result["diagnosis_id"], object())
+    assert receipt["subject_type"] == "report_input"
+    assert receipt["report_id"] == ""
+    assert receipt["status"] == "completed"
 
 
 @pytest.mark.asyncio
@@ -101,3 +111,24 @@ async def test_diagnosis_route_rejects_missing_reports_scope_before_service(monk
     )
     assert response.status_code == 403
     service.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_diagnosis_route_reports_missing_required_evidence_as_unavailable(monkeypatch):
+    import json
+
+    from features.diagnosis import RequiredEvidenceUnavailableError
+    from features.reports import analysis_api
+
+    monkeypatch.setattr(analysis_api, "require_authenticated_user", lambda _: object())
+    monkeypatch.setattr(analysis_api, "require_permission_reports_read", lambda _: True)
+    monkeypatch.setattr(
+        diagnosis_service, "diagnose_report", AsyncMock(side_effect=RequiredEvidenceUnavailableError("suite")),
+    )
+    response = await analysis_api.diagnose_report_failure(
+        ReportDiagnosisRequest(test_name="test"), object(),
+    )
+    assert response.status_code == 503
+    payload = json.loads(response.body)
+    assert payload["code"] == "DEPENDENCY_UNAVAILABLE"
+    assert payload["next_actions"]

@@ -22,6 +22,7 @@ from features.devices.reconnect import (
     stop_usbip_reconnect_tasks,
 )
 from features.devices.serial.service import serial_console_service
+from features.diagnosis import DiagnosisRepository
 from features.redmine.scheduler import (
     start_redmine_agent_scheduler,
     stop_redmine_agent_scheduler,
@@ -31,7 +32,7 @@ from features.system.state import global_state
 from foundation.config import CLEANUP_INTERVAL_SECONDS
 from foundation.loop_watchdog import start_loop_watchdog, stop_loop_watchdog
 from foundation.process_sync import controller_process_lock
-from foundation.tasks import run_periodic
+from foundation.tasks import run_owned_thread, run_periodic
 from foundation.timestamps import utc_iso
 
 
@@ -77,11 +78,11 @@ def initialize_runtime_data(services: AppServices) -> None:
 
 
 async def _periodic_cleanup() -> None:
-    async def tick() -> None:
+    def cleanup() -> None:
         global_state.cleanup_old_user_states()
         from features.system.host.ssh import ssh_manager
 
-        await asyncio.to_thread(ssh_manager.pool.prune)
+        ssh_manager.pool.prune()
         # 无 job 命令（device_action/flash）的实时日志事件只在
         # delete_job 清理，终态后仍会无限累积；按保留期定期裁剪。
         try:
@@ -100,6 +101,9 @@ async def _periodic_cleanup() -> None:
                 store.reconcile_orphan_uploads()
         except Exception:
             logger.debug('APK orphan upload reconcile skipped', exc_info=True)
+
+    async def tick() -> None:
+        await run_owned_thread(cleanup)
 
     # Startup runs its own reconciliation; the periodic pass waits one interval first.
     await run_periodic(tick, interval=CLEANUP_INTERVAL_SECONDS, initial_delay=CLEANUP_INTERVAL_SECONDS,
@@ -121,10 +125,19 @@ def _sync_knowledge_sources() -> None:
 
 async def _periodic_knowledge_sync() -> None:
     async def tick() -> None:
-        await asyncio.to_thread(_sync_knowledge_sources)
+        await run_owned_thread(_sync_knowledge_sources)
 
     await run_periodic(tick, interval=300, initial_delay=15, logger=logger,
                        name='Periodic knowledge synchronization')
+
+
+async def _periodic_diagnosis_recovery(repository: DiagnosisRepository) -> None:
+    async def tick() -> None:
+        expired = await run_owned_thread(repository.recover_expired)
+        if expired:
+            logger.info('Diagnosis lease reconciliation closed %s expired run(s)', expired)
+
+    await run_periodic(tick, interval=30, initial_delay=30, logger=logger, name='Diagnosis lease reconciliation')
 
 
 async def _dispatch_usb_events(app) -> None:
@@ -241,11 +254,10 @@ def create_lifespan(services: AppServices):
             initialize_runtime_data(services)
             # The Controller owns the runtime lock before accepting requests.
             # Unfinished diagnosis receipts belong to the previous instance.
-            from features.diagnosis import DiagnosisRepository
-
-            interrupted = DiagnosisRepository(
+            diagnosis_repository = DiagnosisRepository(
                 services.settings.data_root / 'diagnosis' / 'runs.sqlite3'
-            ).reconcile_interrupted()
+            )
+            interrupted = diagnosis_repository.reconcile_interrupted()
             if interrupted:
                 logger.info('Diagnosis startup reconciliation closed %s interrupted run(s)', interrupted)
             # 证据抓取中断对账：重启后无执行者的 queued/fetching/
@@ -281,6 +293,7 @@ def create_lifespan(services: AppServices):
             ssh_manager.start_pool()
             cleanup_task = asyncio.create_task(_periodic_cleanup())
             knowledge_sync_task = asyncio.create_task(_periodic_knowledge_sync())
+            diagnosis_recovery_task = asyncio.create_task(_periodic_diagnosis_recovery(diagnosis_repository))
             # 事件循环卡死观测：卡死 >30s 时由 C 级定时器 dump 全部线程栈
             # （见 foundation/loop_watchdog.py 的模块注释）。
             loop_watchdog_task = await start_loop_watchdog()
@@ -345,9 +358,10 @@ def create_lifespan(services: AppServices):
                         *background_tasks,
                         return_exceptions=True,
                     )
-                cleanup_task.cancel()
-                knowledge_sync_task.cancel()
-                await asyncio.gather(cleanup_task, knowledge_sync_task, return_exceptions=True)
+                periodic_tasks = (cleanup_task, knowledge_sync_task, diagnosis_recovery_task)
+                for task in periodic_tasks:
+                    task.cancel()
+                await asyncio.gather(*periodic_tasks, return_exceptions=True)
                 if usb_dispatch_task:
                     usb_dispatch_task.cancel()
                     with suppress(asyncio.CancelledError):

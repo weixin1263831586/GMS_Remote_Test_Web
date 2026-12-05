@@ -1,6 +1,26 @@
 import pytest
 
 from features.diagnosis import DiagnosisRepository
+from foundation.database import connect_sqlite
+
+
+def test_legacy_report_receipt_keeps_subject_binding(tmp_path):
+    path = tmp_path / "diagnosis.sqlite3"
+    with connect_sqlite(path) as conn:
+        conn.execute("""CREATE TABLE diagnosis_runs (
+            diagnosis_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
+            actor_id TEXT NOT NULL, report_id TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL, finished_at TEXT, result_json TEXT NOT NULL DEFAULT '{}'
+        )""")
+        conn.execute("INSERT INTO diagnosis_runs VALUES ('legacy','owner','actor','report-1','completed','','','{}')")
+
+    DiagnosisRepository(path)
+    DiagnosisRepository(path)
+    reader = DiagnosisRepository(path, initialize=False)
+    receipt = reader.get("legacy", "owner", "actor")
+    assert receipt["report_id"] == receipt["subject_id"] == "report-1"
+    assert receipt["subject_type"] == "report"
+    assert reader.get("legacy", "owner", "other") is None
 
 
 def test_owner_actor_and_terminal_fence(tmp_path):
@@ -41,8 +61,6 @@ def test_startup_reconciliation_only_closes_unfinished_receipts(tmp_path):
 
 
 def test_expired_lease_cannot_publish_or_renew(tmp_path):
-    from foundation.database import connect_sqlite
-
     path = tmp_path / "diagnosis" / "runs.sqlite3"
     repo = DiagnosisRepository(path)
     key = repo.begin("owner", "actor", "report")
@@ -53,6 +71,9 @@ def test_expired_lease_cannot_publish_or_renew(tmp_path):
     assert not repo.renew(key, "owner", "actor")
     with pytest.raises(ValueError):
         repo.finish(key, "owner", "actor", "completed", {})
+    assert repo.get(key, "owner", "actor")["status"] == "running"
+    assert repo.recover_expired() == 1
     receipt = repo.get(key, "owner", "actor")
     assert receipt["status"] == "failed"
     assert receipt["result"]["reason"] == "lease_expired"
+    assert repo.recover_expired() == 0

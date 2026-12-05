@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from features.diagnosis import EvidenceBatch, run_diagnosis
+from features.diagnosis.service import RequiredEvidenceUnavailableError
 
 
 @pytest.mark.asyncio
@@ -35,7 +36,20 @@ async def test_required_failure_prevents_model():
         pytest.fail("synthesis must not run")
 
     with pytest.raises(ValueError):
-        await run_diagnosis({"suite": broken}, synthesize, required=frozenset({"suite"}))
+        await run_diagnosis({"suite": broken}, synthesize, required={"suite": {"available"}})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["failed", "empty_or_unavailable", "partial"])
+async def test_required_provider_must_return_an_accepted_status(status):
+    async def collect():
+        return EvidenceBatch(None, status)
+
+    async def synthesize(batches):
+        pytest.fail("missing required evidence must not reach synthesis")
+
+    with pytest.raises(RequiredEvidenceUnavailableError, match=status):
+        await run_diagnosis({"suite": collect}, synthesize, required={"suite": {"available"}})
 
 
 @pytest.mark.asyncio

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 
 from fastapi import HTTPException, Request
 
@@ -45,9 +46,9 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
     principal = require_authenticated_user(http_request)
     if not principal_has_reports_read(principal):
         raise ReportDiagnosisPermissionError("reports.read required")
+    owner, actor = principal.resource_owner_id, principal.actor_id
     report = None
     if request.report_id:
-        owner = principal.resource_owner_id
         if not owner:
             raise HTTPException(404, "Report not found")
         report = await run_owned_thread(
@@ -55,11 +56,7 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         )
         if not report:
             raise HTTPException(404, "Report not found")
-    if report is None:
-        return await _diagnose(request, http_request, report)
-    owner, actor = principal.resource_owner_id, principal.actor_id
-    repository = await run_owned_thread(_diagnosis_repository)
-    await run_owned_thread(repository.recover_expired, owner, actor)
+    repository = _diagnosis_repository()
     heartbeat = None
     identifier = None
     status = "failed"
@@ -69,7 +66,10 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         nonlocal identifier
         # Assignment in the owning thread retains the committed receipt ID
         # even if the HTTP waiter is cancelled before it receives the result.
-        identifier = repository.begin(owner, actor, request.report_id)
+        if report is None:
+            identifier = repository.begin(owner, actor, uuid.uuid4().hex, subject_type="report_input")
+        else:
+            identifier = repository.begin(owner, actor, request.report_id)
 
     try:
         await run_owned_thread(begin)
@@ -105,7 +105,7 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
 
 
 def _diagnosis_repository() -> DiagnosisRepository:
-    return DiagnosisRepository(settings.data_root / "diagnosis" / "runs.sqlite3")
+    return DiagnosisRepository(settings.data_root / "diagnosis" / "runs.sqlite3", initialize=False)
 
 
 async def get_diagnosis_receipt(identifier: str, http_request: Request) -> dict:
@@ -113,10 +113,12 @@ async def get_diagnosis_receipt(identifier: str, http_request: Request) -> dict:
     if not principal_has_reports_read(principal):
         raise ReportDiagnosisPermissionError("reports.read required")
     owner, actor = principal.resource_owner_id, principal.actor_id
-    repository = await run_owned_thread(_diagnosis_repository)
+    repository = _diagnosis_repository()
     receipt = await run_owned_thread(repository.get, identifier, owner, actor)
-    if not receipt or not await run_owned_thread(
-        test_report_db.get_report, receipt["report_id"], owner_id=owner,
+    if not receipt or receipt["subject_type"] not in {"report", "report_input"}:
+        raise HTTPException(404, "Diagnosis not found")
+    if receipt["subject_type"] == "report" and not await run_owned_thread(
+        test_report_db.get_report, receipt["subject_id"], owner_id=owner,
     ):
         raise HTTPException(404, "Diagnosis not found")
     return receipt
@@ -252,7 +254,7 @@ async def _diagnose(request: ReportDiagnosisRequest, http_request: Request, repo
             "redmine": lambda: _collect_linked(getattr(dependencies, "collect_issue_evidence", None)),
         },
         _synthesize,
-        required=frozenset({"suite"}),
+        required={"suite": {"available", "partial"}},
     )
     suite_target = batches["suite"].value
     kb_results = batches["history"].value or []

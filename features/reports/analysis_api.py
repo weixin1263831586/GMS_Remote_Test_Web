@@ -15,8 +15,10 @@ from features.auth import (
     require_authenticated_user,
     require_authenticated_user_when_auth_required,
 )
+from features.diagnosis import RequiredEvidenceUnavailableError
 from features.reports.access import can_access_report, get_accessible_report_by_timestamp
 from foundation.config import settings
+from foundation.error_model import ApiError, sqlite_dependency_error
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
 from foundation.tasks import run_owned_thread
@@ -432,7 +434,17 @@ async def diagnose_report_failure(request: ReportDiagnosisRequest, http_request:
             {"message": "Agent token scope 'reports.read' required", "scope_required": "reports.read"},
             status_code=403,
         )
+    except RequiredEvidenceUnavailableError:
+        return ApiError.dependency_unavailable(
+            "诊断所需证据暂不可用",
+            next_actions=({"action": "检查套件及证据来源后重试"},),
+        ).to_response()
+    except ApiError:
+        raise
     except Exception as e:
+        database_error = sqlite_dependency_error(e)
+        if database_error:
+            return database_error.to_response()
         logger.error("Report diagnosis failed: %s", redact_sensitive_text(e), exc_info=True)
         return error_response("Report diagnosis failed", status_code=500)
 

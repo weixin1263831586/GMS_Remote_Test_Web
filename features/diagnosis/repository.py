@@ -21,34 +21,46 @@ DIAGNOSIS = register_task_kind(TaskKindContract(
 
 
 class DiagnosisRepository:
-    def __init__(self, path: Path, *, lease_seconds: int = 180):
+    def __init__(self, path: Path, *, lease_seconds: int = 180, initialize: bool = True):
         if lease_seconds <= 0:
             raise ValueError("Positive diagnosis lease required")
         self.lease_seconds = lease_seconds
         self.path = path
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.parent.chmod(0o700)
-        with connect_sqlite(path) as conn:
+        if initialize:
+            self._initialize()
+
+    def _initialize(self) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.path.parent.chmod(0o700)
+        with connect_sqlite(self.path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("""CREATE TABLE IF NOT EXISTS diagnosis_runs (
                 diagnosis_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
                 actor_id TEXT NOT NULL, report_id TEXT NOT NULL,
                 status TEXT NOT NULL, created_at TEXT NOT NULL,
                 finished_at TEXT, result_json TEXT NOT NULL DEFAULT '{}'
             )""")
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(diagnosis_runs)")}
+            if "subject_type" not in columns:
+                conn.execute("ALTER TABLE diagnosis_runs ADD COLUMN subject_type TEXT NOT NULL DEFAULT 'report'")
+            if "subject_id" not in columns:
+                conn.execute("ALTER TABLE diagnosis_runs ADD COLUMN subject_id TEXT NOT NULL DEFAULT ''")
+                conn.execute("UPDATE diagnosis_runs SET subject_id=report_id")
             conn.execute("""CREATE TABLE IF NOT EXISTS diagnosis_leases (
                 diagnosis_id TEXT PRIMARY KEY REFERENCES diagnosis_runs(diagnosis_id) ON DELETE CASCADE,
                 expires_at INTEGER NOT NULL
             )""")
 
-    def begin(self, owner_id: str, actor_id: str, report_id: str) -> str:
-        if not owner_id or not actor_id or not report_id:
-            raise ValueError("Diagnosis receipt requires owner, actor and report")
+    def begin(self, owner_id: str, actor_id: str, subject_id: str, *, subject_type: str = "report") -> str:
+        if not owner_id or not actor_id or not subject_id or not subject_type:
+            raise ValueError("Diagnosis receipt requires owner, actor and subject")
         identifier = uuid.uuid4().hex
+        report_id = subject_id if subject_type == "report" else ""
         with connect_sqlite(self.path) as conn:
             conn.execute("INSERT INTO diagnosis_runs "
-                         "(diagnosis_id,owner_id,actor_id,report_id,status,created_at) "
-                         "VALUES (?,?,?,?,?,?)",
-                         (identifier, owner_id, actor_id, report_id, "running", utc_iso()))
+                         "(diagnosis_id,owner_id,actor_id,report_id,subject_type,subject_id,status,created_at) "
+                         "VALUES (?,?,?,?,?,?,?,?)",
+                         (identifier, owner_id, actor_id, report_id, subject_type, subject_id, "running", utc_iso()))
             conn.execute("INSERT INTO diagnosis_leases VALUES (?,CAST(strftime('%s','now') AS INTEGER)+?)",
                          (identifier, self.lease_seconds))
         return identifier
@@ -64,17 +76,16 @@ class DiagnosisRepository:
                 (self.lease_seconds, identifier, owner_id, actor_id))
             return updated.rowcount == 1
 
-    def recover_expired(self, owner_id: str, actor_id: str) -> int:
+    def recover_expired(self) -> int:
         """Record expired leases as interrupted, without resubmitting model calls."""
         with connect_sqlite(self.path) as conn:
             updated = conn.execute(
                 "UPDATE diagnosis_runs SET status='failed',finished_at=?,result_json=? "
-                "WHERE owner_id=? AND actor_id=? AND status='running' AND diagnosis_id IN "
+                "WHERE status='running' AND diagnosis_id IN "
                 "(SELECT diagnosis_id FROM diagnosis_leases WHERE expires_at<=CAST(strftime('%s','now') AS INTEGER))",
-                (utc_iso(), json.dumps({"reason": "lease_expired", "interrupted": True}), owner_id, actor_id))
+                (utc_iso(), json.dumps({"reason": "lease_expired", "interrupted": True})))
             conn.execute("DELETE FROM diagnosis_leases WHERE diagnosis_id IN "
-                         "(SELECT diagnosis_id FROM diagnosis_runs WHERE owner_id=? AND actor_id=? AND status!='running')",
-                         (owner_id, actor_id))
+                         "(SELECT diagnosis_id FROM diagnosis_runs WHERE status!='running')")
             return updated.rowcount
 
     def finish(self, identifier: str, owner_id: str, actor_id: str, status: str, result: dict) -> None:
@@ -109,7 +120,6 @@ class DiagnosisRepository:
             return result.rowcount
 
     def get(self, identifier: str, owner_id: str, actor_id: str) -> dict | None:
-        self.recover_expired(owner_id, actor_id)
         with connect_readonly(self.path) as conn:
             row = conn.execute("SELECT * FROM diagnosis_runs WHERE diagnosis_id=? AND owner_id=? AND actor_id=?",
                                (identifier, owner_id, actor_id)).fetchone()

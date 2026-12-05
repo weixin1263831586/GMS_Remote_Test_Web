@@ -968,7 +968,7 @@ class DailyBriefService:
 
             outcome, _ = await run_diagnosis(
                 {"redmine_baseline": collect_baseline}, synthesize,
-                required=frozenset({"redmine_baseline"}),
+                required={"redmine_baseline": {"partial", "empty_or_unavailable"}},
             )
             # Batch snapshots are frozen, but ownership/status can change while
             # a long diagnosis is running.  Never publish a successful AI
