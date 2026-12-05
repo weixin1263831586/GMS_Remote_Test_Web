@@ -44,6 +44,8 @@
             </div>
         </details>
     </div>
+  <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧面板；state.js 复用同一结果。 -->
+  <script src="/automation/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
 <script src="/static/js/embedded-workspace.js?v=20261205-unification" data-embedded-header></script>
 <script src="/static/js/modal-lifecycle.js?v=20261205-unification"></script>
@@ -473,7 +475,7 @@
 
     <script src="/static/js/utils.js?v=20261205-unification"></script>
     <script src="/static/js/shell/act-bridge.js?v=20261205-unification" defer></script>
-    <script src="/automation/state.js?v=20261204-first-tab"></script>
+    <script src="/automation/state.js?v=20261204-first-tab-paint"></script>
     <script src="/automation/patch-utils.js?v=20261204-lifecycle-retry"></script>
     <script src="/automation/view-restore.js"></script>
     <script src="/automation/build-config.js?v=20261203"></script>
@@ -485,6 +487,6 @@
     <script src="/automation/plans.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/ops-panel.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/trace.js?v=20261202-modal-final"></script>
-    <script src="/automation/page.js?v=20261204-first-tab"></script>
+    <script src="/automation/page.js?v=20261204-first-tab-paint"></script>
 </body>
 </html>

@@ -51,6 +51,16 @@
     .tab-content { display:none; }
     .tab-content.active { display:block; }
     #tab-cases.tab-content.active, #tab-runs.tab-content.active { display:flex; flex:1 1 auto; flex-direction:column; min-height:0; }
+    /* 首帧页签由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
+       避免 HTML 默认的个人看板先闪一下；page.js 切换后删除该属性。 */
+    html[data-redmine-initial-tab] .tab-content { display:none !important; }
+    html[data-redmine-initial-tab="stats"] #tab-stats,
+    html[data-redmine-initial-tab="department"] #tab-department,
+    html[data-redmine-initial-tab="project"] #tab-project,
+    html[data-redmine-initial-tab="daily-brief"] #tab-daily-brief,
+    html[data-redmine-initial-tab="issues"] #tab-issues { display:block !important; }
+    html[data-redmine-initial-tab="cases"] #tab-cases,
+    html[data-redmine-initial-tab="runs"] #tab-runs { display:flex !important; flex-direction:column; min-height:0; }
     #tab-cases .two-col, #tab-runs .two-col { flex:1 1 auto; min-height:0; }
 
     /* Filter bar */

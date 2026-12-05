@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from features.redmine.page import _ASSET_TYPES, PAGE_SCRIPTS, page_router
+from features.redmine.page import _ASSET_TYPES, HEADER_BOOT_SCRIPTS, PAGE_SCRIPTS, page_router
 from foundation.error_model import register_api_error_handler
 
 
@@ -27,7 +27,8 @@ def test_page_declares_all_scripts_once_in_dependency_order(client):
         name.split("?v=", 1)[0]
         for name in re.findall(r'<script src="/redmine-agent/assets/([^"]+)"', html.text)
     ]
-    assert tuple(scripts) == PAGE_SCRIPTS
+    # The header boot script runs before the bundle; the bundle keeps its order.
+    assert tuple(scripts) == HEADER_BOOT_SCRIPTS + PAGE_SCRIPTS
     assert len(scripts) == len(set(scripts))
     assert scripts[-1] == "page.js"
     for name, media_type in _ASSET_TYPES.items():
@@ -98,3 +99,20 @@ def test_analysis_view_uses_existing_assets_without_dashboard(client):
     assert 'id="tab-daily-brief"' not in response.text
     scripts = [name.split("?v=", 1)[0] for name in re.findall(r'<script src="/redmine-agent/assets/([^"]+)"', response.text)]
     assert tuple(scripts) == PAGE_SCRIPTS
+    # No dashboard tabs, so the header boot script is not declared either.
+    assert all(f"/redmine-agent/assets/{name}" not in response.text for name in HEADER_BOOT_SCRIPTS)
+
+
+def test_header_boot_script_runs_before_the_frame_is_revealed(client):
+    """The first-paint tab is chosen on the parsed header, before page.js.
+
+    page.html marks 个人看板 active; without the boot script a plain reload
+    on another tab paints that default until the deferred page script runs.
+    """
+    html = client.get("/redmine-agent").text
+    header_end = html.index("</header>")
+    boot = html.index('/redmine-agent/assets/tab-boot.js')
+    workspace = html.index('/static/js/embedded-workspace.js')
+    first_bundle = html.index(f"/redmine-agent/assets/{PAGE_SCRIPTS[0]}")
+    assert boot < header_end < workspace < first_bundle
+    assert html.count('/redmine-agent/assets/tab-boot.js') == 1

@@ -1034,6 +1034,77 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 finally:
                     page.close()
 
+    def test_plain_reload_paints_the_restored_tab_before_page_script(self):
+        """F5 on a non-default tab must not flash the HTML default tab first.
+
+        The header is revealed before the deferred page scripts run, so the
+        first-paint tab has to be resolved by the header boot script for the
+        Redmine, Gerrit and ATS workspaces.
+        """
+        for workspace, page_script, storage_key, private, saved, default, panel, initial_global, dataset in (
+            ("redmine-agent", "/redmine-agent/assets/page.js", "redmineLastTab", False, "project",
+             "stats", "#tab-project", "__redmineInitialTab", "redmineInitialTab"),
+            ("gerrit-dashboard", "/gerrit-dashboard/page.js", "gerritCurrentTab", True, "department",
+             "personal", "#tab-department", "__gerritInitialTab", "gerritInitialTab"),
+            ("automation", "/automation/page.js", "gms_automation_workflow_pane", True, "plans",
+             "runs", "#workflow-pane-plans", "__automationInitialPane", "automationInitialPane"),
+        ):
+            with self.subTest(workspace=workspace):
+                page = self.new_page()
+                held_page = []
+                try:
+                    self.goto_shell(page)
+                    page.evaluate("name => switchPage(name)", workspace)
+                    selector = f"#{workspace}-frame"
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame = self.frame_for(page, selector)
+                    # Each workspace keeps its last tab where its own switch code
+                    # writes it: Redmine in plain sessionStorage, the others in
+                    # the identity-scoped private store.
+                    frame.evaluate(
+                        "args => (args[2] ? gmsPrivateSessionStorage : sessionStorage).setItem(args[0], args[1])",
+                        [storage_key, saved, private],
+                    )
+                    page.route("**" + page_script + "?*", lambda route, _request: held_page.append(route))
+                    page.reload(wait_until="domcontentloaded")
+                    frame = self.frame_for(page, selector)
+
+                    tabs = page.frame_locator(selector).locator("header .workspace-tabs")
+                    restored = saved
+                    selected = tabs.locator(f'[data-tab="{restored}"], [data-workflow="{restored}"]')
+                    html_default = tabs.locator(f'[data-tab="{default}"], [data-workflow="{default}"]')
+                    expect(tabs).to_be_visible()
+                    for _ in range(50):
+                        if held_page:
+                            break
+                        page.wait_for_timeout(100)
+                    self.assertTrue(held_page, "The page script must still be intercepted")
+                    # Header and pane follow the saved tab before the page script ran.
+                    expect(selected).to_have_attribute("aria-selected", "true")
+                    expect(html_default).to_have_attribute("aria-selected", "false")
+                    expect(page.locator(f"#page-{workspace}")).to_have_attribute("data-layout-state", "painted")
+                    self.assertEqual(frame.evaluate(f"window.{initial_global}"), restored)
+                    pane_visibility = frame.evaluate("""args => ({
+                        restored: getComputedStyle(document.querySelector(args[0])).display,
+                        default: getComputedStyle(document.querySelector(args[1])).display,
+                        initial: document.documentElement.dataset[args[2]] || '',
+                    })""", [panel, panel.replace(restored, default), dataset])
+                    self.assertNotEqual(pane_visibility["restored"], "none")
+                    self.assertEqual(pane_visibility["default"], "none")
+                    self.assertEqual(pane_visibility["initial"], restored)
+
+                    for route in held_page:
+                        route.continue_()
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                    expect(selected).to_have_attribute("aria-selected", "true")
+                    self.assertTrue(frame.evaluate(
+                        "selector => document.querySelector(selector).classList.contains('active')", panel))
+                    # The first-paint override is gone once the page script owns the tabs.
+                    self.assertEqual(frame.evaluate(f"document.documentElement.dataset.{dataset} || ''"), "")
+                finally:
+                    page.close()
+
     def test_embedded_layout_ready_while_initial_business_requests_are_pending(self):
         """Fixed headers must not depend on a successful business response."""
         for workspace, api_path, tab_selector in (

@@ -25,9 +25,11 @@ let buildPasswordCache = {};
 let testSuites = [];
 let connectedDevices = [];
 let selectedBuildJobId = '';
-let activeWorkflowPane = window.gmsForceFirstTab ? 'runs' : restoreAutomationViewValue(
+// tab-boot.js resolved the same URL/storage precedence on the parsed header;
+// keep the expression as the fallback when that script did not run.
+let activeWorkflowPane = window.__automationInitialPane || (window.gmsForceFirstTab ? 'runs' : restoreAutomationViewValue(
     'tab', AUTOMATION_WORKFLOW_STORAGE_KEY, AUTOMATION_WORKFLOW_PANES, 'runs'
-);
+));
 if (activeWorkflowPane === 'events') activeWorkflowPane = 'runs';
 let toastTimer = null;
 let atsWorkspaceContext = {};

@@ -153,7 +153,8 @@ def automation_ui_asset(ui_asset: str):
       等价拆分前单文件（共享助手前移 / 入口初始化后移，无逻辑改写）。
     """
     if ui_asset not in {
-        'page.js', 'state.js', 'devices.js',
+        # tab-boot.js: 头部 boot 脚本，embedded-workspace.js 揭示 frame 前选中首帧面板。
+        'tab-boot.js', 'page.js', 'state.js', 'devices.js',
         'build-config.js', 'build-jobs.js', 'events.js', 'runs.js',
         'run-launch.js', 'trace.js',
         'patch-utils.js', 'view-restore.js', 'plans.js',

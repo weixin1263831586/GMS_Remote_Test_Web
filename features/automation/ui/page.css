@@ -71,6 +71,13 @@ button.danger { background: rgb(239 68 68 / 18%); border-color: var(--danger); }
     display: none;
 }
 .workflow-pane.active { display: block; }
+/* 首帧面板由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
+   避免 HTML 默认的任务运行先闪一下；page.js 切换后删除该属性。 */
+html[data-automation-initial-pane] .workflow-pane { display: none !important; }
+html[data-automation-initial-pane="runs"] #workflow-pane-runs,
+html[data-automation-initial-pane="plans"] #workflow-pane-plans,
+html[data-automation-initial-pane="build"] #workflow-pane-build,
+html[data-automation-initial-pane="ops"] #workflow-pane-ops { display: block !important; }
 .create-layout, .create-fields { min-width: 0; min-height: 0; }
 .create-fields { gap: var(--ui-spacing-sm); }
 .profile-panel {

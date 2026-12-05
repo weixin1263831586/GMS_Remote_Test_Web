@@ -21,6 +21,12 @@
     #owner { width:clamp(180px, 18vw, 260px); min-width:180px; }
     .tab-content { display:none; }
     .tab-content.active { display:block; }
+    /* 首帧页签由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
+       避免 HTML 默认的个人看板先闪一下；page.js 切换后删除该属性。 */
+    html[data-gerrit-initial-tab] .tab-content { display:none !important; }
+    html[data-gerrit-initial-tab="personal"] #tab-personal,
+    html[data-gerrit-initial-tab="department"] #tab-department,
+    html[data-gerrit-initial-tab="query"] #tab-query { display:block !important; }
     .stats-grid { grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
@@ -119,6 +125,8 @@
       <button class="ui-icon-button" data-click="showSettings" title="设置" aria-label="设置"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></button>
     </div>
   </div>
+  <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧页签；page.js 复用同一结果。 -->
+  <script src="/gerrit-dashboard/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
 <script src="/static/js/embedded-workspace.js?v=20261205-unification" data-embedded-header></script>
 <script src="/static/js/utils.js?v=20261205-unification"></script>
@@ -233,6 +241,6 @@
 <script src="/static/js/shell/act-bridge.js?v=20261205-unification" defer></script>
 <script src="/static/js/embedded-ui/modal-controller.js?v=20261205-unification"></script>
 <script src="/gerrit-dashboard/render.js?v=20261204-lifecycle-closure"></script>
-<script src="/gerrit-dashboard/page.js?v=20261204-first-tab"></script>
+<script src="/gerrit-dashboard/page.js?v=20261204-first-tab-paint"></script>
 </body>
 </html>

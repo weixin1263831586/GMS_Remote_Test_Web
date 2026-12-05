@@ -24,8 +24,13 @@ PAGE_SCRIPTS = (
     "daily-brief.js",
     "page.js",
 )
+# 头部 boot 脚本：在 embedded-workspace.js 揭示 frame 之前选中首帧页签。
+# 只有完整看板页声明它（analysis view 没有页签），不属于 PAGE_SCRIPTS 的
+# 依赖顺序清单。
+HEADER_BOOT_SCRIPTS = ("tab-boot.js",)
 _ASSET_TYPES = {
     **{name: "application/javascript" for name in PAGE_SCRIPTS},
+    **{name: "application/javascript" for name in HEADER_BOOT_SCRIPTS},
     "settings-page.js": "application/javascript",
     "daily-brief-session.css": "text/css",
     "case-library.css": "text/css",

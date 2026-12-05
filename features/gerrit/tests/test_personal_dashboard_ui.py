@@ -39,6 +39,9 @@ def dashboard():
                 "/gerrit-dashboard/page.js": (
                     ROOT / "features/gerrit/ui/page.js", "text/javascript",
                 ),
+                "/gerrit-dashboard/tab-boot.js": (
+                    ROOT / "features/gerrit/ui/tab-boot.js", "text/javascript",
+                ),
                 # 2026-09-30 域拆分：渲染 chunk 先于入口加载。
                 "/gerrit-dashboard/render.js": (
                     ROOT / "features/gerrit/ui/render.js", "text/javascript",

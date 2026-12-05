@@ -63,6 +63,8 @@
       <button class="secondary danger" data-click="showResetModal" data-busy-size="short">重置</button>
     </div>
   </div>
+  <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧页签；page.js 复用同一结果。 -->
+  <script src="/redmine-agent/assets/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
 <script src="/static/js/embedded-workspace.js?v=20261205-unification" data-embedded-header></script>
 
@@ -337,7 +339,7 @@
 <script src="/redmine-agent/assets/analysis-timeline.js?v=20261202-modal-residue"></script>
 <script src="/redmine-agent/assets/single-issue.js?v=20261203"></script>
 <script src="/redmine-agent/assets/daily-brief.js?v=20261203-live-actions"></script>
-<script src="/redmine-agent/assets/page.js?v=20261204-first-tab"></script>
+<script src="/redmine-agent/assets/page.js?v=20261204-first-tab-paint"></script>
 <!-- REDMINE_SCRIPTS_END -->
 
 <!-- Batch Import Modal -->

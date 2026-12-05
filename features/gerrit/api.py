@@ -722,6 +722,8 @@ async def gerrit_dashboard_page(request: Request):
 # 不暴露目录、不读白名单外的任何路径。具体路径（/page.js）必须在
 # 参数路由之前注册，否则会被 {asset_name} 吞掉。
 _PAGE_ASSET_TYPES = {
+    # 头部 boot 脚本：在 embedded-workspace.js 揭示 frame 之前选中首帧页签。
+    "tab-boot.js": "application/javascript",
     "page.js": "application/javascript",
     "render.js": "application/javascript",
 }

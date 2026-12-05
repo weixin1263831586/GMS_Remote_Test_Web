@@ -547,9 +547,15 @@ if (window.gmsForceFirstTab) {
   currentTab = 'department';
   saveGerritProfileState();
 }
+// tab-boot.js already resolved and painted this tab on the header before
+// the frame was revealed; the render calls below make the panels follow.
+if (window.__gerritInitialTab) currentTab = window.__gerritInitialTab;
 if (!['personal', 'department', 'query'].includes(currentTab)) currentTab = 'personal';
 renderGerritTabSelection();
 renderHeaderTabControls();
+// The active classes have moved; drop the first-paint override so a later
+// tab switch is not pinned to the initial panel.
+delete document.documentElement.dataset.gerritInitialTab;
 const gerritActions = document.querySelector('.workspace-actions');
 if (gerritActions) gerritActions.inert = true;
 window.GmsEmbeddedWorkspace.activateView(currentTab);

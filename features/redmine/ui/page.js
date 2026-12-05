@@ -80,8 +80,9 @@ if (redmineAnalysisOnly) {
   });
   restoreRedmineProfileState();
   switchCaseView(caseView, {persist: false, load: false});
-  var initialTab = window.gmsForceFirstTab ? 'department' :
-    new URLSearchParams(window.location.search).get('tab') || (window.sessionStorage.getItem('redmineLastTab') || 'stats');
+  // tab-boot.js already resolved and painted this tab on the header before
+  // the frame was revealed; switchTab below makes the panes follow.
+  var initialTab = window.__redmineInitialTab || 'stats';
   if (!document.getElementById('tab-' + initialTab)) initialTab = 'stats';
   var initialQuery = new URLSearchParams(window.location.search).get('issue') || new URLSearchParams(window.location.search).get('q') || '';
   if (initialQuery) {
@@ -89,7 +90,11 @@ if (redmineAnalysisOnly) {
     var searchInput = document.getElementById('searchInput');
     if (searchInput) searchInput.value = String(initialQuery).replace(/^#/, '');
   }
-  var redmineInitialLoad = Promise.resolve(switchTab(initialTab)).then(function() {
+  var redmineInitialLoad = Promise.resolve(switchTab(initialTab));
+  // switchTab has already moved the active classes; drop the first-paint
+  // override now so a later tab switch is not pinned to the initial pane.
+  delete document.documentElement.dataset.redmineInitialTab;
+  redmineInitialLoad = redmineInitialLoad.then(function() {
     if (initialQuery && currentTab === 'issues') return smartSearch();
   });
   // switchTab has synchronously selected the tab, restored the toolbar and

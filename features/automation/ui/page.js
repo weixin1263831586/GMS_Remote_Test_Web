@@ -248,6 +248,9 @@ function setStatusFilter(status, {persist = true, load = true} = {}) {
 // page.html 先绘制默认骨架；脚本加载后、首批 API 请求前恢复当前标签页状态，
 // 避免刷新时先触发错误面板的额外请求或覆盖已保存筛选。
 switchWorkflowPane(activeWorkflowPane, {persist: window.gmsForceFirstTab, load: false});
+// The active classes have moved; drop the first-paint override so a later
+// pane switch is not pinned to the initial pane.
+delete document.documentElement.dataset.automationInitialPane;
 setStatusFilter(atsStatus, {persist: false, load: false});
 restoreRunHistoryControls();
 
