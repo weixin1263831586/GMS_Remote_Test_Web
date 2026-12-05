@@ -2353,17 +2353,6 @@
   },
   {
     "methods": [
-      "DELETE",
-      "GET",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
-    ],
-    "path": "/api/public/{path:path}"
-  },
-  {
-    "methods": [
       "POST"
     ],
     "path": "/api/redmine-agent/artifacts/{artifact_id}/apk-analysis"
@@ -3596,12 +3585,6 @@
     "methods": [
       "GET"
     ],
-    "path": "/assets/{path:path}"
-  },
-  {
-    "methods": [
-      "GET"
-    ],
     "path": "/automation"
   },
   {
@@ -3779,14 +3762,9 @@
   },
   {
     "methods": [
-      "DELETE",
-      "GET",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
+      "GET"
     ],
-    "path": "/public/{path:path}"
+    "path": "/public/agents/{agent_id}/chat"
   },
   {
     "methods": [

@@ -63,3 +63,4 @@
 - 同步与异步 HTTP Session 构造集中到 foundation/outbound.py 和 foundation/outbound_aiohttp.py；原 10 处业务构造登记删除，原有认证、TLS 与流协议参数仍由业务适配器提供。此次只收敛工厂，不表示全部连接租约、超时、错误与重试策略已经统一。
 - Shell 与独立浏览器页面使用同一内容摘要版本器；Redmine 精简分析视图保留公共弹框运行时，ATS 删除旧 Ready 属性，测试与截图生成读取公共 initialDataState。
 - GMS 助手代理测试 Mock 迁移至新的 HTTP 边界，首帧测试保持严格 CSP；剪贴板复用公共辅助函数。验收状态以对应 HEAD 的 Actions 结果为准。
+- 删除 GMS 助手过期的根级 /assets/*、/api/public/*、/public/* 兼容代理；生产原生聊天文档保留 GET /public/agents/{agent_id}/chat，API 和静态资源使用 /gms-assistant/。显式开发模式的协议路由仍需上游实机核验后决定是否移除。

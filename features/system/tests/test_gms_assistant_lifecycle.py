@@ -168,7 +168,15 @@ class GmsAssistantBootShellTests(_IsolatedEnvTestCase):
         # Production routes stay registered.
         self.assertIn("/gms-assistant", paths)
         self.assertIn("/gms-assistant/{path:path}", paths)
-        self.assertIn("/assets/{path:path}", paths)
+        self.assertIn("/public/agents/{agent_id}/chat", paths)
+        for old_path in ("/assets/{path:path}", "/api/public/{path:path}", "/public/{path:path}"):
+            self.assertNotIn(old_path, paths)
+
+    def test_expired_root_aliases_cannot_reach_upstream(self):
+        client = TestClient(_load_app())
+        for path in ("/assets/obsolete.js", "/api/public/obsolete", "/public/obsolete"):
+            with self.subTest(path=path):
+                self.assertEqual(client.get(path).status_code, 404)
 
     def test_dev_proxy_routes_registered_with_env_flag(self):
         os.environ["GMS_ASSISTANT_DEV_PROXY"] = "1"

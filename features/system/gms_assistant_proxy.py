@@ -505,47 +505,15 @@ async def gms_assistant_root():
     return HTMLResponse(_gms_assistant_boot_shell())
 
 
-# --- root-level compatibility routes (DEPRECATED) --------------------------
-# The public chat document retains the upstream BrowserRouter pathname.
-# All of its API/module resources are rewritten under /gms-assistant/.
-# Other root aliases remain deprecated for old bookmarks.
-_ASSISTANT_ROOT_SHIM_SUNSET = "Wed, 31 Dec 2025 23:59:59 GMT"
-# 到期跟进：Sunset 已过期/临近时，先确认线上无根级路径流量
-# （前端已核实无引用，仅存历史书签），再删除整个 root-level shim 段落。
-
-
-def _deprecation_headers() -> dict[str, str]:
-    return {
-        "Deprecation": "true",
-        "Sunset": _ASSISTANT_ROOT_SHIM_SUNSET,
-        'Link': '</gms-assistant>; rel="successor-version"',
-    }
-
-
-@router.api_route(
-    "/public/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    include_in_schema=False,
-)
-async def proxy_gms_assistant_public(path: str, request: Request):
-    if re.fullmatch(r"agents/[A-Za-z0-9_-]+/chat/?", path):
-        return await _proxy_gms_assistant_path(
-            f"public/{path}", request, proxy_base="/gms-assistant"
-        )
-    response = await _proxy_gms_assistant_path(f"public/{path}", request)
-    response.headers.update(_deprecation_headers())
-    return response
-
-
-@router.api_route(
-    "/assets/{path:path}",
-    methods=["GET"],
-    include_in_schema=False,
-)
-async def proxy_gms_assistant_assets(path: str, request: Request):
-    response = await _proxy_gms_assistant_path(f"assets/{path}", request)
-    response.headers.update(_deprecation_headers())
-    return response
+# BrowserRouter owns the native document pathname; API and module assets
+# are exclusively served under /gms-assistant/. Do not reintroduce root aliases.
+@router.get("/public/agents/{agent_id}/chat", include_in_schema=False)
+async def proxy_gms_assistant_chat_document(agent_id: str, request: Request):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", agent_id):
+        return _assistant_boot_error("GMS 助手地址无效", request, 404)
+    return await _proxy_gms_assistant_path(
+        f"public/agents/{agent_id}/chat", request, proxy_base="/gms-assistant"
+    )
 
 
 def _gms_assistant_dev_proxy_enabled() -> bool:
@@ -609,14 +577,3 @@ if _gms_assistant_dev_proxy_enabled():
     )
     async def proxy_gms_assistant_vite_fs(path: str, request: Request):
         return await _proxy_gms_assistant_path(f"@fs/{path}", request)
-
-
-@router.api_route(
-    "/api/public/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    include_in_schema=False,
-)
-async def proxy_gms_assistant_public_api(path: str, request: Request):
-    response = await _proxy_gms_assistant_path(f"api/public/{path}", request)
-    response.headers.update(_deprecation_headers())
-    return response
