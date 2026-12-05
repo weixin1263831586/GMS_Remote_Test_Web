@@ -113,6 +113,7 @@ function finishReportAnalysisActivity(token, error = '') {
 }
 
 function clearReportAnalysisActivity() {
+    reportDiagnosisRequests.cancelAll();
     ++reportAnalysisActivityToken;
     if (currentReportAnalysisFetch) {
         currentReportAnalysisFetch.abort();

@@ -569,6 +569,8 @@ function ensureReportAnalysisResultStructure() {
 }
 
 function displayReportAnalysis(data) {
+    reportDiagnosisRequests.cancelAll();
+    window.reportDiagnosis = null;
     if (DEBUG) debugLog('[displayReportAnalysis] Called with data:', data);
 
     // 保存当前报告名称到全局变量，供失败用例卡片使用（使用一次性状态）
@@ -836,8 +838,7 @@ function openReportDiagnosisModal(failureIndex = 0) {
     if (diag.key === diagnosisKey && diag.data) {
         return;
     }
-    window.reportDiagnosis = window.reportDiagnosis || {};
-    window.reportDiagnosis.key = diagnosisKey;
+    window.reportDiagnosis = {key: diagnosisKey, data: null};
     runReportDiagnosis(failureIndex);
 }
 
@@ -895,9 +896,9 @@ function renderReportDiagnosisLoading(failure, classNames, errorMessage) {
     }
 }
 
-let reportDiagnosisGeneration = 0;
+const reportDiagnosisRequests = window.gmsCreateRequestScope();
 async function runReportDiagnosis(failureIndex = 0) {
-    const generation = ++reportDiagnosisGeneration;
+    reportDiagnosisRequests.cancelAll();
     const report = window.currentReportAnalysisData;
     if (!report) {
         showToast('请先加载一份报告', 'warning');
@@ -915,7 +916,8 @@ async function runReportDiagnosis(failureIndex = 0) {
     const moduleName = failure.module || '';
     const classNames = extractClassNames(testName, errorMessage);
     renderReportDiagnosisLoading(failure, classNames, errorMessage);
-    const current = () => generation === reportDiagnosisGeneration && window.currentReportAnalysisData === report;
+    const signal = reportDiagnosisRequests.begin('diagnosis');
+    const current = () => !signal.aborted && window.currentReportAnalysisData === report;
 
     try {
         const result = await apiCall('/api/reports/diagnose', 'POST', {
@@ -930,7 +932,7 @@ async function runReportDiagnosis(failureIndex = 0) {
             suite_version: report.details?.suite_version || '',
             android_version: report.details?.android_version || '',
             source_path: failure.source_path || failure.file_path || report.source_path || ''
-        });
+        }, {signal, silentToast: true});
         if (!current()) return;
         if (!result.success) {
             throw new Error(result.error || result.message || '诊断失败');
@@ -952,13 +954,15 @@ async function runReportDiagnosis(failureIndex = 0) {
             failure_index: failureIndex
         });
     } catch (error) {
-        if (!current()) return;
+        if (!current() || isApiRequestCancelled(error, signal)) return;
         debugLog('[Report Diagnosis] Error:', error);
         const diagnosticResult = $('report-diagnostic-result');
         if (diagnosticResult) {
             diagnosticResult.innerHTML = `<div class="dx-error">诊断失败: ${escapeHtml(error.message)}</div>`;
         }
         notifyOperationResult('报告诊断失败', error.message, 'error', 'report-diagnosis');
+    } finally {
+        reportDiagnosisRequests.finish('diagnosis', signal);
     }
 }
 
@@ -1509,16 +1513,18 @@ async function openReportDiagnosisApkAnalysis(options = {}) {
         openSourcePath: sourcePath,
         openFallbackSourcePath: fallbackSourcePath,
         openSourceLine: lineNumber,
-        diagnosisTarget: target
+        diagnosisContext: window.reportDiagnosis
     });
 }
 
-async function enhanceReportDiagnosisWithSource(filePath, sourceCode) {
-    const diag = window.reportDiagnosis || {};
+async function enhanceReportDiagnosisWithSource(filePath, sourceCode, diag) {
+    if (!diag || window.reportDiagnosis !== diag) return;
     const data = diag.data || {};
     if (!data.test_name || !sourceCode || diag.enhanceInFlight) return;
 
-    window.reportDiagnosis.enhanceInFlight = true;
+    const report = window.currentReportAnalysisData;
+    const signal = reportDiagnosisRequests.begin('enhancement');
+    diag.enhanceInFlight = true;
     try {
         const result = await apiCall('/api/reports/diagnose', 'POST', {
             test_name: data.test_name || '',
@@ -1533,7 +1539,8 @@ async function enhanceReportDiagnosisWithSource(filePath, sourceCode) {
             android_version: data.android_version || '',
             source_path: filePath,
             source_code: sourceCode
-        });
+        }, {signal, silentToast: true});
+        if (signal.aborted || window.reportDiagnosis !== diag || window.currentReportAnalysisData !== report) return;
         if (result.success && result.data) {
             renderReportDiagnosis({
                 ...result.data,
@@ -1542,9 +1549,10 @@ async function enhanceReportDiagnosisWithSource(filePath, sourceCode) {
             showToast('已结合反编译源码刷新 AI 诊断', 'success');
         }
     } catch (error) {
-        debugLog('[Report Diagnosis] Source enhanced diagnosis failed:', error);
+        if (!isApiRequestCancelled(error, signal)) debugLog('[Report Diagnosis] Source enhanced diagnosis failed:', error);
     } finally {
-        window.reportDiagnosis.enhanceInFlight = false;
+        diag.enhanceInFlight = false;
+        reportDiagnosisRequests.finish('enhancement', signal);
     }
 }
 

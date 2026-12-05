@@ -414,8 +414,12 @@ async function pollApkStatus(pollSignal) {
                 const target = window.apkPendingOpenTarget;
                 window.apkPendingOpenTarget = null;
                 setTimeout(() => {
+                    if (window.apkCurrentTaskId !== taskId) return;
                     openApkPendingSourceTarget(target)
-                        .then(file => enhanceReportDiagnosisWithSource(file?.path || target.filePath, file?.content || ''))
+                        .then(file => {
+                            if (window.apkCurrentTaskId !== taskId || !target.diagnosisContext) return;
+                            return enhanceReportDiagnosisWithSource(file?.path || target.filePath, file?.content || '', target.diagnosisContext);
+                        })
                         .catch(() => {});
                 }, 200);
             }

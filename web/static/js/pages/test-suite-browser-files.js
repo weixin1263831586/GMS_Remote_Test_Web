@@ -618,7 +618,8 @@ async function analyzeSuiteApk(path, options = {}) {
         window.apkPendingOpenTarget = pendingOpenPaths.length ? {
             filePath: pendingOpenPaths[0],
             fallbackPaths: pendingOpenPaths.slice(1),
-            line: Number(options.openSourceLine || 0) || null
+            line: Number(options.openSourceLine || 0) || null,
+            diagnosisContext: options.diagnosisContext || null
         } : null;
 
         const fileSizeMB = task.size ? (task.size / (1024 * 1024)).toFixed(1) : '-';
@@ -630,22 +631,7 @@ async function analyzeSuiteApk(path, options = {}) {
         $('apk-analysis-progress-container').style.display = 'none';
         $('apk-analysis-progress-bar').style.width = '0%';
 
-        const sourceTree = $('apk-source-tree');
-        if (sourceTree) {
-            sourceTree.dataset.loaded = '';
-            sourceTree.innerHTML = '';
-        }
-        const permList = $('apk-permissions-list');
-        if (permList) {
-            permList.dataset.loaded = '';
-            permList.innerHTML = '';
-        }
-        const manifestInfo = $('apk-manifest-info');
-        if (manifestInfo) manifestInfo.innerHTML = '';
-        const rawXml = $('apk-raw-xml');
-        if (rawXml) rawXml.textContent = '';
-        closeApkFileViewer();
-        switchApkTab('manifest');
+        resetApkTaskPanels();
 
         await startApkAnalysis();
     } catch (error) {
