@@ -293,6 +293,12 @@ class UiSizingContractTests(unittest.TestCase):
                 for declaration in re.finditer(r"(?:^|;)\s*(padding(?:-[\w-]+)?|gap)\s*:\s*([^;]+)", body):
                     self.assertNotRegex(declaration[2], r"(?<![\w-])(?:[1-9]\d*|0\.\d+)px", (name, line, selector, declaration[0]))
 
+    def test_standalone_single_select_does_not_outrank_pagination_role(self):
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        self.assertIn('select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height:', controls)
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        self.assertRegex(foundation, r"\.ui-pagination-footer select\s*\{[^}]*height: var\(--ui-control-height-dense\)")
+
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         self.assertIn("--ui-radius-control: 6px;", source)

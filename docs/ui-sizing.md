@@ -43,6 +43,8 @@
 
 旧式 modal-form-row 字段与科技弹框共用普通输入边距，不再在 modal.css 中重复定义；主机桌面/终端的原生下拉框共用单选文字偏移，返回/连接按钮图标间距只由父布局控制。保留非标准终端内容、复杂报告列表等内容型组件的必要内部布局。
 
+普通独立页面单选高度选择器保持低优先级，分页组件仍由公共分页角色控制（桌面 28px，移动触控 40px）。覆盖率报告分别记录显式公共角色、仅继承公共范围、实际分页尺寸符合情况与未覆盖控件。
+
 ## 公共工作区布局
 
 外部知识源和测试套件复用 `ui-foundations.css` 的 `.ui-workspace-stack`、`.ui-workspace-panel`、`.ui-workspace-toolbar-panel`、`.ui-workspace-content`。区块间距使用 `--ui-spacing-sm`（8px），面板使用统一边框、背景和 `--ui-radius-card`（6px）。普通筛选栏使用 32px 控件，带边框的单行面板总高 42px。分栏内的紧凑工具栏总高 36px，内部控件 28px。可选进度或多行内容自然扩展。需要独立滚动的面板使用 `.ui-workspace-panel--scroll`。各业务页面仅定义特殊列宽、内容布局和交互，不重复声明面板边框或纵向区块间距。同一多栏工作区的普通底部操作栏及状态栏使用 `.ui-workspace-toolbar.ui-workspace-footer`（36px，内部控件28px），多行详情放在底栏上方独立滚动，不改变底栏高度。私人助理、知识空间和测试套件的导航栏共用 `--ui-workspace-navigation-width`（250px）；知识空间使用两栏布局，左侧目录内切换搜索结果，右侧文档编辑区占用剩余宽度；Agent 执行栏比例独立保留。系统接口与安全审计共用 `.ui-workspace-grid--aside`：宽屏 305–350px，1350px 及以下 275–310px，1150px 及以下单列。

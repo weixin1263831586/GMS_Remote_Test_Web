@@ -53,6 +53,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     <input class="entry-field" value="Android"><button class="btn-small">选择</button>
                 </div></div>
                 <div class="ui-standalone-controls">
+                    <nav class="ui-pagination ui-pagination-footer" id="standalone-pager"><label>每页<select><option>25 条</option></select></label><button>下一页</button></nav>
                     <textarea id="multiline">Android</textarea>
                     <select id="multiple" multiple size="3"><option>A</option><option>B</option><option>C</option></select>
                     <select id="single-size" size="1"><option>A</option></select>
@@ -83,6 +84,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                     singleSize: measure(document.querySelector('#single-size')),
                     time: measure(document.querySelector('#time')),
                     number: measure(document.querySelector('#number')),
+                    pager: [...document.querySelectorAll('#standalone-pager select,#standalone-pager button')].map(measure),
                 };
             }""")
             for pair in result["pairs"]:
@@ -106,6 +108,11 @@ class UiSizingRenderedTests(RuntimeUiHarness):
             self.assertEqual(result["multiple"]["start"], 8)
             self.assertGreater(result["multiple"]["height"], 32)
             self.assertEqual(result["singleSize"]["start"], 4)
+            for control in result["pager"]:
+                self.assertEqual(control["height"], 28, result["pager"])
+                self.assertEqual(control["top"], 0)
+                self.assertEqual(control["bottom"], 0)
+            self.assertAlmostEqual(result["pager"][0]["center"], result["pager"][1]["center"], delta=1)
             for key in ("time", "number"):
                 self.assertEqual(result[key]["height"], 32)
                 self.assertEqual(result[key]["start"], 8)

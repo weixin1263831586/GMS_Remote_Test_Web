@@ -225,10 +225,18 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         const records = nodes.map(node => {
                             const rect = node.getBoundingClientRect(), css = getComputedStyle(node);
                             const visible = rect.width > 0 && rect.height > 0 && css.visibility !== 'hidden';
-                            const publicRole = node.matches(roles) || !!node.closest(scopes);
+                            const explicitRole = node.matches(roles);
+                            const scopeRole = !!node.closest(scopes);
+                            const publicRole = explicitRole || scopeRole;
+                            const pager = node.matches('button,select') && !!node.closest('.ui-pagination,.ui-pagination-footer');
+                            const dense = parseFloat(css.getPropertyValue('--ui-control-height-dense'));
+                            const touch = parseFloat(css.getPropertyValue('--ui-touch-target-height'));
+                            const pagerHeight = innerWidth <= 560 ? touch : dense;
+                            const pagerMatches = pager ? Math.abs(rect.height - pagerHeight) <= 1 &&
+                                parseFloat(css.paddingTop) === 0 && parseFloat(css.paddingBottom) === 0 : null;
                             return {id: node.id, tag: node.tagName, type: node.type || '',
                                 classes: typeof node.className === 'string' ? node.className : '',
-                                visible, publicRole, width: rect.width, height: rect.height,
+                                visible, publicRole, explicitRole, scopeRole, pager, pagerMatches, width: rect.width, height: rect.height,
                                 start: css.paddingInlineStart, end: css.paddingInlineEnd,
                                 top: css.paddingTop, bottom: css.paddingBottom,
                                 lineHeight: css.lineHeight, gap: css.gap, radius: css.borderTopLeftRadius,
@@ -238,6 +246,10 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         const visible = records.filter(x => x.visible);
                         return {total: records.length, visible: visible.length,
                             publicRoleVisible: visible.filter(x => x.publicRole).length,
+                            explicitRoleVisible: visible.filter(x => x.explicitRole).length,
+                            scopeOnlyVisible: visible.filter(x => x.scopeRole && !x.explicitRole).length,
+                            checkedPager: visible.filter(x => x.pager).length,
+                            failedPager: visible.filter(x => x.pager && !x.pagerMatches),
                             unclassifiedVisible: visible.filter(x => !x.publicRole).length,
                             hidden: records.length - visible.length,
                             styles: [...document.styleSheets].map(x => x.href || 'inline'),
@@ -254,6 +266,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             if directory:
                 (Path(directory) / "embedded-control-inset-coverage.json").write_text(
                     json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            for width, routes_data in evidence.items():
+                for route, sample in routes_data.items():
+                    self.assertEqual(sample["failedPager"], [], (width, route, sample["failedPager"]))
         finally:
             page.close()
 
