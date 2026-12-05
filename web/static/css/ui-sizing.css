@@ -226,8 +226,10 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
     padding: var(--ui-page-edge);
 }
 
-/* Navigation inside a Shell frame must align with sibling Shell workspaces.
-   Standalone documents retain the ordinary page perimeter. */
-.ui-embedded-workspace .ui-page-edge--embedded-navigation {
+/* Shell owns the inline and bottom perimeter of every navigation iframe.
+   The child owns only the gap below its own tab/header row.
+   Standalone workspaces retain the ordinary 8px perimeter. */
+.ui-embedded-workspace .ui-page-edge {
     padding-inline: 0;
+    padding-block-end: 0;
 }

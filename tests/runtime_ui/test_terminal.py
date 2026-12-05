@@ -51,6 +51,46 @@ class RuntimeTerminalTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_serial_aside_aligns_with_shell_audit_and_api(self):
+        page = self.new_page()
+        page.route("**/api/devices/console/ports", lambda route: route.fulfill(json={
+            "success": True, "data": {"ports": [{"port_key": "ttyUSB0",
+                "devname": "/dev/ttyUSB0", "online": True, "binding": {
+                    "label": "Geometry fixture", "baudrate": 115200, "capture_enabled": False
+                }}]}
+        }))
+        page.route("**/api/devices/console/ports/ttyUSB0/logs?*", lambda route: route.fulfill(
+            json={"success": True, "data": {"content": "", "available_dates": []}}))
+        try:
+            self.goto_shell(page)
+            for width, expected in ((1920, 350), (1280, 310)):
+                page.set_viewport_size({"width": width, "height": 960})
+                columns = []
+                for name in ("security-audit", "api-docs"):
+                    page.evaluate("name => switchPage(name, null)", name)
+                    aside = page.locator(f"#page-{name} .ui-aside-stack:visible").first
+                    expect(aside).to_be_visible()
+                    columns.append(aside.bounding_box())
+                page.evaluate("switchPage('devices-console', null)")
+                frame = page.frame_locator("#devices-console-frame")
+                expect(frame.locator("#ports-section")).to_be_visible()
+                frame.get_by_role("button", name="打开控制台").click()
+                serial = frame.locator("#console-section .ui-aside-stack:visible")
+                expect(serial).to_be_visible()
+                columns.append(serial.bounding_box())
+                for box in columns:
+                    self.assertAlmostEqual(box["width"], expected, delta=1)
+                    self.assertAlmostEqual(box["x"] + box["width"], width - 8, delta=1)
+                    self.assertAlmostEqual(box["x"], columns[0]["x"], delta=1)
+                frame.locator("#ports-tab").click()
+            # Direct navigation must retain its own perimeter.
+            page.goto(f"{self.base_url}/devices-console", wait_until="domcontentloaded")
+            expect(page.locator("#ports-section")).to_be_visible()
+            self.assertEqual(page.locator("#ports-section").evaluate(
+                "el => getComputedStyle(el).padding"), "8px")
+        finally:
+            page.close()
+
     def test_devices_console_tabs_keep_multiple_console_sessions(self):
         page = self.new_page()
 

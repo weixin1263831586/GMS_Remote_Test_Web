@@ -1,8 +1,10 @@
 (function embeddedWorkspaceBootstrap() {
     'use strict';
 
-    // The Shell already owns the horizontal page perimeter of embedded navigation.
-    document.documentElement.classList.toggle('ui-embedded-workspace', window.parent !== window);
+    // Only Shell navigation frames already have an outer page perimeter.
+    // Dialog frames and standalone documents retain their own content inset.
+    const shellOwnsPerimeter = !!window.frameElement?.closest('.embedded-frame-shell');
+    document.documentElement.classList.toggle('ui-embedded-workspace', shellOwnsPerimeter);
 
     let context = {};
     let resolveReady;

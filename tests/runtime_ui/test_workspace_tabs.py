@@ -64,6 +64,20 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                         frame_origin = frame_origin or origin
                         for axis in ('x', 'y'):
                             self.assertEqual(origin[axis], frame_origin[axis])
+                        child = self.frame_for(page, '#' + frame_id)
+                        child.wait_for_function("""() =>
+                            document.documentElement.classList.contains('ui-embedded-workspace')""")
+                        edges = child.evaluate("""() => [...document.querySelectorAll('.ui-page-edge')]
+                            .filter(el => el.getClientRects().length).map(el => {
+                                const css = getComputedStyle(el);
+                                return {left: css.paddingLeft, right: css.paddingRight,
+                                    top: css.paddingTop, bottom: css.paddingBottom,
+                                    marginLeft: css.marginLeft, marginRight: css.marginRight};
+                            })""")
+                        self.assertTrue(edges, name)
+                        for edge in edges:
+                            self.assertEqual(edge, {'left': '0px', 'right': '0px', 'top': '8px',
+                                'bottom': '0px', 'marginLeft': '0px', 'marginRight': '0px'}, name)
                         geometry = tablist.evaluate(GEOMETRY)
                         self.assertEqual(geometry['header']['y'], 0)
                         self.assertEqual(geometry['list']['x'], 8)

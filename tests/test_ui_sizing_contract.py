@@ -734,6 +734,20 @@ class UiSizingContractTests(unittest.TestCase):
                 (CSS / name).read_text(encoding="utf-8"),
             )
 
+    def test_embedded_navigation_perimeter_has_one_owner(self):
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.ui-embedded-workspace \.ui-page-edge\s*\{([^}]*)\}", sizing)
+        self.assertIsNotNone(rule)
+        self.assertIn("padding-inline: 0;", rule[1])
+        self.assertIn("padding-block-end: 0;", rule[1])
+        self.assertNotIn("ui-page-edge--embedded-navigation", sizing)
+        runtime = (ROOT / "web/static/js/embedded-workspace.js").read_text(encoding="utf-8")
+        self.assertIn("window.frameElement?.closest('.embedded-frame-shell')", runtime)
+        redmine = (ROOT / "features/redmine/ui/page.html").read_text(encoding="utf-8")
+        self.assertNotIn("ui-page-edge--embedded-navigation", redmine)
+        cluster = (ROOT / "features/cluster/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(cluster, r"\.dash-tab-pane\s*\{[^}]*\bmargin\s*:")
+
     def test_page_roots_opt_in_to_same_shared_perimeter(self):
         roots = {
             "web/shell/pages/desktop.html": 0,

@@ -37,7 +37,6 @@
 /* author 的 display 覆盖会压掉 UA 的 [hidden]，显式兜底。 */
 .dash-tabs-actions [hidden]{display:none}
 
-.dash-tab-pane{margin:0 16px}
 
 button.primary:hover:not(:disabled){background:color-mix(in srgb,var(--primary-strong) 80%,var(--primary-color))}
 
