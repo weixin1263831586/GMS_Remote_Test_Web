@@ -1,7 +1,6 @@
 """GSI firmware burning for Ubuntu test hosts."""
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
 import os
@@ -21,6 +20,8 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.fastboot_workflow import FastbootPreparer, vendor_partition
 from foundation.responses import error_response
 from foundation.ssh_executor import ssh_executor
+from foundation.task_lifecycle import TaskResourceScope
+from foundation.tasks import run_owned_task, run_owned_thread
 from foundation.websocket_registry import has_notification_target
 
 from . import runtime
@@ -96,7 +97,11 @@ async def burn_gsi(
     request: Request,
     _admin=Depends(require_elevated_admin_when_auth_required),
 ):
-    """GSI burning using run_GSI_Burn.sh script."""
+    """Finish an accepted burn even if its HTTP response is abandoned."""
+    return await run_owned_task(_burn_gsi(req, request))
+
+
+async def _burn_gsi(req: GSIBurnRequest, request: Request):
     try:
         client_id = runtime.get_client_id_from_request(request)
         # devices 进入远端 fastboot/脚本命令，先过与固件烧写一致的
@@ -134,7 +139,7 @@ async def burn_gsi(
 
             # 烧写前预检：允许设备从 ADB、bootloader Fastboot 或 Fastbootd
             # 开始；其他离线/未授权状态仍提前剔除。
-            online_devices, offline_devices = await asyncio.to_thread(
+            online_devices, offline_devices = await run_owned_thread(
                 _partition_devices_by_flash_state, ssh, devices
             )
             if not online_devices:
@@ -150,8 +155,16 @@ async def burn_gsi(
             if lock_err:
                 return lock_err
 
-            # 锁获取之后的每一步（含 USB/IP 路由预检）都必须在内层 try 内：
-            # 异常路径经 except 分支释放设备锁，不能把设备占用到锁 TTL。
+            cleanup = TaskResourceScope("gsi-burn")
+            cleanup.defer_async(
+                "device locks", lambda: runtime.release_firmware_devices(client_id, locked_devices)
+            )
+
+            async def release_locks():
+                if not cleanup.released:
+                    for step, error in await cleanup.release_async():
+                        logger.warning("[GSI Burn] Failed to release %s: %s", step, error)
+
             try:
                 # USB/IP 设备在 ADB→Fastboot→Fastbootd 切换时会重新枚举 USB 身份；
                 # 与固件路径一致先做 AutoBind 预检，保证物理 BUSID 可被自动共享。
@@ -159,14 +172,13 @@ async def burn_gsi(
                     await _prepare_usbip_firmware_routes(online_devices)
                 )
                 if usbip_route_error:
-                    await runtime.release_firmware_devices(client_id, locked_devices)
                     return error_response(usbip_route_error, status_code=409)
 
                 gms_suite_dir = get_default_suites_path(config)
                 # upload_gsi_assets 失败直接抛 ApiError（本地资产缺失 503 /
-                # SCP、chmod 失败 502），由下方 except ApiError 统一释放
-                # 设备锁并按错误码表返回信封。
-                remote_script, resolved_misc = await asyncio.to_thread(
+                # SCP、chmod 失败 502），由公共作用域统一释放设备锁，
+                # ApiError 按错误码表返回信封。
+                remote_script, resolved_misc = await run_owned_thread(
                     upload_gsi_assets,
                     ssh=ssh,
                     ssh_manager=runtime.ssh_manager,
@@ -176,7 +188,7 @@ async def burn_gsi(
 
                 resolved_system = ""
                 if system_img:
-                    resolved_system, system_error = await asyncio.to_thread(
+                    resolved_system, system_error = await run_owned_thread(
                         _resolve_gsi_remote_image,
                         ssh,
                         gms_suite_dir,
@@ -184,12 +196,11 @@ async def burn_gsi(
                         "System image",
                     )
                     if system_error:
-                        await runtime.release_firmware_devices(client_id, locked_devices)
                         return ApiError.not_found(system_error).to_response()
 
                 remote_vendor = ""
                 if vendor_img:
-                    resolved_vendor, vendor_error = await asyncio.to_thread(
+                    resolved_vendor, vendor_error = await run_owned_thread(
                         _resolve_gsi_remote_image,
                         ssh,
                         gms_suite_dir,
@@ -197,7 +208,6 @@ async def burn_gsi(
                         "Vendor boot image",
                     )
                     if vendor_error:
-                        await runtime.release_firmware_devices(client_id, locked_devices)
                         return ApiError.not_found(vendor_error).to_response()
                     remote_vendor = resolved_vendor or ""
 
@@ -213,7 +223,7 @@ async def burn_gsi(
                             await runtime.safe_websocket_send(client_id, {"type": "log_update", "log": f"Burning device: {device}", "log_type": "info"})
 
                     try:
-                        burn_cmd = await asyncio.to_thread(
+                        burn_cmd = await run_owned_thread(
                             prepare_gsi_command,
                             ssh=ssh,
                             ssh_manager=runtime.ssh_manager,
@@ -263,7 +273,7 @@ async def burn_gsi(
                     exit_status = burn_result.code
 
                     if exit_status == 0:
-                        reboot_result = await asyncio.to_thread(
+                        reboot_result = await run_owned_thread(
                             runtime.ssh_manager.execute_command,
                             ssh,
                             f"fastboot -s {shlex.quote(device)} reboot",
@@ -306,10 +316,7 @@ async def burn_gsi(
                             except Exception:
                                 pass
 
-                try:
-                    await runtime.release_firmware_devices(client_id, locked_devices)
-                except Exception as release_error:
-                    logger.warning("[GSI Burn] Failed to release device locks: %s", release_error)
+                await release_locks()
 
                 all_success = all(r["success"] for r in results)
                 if all_success:
@@ -343,10 +350,6 @@ async def burn_gsi(
             except ApiError as api_error:
                 # 语义化基础设施错误（如 Worker ADB/Fastboot 探测失败 502）
                 # 按全局错误码表返回信封，不落回通用 500。
-                try:
-                    await runtime.release_firmware_devices(client_id, locked_devices)
-                except Exception as release_error:
-                    logger.warning("[GSI Burn] Failed to release device locks after error: %s", release_error)
                 return api_error.to_response()
             except Exception:
                 message = record_internal_error(
@@ -356,11 +359,9 @@ async def burn_gsi(
                     runtime.store_notification(client_id, "GSI burn error", message[:300], "error", "firmware", {"devices": online_devices})
                 except Exception as notify_error:
                     logger.warning("[GSI Burn] Failed to store error notification: %s", notify_error)
-                try:
-                    await runtime.release_firmware_devices(client_id, locked_devices)
-                except Exception as release_error:
-                    logger.warning("[GSI Burn] Failed to release device locks after error: %s", release_error)
                 return ApiError.internal(message).to_response()
+            finally:
+                await release_locks()
 
     except ApiError as api_error:
         # 锁获取前的探测步骤（partition_devices_by_flash_state 在远端

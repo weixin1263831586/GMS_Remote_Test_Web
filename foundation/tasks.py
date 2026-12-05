@@ -18,7 +18,16 @@ async def run_owned_thread(operation, *args, cancel_event: threading.Event | Non
     A thread cannot be forcibly terminated; callers must bound blocking I/O.
     Repeated cancellation must not release the owner's files or connections early.
     """
-    pending = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
+    return await run_owned_task(asyncio.to_thread(operation, *args, **kwargs), cancel_event=cancel_event)
+
+
+async def run_owned_task(operation: Awaitable[Any], *, cancel_event: threading.Event | None = None) -> Any:
+    """Drain an accepted operation before releasing its caller-owned resources.
+
+    Without a cancel event, disconnect only stops waiting for the response;
+    physical operations already accepted by the server finish under their lease.
+    """
+    pending = asyncio.ensure_future(operation)
     try:
         return await asyncio.shield(pending)
     except asyncio.CancelledError:

@@ -8,6 +8,7 @@
    卡死时按 timed_out 返回失败结果，请求不会永挂。
 """
 
+import asyncio
 import contextlib
 import threading
 import unittest
@@ -155,6 +156,46 @@ class BurnGsiLockAndDeadlineTests(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json()["code"], "INTERNAL_ERROR")
         self.assertEqual(self.locks.released, [("codex@127.0.0.1", ["D1"])])
+
+    def test_cancelled_http_waiter_does_not_release_live_burn_lock(self):
+        async def run():
+            entered = asyncio.Event()
+            proceed = asyncio.Event()
+
+            async def slow_stream(*_args, **_kwargs):
+                entered.set()
+                await proceed.wait()
+                return CommandResult(stdout="", stderr="", code=0)
+
+            request = SimpleNamespace()
+            req = gsi_burn.GSIBurnRequest(
+                devices=["D1"], script_path="/tmp/run.sh", system_img="/tmp/system.img"
+            )
+            with contextlib.ExitStack() as stack:
+                self._patch_common(stack)
+                stack.enter_context(patch.object(gsi_burn, "_adb_proxy_devices", return_value=[]))
+                async def lock_devices(_request, client, devices):
+                    return await self.locks.lock(client_id=client, devices=devices)
+
+                stack.enter_context(patch.object(gsi_burn, "_lock_devices", new=lock_devices))
+                stack.enter_context(patch.object(gsi_burn, "prepare_gsi_command", return_value="/remote/run.sh"))
+                stack.enter_context(patch.object(gsi_burn, "_schedule_usbip_mode_reconnect"))
+                stack.enter_context(patch.object(gsi_burn, "ssh_executor",
+                                                new=SimpleNamespace(run_stream=slow_stream)))
+                task = asyncio.create_task(gsi_burn.burn_gsi(req, request))
+                try:
+                    await asyncio.wait_for(entered.wait(), 3)
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    self.assertFalse(task.done())
+                    self.assertEqual(self.locks.released, [])
+                finally:
+                    proceed.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            self.assertEqual(self.locks.released, [("codex@127.0.0.1", ["D1"])])
+
+        asyncio.run(run())
 
     def test_api_error_before_lock_returns_502_envelope(self):
         def failing_partition(_ssh, _devices):
