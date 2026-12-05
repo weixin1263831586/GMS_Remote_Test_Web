@@ -22,6 +22,7 @@ from features.auth import (
 from foundation.error_model import ApiError
 from foundation.gms_assistant_url import normalize_assistant_url
 from foundation.private_config import atomic_write_json
+from foundation.processes import run_checked_command
 from foundation.responses import error_response, success_response
 from foundation.static_routes import apply_static_routes
 
@@ -86,10 +87,7 @@ SIDEBAR_PAGES = {
 def _get_tailscale_ip() -> str:
     """Read the daemon state and return one assigned IPv4 address."""
     try:
-        result = subprocess.run(
-            ['tailscale', 'status', '--json', '--peers=false'],
-            capture_output=True, text=True, timeout=3
-        )
+        result = run_checked_command(['tailscale', 'status', '--json', '--peers=false'], timeout=3)
     except FileNotFoundError as exc:
         raise ApiError.dependency_unavailable('请先在 Controller 上安装 Tailscale') from exc
     except subprocess.TimeoutExpired as exc:
@@ -97,7 +95,7 @@ def _get_tailscale_ip() -> str:
     except OSError as exc:
         raise ApiError.dependency_unavailable('无法执行 Tailscale 状态查询，请检查 Controller 上的安装') from exc
 
-    if result.returncode != 0:
+    if result.code != 0:
         raise ApiError.dependency_unavailable(
             '无法读取 Tailscale 状态，请检查 Controller 上的 tailscaled 服务',
             next_actions=[{'action': '在 Controller 上查看 tailscaled 服务', 'command': 'systemctl status tailscaled'}],

@@ -12,6 +12,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from foundation.processes import run_checked_command
+
 
 def _project_root() -> Path:
     # 从模块路径定位项目根目录，不依赖进程工作目录。
@@ -85,12 +87,10 @@ def usable_tesseract_cmd() -> str | None:
     bundled = bundled_tesseract_cmd()
     if bundled:
         try:
-            result = subprocess.run(
-                [bundled, "--version"],
-                env=bundled_tesseract_env(),
-                capture_output=True, timeout=5, check=False,
+            result = run_checked_command(
+                [bundled, "--version"], timeout=5, env=bundled_tesseract_env(),
             )
-            if result.returncode == 0:
+            if result.code == 0:
                 return bundled
         except (OSError, subprocess.TimeoutExpired):
             pass

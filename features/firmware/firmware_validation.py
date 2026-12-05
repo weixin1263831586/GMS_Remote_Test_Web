@@ -7,6 +7,8 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
+from foundation.processes import run_checked_command
+
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 _MAX_DIAGNOSTIC_CHARS = 1200
@@ -69,15 +71,9 @@ def validate_local_update_image(
     timeout: int = 120,
 ) -> FirmwareValidationResult:
     try:
-        completed = subprocess.run(
-            [tool_path, "SFI", firmware_path],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-            timeout=timeout,
-            encoding="utf-8",
-            errors="replace",
-        )
+        # The tool prints its verdict on stdout/stderr; one merged text keeps
+        # the failure message identical to the device-side preflight.
+        completed = run_checked_command([tool_path, "SFI", firmware_path], timeout=timeout)
     except subprocess.TimeoutExpired:
         return FirmwareValidationResult(
             valid=False,
@@ -90,7 +86,7 @@ def validate_local_update_image(
             failure="unavailable",
             message="无法执行固件预检工具，设备尚未重启。",
         )
-    return _result(completed.returncode, completed.stdout or "")
+    return _result(completed.code, completed.output or "")
 
 
 def validate_remote_update_image(

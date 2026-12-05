@@ -10,7 +10,7 @@ from typing import Any
 
 from foundation.command_result import CommandResult
 from foundation.networking import parse_vpn_connection_names
-from foundation.processes import run_local_shell_command
+from foundation.processes import run_checked_command, run_local_shell_command
 
 
 _PING_RTT_PATTERN = re.compile(r"time[=<]([\d.]+)\s*ms")
@@ -52,11 +52,10 @@ def check_local_vpn_connected() -> bool:
     ping 仅作可达性补充——避免手动断开后因 ping 目标仍可达而误报"已连接"。
     """
     try:
-        result = subprocess.run(
-            ['nmcli', '-t', '-f', 'NAME,TYPE,STATE', 'connection', 'show', '--active'],
-            capture_output=True, text=True, timeout=3
+        result = run_checked_command(
+            ['nmcli', '-t', '-f', 'NAME,TYPE,STATE', 'connection', 'show', '--active'], timeout=3,
         )
-        if result.returncode != 0:
+        if result.code != 0:
             raise RuntimeError(
                 (result.stderr or result.stdout or "nmcli status check failed").strip()
             )

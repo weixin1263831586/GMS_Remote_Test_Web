@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.outbound import open_outbound, resolve_outbound_target
+from foundation.processes import run_checked_command
 
 from .config import WorkerConfig, _is_production
 
@@ -252,14 +253,11 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
         if not launchers:
             raise ValueError("no executable tradefed launcher found in suite tools")
         try:
-            completed = subprocess.run(
+            completed = run_checked_command(
                 [str(launchers[0])],
-                input="list results\nexit\n",
-                capture_output=True,
-                text=True,
-                cwd=tools_dir,
+                input_text="list results\nexit\n",
                 timeout=90,
-                check=False,
+                cwd=tools_dir,
                 env={**os.environ, "TERM": "dumb"},
             )
         except subprocess.TimeoutExpired as exc:
@@ -272,9 +270,9 @@ def execute_suite_action(config: WorkerConfig, payload: dict[str, Any],
                 raise RuntimeError("tradefed list results timed out") from exc
             return {"raw_output": output, "exit_code": 0, "launcher": launchers[0].name}
         output = "\n".join(filter(None, [completed.stdout, completed.stderr]))
-        if completed.returncode != 0 and "Session" not in output:
+        if completed.code != 0 and "Session" not in output:
             raise RuntimeError(output[-4000:] or "tradefed list results failed")
-        return {"raw_output": output, "exit_code": completed.returncode,
+        return {"raw_output": output, "exit_code": completed.code,
                 "launcher": launchers[0].name}
     if action == "read_file":
         relative = Path(str(payload.get("path") or ""))

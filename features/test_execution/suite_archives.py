@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import shutil
 import stat
-import subprocess
 import tarfile
 import zipfile
 from collections.abc import Callable
@@ -18,6 +17,7 @@ from foundation.archives import (
     sniff_archive_format,
     strip_common_archive_root,
 )
+from foundation.processes import run_checked_command
 
 from .suites import ensure_tradefed_executable
 
@@ -193,19 +193,11 @@ def extract_archive_local_with_progress(
         destination = target_extract_dir if target_dir_name else extract_dir
         preflight_system_archive(archive_path, destination, command)
         if command == "rar":
-            subprocess.run(
-                ["rar", "x", "-y", archive_path, destination + os.sep],
-                check=True,
-                capture_output=True,
-                timeout=1800,
-            )
+            run_checked_command(
+                ["rar", "x", "-y", archive_path, destination + os.sep], timeout=1800, check=True)
         else:
-            subprocess.run(
-                ["7z", "x", "-y", f"-o{destination}", archive_path],
-                check=True,
-                capture_output=True,
-                timeout=1800,
-            )
+            run_checked_command(
+                ["7z", "x", "-y", f"-o{destination}", archive_path], timeout=1800, check=True)
         enforce_post_extraction_safety(destination)
     else:
         raise ValueError(

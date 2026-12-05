@@ -16,6 +16,7 @@ from typing import Any
 
 from foundation.config import ConfigManager
 from foundation.outbound import UnsafeOutboundURL, open_outbound, resolve_outbound_target, url_hostname
+from foundation.processes import run_checked_command
 
 from .source_provider_contract import (
     CODESEARCH_MAX_HITS_PER_FILE,
@@ -49,10 +50,8 @@ def run_codesearch_process(
 ) -> subprocess.CompletedProcess | None:
     """Run a bounded CodeSearch subprocess without a shell."""
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=max(0.1, timeout), cwd=cwd,
-        )
-        return result if result.returncode == 0 else None
+        result = run_checked_command(cmd, timeout=max(0.1, timeout), cwd=cwd)
+        return result if result.code == 0 else None
     except subprocess.TimeoutExpired:
         logger.warning("代码搜索超时（%.1f秒预算）", timeout)
         return None

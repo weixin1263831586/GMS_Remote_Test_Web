@@ -21,7 +21,7 @@ from pathlib import Path
 
 from foundation.command_result import CommandResult
 from foundation.config import settings
-from foundation.processes import run_local_command
+from foundation.processes import run_checked_command, run_local_command
 from foundation.security import quote_device_shell_arg
 
 
@@ -227,13 +227,10 @@ def _parse_apk_resource_records(
     aapt2 = _aapt2_path()
     # 直接执行子进程，避免 Shell 路径转义问题。
     try:
-        proc = subprocess.run(
-            [aapt2, "dump", "resources", apk_path],
-            capture_output=True, text=True, timeout=120,
-        )
+        proc = run_checked_command([aapt2, "dump", "resources", apk_path], timeout=120)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("aapt2 dump 超时") from exc
-    if proc.returncode != 0:
+    if proc.code != 0:
         raise RuntimeError(f"aapt2 dump 失败: {proc.stderr.strip()}")
 
     entries: list[ResourceEntry] = []

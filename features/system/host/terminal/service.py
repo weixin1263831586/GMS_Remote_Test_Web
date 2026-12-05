@@ -17,6 +17,7 @@ from features.system.host.ssh import ssh_manager
 from features.system.state import global_state
 from foundation.config import config_manager
 from foundation.networking import is_local_host
+from foundation.processes import run_checked_command
 from foundation.ssh_connection import (
     acquire_ssh_terminal_async,
     close_ssh_terminal_result,
@@ -159,13 +160,7 @@ def _live_adb_device_confirmed(
         if config_manager.is_config_host_local(probe_config):
             from foundation.adb_binary import adb_binary
 
-            completed = subprocess.run(
-                [adb_binary(), "devices"],
-                capture_output=True,
-                text=True,
-                timeout=8,
-                check=False,
-            )
+            completed = run_checked_command([adb_binary(), "devices"], timeout=8, check=False)
             snapshot = completed.stdout or ""
         else:
             # The live probe must reach the selected Worker, rather than the

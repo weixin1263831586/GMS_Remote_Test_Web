@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation.processes import run_checked_command
 
 
 # Cross-process flag TTL: one AOA session may legitimately run up to
@@ -88,8 +89,7 @@ def adb_daemon_suppressed(now: float | None = None) -> bool:
 
 def _kill_adb_server() -> None:
     try:
-        subprocess.run(
-            ["adb", "kill-server"], capture_output=True, timeout=15, check=False)
+        run_checked_command(["adb", "kill-server"], timeout=15, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return
 

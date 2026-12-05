@@ -5,7 +5,6 @@ import ipaddress
 import logging
 import re
 import shlex
-import subprocess
 
 from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -41,6 +40,7 @@ from foundation.common_utils import CommonUtils
 from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.errors import handle_api_errors
+from foundation.processes import run_checked_command
 from foundation.responses import error_response
 from foundation.ssh_connection import acquire_ssh_async
 
@@ -191,13 +191,9 @@ async def check_ssh_route(request: Request):
     latency = None
     try:
         result = await asyncio.to_thread(
-            subprocess.run,
-            ['ping', '-c', '1', '-W', '2', ubuntu_ip],
-            capture_output=True,
-            text=True,
-            timeout=5
+            run_checked_command, ['ping', '-c', '1', '-W', '2', ubuntu_ip], timeout=5,
         )
-        if result.returncode == 0:
+        if result.code == 0:
             connectivity_ok = True
             # 提取延迟时间
             match = re.search(r'time=([\d.]+)', result.stdout)

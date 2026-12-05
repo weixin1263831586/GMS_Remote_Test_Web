@@ -17,8 +17,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_SHELL_TRUE_FILES = {
     "foundation/processes.py",
-
 }
+# Raw subprocess calls that are registered exceptions. Timeout-bound commands
+# go through foundation.processes (run_local_command / run_checked_command);
+# these need a live handle or a byte stream the executor does not model.
+RAW_SUBPROCESS_ALLOWLIST = {
+    "foundation/processes.py",             # is the executor
+    "foundation/partner_android.py",       # third-party serial bridge protocol
+    "foundation/document_parser.py",       # isolated decoder child, own kill path
+    "features/sdk/source_git_search.py",   # unbounded git grep stream
+    "features/test_execution/tradefed.py",  # Tradefed console stream
+    "worker/adb_proxy.py",                  # daemonised adb-proxy / adb-hub binaries
+    "worker/android_inspection.py",         # exec-out stream written straight to a file
+    "worker/runtime.py",                    # detached job wrapper process group
+}
+_RAW_SUBPROCESS_ATTRS = {"run", "Popen", "call", "check_output", "check_call"}
 SCAN_DIRS = ("features", "foundation", "worker", "bootstrap")
 # 受控逃生口：确因模板/生成物而无法用 ast 解析的源码文件才登记在此，
 # 默认必须为空——否则损坏文件会静默绕过 shell 边界检查。
@@ -94,12 +107,21 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
         ]
-        # PNG bytes need a binary capture adapter. Its API returns those bytes
-        # as a data URL (worker/tests/test_device_actions.py).
-        self.assertEqual(calls, [
-            "subprocess.run(['adb', '-s', serials[0], 'exec-out', 'screencap', '-p'], "
-            "capture_output=True, timeout=30, check=False)"
-        ])
+        # No raw subprocess in the Worker device surface.
+        self.assertEqual(calls, [])
+        checked = [
+            ast.unparse(node)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "run_checked_command"
+        ]
+        # PNG bytes stay byte-exact (text=False) and become the data URL the
+        # Worker device API returns (worker/tests/test_device_actions.py).
+        self.assertIn(
+            "run_checked_command(['adb', '-s', serials[0], 'exec-out', 'screencap', '-p'], "
+            "timeout=30, text=False)",
+            checked,
+        )
 
     def test_scrcpy_uses_shared_process_execution(self):
         path = ROOT / "features/devices/scrcpy_stream.py"
@@ -130,6 +152,42 @@ class ShellExecutionBoundaryTests(unittest.TestCase):
                                  func.attr == "create_subprocess_exec" for func in calls), relative)
             self.assertTrue(any(isinstance(func, ast.Name) and
                                 func.id == "start_async_process" for func in calls), relative)
+
+    def test_raw_subprocess_calls_are_registered_exceptions(self):
+        """Every raw subprocess call must be a registered long-lived exception.
+
+        The executor already covers timeout-bound argv commands and byte-exact
+        capture; a new raw ``subprocess.run`` bypasses process-group cleanup,
+        the output cap and cooperative cancellation, so it needs a deliberate
+        registration here.
+        """
+        unregistered: dict[str, list[str]] = {}
+        for scan_dir in SCAN_DIRS:
+            for path in sorted((ROOT / scan_dir).rglob("*.py")):
+                if "tests" in path.relative_to(ROOT).parts:
+                    continue
+                relative = path.relative_to(ROOT).as_posix()
+                if relative in RAW_SUBPROCESS_ALLOWLIST:
+                    continue
+                tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                raw = [
+                    f"line {node.lineno}: {ast.unparse(node)[:80]}"
+                    for node in ast.walk(tree)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in _RAW_SUBPROCESS_ATTRS
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "subprocess"
+                ]
+                if raw:
+                    unregistered[relative] = raw
+        self.assertEqual(
+            unregistered,
+            {},
+            "raw subprocess call outside the registered exceptions; use "
+            "foundation.processes.run_local_command / run_checked_command "
+            "(or register a justified long-lived exception):\n"
+            + "\n".join(f"{path}: {calls}" for path, calls in unregistered.items()),
+        )
 
     def test_shell_true_only_in_audited_boundaries(self):
         violations: list[str] = []

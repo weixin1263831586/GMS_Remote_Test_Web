@@ -69,6 +69,18 @@ class _BoundedTextBuffer(BoundedOutput[str]):
         return f"{self.head}\n[output truncated: {self.omitted} characters omitted]\n{self.tail}"
 
 
+class _BoundedBytesBuffer(BoundedOutput[bytes]):
+    """Same retention rule for callers that must not decode binary output."""
+
+    def __init__(self, limit: int):
+        if limit < 1:
+            raise ValueError('max_output_chars must be positive')
+        super().__init__(b'', head=(limit + 1) // 2, tail=limit // 2)
+
+    def text(self) -> bytes:  # keeps the shared result-construction call sites
+        return self.head + self.tail
+
+
 def _pump_stream(stream, buffer: _BoundedTextBuffer) -> None:
     """Drain one pipe into a bounded buffer so a fast writer never blocks."""
     try:
@@ -179,7 +191,21 @@ def _run_bounded(
         if feeder is not None:
             feeder.join(timeout=5)
 
-    if cancelled.is_set():
+    return _command_result(process, stdout_buffer, stderr_buffer, cancelled.is_set(), timed_out)
+
+
+def _command_result(
+    process, stdout_buffer: BoundedOutput, stderr_buffer: BoundedOutput,
+    cancelled: bool, timed_out: bool,
+) -> CommandResult:
+    truncated = stdout_buffer.truncated or stderr_buffer.truncated
+    if isinstance(stdout_buffer, _BoundedBytesBuffer):
+        return CommandResult(
+            stdout_bytes=stdout_buffer.text(), stderr_bytes=stderr_buffer.text(),
+            code=-1 if (cancelled or timed_out) else process.returncode,
+            timed_out=timed_out, truncated=truncated,
+        )
+    if cancelled:
         return CommandResult(stdout=stdout_buffer.text(), stderr="Command cancelled", code=-1)
     if timed_out:
         return CommandResult(
@@ -187,14 +213,15 @@ def _run_bounded(
         )
     return CommandResult(
         stdout=stdout_buffer.text(), stderr=stderr_buffer.text(), code=process.returncode,
-        truncated=stdout_buffer.truncated or stderr_buffer.truncated,
+        truncated=truncated,
     )
 
 
-def _result_bounds(max_output_chars: int) -> dict[str, _BoundedTextBuffer]:
+def _result_bounds(max_output_chars: int, *, text: bool = True) -> dict[str, BoundedOutput]:
+    buffer = _BoundedTextBuffer if text else _BoundedBytesBuffer
     return {
-        'stdout': _BoundedTextBuffer(max_output_chars),
-        'stderr': _BoundedTextBuffer(max_output_chars),
+        'stdout': buffer(max_output_chars),
+        'stderr': buffer(max_output_chars),
     }
 
 
@@ -204,6 +231,7 @@ def run_local_command(
     cancel_event: threading.Event | None = None,
     pass_fds: tuple[int, ...] = (),
     input_text: str | None = None,
+    text: bool = True,
     max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> CommandResult:
     """Run a local command from an argv list (no shell interpretation).
@@ -226,7 +254,7 @@ def run_local_command(
     """
     if cancel_event is not None and cancel_event.is_set():
         return CommandResult(stdout="", stderr="Command cancelled", code=-1)
-    bounds = _result_bounds(max_output_chars)
+    bounds = _result_bounds(max_output_chars, text=text)
     process = None
     try:
         process = subprocess.Popen(
@@ -234,7 +262,7 @@ def run_local_command(
             stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=text,
             start_new_session=True,
             env=env,
             cwd=cwd,
@@ -250,6 +278,50 @@ def run_local_command(
         return CommandResult(
             stdout=bounds['stdout'].text(), stderr=redact_sensitive_text(exc), code=-1,
         )
+
+
+def run_checked_command(
+    argv: list[str], timeout: float = 30, *,
+    check: bool = False,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    input_text: str | None = None,
+    text: bool = True,
+    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+) -> CommandResult:
+    """Run a local argv command with the ``subprocess.run`` exception contract.
+
+    :func:`run_local_command` folds a timeout and a missing executable into a
+    failed result. Call sites that branch on those causes — 504 on timeout, 503
+    when a tool is not installed — need them raised, and must not fall back to a
+    raw ``subprocess.run`` to get that. This helper applies the same
+    process-group, bounded-output and kill-on-timeout handling and raises
+    ``subprocess.TimeoutExpired``/``OSError`` like the standard library; with
+    ``check=True`` a non-zero exit raises ``CalledProcessError`` carrying the
+    captured output.
+
+    ``text=False`` keeps binary output byte-exact in ``stdout_bytes`` /
+    ``stderr_bytes`` (git blobs, firmware tooling) under the same retention
+    limit.
+    """
+    try:
+        result = run_local_command(
+            argv, timeout, env=env, cwd=cwd, input_text=input_text, text=text,
+            max_output_chars=max_output_chars,
+        )
+    except OSError:
+        raise
+    stdout = result.stdout if text else result.stdout_bytes
+    stderr = result.stderr if text else result.stderr_bytes
+    if result.timed_out:
+        raise subprocess.TimeoutExpired(argv, timeout, output=stdout, stderr=stderr)
+    if result.code == -1 and stderr and not stdout:
+        # Popen could not start the process (missing binary, bad permission).
+        detail = stderr if text else stderr.decode("utf-8", "replace")
+        raise FileNotFoundError(detail)
+    if check and result.code != 0:
+        raise subprocess.CalledProcessError(result.code, argv, stdout, stderr)
+    return result
 
 
 def run_local_shell_command(

@@ -24,7 +24,7 @@ from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen
 from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
-from foundation.processes import run_local_command, run_local_stream, start_detached_process
+from foundation.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
 from foundation.security import has_control_chars, quote_device_shell_arg
 from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_external_transport
@@ -680,12 +680,13 @@ def execute_device_action(
     if action == "screenshot":
         if len(serials) != 1:
             raise ValueError("screenshot requires exactly one device")
-        completed = subprocess.run(["adb", "-s", serials[0], "exec-out", "screencap", "-p"],
-                                   capture_output=True, timeout=30, check=False)
-        if completed.returncode != 0 or not completed.stdout:
-            raise RuntimeError((completed.stderr or b"screenshot failed").decode(errors="replace"))
+        # PNG bytes must stay byte-exact for the data URL.
+        completed = run_checked_command(
+            ["adb", "-s", serials[0], "exec-out", "screencap", "-p"], timeout=30, text=False)
+        if completed.code != 0 or not completed.stdout_bytes:
+            raise RuntimeError((completed.stderr_bytes or b"screenshot failed").decode(errors="replace"))
         return {"serial": serials[0], "image": "data:image/png;base64," +
-                base64.b64encode(completed.stdout).decode("ascii")}
+                base64.b64encode(completed.stdout_bytes).decode("ascii")}
     if action == "layout":
         if len(serials) != 1:
             raise ValueError("layout requires exactly one device")

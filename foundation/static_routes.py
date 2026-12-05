@@ -28,6 +28,7 @@ import subprocess
 import threading
 
 from foundation.config import config_manager
+from foundation.processes import run_checked_command
 
 
 logger = logging.getLogger(__name__)
@@ -61,10 +62,7 @@ def _route_matches(destination: str, gateway: str) -> bool:
     网关修正（ip route replace）被跳过。
     """
     try:
-        result = subprocess.run(
-            ['ip', 'route', 'show', destination],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
+        result = run_checked_command(['ip', 'route', 'show', destination], timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
     for line in (result.stdout or '').splitlines():
@@ -81,14 +79,12 @@ def _replace_route(destination: str, gateway: str) -> tuple[bool, str]:
     if os.geteuid() != 0 and shutil.which('sudo'):
         command = ['sudo', '-n', *command]
     try:
-        result = subprocess.run(
-            command, capture_output=True, text=True, timeout=15, check=False,
-        )
+        result = run_checked_command(command, timeout=15, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
-    if result.returncode != 0:
+    if result.code != 0:
         stderr = (result.stderr or result.stdout or '').strip()
-        return False, stderr or f'exit code {result.returncode}'
+        return False, stderr or f'exit code {result.code}'
     return True, ''
 
 

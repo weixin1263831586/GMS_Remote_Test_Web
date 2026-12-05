@@ -27,6 +27,7 @@ from foundation.process_inventory import (
     discover_tradefed_processes,
     process_inventory_capability_status,
 )
+from foundation.processes import run_checked_command
 from foundation.tradefed_progress import parse_progress_line
 from foundation.transport_contract import TransportOperationError
 
@@ -196,10 +197,7 @@ def manage_local_vnc(*, force_restart: bool = False) -> dict:
         return _rfb_handshake_ok(), _managed_novnc_healthy(unit_root / units[2])
 
     def run(action: str, targets: tuple[str, ...], timeout: int = 10):
-        return subprocess.run(
-            ["systemctl", "--user", action, *targets],
-            capture_output=True, text=True, timeout=timeout,
-        )
+        return run_checked_command(["systemctl", "--user", action, *targets], timeout=timeout)
 
     def wait_health(attempts: int = 4) -> tuple[bool, bool]:
         for attempt in range(attempts):
@@ -257,19 +255,13 @@ def stop_local_worker_services() -> None:
         "gms-worker-x11vnc.service",
         "gms-worker-novnc.service",
     ]
-    subprocess.run(
-        ["systemctl", "--user", "disable", "--now", *units],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
+    run_checked_command(
+        ["systemctl", "--user", "disable", "--now", *units], timeout=30, check=False,
     )
 
 
 def _port_listening(port: int) -> bool:
-    result = subprocess.run(
-        ["ss", "-ltn"], capture_output=True, text=True, timeout=5, check=False,
-    )
+    result = run_checked_command(["ss", "-ltn"], timeout=5, check=False)
     return f":{port} " in result.stdout
 
 
@@ -611,11 +603,10 @@ class WorkerAgent:
                                                  revision=payload.get("revision"))
             elif kind == "check_vpn":
                 try:
-                    proc = subprocess.run(
-                        ['nmcli', '-t', '-f', 'NAME,TYPE,STATE', 'connection', 'show', '--active'],
-                        capture_output=True, text=True, timeout=3,
+                    proc = run_checked_command(
+                        ['nmcli', '-t', '-f', 'NAME,TYPE,STATE', 'connection', 'show', '--active'], timeout=3,
                     )
-                    if proc.returncode != 0:
+                    if proc.code != 0:
                         raise RuntimeError(
                             (proc.stderr or proc.stdout or "nmcli status check failed").strip()
                         )
@@ -626,11 +617,10 @@ class WorkerAgent:
                 # 列出本机 NetworkManager 中预配置的全部 VPN 连接（含未激活），
                 # 供控制台"连接VPN"弹框按所选 Worker 主机展示账号。
                 try:
-                    proc = subprocess.run(
-                        ['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show'],
-                        capture_output=True, text=True, timeout=5,
+                    proc = run_checked_command(
+                        ['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show'], timeout=5,
                     )
-                    if proc.returncode != 0:
+                    if proc.code != 0:
                         raise RuntimeError(
                             (proc.stderr or proc.stdout or "nmcli connection listing failed").strip()
                         )
@@ -801,11 +791,8 @@ class WorkerAgent:
         if not vpn_name:
             raise ValueError("vpn_name is required")
         try:
-            proc = subprocess.run(
-                ['nmcli', 'connection', 'up', vpn_name],
-                capture_output=True, text=True, timeout=60,
-            )
-            if proc.returncode != 0:
+            proc = run_checked_command(['nmcli', 'connection', 'up', vpn_name], timeout=60)
+            if proc.code != 0:
                 raise RuntimeError(
                     (proc.stderr or proc.stdout or "nmcli connect failed").strip()
                 )

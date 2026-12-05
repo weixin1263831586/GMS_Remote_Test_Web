@@ -13,6 +13,8 @@ from typing import Any
 
 import paramiko
 
+from foundation.processes import run_checked_command
+
 
 _KNOWN_HOSTS_LOCK = threading.Lock()
 
@@ -38,13 +40,7 @@ def scan_ssh_host_keys(host: str, port: int = 22) -> list[dict[str, str]]:
     if host.startswith("-") or not all(character.isalnum() or character in ".:_-" for character in host):
         raise ValueError("invalid SSH hostname")
     try:
-        completed = subprocess.run(
-            ["ssh-keyscan", "-T", "10", "-p", str(port), host],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
+        completed = run_checked_command(["ssh-keyscan", "-T", "10", "-p", str(port), host], timeout=15, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"SSH host-key scan failed: {exc}") from exc
     keys: list[dict[str, str]] = []
@@ -73,7 +69,7 @@ def scan_ssh_host_keys(host: str, port: int = 22) -> list[dict[str, str]]:
     if not keys:
         detail = completed.stderr.strip()[:300]
         stdout_preview = completed.stdout.strip()[:300]
-        parts = [f"SSH host returned no keys (exit={completed.returncode})"]
+        parts = [f"SSH host returned no keys (exit={completed.code})"]
         if detail:
             parts.append(detail)
         if stdout_preview:

@@ -11,7 +11,6 @@ import logging
 import os
 import re
 import shlex
-import subprocess
 import tempfile
 import uuid
 import xml.sax.saxutils as _saxutils
@@ -19,7 +18,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from foundation.config import settings
-from foundation.processes import run_local_shell_command
+from foundation.processes import run_checked_command, run_local_shell_command
 from foundation.timestamps import utc_iso
 
 from ..adb.operations import mount_point_is_rw, reboot_with_runner, root_and_remount
@@ -308,15 +307,14 @@ def build_overlay_apk(
     compiled = os.path.join(work_dir, "compiled.zip")
 
     # 在工作目录编译资源 XML。
-    proc = subprocess.run(
-        [aapt2, "compile", "-o", compiled, "res/values/config.xml"],
-        cwd=work_dir, capture_output=True, text=True, timeout=120,
+    proc = run_checked_command(
+        [aapt2, "compile", "-o", compiled, "res/values/config.xml"], timeout=120, cwd=work_dir,
     )
-    if proc.returncode != 0:
+    if proc.code != 0:
         raise RuntimeError(f"aapt2 compile 失败: {proc.stderr.strip()}")
 
     # 链接时通过 -I 解析 PUBLIC 资源 ID。
-    proc = subprocess.run(
+    proc = run_checked_command(
         [
             aapt2, "link",
             "-o", out_apk,
@@ -325,9 +323,9 @@ def build_overlay_apk(
             "--rename-manifest-package", overlay_package,
             compiled,
         ],
-        cwd=work_dir, capture_output=True, text=True, timeout=120,
+        timeout=120, cwd=work_dir,
     )
-    if proc.returncode != 0 or not os.path.exists(out_apk):
+    if proc.code != 0 or not os.path.exists(out_apk):
         raise RuntimeError(f"aapt2 link 失败: {proc.stderr.strip() or proc.stdout.strip()}")
     return out_apk
 

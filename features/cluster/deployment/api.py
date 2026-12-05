@@ -31,7 +31,7 @@ from foundation.config_paths import certificates_path
 from foundation.error_model import ApiError, record_internal_error
 from foundation.native_tools import compiled_worker_members
 from foundation.networking import split_host_port
-from foundation.processes import run_local_command
+from foundation.processes import run_checked_command, run_local_command
 from foundation.ssh_connection import open_sftp_channel
 from foundation.ssh_security import (
     scan_ssh_host_keys,
@@ -103,15 +103,10 @@ def _host_tools_cache(project_root: Path) -> Path:
 def _prepare_gms_host_tools(project_root: Path) -> None:
     """Fetch missing deployment-only host tools with mandatory checksums."""
     script = project_root / "scripts/deployment/worker/prepare_gms_host_tools.sh"
-    completed = subprocess.run(
-        [str(script), str(project_root)],
-        env={**os.environ, "GMS_HOST_TOOLS_ROOT": str(_host_tools_cache(project_root))},
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
+    completed = run_checked_command(
+        [str(script), str(project_root)], timeout=900, env={**os.environ, "GMS_HOST_TOOLS_ROOT": str(_host_tools_cache(project_root))}, check=False,
     )
-    if completed.returncode != 0:
+    if completed.code != 0:
         message = (completed.stderr or completed.stdout).strip()
         raise RuntimeError(message or "GMS Host Tools preparation failed")
 

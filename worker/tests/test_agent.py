@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from foundation.command_result import CommandResult
 from foundation.log_setup import request_correlation
 from worker.app import WorkerAgent, manage_local_vnc, restart_local_vnc
 from worker.client import ControllerClient
@@ -207,7 +208,7 @@ def test_slow_commands_run_in_background_so_heartbeats_are_not_blocked(tmp_path)
 
     with patch("worker.app.threading.Thread", return_value=thread) as thread_cls, \
             patch("worker.app.execute_device_action") as execute, \
-            patch("worker.app.subprocess.run") as run:
+            patch("worker.app.run_checked_command") as run:
         agent.handle(vpn_command)
         agent.handle(action_command)
 
@@ -251,7 +252,7 @@ def test_background_slow_command_reports_failure(tmp_path):
         "payload": {"vpn_name": "missing"},
     }
 
-    with patch("worker.app.subprocess.run",
+    with patch("worker.app.run_checked_command",
                side_effect=OSError("nmcli missing")):
         agent.run_slow_command(command)
 
@@ -478,9 +479,9 @@ def test_restart_vnc_uses_managed_headless_units_when_installed(tmp_path):
     ):
         (unit_root / name).write_text("[Unit]\n", encoding="utf-8")
 
-    completed = MagicMock(returncode=0, stderr="")
+    completed = CommandResult(code=0)
     with patch("worker.app.Path.home", return_value=tmp_path), patch(
-        "worker.app.subprocess.run", return_value=completed
+        "worker.app.run_checked_command", return_value=completed
     ) as runner, patch("worker.app.time.sleep"), patch(
         "worker.app._rfb_handshake_ok", return_value=True
     ), patch("worker.app._managed_novnc_healthy", return_value=True):
@@ -507,9 +508,9 @@ def test_ensure_vnc_preserves_healthy_components(tmp_path, rfb, web, expected):
     units = ("gms-worker-xvfb.service", "gms-worker-x11vnc.service", "gms-worker-novnc.service")
     for unit in units:
         (unit_root / unit).touch()
-    completed = MagicMock(returncode=0, stderr="")
+    completed = CommandResult(code=0)
     with patch("worker.app.Path.home", return_value=tmp_path), patch(
-        "worker.app.subprocess.run", return_value=completed
+        "worker.app.run_checked_command", return_value=completed
     ) as run, patch("worker.app.time.sleep"), patch(
         "worker.app._rfb_handshake_ok", side_effect=rfb
     ), patch("worker.app._managed_novnc_healthy", side_effect=web):

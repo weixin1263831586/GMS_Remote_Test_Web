@@ -244,14 +244,15 @@ def test_scrcpy_action_is_scoped_to_serial_and_starts_detached_process():
 
 def test_screenshot_action_returns_png_data_url():
     probe = [{"serial": "ABC", "state": "available"}]
-    completed = subprocess.CompletedProcess([], 0, stdout=b"\x89PNG\r\n", stderr=b"")
+    completed = CommandResult(code=0, stdout_bytes=b"\x89PNG\r\n")
     with patch("worker.device_actions.probe_devices", return_value=probe), patch(
-        "worker.device_actions.subprocess.run", return_value=completed
+        "worker.device_actions.run_checked_command", return_value=completed
     ) as run:
         result = execute_device_action("screenshot", ["worker-246:ABC"])
     assert result["serial"] == "ABC"
     assert result["image"].startswith("data:image/png;base64,")
     assert run.call_args.args[0] == ["adb", "-s", "ABC", "exec-out", "screencap", "-p"]
+    assert run.call_args.kwargs["text"] is False
 
 
 def test_suite_actions_are_confined_and_return_browser_shape(tmp_path):

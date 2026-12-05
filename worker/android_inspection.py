@@ -17,6 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from foundation.processes import run_checked_command
+
 
 _PACKAGE_RE = re.compile(r"^[A-Za-z0-9_.]+$")
 _RESOURCE_RE = re.compile(
@@ -58,13 +60,16 @@ def _run(
     binary: bool = False,
     cwd: str | Path | None = None,
 ) -> subprocess.CompletedProcess:
-    completed = subprocess.run(
+    completed = run_checked_command(
         argv,
-        capture_output=True,
-        text=not binary,
         timeout=timeout,
-        check=False,
-        cwd=cwd,
+        text=not binary,
+        cwd=str(cwd) if cwd is not None else None,
+    )
+    completed = subprocess.CompletedProcess(
+        argv, completed.code,
+        completed.stdout if not binary else completed.stdout_bytes,
+        completed.stderr if not binary else completed.stderr_bytes,
     )
     if completed.returncode != 0:
         error = completed.stderr or completed.stdout or "command failed"
@@ -266,10 +271,7 @@ def override_status(serial: str, entry_count: int = 0) -> dict[str, Any]:
     identity = _adb(serial, "shell", "id", timeout=15)
     mounts = _adb(serial, "shell", "mount", timeout=20)
     overlay_path = f"{_OVERLAY_DIR}/{_OVERLAY_APK}"
-    probe = subprocess.run(
-        ["adb", "-s", serial, "shell", "ls", overlay_path],
-        capture_output=True, text=True, timeout=15, check=False,
-    )
+    probe = run_checked_command(["adb", "-s", serial, "shell", "ls", overlay_path], timeout=15, check=False)
     return {
         "reachable": True,
         "build_type": build_type,
@@ -277,8 +279,8 @@ def override_status(serial: str, entry_count: int = 0) -> dict[str, Any]:
         "verity_disabled": _getprop(serial, "ro.boot.veritymode") == "disabled",
         "rooted": "uid=0(" in identity or identity.startswith("uid=0"),
         "product_remountable": _product_mount_is_rw(mounts),
-        "overlay_installed": probe.returncode == 0,
-        "overlay_apk_path": overlay_path if probe.returncode == 0 else "",
+        "overlay_installed": probe.code == 0,
+        "overlay_apk_path": overlay_path if probe.code == 0 else "",
         "applied_entry_count": entry_count,
     }
 

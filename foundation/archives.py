@@ -10,6 +10,8 @@ import urllib.parse
 import zipfile
 from typing import BinaryIO
 
+from foundation.processes import run_checked_command
+
 from .processes import run_local_command
 
 
@@ -229,12 +231,8 @@ def enforce_post_extraction_safety(base_dir: str) -> None:
 
 def _list_7z_members(archive_path: str, timeout: int) -> list[tuple[str, int, bool]]:
     """Parse ``7z l -slt`` output into (path, size, is_symlink) triples."""
-    completed = subprocess.run(
-        ['7z', 'l', '-slt', archive_path],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
+    completed = run_checked_command(
+        ['7z', 'l', '-slt', archive_path], timeout=timeout, check=True,
     )
     # The header before the separator describes the container, not members.
     # An unrecognized listing cannot prove that extraction is safe.

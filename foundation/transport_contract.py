@@ -16,6 +16,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from foundation.processes import run_checked_command
+
 
 TRANSPORT_SCHEMA_VERSION = 1
 
@@ -106,13 +108,10 @@ def execute_external_transport(
         "payload": payload,
     }
     try:
-        completed = subprocess.run(
+        completed = run_checked_command(
             argv,
-            input=json.dumps(request, separators=(",", ":")),
-            capture_output=True,
-            text=True,
+            input_text=json.dumps(request, separators=(",", ":")),
             timeout=timeout,
-            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise TransportOperationError(
@@ -120,7 +119,7 @@ def execute_external_transport(
             f"{transport} executor timed out after {timeout}s",
             retryable=True,
         ) from exc
-    if completed.returncode != 0:
+    if completed.code != 0:
         detail = (completed.stderr or "").strip()[-2000:]
         raise TransportOperationError(
             "TRANSPORT_EXECUTOR_FAILED",
