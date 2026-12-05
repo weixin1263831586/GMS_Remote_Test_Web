@@ -612,15 +612,17 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertFalse(list(_redundant_search_buttons(source)), source)
 
     def test_workspace_sidebar_roles(self):
-        for filename, selector in (
-            ("workspace-panels.css", ".agent-layout.agent-layout-with-sessions"),
-            ("common.css", ".kb-layout"),
-            ("common-layout.css", ".suite-browser-layout"),
-        ):
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.ui-workspace-grid--navigation\s*\{([^}]*)\}", foundation)
+        self.assertIsNotNone(rule)
+        self.assertIn("grid-template-columns: var(--ui-workspace-navigation-width)", rule[1])
+        for path in ("web/shell/pages/agent.html", "web/shell/pages/notes.html",
+                     "web/shell/pages/test-suites.html", "features/redmine/ui/page.html"):
+            markup = (ROOT / path).read_text(encoding="utf-8")
+            self.assertIn("ui-workspace-grid--navigation", markup, path)
+        for filename in ("workspace-panels.css", "common.css", "common-layout.css"):
             css = (CSS / filename).read_text(encoding="utf-8")
-            rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
-            self.assertIsNotNone(rule, selector)
-            self.assertIn("grid-template-columns: var(--ui-workspace-navigation-width)", rule[1])
+            self.assertNotIn("grid-template-columns: var(--ui-workspace-navigation-width)", css)
         for name, selector in (("api-docs.html", "api-body-grid"), ("security-audit.html", "audit-content-grid")):
             markup = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
             self.assertRegex(markup, rf'class="{selector} ui-workspace-grid ui-workspace-grid--aside"')
@@ -964,7 +966,7 @@ class UiSizingContractTests(unittest.TestCase):
         for role in (".ui-card", ".ui-file-preview", ".ui-empty-state--compact"):
             self.assertIn(role, foundation)
         for path, roles in {
-            "features/redmine/ui/knowledge.js": ("case-card ui-card", "case-status ui-status", "ref-badge ui-status"),
+            "features/redmine/ui/knowledge.js": ("case-card ui-compact-list-item", "case-status ui-status", "ref-badge ui-status"),
             "features/redmine/ui/core.js": ("claim-badge ui-status",),
             "features/gms/ui/page.js": ("gerritStatusTone", "gerrit-badge ui-status"),
             "web/static/js/shell/tools-render.js": ("tool-card ui-card", "ui-action-group"),

@@ -80,7 +80,7 @@
 
 @media (max-width: 900px) {
     #page-agent { overflow-y: auto; }
-    .agent-layout, .agent-layout.agent-layout-with-sessions { grid-template-columns: 1fr; min-height: 0; flex: none; }
+    .agent-layout, .agent-layout.agent-layout-with-sessions { grid-template-columns: 1fr; grid-template-rows: none; min-height: 0; flex: none; }
     .agent-sessions-pane { max-height: 300px; }
     .agent-conversation-pane { height: min(75dvh, 700px); min-height: 420px; }
     .agent-execution-pane { min-height: 300px; max-height: 70dvh; }
