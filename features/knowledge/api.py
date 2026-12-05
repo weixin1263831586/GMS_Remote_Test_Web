@@ -46,7 +46,7 @@ from .storage import (
     ImportedDocumentReadOnlyError,
     file_sha256,
 )
-from .upload_progress import decode_upload, report_upload, track_upload, upload_status
+from .upload_progress import decode_upload, finish_upload, report_upload, track_upload, upload_status
 
 
 router = APIRouter(prefix="/api/knowledge")
@@ -723,7 +723,9 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
                 try:
                     await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
                 except (OSError, sqlite3.Error, ValueError):
+                    finish_upload("partial")
                     return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
+            finish_upload("completed")
             return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
     except ImportedDocumentReadOnlyError as exc:
         return error_response(str(exc), 409)
@@ -773,9 +775,11 @@ async def upload_doc_file(
             try:
                 await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
             except (OSError, sqlite3.Error, ValueError):
+                finish_upload("partial")
                 return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
         message = {"duplicate": "文件已存在，未重复导入",
                    "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
+        finish_upload("completed")
         return success_response(data=with_access(doc, request, user_id), message=message)
 
 

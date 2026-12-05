@@ -7,6 +7,7 @@ import features.automation.models
 import features.build.models
 import features.cluster.state_machine
 import features.gms.radar.repository
+import features.knowledge.upload_progress
 import features.redmine.evidence.store
 import features.redmine.repository.schema
 import features.test_execution.suite_tasks  # noqa: F401 -- registers suite transfers
@@ -26,7 +27,7 @@ class RegisteredContractTests(unittest.TestCase):
     def test_every_business_kind_declares_one_contract(self):
         self.assertTrue(
             {"apk_analysis", "automation_run", "build_job", "cluster_job", "evidence_snapshot",
-             "radar_scan", "redmine_scan", "suite_transfer"} <= set(registered_task_kinds())
+             "radar_scan", "redmine_scan", "suite_transfer", "knowledge_import"} <= set(registered_task_kinds())
         )
 
     def test_common_phases_cover_every_kind(self):
@@ -62,3 +63,11 @@ class RegisteredContractTests(unittest.TestCase):
         self.assertFalse(validate_transition("build_job", "completed", "running"))
         self.assertTrue(validate_transition("redmine_scan", "running", "done"))
         self.assertFalse(validate_transition("redmine_scan", "interrupted", "done"))
+
+    def test_knowledge_import_has_observable_terminal_and_nonresumable_states(self):
+        self.assertTrue(validate_transition("knowledge_import", "received", "parsing"))
+        self.assertFalse(validate_transition("knowledge_import", "saving", "parsing"))
+        self.assertTrue(can_cancel("knowledge_import", "parsing"))
+        self.assertFalse(can_cancel("knowledge_import", "saving"))
+        self.assertTrue(is_terminal("knowledge_import", "partial"))
+        self.assertFalse(can_resume("knowledge_import", "parsing"))

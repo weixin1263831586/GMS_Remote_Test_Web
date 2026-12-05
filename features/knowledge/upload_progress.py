@@ -1,75 +1,149 @@
-"""Request-scoped document import milestones, independent of storage ownership."""
+"""Request-scoped document import lifecycle and phase-specific progress."""
 import asyncio
 import re
+import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from threading import Event, Lock
 
 from fastapi import HTTPException
 
 from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
+from foundation.task_lifecycle import (
+    TaskIdentity,
+    TaskKindContract,
+    TaskPhase,
+    TaskResourceScope,
+    advance_progress,
+    register_task_kind,
+)
 from foundation.tasks import run_owned_thread
 
 
+IMPORT_LIFECYCLE = register_task_kind(TaskKindContract(
+    kind="knowledge_import",
+    transitions={
+        "received": {"parsing"},
+        "parsing": {"saving"},
+        "saving": {"finalizing"},
+        "finalizing": {"completed", "partial"},
+    },
+    phases={
+        "received": TaskPhase.QUEUED,
+        "parsing": TaskPhase.RUNNING,
+        "saving": TaskPhase.RUNNING,
+        "finalizing": TaskPhase.RUNNING,
+        "completed": TaskPhase.SUCCEEDED,
+        "partial": TaskPhase.PARTIAL,
+        "failed": TaskPhase.FAILED,
+        "cancelled": TaskPhase.CANCELLED,
+    },
+    terminal=frozenset({"completed", "partial", "failed", "cancelled"}),
+    global_targets=frozenset({"failed", "cancelled"}),
+    cancellable=frozenset({"received", "parsing"}),
+    progress_field="percent",
+    idempotent_updates=True,
+    owner_required=True,
+))
+
+
+@dataclass
+class UploadProgress:
+    identity: TaskIdentity
+    state: str = "received"
+    payload: dict = field(default_factory=lambda: {"phase": "received", "percent": 25})
+
+
 _lock = Lock()
-_active = {}
-_current = ContextVar("knowledge_upload_progress", default=None)
+_active: dict[TaskIdentity, UploadProgress] = {}
+_current: ContextVar[UploadProgress | None] = ContextVar("knowledge_upload_progress", default=None)
 _MAX_ACTIVE = 128
+
+
+def _identity(actor, upload_id):
+    return TaskIdentity(kind=IMPORT_LIFECYCLE.kind, task_id=upload_id, owner_id=actor)
+
+
+def _unregister(record):
+    with _lock:
+        if _active.get(record.identity) is record:
+            _active.pop(record.identity)
 
 
 @contextmanager
 def track_upload(actor, upload_id):
-    if not upload_id:
-        yield
-        return
+    # Omitting the optional browser progress ID must not bypass capacity limits.
+    upload_id = upload_id or uuid.uuid4().hex
     if not re.fullmatch(r"[a-f0-9]{32}", upload_id):
         raise HTTPException(422, "无效的上传进度标识")
-    key = (actor, upload_id)
+    identity = _identity(actor, upload_id)
+    record = UploadProgress(identity)
     with _lock:
-        if key in _active:
+        if identity in _active:
             raise HTTPException(409, "文件正在上传解析")
         if len(_active) >= _MAX_ACTIVE:
             raise HTTPException(429, "上传任务过多")
-        _active[key] = {"phase": "received", "percent": 25}
-    token = _current.set(key)
+        _active[identity] = record
+    cleanup = TaskResourceScope(IMPORT_LIFECYCLE.kind)
+    cleanup.defer("active upload", lambda: _unregister(record))
+    token = _current.set(record)
+    cleanup.defer("upload context", lambda: _current.reset(token))
     try:
         yield
+    except asyncio.CancelledError:
+        finish_upload("cancelled")
+        raise
     finally:
-        _current.reset(token)
-        with _lock:
-            _active.pop(key, None)
+        if record.state not in IMPORT_LIFECYCLE.terminal:
+            finish_upload("failed")
+        failures = cleanup.release()
+        if failures:
+            raise failures[0][1]
+
+
+def _live_record():
+    record = _current.get()
+    if record is not None and _active.get(record.identity) is record:
+        return record
+    return None
 
 
 def report_upload(phase, percent):
-    key = _current.get()
-    if key is None:
-        return
     with _lock:
-        previous = _active.get(key)
-        if previous is not None and previous["percent"] <= percent < 100:
-            _active[key] = {"phase": phase, "percent": percent}
+        record = _live_record()
+        if (record is not None and phase not in IMPORT_LIFECYCLE.terminal
+                and record.payload["percent"] <= percent < 100
+                and IMPORT_LIFECYCLE.allows(record.state, phase)):
+            record.state = phase
+            record.payload = {"phase": phase, "percent": advance_progress(record.payload["percent"], percent)}
+
+
+def finish_upload(status):
+    """Record the actual request outcome before releasing its progress slot."""
+    with _lock:
+        record = _live_record()
+        if (record is not None and record.state not in IMPORT_LIFECYCLE.terminal
+                and status in IMPORT_LIFECYCLE.terminal
+                and IMPORT_LIFECYCLE.allows(record.state, status)):
+            record.state = status
+            record.payload = {"phase": status, "percent": 100 if status == "completed" else record.payload["percent"]}
 
 
 def report_parser_progress(event):
-    """Bridge decoder phases to the current authenticated upload only.
-
-    The numeric import milestone remains for ordering, not for display as
-    whole-document completion. Page counters are phase-specific evidence.
-    """
-    key = _current.get()
-    if key is None:
-        return
+    """Decoder subphases are observations, not independent task states."""
     with _lock:
-        previous = _active.get(key)
-        if previous is not None and previous["percent"] <= 30:
-            _active[key] = {"percent": 30, **event}
+        record = _live_record()
+        if record is not None and record.state == "parsing":
+            record.payload = {"percent": record.payload["percent"], **event}
 
 
 def upload_status(actor, upload_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", upload_id):
+        return None
     with _lock:
-        status = _active.get((actor, upload_id))
-        return dict(status) if status else None
-
+        record = _active.get(_identity(actor, upload_id))
+        return dict(record.payload) if record else None
 
 
 async def decode_upload(request, decode, *args, **kwargs):
@@ -86,6 +160,7 @@ async def decode_upload(request, decode, *args, **kwargs):
         with document_cancellation(cancelled):
             return await run_owned_thread(decode, *args, cancel_event=cancelled, **kwargs)
     except DocumentDecodeCancelledError as exc:
+        finish_upload("cancelled")
         raise HTTPException(409, "文档解析已取消") from exc
     finally:
         watcher.cancel()
