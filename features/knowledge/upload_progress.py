@@ -9,6 +9,8 @@ from threading import Event, Lock
 
 from fastapi import HTTPException
 
+from foundation.config import PROJECT_ROOT
+from foundation.config_paths import runtime_data_root
 from foundation.document_progress import DocumentDecodeCancelledError, document_cancellation
 from foundation.task_lifecycle import (
     TaskIdentity,
@@ -18,6 +20,7 @@ from foundation.task_lifecycle import (
     advance_progress,
     register_task_kind,
 )
+from foundation.task_registry import TaskRegistryError, default_registry_path, task_registry
 from foundation.tasks import run_owned_thread
 
 
@@ -65,6 +68,23 @@ def _identity(actor, upload_id):
     return TaskIdentity(kind=IMPORT_LIFECYCLE.kind, task_id=upload_id, owner_id=actor)
 
 
+def _registry():
+    """Durable record shared by every Controller process; in-memory stays the fast path."""
+    return task_registry(default_registry_path(runtime_data_root(PROJECT_ROOT)))
+
+
+def _record(record, *, status, percent, result=None, error=None, detail=None):
+    """Best-effort registry write: progress reporting must never fail an import."""
+    try:
+        _registry().update(
+            record.identity.task_id, status=status, progress=percent,
+            result=result, error=error, detail=detail or {"phase": status},
+        )
+    except (TaskRegistryError, OSError):
+        # The import itself is unaffected; a lost progress event is not a failure.
+        pass
+
+
 def _unregister(record):
     with _lock:
         if _active.get(record.identity) is record:
@@ -85,6 +105,15 @@ def track_upload(actor, upload_id):
         if len(_active) >= _MAX_ACTIVE:
             raise HTTPException(429, "上传任务过多")
         _active[identity] = record
+    try:
+        _registry().register(
+            IMPORT_LIFECYCLE.kind, task_id=upload_id, owner_id=actor, actor_id=actor,
+            status="received", key=upload_id,
+            payload={"filename": ""},
+        )
+    except (TaskRegistryError, OSError):
+        # The durable record is an audit/restart aid, not a precondition.
+        pass
     cleanup = TaskResourceScope(IMPORT_LIFECYCLE.kind)
     cleanup.defer("active upload", lambda: _unregister(record))
     token = _current.set(record)
@@ -117,6 +146,8 @@ def report_upload(phase, percent):
                 and IMPORT_LIFECYCLE.allows(record.state, phase)):
             record.state = phase
             record.payload = {"phase": phase, "percent": advance_progress(record.payload["percent"], percent)}
+    if record is not None:
+        _record(record, status=phase, percent=percent)
 
 
 def finish_upload(status):
@@ -128,6 +159,16 @@ def finish_upload(status):
                 and IMPORT_LIFECYCLE.allows(record.state, status)):
             record.state = status
             record.payload = {"phase": status, "percent": 100 if status == "completed" else record.payload["percent"]}
+    if record is not None:
+        _record(record, status=status, percent=record.payload["percent"])
+
+
+def reconcile_interrupted_imports() -> list[str]:
+    """Close imports left non-terminal by a previous Controller process."""
+    try:
+        return _registry().reconcile_interrupted(reason="controller_restart")
+    except (TaskRegistryError, OSError):
+        return []
 
 
 def report_parser_progress(event):
@@ -139,11 +180,20 @@ def report_parser_progress(event):
 
 
 def upload_status(actor, upload_id):
+    """Progress of an import visible to this owner, in this or another process."""
     if not re.fullmatch(r"[a-f0-9]{32}", upload_id):
         return None
     with _lock:
         record = _active.get(_identity(actor, upload_id))
-        return dict(record.payload) if record else None
+        if record is not None:
+            return dict(record.payload)
+    try:
+        stored = _registry().get(upload_id, owner_id=actor)
+    except (TaskRegistryError, OSError):
+        return None
+    if stored is None or stored.terminal:
+        return None
+    return {"phase": stored.status, "percent": stored.progress or 0}
 
 
 async def decode_upload(request, decode, *args, **kwargs):

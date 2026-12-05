@@ -51,7 +51,14 @@ from .storage import (
     ImportedDocumentReadOnlyError,
     file_sha256,
 )
-from .upload_progress import decode_upload, finish_upload, report_upload, track_upload, upload_status
+from .upload_progress import (
+    decode_upload,
+    finish_upload,
+    reconcile_interrupted_imports,
+    report_upload,
+    track_upload,
+    upload_status,
+)
 
 
 router = APIRouter(prefix="/api/knowledge")
@@ -114,6 +121,11 @@ async def _stage_upload(file: UploadFile, user_id: str, *, limit: int = MAX_UPLO
 # 暂存文件只服务一次请求；超过冷却期仍存在的只能是进程在清理前退出
 # （崩溃、被杀）留下的遗留文件。
 STAGED_UPLOAD_COOLDOWN_SECONDS = 6 * 3600
+
+
+def reconcile_registry_tasks() -> list[str]:
+    """Close every non-terminal durable task record left by the previous process."""
+    return reconcile_interrupted_imports()
 _STAGED_UPLOAD_NAME = re.compile(r"[0-9a-f]{12}_.+")
 
 

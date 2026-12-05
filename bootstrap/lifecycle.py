@@ -300,6 +300,19 @@ def create_lifespan(services: AppServices):
                 purge_staged_uploads()
             except Exception:
                 logger.debug("Knowledge staged upload purge skipped", exc_info=True)
+            # 持久任务登记对账：重启后仍非终态的任务按契约标记为
+            # failed(interrupted)，不再永久停留 running。
+            try:
+                from features.knowledge.api import reconcile_registry_tasks
+
+                reconciled = reconcile_registry_tasks()
+                if reconciled:
+                    logger.info(
+                        "Task registry startup reconciliation marked %s task(s) interrupted",
+                        len(reconciled),
+                    )
+            except Exception:
+                logger.exception("Task registry startup reconciliation failed")
             cluster = get_cluster_service()
             start_local_bridge(cluster.repository, cluster.config)
             event_loop = bind_event_bus_loop()
