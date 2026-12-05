@@ -14,9 +14,9 @@ import unittest
 from unittest import mock
 from urllib.parse import urlsplit
 
-from foundation.outbound import ResolvedOutboundTarget
-
 from fastapi.testclient import TestClient
+
+from foundation.outbound import ResolvedOutboundTarget
 
 
 # Isolated data root + locked environment for every test in this file.

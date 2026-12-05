@@ -7,9 +7,12 @@ import ipaddress
 import socket
 import urllib.request
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-import requests
+
+if TYPE_CHECKING:
+    import requests
 
 
 class UnsafeOutboundURLError(ValueError):
@@ -208,6 +211,9 @@ def create_http_session(*, trust_env: bool = True) -> requests.Session:
     service adapter. The caller closes the pool (or uses its context manager).
     Do not share mutable sessions across identities or retry unsafe mutations.
     """
+    # Worker imports the stdlib transport without installing web dependencies.
+    import requests
+
     session = requests.Session()
     session.trust_env = trust_env
     return session

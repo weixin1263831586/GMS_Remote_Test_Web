@@ -24,13 +24,13 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
-from foundation.outbound_aiohttp import create_async_http_session
 from foundation.config import PROJECT_ROOT
 from foundation.outbound import (
     UnsafeOutboundURL,
     resolve_outbound_target,
     validate_outbound_url,
 )
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.timestamps import instant_order_key, parse_utc, utc_iso, utc_now
 
 

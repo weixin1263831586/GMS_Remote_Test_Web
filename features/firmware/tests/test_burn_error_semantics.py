@@ -138,10 +138,10 @@ class BurnErrorSemanticsTests(unittest.TestCase):
             patch("scp.SCPClient"),
             patch.object(firmware_api.chunk_uploads, "release_burn_lock",
                          side_effect=RuntimeError("cleanup failed")),
+            self.assertRaises(RuntimeError),
         ):
-            with self.assertRaises(RuntimeError):
-                self.client.post("/api/burn/firmware?devices=D1",
-                                 data={"firmware_path": "/tmp/update.img"})
+            self.client.post("/api/burn/firmware?devices=D1",
+                             data={"firmware_path": "/tmp/update.img"})
         self.assertEqual(len(released), 1)
         self.assertEqual(released[0][1], ["D1"])
 

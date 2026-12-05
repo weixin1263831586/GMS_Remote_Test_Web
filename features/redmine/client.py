@@ -30,8 +30,8 @@ from features.redmine.utils import (
     extract_redmine_issue_id_from_text,
     to_iso8601,
 )
-from foundation.outbound_aiohttp import create_async_http_session
 from foundation.cache import TTLCache
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.timestamps import as_utc, instant_order_key, local_calendar_date, try_parse_utc, utc_iso
 
 
