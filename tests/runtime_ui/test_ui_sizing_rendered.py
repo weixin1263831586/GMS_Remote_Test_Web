@@ -923,6 +923,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             const input = search.querySelector('input');
                             result[name] = { heading: box(heading).height, search: box(search).height,
                                 input: box(input).height, inset: css(search).paddingInlineStart,
+                                searchOffset: box(search).top - box(panel).top,
+                                inputOffset: box(input).top - box(panel).top,
+                                bodyAfterSearch: box(body).top >= box(search).bottom - 1,
+                                searchImmediatelyAfterHeading: heading.nextElementSibling === search,
                                 bodyInset: css(body).paddingInlineStart,
                                 background: css(heading).backgroundColor,
                                 headingBorder: css(heading).borderBottomWidth,
@@ -945,6 +949,10 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         self.assertEqual(item["bodyInset"], "4px", item)
                         self.assertEqual(item["bodyOverflow"], "auto", item)
                         self.assertTrue(item["inputFits"], item)
+                        self.assertTrue(item["searchImmediatelyAfterHeading"], item)
+                        self.assertTrue(item["bodyAfterSearch"], item)
+                        self.assertAlmostEqual(item["searchOffset"], result["test-suites"]["searchOffset"], delta=1, msg=str(item))
+                        self.assertAlmostEqual(item["inputOffset"], result["test-suites"]["inputOffset"], delta=1, msg=str(item))
                         self.assertEqual(item["background"], result["test-suites"]["background"], item)
                         self.assertEqual(item["headingBorder"], result["test-suites"]["headingBorder"], item)
                         self.assertEqual(item["searchBorder"], result["test-suites"]["searchBorder"], item)

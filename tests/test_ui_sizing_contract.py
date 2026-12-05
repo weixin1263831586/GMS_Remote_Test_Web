@@ -520,6 +520,9 @@ class UiSizingContractTests(unittest.TestCase):
             for role in ("ui-sidebar-list", "ui-sidebar-heading", "ui-sidebar-title",
                          "ui-sidebar-search", "ui-sidebar-body"):
                 self.assertIn(role, source, page)
+        notes = (ROOT / "web/shell/pages/notes.html").read_text(encoding="utf-8")
+        self.assertLess(notes.index('id="kb-search-input"'), notes.index('id="kb-space-list"'))
+        self.assertLess(notes.index('id="kb-space-list"'), notes.index('id="kb-tree"'))
         knowledge = (ROOT / "web/static/js/shell/shell-personal-knowledge.js").read_text(encoding="utf-8")
         for role in ("ui-sidebar-row", "ui-sidebar-entry", "ui-sidebar-label"):
             self.assertIn(role, knowledge)
