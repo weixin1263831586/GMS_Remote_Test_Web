@@ -6,9 +6,7 @@ import re
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
-import requests
-
-from foundation.outbound import same_http_origin
+from foundation.outbound import create_http_session, same_http_origin
 
 
 class JenkinsClient:
@@ -16,7 +14,7 @@ class JenkinsClient:
         self.config = config or {}
         self.base_url = str(self.config.get("base_url") or "").rstrip("/") + "/"
         self._owns_session = session is None
-        self.session = requests.Session() if session is None else session
+        self.session = create_http_session() if session is None else session
         username = str(self.config.get("username") or "").strip()
         token = str(self.config.get("api_token") or self.config.get("token") or "").strip()
         if username and token:

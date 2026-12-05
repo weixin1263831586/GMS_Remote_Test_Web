@@ -11,8 +11,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import requests
-
 from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
 from features.automation.executor_contract import (
     AutomationExecutor as AutomationExecutor,
@@ -25,6 +23,7 @@ from features.automation.recovery_executor import RecoveryExecutorMixin
 
 # 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
+from foundation.outbound import create_http_session
 from foundation.private_config import atomic_binary_output
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
 
@@ -217,7 +216,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             or f"http://127.0.0.1:{port}"
         ).rstrip("/")
         injected = session is not None
-        self.session = session or requests.Session()
+        self.session = session or create_http_session()
         # TLS 端点必须有匹配的信任源；只设置在自建 session 上，
         # 测试注入的 session 保持原样。
         if not injected and self.base_url.startswith("https://"):

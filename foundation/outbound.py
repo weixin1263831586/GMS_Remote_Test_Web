@@ -9,6 +9,8 @@ import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+import requests
+
 
 class UnsafeOutboundURLError(ValueError):
     """Raised when an outbound URL could reach an untrusted network target."""
@@ -198,3 +200,14 @@ def open_outbound(request, target, *, timeout=60, connect_timeout=None, context=
         urllib.request.ProxyHandler({}), _NoRedirects(), HTTPHandler(), HTTPSHandler(),
     )
     return opener.open(request, timeout=timeout)
+
+def create_http_session(*, trust_env: bool = True) -> requests.Session:
+    """Create a caller-owned synchronous HTTP pool.
+
+    Credentials, TLS trust roots and origin policy stay with the configured
+    service adapter. The caller closes the pool (or uses its context manager).
+    Do not share mutable sessions across identities or retry unsafe mutations.
+    """
+    session = requests.Session()
+    session.trust_env = trust_env
+    return session

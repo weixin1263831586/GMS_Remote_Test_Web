@@ -15,6 +15,7 @@ from contextlib import nullcontext
 import requests
 
 from features.kkagent.health import auth_headers
+from foundation.outbound import create_http_session
 
 
 API_FORMAT_ANTHROPIC = 'anthropic'  # /v1/messages 端点
@@ -151,9 +152,7 @@ def post_chat(url: str, headers: dict, data: dict, api_format: str, timeout: int
               allow_redirects: bool = True, direct: bool = False):
     """POST completion; local-only calls bypass inherited HTTP proxy settings."""
     options = {} if allow_redirects else {'allow_redirects': False}
-    with requests.Session() if direct else nullcontext(requests) as transport:
-        if direct:
-            transport.trust_env = False
+    with create_http_session(trust_env=False) if direct else nullcontext(requests) as transport:
         response = transport.post(url, headers={'Connection': 'keep-alive', **headers},
                                   json=data, timeout=timeout, **options)
         if (response.status_code in _THINKING_RETRY_STATUSES

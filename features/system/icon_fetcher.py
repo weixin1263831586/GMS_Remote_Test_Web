@@ -24,6 +24,7 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.config import PROJECT_ROOT
 from foundation.outbound import (
     UnsafeOutboundURL,
@@ -156,7 +157,7 @@ class IconFetcher:
                 resolver=FaviconResolver(),
                 use_dns_cache=False,
             )
-            self.session = aiohttp.ClientSession(
+            self.session = create_async_http_session(
                 timeout=timeout,
                 headers=headers,
                 connector=connector,

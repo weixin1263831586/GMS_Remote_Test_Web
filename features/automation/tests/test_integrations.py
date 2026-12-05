@@ -55,13 +55,13 @@ class JenkinsClientTests(unittest.TestCase):
         from features.automation.jenkins_client import JenkinsClient
 
         config = {'base_url': 'http://jenkins', 'crumb': False}
-        with patch('features.automation.jenkins_client.requests.Session') as factory:
+        with patch('features.automation.jenkins_client.create_http_session') as factory:
             factory.return_value.post.side_effect = OSError('request failed')
             with self.assertRaisesRegex(OSError, 'request failed'), JenkinsClient(config) as client:
                 client.trigger_build('build')
             factory.return_value.close.assert_called_once()
 
-        with patch('features.automation.jenkins_client.requests.Session') as factory:
+        with patch('features.automation.jenkins_client.create_http_session') as factory:
             with JenkinsClient(config, session=factory.return_value):
                 pass
             factory.assert_not_called()

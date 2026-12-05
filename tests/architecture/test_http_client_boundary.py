@@ -15,28 +15,8 @@ SCAN_DIRS = ("features", "foundation", "worker")
 # Each row identifies one existing construction site by file, qualified
 # function and constructor. Repeated identical calls also fail the gate.
 REGISTERED_TRANSPORTS = {
-    ("features/redmine/client.py", "RedmineClient._get_session", "aiohttp.ClientSession"):
-        "Configured Redmine service; application credentials and same-origin attachments",
-    ("features/redmine/evidence/fetch.py", "EvidenceFetcher.run", "aiohttp.ClientSession"):
-        "Configured Redmine service; same-origin attachments",
-    ("features/redmine/evidence/fetch.py", "EvidenceFetcher._fetch_issue_json", "aiohttp.ClientSession"):
-        "Configured Redmine service; issue JSON endpoint",
-    ("features/gms/fetching.py", "build_session", "requests.Session"):
-        "Fixed Google update-center URLs",
-    ("features/automation/jenkins_client.py", "JenkinsClient.__init__", "requests.Session"):
-        "Configured Jenkins service; deployment TLS settings",
-    ("features/automation/executors.py", "HttpAutomationExecutor.__init__", "requests.Session"):
-        "Automation HTTP executor; target authorization via its service protocol",
-    ("features/kkagent/http_client.py", "post_chat", "requests.Session"):
-        "Configured model service; explicit direct routing for local endpoints",
-    ("features/system/icon_fetcher.py", "IconFetcher.get_session", "aiohttp.ClientSession"):
-        "Public icons; prevalidated, DNS-pinned addresses",
-    ("features/system/host/desktop.py", "create_novnc_client_session", "aiohttp.ClientSession"):
-        "noVNC on the Worker host via the audited host bridge",
-    ("foundation/partner_android.py", "main", "requests.Session"):
-        "Partner Android downloader; fixed default URL or CLI operator override",
-    ("foundation/outbound_aiohttp.py", "pinned_http_session", "aiohttp.ClientSession"):
-        "Public or authorized origin; DNS-pinned addresses",
+    ("foundation/outbound_aiohttp.py", "create_async_http_session", "aiohttp.ClientSession"):
+        "Authoritative async HTTP client factory",
 }
 
 _TRANSPORT_CALLS = {

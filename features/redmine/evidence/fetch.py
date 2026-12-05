@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 
 import aiohttp
 
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.private_config import write_atomic_bytes
 from foundation.timestamps import utc_iso
 
@@ -199,7 +200,7 @@ class EvidenceFetcher:
         policy = str(snapshot.get("download_policy") or "none")
         if policy != "none" and attachments:
             credentials_headers = credentials.headers()
-            async with aiohttp.ClientSession(
+            async with create_async_http_session(
                 timeout=aiohttp.ClientTimeout(
                     total=None,
                     connect=ATTACHMENT_CONNECT_TIMEOUT_SECONDS,
@@ -280,7 +281,7 @@ class EvidenceFetcher:
         headers.setdefault("User-Agent", "GMS Remote Test/1.0")
         timeout = aiohttp.ClientTimeout(total=SNAPSHOT_ISSUE_TIMEOUT_SECONDS)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session, session.get(
+            async with create_async_http_session(timeout=timeout) as session, session.get(
                 url, headers=headers, allow_redirects=False
             ) as response:
                 return await self._read_issue_response(response)

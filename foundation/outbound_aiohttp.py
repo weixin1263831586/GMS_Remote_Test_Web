@@ -35,6 +35,15 @@ class PinnedOutboundResolver(AbstractResolver):
         return None
 
 
+def create_async_http_session(**options) -> aiohttp.ClientSession:
+    """Create an event-loop-bound, caller-owned pool.
+
+    Accept explicit connector/timeout/auth policies from the service adapter;
+    connector ownership and shutdown retain aiohttp's documented semantics.
+    """
+    return aiohttp.ClientSession(**options)
+
+
 @asynccontextmanager
 async def pinned_http_session(target: ResolvedOutboundTarget, *, timeout: float, ssl=True,
                               auth=None, headers=None):
@@ -43,7 +52,7 @@ async def pinned_http_session(target: ResolvedOutboundTarget, *, timeout: float,
         ssl=ssl, resolver=PinnedOutboundResolver(target), use_dns_cache=False,
     )
     try:
-        async with aiohttp.ClientSession(
+        async with create_async_http_session(
             connector=connector, connector_owner=False, trust_env=False,
             timeout=aiohttp.ClientTimeout(total=timeout), auth=auth, headers=headers,
         ) as session:

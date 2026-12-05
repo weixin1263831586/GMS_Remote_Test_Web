@@ -12,6 +12,7 @@ import requests
 from lxml import etree, html
 
 from foundation import partner_android as fetch_partner_android
+from foundation.outbound import create_http_session
 
 from .models import FetchedDocument, SourceConfig
 from .parsing import clean_title, stable_doc_hash
@@ -22,7 +23,7 @@ class PartnerSessionUnverifiedError(RuntimeError):
 
 
 def build_session(args: argparse.Namespace) -> requests.Session:
-    session = requests.Session()
+    session = create_http_session()
     session.headers.update(
         {
             'User-Agent': fetch_partner_android.USER_AGENT,

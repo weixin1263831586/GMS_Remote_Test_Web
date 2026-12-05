@@ -24,6 +24,7 @@ from features.auth import (
 from features.system.host.novnc_access import novnc_access_service
 from features.system.host.vnc import NOVNC_WEB_PORT, vnc_manager
 from features.system.models import VNCStartRequest
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.cache import TTLCache
 from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
@@ -134,7 +135,7 @@ def create_novnc_client_session() -> aiohttp.ClientSession:
         limit_per_host=32,
         ttl_dns_cache=300,
     )
-    return aiohttp.ClientSession(
+    return create_async_http_session(
         connector=connector,
         # WebSocket relays are long-lived. Individual HTTP asset requests use
         # the bounded timeout above while sharing this keep-alive pool.
