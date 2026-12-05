@@ -114,3 +114,79 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                 page.locator('.ats-more-btn').click()
         finally:
             page.close()
+
+
+    def test_global_hard_refresh_resets_each_lazy_workspace_once(self):
+        """A reset issued in architecture must also invalidate Redmine and all other lazy tabs."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({'width': 1440, 'height': 960})
+
+            def open_tabs(name, frame_id):
+                page.evaluate('name => switchPage(name, null)', name)
+                bar = page.frame_locator('#' + frame_id).locator('.workspace-tabs')
+                expect(bar).to_be_visible()
+                expect(page.locator('#' + frame_id)).to_be_visible(timeout=15000)
+                return bar.get_by_role('tab')
+
+            # All fixed secondary tabs are selected using their real UI; serial
+            # has dynamic port tabs and its first-tab state is checked below.
+            for name, frame_id in WORKSPACES:
+                tabs = open_tabs(name, frame_id)
+                if name != 'devices-console':
+                    tabs.nth(1).click()
+                    expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+            architecture = open_tabs('architecture', 'architecture-iframe')
+            expect(architecture.nth(1)).to_have_attribute('aria-selected', 'true')
+            page.reload(wait_until='domcontentloaded')
+            for name, frame_id in WORKSPACES:
+                tabs = open_tabs(name, frame_id)
+                expect(tabs.nth(0 if name == 'devices-console' else 1)).to_have_attribute('aria-selected', 'true')
+
+            open_tabs('architecture', 'architecture-iframe')
+            page.evaluate("""() => {
+                gmsPrivateSessionStorage.setItem('gms_apk_analysis_tab', 'source');
+                gmsPrivateSessionStorage.setItem('gms_knowledge_view', 'external');
+                gmsPrivateSessionStorage.setItem('gms_refresh_test_sentinel', 'preserve');
+            }""")
+            child = self.frame_for(page, '#architecture-iframe')
+            child.evaluate("""() => window.dispatchEvent(new KeyboardEvent('keydown',
+                {key:'R', ctrlKey:true, shiftKey:true, bubbles:true}))""")
+            generation = page.evaluate('() => GmsPageRefresh.generation()')
+            self.assertTrue(generation)
+            session = page.context.new_cdp_session(page)
+            try:
+                with page.expect_navigation(wait_until='domcontentloaded'):
+                    session.send('Page.reload', {'ignoreCache': True})
+            finally:
+                session.detach()
+            self.assertEqual(page.evaluate("""() => [
+                gmsPrivateSessionStorage.getItem('gms_apk_analysis_tab'),
+                gmsPrivateSessionStorage.getItem('gms_knowledge_view'),
+                gmsPrivateSessionStorage.getItem('gms_refresh_test_sentinel')
+            ]"""), [None, None, 'preserve'])
+
+            # Verify the user's exact architecture -> Redmine scenario first.
+            ordered = sorted(WORKSPACES, key=lambda pair: {
+                'architecture': 0, 'redmine-agent': 1
+            }.get(pair[0], 2))
+            for name, frame_id in ordered:
+                with self.subTest(workspace=name):
+                    tabs = open_tabs(name, frame_id)
+                    expect(tabs.first).to_have_attribute('aria-selected', 'true')
+                    self.assertEqual(page.evaluate("""name =>
+                        gmsPrivateSessionStorage.getItem('gms_page_refresh_seen:' + name)
+                    """, name), generation)
+                    if name != 'devices-console':
+                        tabs.nth(1).click()
+                        expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+
+            # A later ordinary F5 must not consume the old generation again.
+            page.reload(wait_until='domcontentloaded')
+            for name, frame_id in ordered:
+                tabs = open_tabs(name, frame_id)
+                expect(tabs.nth(0 if name == 'devices-console' else 1)).to_have_attribute('aria-selected', 'true')
+            self.assertEqual(page.evaluate('() => GmsPageRefresh.generation()'), generation)
+        finally:
+            page.close()
