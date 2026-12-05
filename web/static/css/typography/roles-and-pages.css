@@ -427,3 +427,9 @@ html[data-ui-type-root="update-radar"] :is(.radar-subtitle,.radar-added,.radar-m
 
 /* Shared transient dashboard feedback follows the normal small text role. */
 .ui-dashboard-local-toast { font-size: var(--ui-type-size-small); }
+@supports (appearance: base-select) and selector(::picker(select)) {
+    select::picker(select),
+    select:not([multiple]):is(:not([size]), [size="1"]) option {
+        font: inherit;
+    }
+}

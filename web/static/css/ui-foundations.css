@@ -789,6 +789,11 @@ button.page-stat-card.workbench-stat:hover:not(:disabled) { border-color: var(--
 }
 /* Hidden pagination must not reserve a row in a flex workspace. */
 .ui-pagination-footer[hidden], .ui-pagination[hidden] { display: none !important; }
+:is(.ui-pagination, .ui-pagination-footer) > label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-spacing-xs);
+}
 .ui-pagination button {
     box-sizing: border-box;
     height: var(--ui-control-height-dense);

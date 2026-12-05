@@ -300,7 +300,6 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         border-radius: var(--ui-radius-control);
         background: var(--darker-bg);
         color: var(--text-primary);
-        font: inherit;
         /* Match the trigger width even at the right viewport edge; the UA's
            max-content minimum otherwise shifts the entire menu to the left. */
         inline-size: anchor-size(width);
@@ -318,7 +317,6 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         overflow-wrap: anywhere;
         background: var(--darker-bg);
         color: var(--text-primary);
-        font: inherit;
     }
     select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option::checkmark {
         order: 1;
