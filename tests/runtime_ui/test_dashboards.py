@@ -1083,7 +1083,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         Redmine, Gerrit and ATS workspaces.
         """
         for workspace, page_script, storage_key, private, saved, default, panel, initial_global, dataset in (
-            ("redmine-agent", "/redmine-agent/assets/page.js", "redmineLastTab", False, "project",
+            ("redmine-agent", "/redmine-agent/assets/page.js", "redmineLastTab", True, "project",
              "stats", "#tab-project", "__redmineInitialTab", "redmineInitialTab"),
             ("gerrit-dashboard", "/gerrit-dashboard/page.js", "gerritCurrentTab", True, "department",
              "personal", "#tab-department", "__gerritInitialTab", "gerritInitialTab"),
@@ -1099,9 +1099,8 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                     selector = f"#{workspace}-frame"
                     expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
                     frame = self.frame_for(page, selector)
-                    # Each workspace keeps its last tab where its own switch code
-                    # writes it: Redmine in plain sessionStorage, the others in
-                    # the identity-scoped private store.
+                    # Every workspace keeps its last tab in the identity-scoped
+                    # private store; its own switch code owns that key.
                     frame.evaluate(
                         "args => (args[2] ? gmsPrivateSessionStorage : sessionStorage).setItem(args[0], args[1])",
                         [storage_key, saved, private],
