@@ -65,10 +65,6 @@ async def acquire_ssh_async(acquire, *args, dispose=close_ssh_resources, **kwarg
         raise
 
 
-async def open_ssh_connection_async(*args, **kwargs) -> paramiko.SSHClient:
-    return await acquire_ssh_async(open_ssh_connection, *args, **kwargs)
-
-
 def open_ssh_terminal(client, *, term="xterm-256color", resize=True):
     """Return an initialized PTY or close the failed channel and client."""
     channel = None
