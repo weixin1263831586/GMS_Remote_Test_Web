@@ -12,7 +12,7 @@ from features.sdk import search_indexed_source
 from foundation.config import settings
 from foundation.diagnosis_version import report_version_context
 from foundation.redaction import redact_sensitive_text
-from foundation.tasks import renew_lease_until_lost, run_owned_thread
+from foundation.tasks import LeaseLostError, TaskLeaseScope, run_owned_thread
 
 from .access import principal_has_reports_read
 from .ai_diagnosis import public_provider_error
@@ -57,7 +57,6 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         if not report:
             raise HTTPException(404, "Report not found")
     repository = _diagnosis_repository()
-    heartbeat = None
     identifier = None
     status = "failed"
     receipt = {}
@@ -73,10 +72,13 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
 
     try:
         await run_owned_thread(begin)
-        heartbeat = asyncio.create_task(renew_lease_until_lost(
+        # Ownership loss must stop the work, not just the stored receipt: the
+        # scope raises LeaseLostError before the conclusion is committed.
+        async with TaskLeaseScope(
             lambda: repository.renew(identifier, owner, actor), interval=30,
-        ))
-        result = await _diagnose(request, http_request, report)
+        ) as lease:
+            result = await _diagnose(request, http_request, report)
+            lease.check()
         conclusion = result["read_model"]["conclusion"]
         receipt = {"conclusion_status": conclusion["status"],
                    "version_status": result["source_version_status"],
@@ -87,19 +89,19 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
     except asyncio.CancelledError:
         status = "cancelled"
         raise
+    except LeaseLostError:
+        # The receipt is already reconciled as failed by another owner; never
+        # present the stale work as a completed diagnosis.
+        status = "failed"
+        raise
     finally:
-        try:
-            if identifier is not None:
-                try:
-                    await run_owned_thread(repository.finish, identifier, owner, actor, status, receipt)
-                except Exception:
-                    if status == "completed":
-                        raise
-                    logger.exception("Failed to finalize diagnosis receipt")
-        finally:
-            if heartbeat is not None:
-                heartbeat.cancel()
-                await asyncio.gather(heartbeat, return_exceptions=True)
+        if identifier is not None:
+            try:
+                await run_owned_thread(repository.finish, identifier, owner, actor, status, receipt)
+            except Exception:
+                if status == "completed":
+                    raise
+                logger.exception("Failed to finalize diagnosis receipt")
     result["diagnosis_id"] = identifier
     return result
 

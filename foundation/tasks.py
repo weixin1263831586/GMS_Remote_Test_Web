@@ -101,17 +101,82 @@ async def renew_lease_until_lost(
     *,
     interval: float,
     on_error: Callable[[], None] | None = None,
-) -> None:
-    """Pace a synchronous, fenced renewal until ownership ends or the caller cancels."""
+    on_lost: Callable[[], None] | None = None,
+) -> bool:
+    """Pace a synchronous, fenced renewal until ownership ends or the caller cancels.
+
+    Returns ``True`` while this task still owns the lease and ``False`` once
+    renewal is refused. ``on_lost`` runs at that point so the owner can stop its
+    execution instead of finishing work it no longer owns; ``on_error`` keeps
+    the previous behavior for a renewal that raised.
+    """
     while True:
         await asyncio.sleep(interval)
         try:
             if not await run_owned_thread(renew):
-                return
+                if on_lost is not None:
+                    on_lost()
+                return False
         except Exception:
             if on_error is None:
                 raise
             on_error()
+
+
+class LeaseLostError(RuntimeError):
+    """The task no longer owns its lease, so its work must not be committed."""
+
+
+class TaskLeaseScope:
+    """Run a task under a heartbeat and stop it as soon as the lease is lost.
+
+    The repository already refuses a terminal write without a live lease, which
+    protects stored results. It does not stop the work: a diagnosis that lost
+    its lease kept calling the model. This scope gives the waiter one signal
+    (the heartbeat ends, ``lost`` is set, ``check()`` raises
+    ``LeaseLostError``) so model calls, evidence collection and the final commit
+    all observe the same ownership loss instead of racing it.
+    """
+
+    __slots__ = ("_heartbeat", "_lost", "interval", "lost_reason", "on_error", "renew")
+
+    def __init__(self, renew: Callable[[], bool], *, interval: float,
+                 on_error: Callable[[], None] | None = None):
+        self.renew = renew
+        self.interval = interval
+        self.on_error = on_error
+        self._lost = asyncio.Event()
+        self._heartbeat: asyncio.Task | None = None
+        self.lost_reason = ""
+
+    @property
+    def lost(self) -> bool:
+        return self._lost.is_set()
+
+    def check(self) -> None:
+        """Raise once ownership is gone; call before each committed side effect."""
+        if self.lost:
+            raise LeaseLostError(self.lost_reason or "task lease lost")
+
+    async def __aenter__(self) -> TaskLeaseScope:
+        def mark_lost() -> None:
+            # Runs in the event loop thread; the executor thread observes the flag.
+            self.lost_reason = self.lost_reason or "task lease lost"
+            self._lost.set()
+
+        self._heartbeat = asyncio.create_task(
+            renew_lease_until_lost(self.renew, interval=self.interval, on_lost=mark_lost,
+                                   on_error=self.on_error),
+        )
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback) -> None:
+        if self._heartbeat is not None:
+            self._heartbeat.cancel()
+            await asyncio.gather(self._heartbeat, return_exceptions=True)
+        if exc_type is None and self.lost:
+            # The work finished after ownership was gone: do not report success.
+            raise LeaseLostError(self.lost_reason or "task lease lost")
 
 
 def cancel_keyed_task(tasks: dict, key: str, *, detach: bool = True) -> None:
