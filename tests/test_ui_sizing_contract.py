@@ -690,8 +690,6 @@ class UiSizingContractTests(unittest.TestCase):
             "status-padding-block": 2,
             "status-padding-inline": 6,
             "workspace-toolbar-height": 36,
-            "tab-height": 42,
-            "tab-height-narrow": 38,
             "workspace-navigation-width": 250,
             "compact-list-item-height": 44,
             "compact-list-item-inline-inset": 6,
@@ -711,6 +709,8 @@ class UiSizingContractTests(unittest.TestCase):
         }.items():
             with self.subTest(key=key):
                 self.assertRegex(data, rf"--ui-{key}:\s*{px}px\s*;")
+        self.assertRegex(data, r"--ui-tab-height:\s*var\(--ui-workspace-toolbar-height\)\s*;")
+        self.assertNotIn("--ui-tab-height-narrow", data)
         self.assertNotIn("--ui-control-height-small", data)
         self.assertNotRegex(data, r"(?<![\w-])font(?:-size|-family|-weight)?\s*:")
 

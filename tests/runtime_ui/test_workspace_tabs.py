@@ -42,6 +42,11 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
             reference_active = None
             for width, height in ((1440, 960), (1920, 1080), (900, 700), (390, 844)):
                 page.set_viewport_size({'width': width, 'height': height})
+                page.evaluate("switchPage('agent', null)")
+                toolbar = page.locator('#page-agent .agent-conversation-heading')
+                expect(toolbar).to_be_visible()
+                reference_height = toolbar.bounding_box()['height']
+                self.assertAlmostEqual(reference_height, 36, delta=0.5)
                 frame_origin = None
                 for name, frame_id in WORKSPACES:
                     with self.subTest(page=name, width=width):
@@ -58,7 +63,9 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                         self.assertAlmostEqual(geometry['header']['y'], 0, delta=0.5)
                         self.assertAlmostEqual(geometry['list']['x'], 8, delta=0.5)
                         self.assertAlmostEqual(geometry['list']['y'], 0, delta=0.5)
-                        self.assertAlmostEqual(geometry['list']['height'], 42, delta=0.5)
+                        self.assertAlmostEqual(geometry['list']['height'], reference_height, delta=0.5)
+                        if width >= 1440:
+                            self.assertAlmostEqual(geometry['header']['height'], reference_height, delta=0.5)
                         self.assertLessEqual(geometry['overflow'], 1)
                         if width >= 1440:
                             last = geometry['tabs'][-1]
@@ -69,7 +76,7 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                             )
                         for index, tab in enumerate(geometry['tabs']):
                             self.assertAlmostEqual(tab['width'], 110, delta=0.5)
-                            self.assertAlmostEqual(tab['height'], 42, delta=0.5)
+                            self.assertAlmostEqual(tab['height'], reference_height, delta=0.5)
                             self.assertAlmostEqual(tab['x'], 8 + index * 110, delta=0.5)
                             self.assertAlmostEqual(tab['y'], 0, delta=0.5)
                             reference_font = reference_font or tab['font']

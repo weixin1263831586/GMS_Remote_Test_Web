@@ -51,8 +51,7 @@
     /* AOA replay rows fit a 720p viewport: preserve their audited density. */
     --ui-aoa-command-button-height: 20px;
     --ui-aoa-command-editor-height: 22px;
-    --ui-tab-height: 42px; /* full workbench tab strip */
-    --ui-tab-height-narrow: 38px; /* narrow viewport tab strip */
+    --ui-tab-height: var(--ui-workspace-toolbar-height); /* shared 36px top row */
     --ui-touch-target-height: 40px;
     --ui-touch-target-danger-height: 44px;
     --ui-modal-header-height-dense: 50px;
