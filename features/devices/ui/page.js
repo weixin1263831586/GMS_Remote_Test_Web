@@ -505,10 +505,8 @@
             convertEol: true,
             cursorBlink: false,
             disableStdin: true,
-            // DejaVu/Liberation 置前：Linux 客户端 fontconfig 会把 Consolas
-            // 别名到比例宽度字体，xterm 量出的单元格宽度与行渲染字形不一致，
-            // 导致串口日志字符间距被 letter-spacing 补偿拉开。
-            fontFamily: '"DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace',
+            // Shared terminal font; xterm owns cell measurement and row rendering.
+            fontFamily: theme.getPropertyValue('--ui-type-font-terminal').trim(),
             fontSize: 13,
             scrollback: 10000,
             theme: {

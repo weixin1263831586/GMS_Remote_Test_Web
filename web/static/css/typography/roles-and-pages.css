@@ -13,7 +13,7 @@ html[data-ui-type-root] :is(.list-table, .ui-table, .users-table, .audit-table, 
 }
 :where(button, input, select, textarea) { font-family: inherit; }
 :where(pre, code, kbd, samp, .ui-mono, .file-path, .log-text,
-  .log-output, .xterm, .xterm-screen) {
+  .log-output) {
   font-family: var(--ui-type-font-mono);
 }
 :where(.page-stat-value, .workbench-stat-value, .dash-stat-card .num,
@@ -197,8 +197,6 @@ html[data-ui-type-root="devices"] .port-title { font-size: var(--ui-type-size-ca
 html[data-ui-type-root="devices"] .port-error { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .mono { font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="devices"] .notice { font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="devices"] .terminal .xterm-helpers,
-html[data-ui-type-root="devices"] .terminal .xterm-rows { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-regular); }
 html[data-ui-type-root="devices"] .modal-hint { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .console-tab .tab-close { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="devices"] .console-sidebar .history-output { font-size: var(--ui-type-size-compact); }

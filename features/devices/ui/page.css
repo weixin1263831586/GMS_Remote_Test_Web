@@ -34,11 +34,7 @@ h1,h2,h3,p{margin:0}
 .terminal-column{min-width:0}
 .terminal,.history-output{margin:0;background:var(--darker-bg);border:1px solid var(--border-color);border-radius:var(--ui-radius-card);color:var(--text-primary);}
 .terminal{overflow:hidden}
-/* xterm 两条字体链必须一致：CharSizeService/WidthCache 测量 span 在
-   .xterm-helpers（继承本规则），行 span 靠 xterm 注入样式表。若注入样式
-   因任何原因失效，行 span 会退回继承 .terminal 的 12px 栈，与测量链
-   解析出不同字体，DOM 渲染器的 letter-spacing 补偿把日志撑成散字。
-   这里把两条链的 family/size/weight 显式钉成同一组值兜底。 */
+/* Keep terminal geometry here; xterm owns its character measurement and rendering. */
 .terminal .xterm{height:100%}.terminal .xterm-viewport{overscroll-behavior:contain}
 .input-row{margin-top:0}.input-row input{flex:1;min-width:80px}
 input,textarea,select{width:100%}
@@ -132,7 +128,7 @@ button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
 :where(td) { border-color: var(--border); }
 ::selection { background: rgba(139,116,232,.25); color: var(--text); }
 
-/* 设备串口（独立 iframe）：只对齐主题，保留 xterm 字宽兜底等专用规则。 */
+/* 设备串口（独立 iframe）：只对齐主题，终端字符网格由 xterm 自主管理。 */
 .page-shell, .view-panel { color: var(--text); }
 
 :where(.panel, .port-card) {

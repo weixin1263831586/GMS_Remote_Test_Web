@@ -158,6 +158,21 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             expect(page.locator("#console-pane-2")).to_be_hidden()
             output = page.locator("#console-pane-1 .terminal-output")
             expect(output.locator(".xterm-screen")).to_be_visible()
+            # Public UI typography must not override xterm\'s measured font or DOM rows.
+            metrics = output.evaluate("""el => {
+                const measure = el.querySelector(".xterm-char-measure-element");
+                const rows = el.querySelector(".xterm-rows");
+                const m = getComputedStyle(measure), r = getComputedStyle(rows);
+                return {measureFamily: m.fontFamily, rowFamily: r.fontFamily,
+                        measureSize: m.fontSize, rowSize: r.fontSize,
+                        measureWeight: m.fontWeight, rowWeight: r.fontWeight,
+                        measureWidth: measure.offsetWidth};
+            }""")
+            self.assertEqual(metrics["measureSize"], "13px")
+            self.assertEqual(metrics["rowSize"], metrics["measureSize"])
+            self.assertEqual(metrics["rowFamily"], metrics["measureFamily"])
+            self.assertEqual(metrics["rowWeight"], metrics["measureWeight"])
+            self.assertGreater(metrics["measureWidth"], 0)
             self.assertEqual(output.evaluate("el => getComputedStyle(el).padding"), "8px")
             self.assertEqual(page.locator("#console-pane-1 .history-output").evaluate("el => getComputedStyle(el).padding"), "8px")
             sidebar = page.locator("#console-pane-1 .ui-aside-stack")
