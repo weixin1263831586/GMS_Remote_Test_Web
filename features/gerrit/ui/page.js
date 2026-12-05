@@ -41,10 +41,16 @@ async function init() {
   const first = (config.dashboard_profiles || [])[0] || {};
   var queryInput = document.getElementById('query');
   if (queryInput && !queryInput.value) queryInput.value = first.query || 'status:open';
-  // 深链恢复到非第一条 profile 时，避免标题姓名与 owner 邮箱首次绘制错位。
-  const person = findPersonalProfile(currentPersonalProfileId) || (config.personal_profiles || [])[0] || {};
+  // 深链恢复到非第一条 profile 时，避免标题姓名与 owner 邮箱首次绘制错位；
+  // 没有选定 profile 时使用配置的默认 owner，最后才回落到第一条 profile。
+  const person = findPersonalProfile(currentPersonalProfileId) || {};
+  const firstPerson = (config.personal_profiles || [])[0] || {};
   const ownerInput = document.getElementById('owner');
-  if (ownerInput) ownerInput.value = person.owner || config.default_owner || '';
+  if (ownerInput) {
+    ownerInput.value = person.owner || config.default_owner || firstPerson.owner || '';
+  }
+  const personalSelect = document.getElementById('personalProfile');
+  if (personalSelect && person.id) personalSelect.value = person.id;
   gerritConfigLoading = false;
   document.querySelectorAll('[data-gerrit-config-retry]').forEach(button => button.remove());
   const actions = document.querySelector('.workspace-actions');
@@ -98,7 +104,12 @@ async function saveSettings() {
 function fillSelect(id, items) {
   const select = document.getElementById(id);
   if (!select) return;
-  select.innerHTML = (items || []).map(p => '<option value="' + esc(p.id) + '">' + esc(p.name || p.owner || p.id) + '</option>').join('');
+  // 保留模板里的空值占位项：没有它，第一个 profile 会被隐式选中，
+  // 配置的默认 owner 就永远无法生效（恢复的 profile 另由调用方设置）。
+  const placeholder = select.querySelector('option[value=""]');
+  select.innerHTML = (placeholder ? placeholder.outerHTML : '')
+    + (items || []).map(p => '<option value="' + esc(p.id) + '">' + esc(p.name || p.owner || p.id) + '</option>').join('');
+  if (placeholder) select.value = '';
 }
 function scrollToSection(id) {
   const el = document.getElementById(id);
