@@ -67,6 +67,7 @@
   <script src="/redmine-agent/assets/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
 <script src="/static/js/embedded-workspace.js?v=20261205-unification" data-embedded-header></script>
+<script src="/static/js/workspace-resizer.js?v=20261205-unification" defer></script>
 
 <!-- Reset confirmation modal -->
 <div id="resetModal" class="modal">
@@ -102,36 +103,40 @@
 </div>
 
 <div id="tab-cases" class="tab-content ui-page-edge">
-  <div class="two-col">
-    <section class="panel">
-      <h2>📚 知识库</h2>
-      <div class="filter-bar case-filter-bar">
-        <div class="case-view-toggle">
-          <button id="viewBtnFacts" class="active" data-click="switchCaseView" data-a0="facts"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 工单事实</button>
-          <button id="viewBtnCases" data-click="switchCaseView" data-a0="cases"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#layout"></use></svg> 成熟案例</button>
+  <div class="ui-workspace-grid ui-workspace-grid--navigation ui-workspace-resizable ui-workspace-resizable--stack-900">
+    <section class="ui-workspace-panel ui-sidebar-list">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading"><strong class="ui-sidebar-title">📚 知识库</strong></div>
+      <div class="ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
+        <div class="ui-segmented">
+          <button id="viewBtnFacts" class="btn-xs active" data-click="switchCaseView" data-a0="facts"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 工单事实</button>
+          <button id="viewBtnCases" class="btn-xs" data-click="switchCaseView" data-a0="cases"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#layout"></use></svg> 成熟案例</button>
         </div>
-        <input type="text" id="caseSearchInput" placeholder="搜索（模块/签名/关键词）..." data-keydown="loadCases" data-key="Enter" class="ui-toolbar-grow">
-        <button data-busy-size="short" data-click="loadCases">搜索</button>
       </div>
-      <div id="casesList" class="scroll"><div class="muted">点击顶部「📚 导入」结构化历史工单，导入后在此查看结构化结果。</div></div>
+      <div class="ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
+        <input type="text" id="caseSearchInput" placeholder="搜索（模块/签名/关键词）..." data-keydown="loadCases" data-key="Enter" class="entry-field ui-workspace-control" aria-label="搜索工单事实和成熟案例">
+        <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="loadCases">搜索</button>
+      </div>
+      <div id="casesList" class="ui-workspace-scroll ui-sidebar-body ui-compact-list"><div class="ui-sidebar-empty">点击顶部「📚 导入」结构化历史工单，导入后在此查看结构化结果。</div></div>
     </section>
-    <section class="panel">
-      <h2 id="caseDetailTitle">详情</h2>
-      <div id="caseDetail" class="scroll dashboard-detail-content"><div class="muted">选择左侧条目查看结构化结论。</div></div>
+    <section class="ui-workspace-panel">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider"><strong id="caseDetailTitle" class="ui-sidebar-title">详情</strong></div>
+      <div id="caseDetail" class="ui-workspace-scroll dashboard-detail-content"><div class="muted">选择左侧条目查看结构化结论。</div></div>
     </section>
+    {{WORKSPACE_RESIZER}}
   </div>
 </div>
 
 <div id="tab-runs" class="tab-content ui-page-edge">
-  <div class="two-col">
-    <section class="panel">
-      <h2>扫描记录</h2>
-      <div id="runsList" class="scroll"></div>
+  <div class="ui-workspace-grid ui-workspace-grid--navigation ui-workspace-resizable ui-workspace-resizable--stack-900">
+    <section class="ui-workspace-panel ui-sidebar-list">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading"><strong class="ui-sidebar-title">扫描记录</strong></div>
+      <div id="runsList" class="ui-workspace-scroll ui-sidebar-body ui-compact-list"></div>
     </section>
-    <section class="panel">
-      <h2 id="runDetailTitle">日报详情</h2>
-      <div id="runDetail" class="scroll dashboard-detail-content"><div class="muted">选择一次扫描记录查看结果。</div></div>
+    <section class="ui-workspace-panel">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider"><strong id="runDetailTitle" class="ui-sidebar-title">日报详情</strong></div>
+      <div id="runDetail" class="ui-workspace-scroll dashboard-detail-content"><div class="muted">选择一次扫描记录查看结果。</div></div>
     </section>
+    {{WORKSPACE_RESIZER}}
   </div>
 </div>
 

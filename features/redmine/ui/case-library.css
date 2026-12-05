@@ -1,17 +1,13 @@
 /* 知识库案例与工单工作台。 */
-    .case-card { margin-bottom:var(--ui-spacing-sm); cursor:pointer; transition:border-color .15s; }
-    .case-card:hover { border-color:var(--primary-color); }
-    .case-head { display:flex; gap:8px; align-items:center; margin-bottom:4px; }
+    .case-card { cursor:pointer; }
+    .case-head { display:flex; gap:var(--ui-compact-list-content-gap); align-items:center; min-width:0; }
+    .case-head > .case-sig { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .case-sig {  padding:2px 6px; border-radius:4px; background:var(--lighter-bg); color:var(--primary-light); }
     .case-title {   color:var(--text-primary); }
-    .case-scope {  margin-top:2px; }
     .case-actions { display:flex; gap:8px; margin-top:var(--ui-spacing-sm); }
     .redmine-issue-link { color:var(--primary-light);  text-decoration:none; }
     .redmine-issue-link:hover { color:var(--primary-light); text-decoration:underline; }
     #knowledgeBody .field { margin-bottom:8px; }
-    .case-view-toggle { display:inline-flex; border:1px solid var(--border); border-radius:6px; overflow:hidden; }
-    .case-view-toggle button {  padding:0 var(--ui-button-inset); border:0; background:var(--lighter-bg); color:var(--text-secondary); cursor:pointer; border-radius:0; }
-    .case-view-toggle button.active { background:var(--primary-color); color:#fff; }
     .issue-workbench { margin-top:var(--ui-spacing-sm); padding:var(--ui-spacing-md); border:1px solid var(--border-color); border-radius:var(--ui-radius-card); background:var(--card-bg); }
     .workbench-grid { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap:var(--ui-spacing-sm); margin-bottom:var(--ui-spacing-sm); }
     .workbench-block { border:1px solid var(--border); border-radius:var(--ui-radius-card); background:var(--light-bg); padding:var(--ui-spacing-md); min-width:0; }

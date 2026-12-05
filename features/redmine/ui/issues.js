@@ -436,13 +436,13 @@ async function loadRuns() {
     const items = data.items || [];
     const box = document.getElementById('runsList');
     box.innerHTML = items.map(run => `
-      <div class="run-item ${run.run_id === currentRunId ? 'active' : ''}" data-click="loadRun" data-a0="${esc(run.run_id)}">
-        <div class="run-item-title">${esc(run.started_at ? formatRedmineAnalysisTime(run.started_at) : run.run_id)}</div>
-        <div class="run-item-meta">${esc(run.status)} | mode=${esc(run.mode)} | issues ${run.issue_count || 0} | done ${run.processed_count || 0}</div>
-      </div>`).join('') || '<div class="muted" style="padding:12px">暂无扫描记录</div>';
+      <div class="run-item ui-compact-list-item ${run.run_id === currentRunId ? 'active' : ''}" data-click="loadRun" data-a0="${esc(run.run_id)}">
+        <div class="ui-compact-list-copy"><div class="run-item-title">${esc(run.started_at ? formatRedmineAnalysisTime(run.started_at) : run.run_id)}</div>
+        <div class="run-item-meta">${esc(run.status)} | mode=${esc(run.mode)} | issues ${run.issue_count || 0} | done ${run.processed_count || 0}</div></div>
+      </div>`).join('') || '<div class="ui-sidebar-empty">暂无扫描记录</div>';
     if (!currentRunId && items.length) loadRun(items[0].run_id);
   } catch (e) {
-    document.getElementById('runsList').innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
+    document.getElementById('runsList').innerHTML = `<div class="ui-sidebar-empty">加载失败: ${esc(e.message)}</div>`;
   }
 }
 

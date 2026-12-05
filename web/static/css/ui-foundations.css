@@ -525,6 +525,17 @@ button.ui-compact-list-copy {
     min-height: 0;
     gap: var(--ui-spacing-sm);
 }
+/* Standard two-pane navigation workspace; the same width token drives the splitter. */
+.ui-workspace-grid--navigation {
+    grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+@media (max-width: 900px) {
+    .ui-workspace-grid--navigation {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+    }
+}
 /* Temporary navigation width: all split workspaces share one gap-sized separator. */
 .ui-workspace-resizable { position: relative; }
 .ui-workspace-resizable > .ui-workspace-resizer {

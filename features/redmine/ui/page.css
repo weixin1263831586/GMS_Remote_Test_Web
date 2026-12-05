@@ -61,7 +61,9 @@
     html[data-redmine-initial-tab="issues"] #tab-issues { display:block !important; }
     html[data-redmine-initial-tab="cases"] #tab-cases,
     html[data-redmine-initial-tab="runs"] #tab-runs { display:flex !important; flex-direction:column; min-height:0; }
-    #tab-cases .two-col, #tab-runs .two-col { flex:1 1 auto; min-height:0; }
+    /* These two split views own their scroll areas; other tabs keep document scrolling. */
+    body:has(> :is(#tab-cases, #tab-runs).active),
+    html:is([data-redmine-initial-tab="cases"], [data-redmine-initial-tab="runs"]) body { height:100vh; overflow:hidden; }
 
     /* Filter bar */
     .filter-bar input { width:240px; }
@@ -70,7 +72,6 @@
     .redmine-advanced-sync summary { padding:8px 10px; color:var(--muted); cursor:pointer;   }
     .redmine-advanced-sync summary:hover { color:var(--text); }
     .redmine-advanced-sync-body { flex-wrap:wrap; padding:0 var(--ui-spacing-sm) var(--ui-spacing-sm); }
-    .case-filter-bar { margin:var(--ui-spacing-xs) 0 var(--ui-spacing-sm); }
     .dashboard-detail-content { padding:var(--ui-spacing-md); }
     .redmine-advanced-sync-body input { height:var(--ui-control-height-dense); width:180px; min-width:150px; }
     .redmine-advanced-sync-body button { height:var(--ui-control-height-dense);  }
@@ -140,11 +141,7 @@
     .ref-title { color:var(--text);  line-height:1.4; }
 
     /* Run list */
-    .run-item { padding:10px 12px; border-bottom:1px solid var(--border); cursor:pointer; }
-    .run-item:hover { background:var(--light-bg); }
-    .run-item.active { background:color-mix(in srgb, var(--primary-color) 16%, var(--card-bg)); }
-    .run-item-title {   margin-bottom:4px; }
-    .run-item-meta {  color:var(--muted); }
+    .run-item { cursor:pointer; }
 
     /* Pagination */
     .pagination { margin:16px 0; }
@@ -185,10 +182,7 @@
     .dept-user-title h2 { margin:0;  }
 
     /* Layout */
-    .two-col { display:grid; grid-template-columns:340px minmax(0,1fr); gap:12px; min-height:calc(100vh - 88px); }
     .panel { background:var(--panel); border:1px solid var(--border); border-radius:var(--ui-radius-card); overflow:hidden; }
-    .panel h2 { margin:0; padding:10px 12px;  background:var(--panel2); border-bottom:1px solid var(--border); }
-    .panel .scroll { overflow:auto; max-height:calc(100vh - 220px); }
 
     details { margin-top:6px; }
     details summary { cursor:pointer;  color:var(--muted);  }
@@ -197,7 +191,6 @@
     @media (max-width:900px) {
         header .filter-bar, header .btn-group { flex-wrap:nowrap; }
         header .filter-bar input#searchInput { width:150px; min-width:150px; }
-        .two-col { grid-template-columns:1fr; }
         .issue-mini { grid-template-columns:1fr; gap:6px; align-items:start; }
         .issue-mini-right { justify-content:flex-start; flex-wrap:wrap; }
         .issue-mini-right-meta { text-align:left; }

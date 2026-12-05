@@ -116,3 +116,15 @@ def test_header_boot_script_runs_before_the_frame_is_revealed(client):
     first_bundle = html.index(f"/redmine-agent/assets/{PAGE_SCRIPTS[0]}")
     assert boot < header_end < workspace < first_bundle
     assert html.count('/redmine-agent/assets/tab-boot.js') == 1
+
+
+def test_redmine_reuses_shell_workspace_separator(client):
+    from pathlib import Path
+
+    component = Path(__file__).resolve().parents[4] / "web/shell/components/workspace-resizer.html"
+    html = client.get("/redmine-agent").text
+    assert html.count(component.read_text(encoding="utf-8").strip()) == 2
+    assert html.count("/static/js/workspace-resizer.js") == 1
+    assert "{{WORKSPACE_RESIZER}}" not in html
+    analysis = client.get("/redmine-agent?analysis_view=1").text
+    assert "/static/js/workspace-resizer.js" not in analysis

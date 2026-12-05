@@ -1,6 +1,14 @@
 // Redmine knowledge; loaded by page.html in dependency order.
 // 知识库：成熟案例、批量导入、案例分析和回复草稿。
 let currentCaseOffset = 0;
+let selectedCaseEntry = null;
+
+function selectCaseEntry(action, id) {
+  selectedCaseEntry = `${action}:${id}`;
+  document.querySelectorAll("#casesList .case-card").forEach(entry => {
+    entry.classList.toggle("active", `${entry.dataset.click}:${entry.dataset.a0}` === selectedCaseEntry);
+  });
+}
 const casePageSize = 30;
 let pendingInternalCaseId = null;
 const REDMINE_CASE_VIEW_STORAGE_KEY = 'redmineCaseView';
@@ -12,7 +20,9 @@ if (!REDMINE_CASE_VIEWS.has(caseView)) {
 if (!REDMINE_CASE_VIEWS.has(caseView)) caseView = 'facts';
 
 function switchCaseView(view, {persist = true, load = true} = {}) {
-  caseView = REDMINE_CASE_VIEWS.has(view) ? view : 'facts';
+  const nextView = REDMINE_CASE_VIEWS.has(view) ? view : 'facts';
+  if (caseView !== nextView) selectedCaseEntry = null;
+  caseView = nextView;
   document.getElementById('viewBtnFacts').classList.toggle('active', caseView === 'facts');
   document.getElementById('viewBtnCases').classList.toggle('active', caseView === 'cases');
   if (persist) {
@@ -38,33 +48,33 @@ async function loadCases() {
     }
   } catch (e) {
     const box = document.getElementById('casesList');
-    if (box) box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
+    if (box) box.innerHTML = `<div class="ui-sidebar-empty">加载失败: ${esc(e.message)}</div>`;
   }
 }
 
 function renderFactsList(items, total) {
   const box = document.getElementById('casesList');
   if (!items.length) {
-    box.innerHTML = '<div class="ui-empty-state">暂无已导入的工单。点击顶部「📚 导入」粘贴工单号,或导入最近20个我的指派。</div>';
+    box.innerHTML = '<div class="ui-sidebar-empty">暂无已导入的工单。点击顶部「📚 导入」粘贴工单号,或导入最近20个我的指派。</div>';
     return;
   }
   box.innerHTML = items.map(f => {
     const sig = f.error_signature ? `<span class="case-sig">${esc(f.error_signature)}</span>` : '';
     const scope = [f.chip_platform, f.android_version, f.certification_type, f.module].filter(Boolean).map(esc).join(' / ');
     const conf = f.confidence ? `<span class="muted" style="float:right">置信度 ${f.confidence}</span>` : '';
-    return `<div class="case-card ui-card" data-click="showCaseFact" data-a0="${f.issue_id}">
-      <div class="case-head"><span class="case-status ui-status is-warning draft">${renderRedmineIssueLink(f.issue_id)}</span>${sig}${conf}</div>
-      <div class="case-title">${esc(f.subject || '-')}</div>
+    return `<div class="case-card ui-compact-list-item ${selectedCaseEntry === `showCaseFact:${f.issue_id}` ? 'active' : ''}" data-click="showCaseFact" data-a0="${f.issue_id}">
+      <div class="ui-compact-list-copy"><div class="case-head"><span class="case-status ui-status is-warning draft">${renderRedmineIssueLink(f.issue_id)}</span>${sig}${conf}</div>
+      <div class="case-title" title="${esc(f.subject || '-')}">${esc(f.subject || '-')}</div>
       <div class="case-scope muted">${scope || '-'}</div>
-      <div class="case-sources muted">${esc(f.problem_summary || '').slice(0,80)}</div>
+      <div class="case-sources muted">${esc(f.problem_summary || '').slice(0,80)}</div></div>
     </div>`;
-  }).join('') + `<div class="muted" style="padding:8px">共 ${total} 条工单事实</div>`;
+  }).join('') + `<div class="ui-sidebar-empty">共 ${total} 条工单事实</div>`;
 }
 
 function renderCasesList(items, total) {
   const box = document.getElementById('casesList');
   if (!items.length) {
-    box.innerHTML = '<div class="ui-empty-state">暂无成熟案例。请先点击顶部「📚 导入」结构化历史工单,再选中若干案例构建成熟案例。</div>';
+    box.innerHTML = '<div class="ui-sidebar-empty">暂无成熟案例。请先点击顶部「📚 导入」结构化历史工单,再选中若干案例构建成熟案例。</div>';
     return;
   }
   box.innerHTML = items.map(c => {
@@ -72,16 +82,17 @@ function renderCasesList(items, total) {
     const badge = status === 'approved' ? '✅已审核' : status === 'draft' ? '📝草稿' : esc(status);
     const sig = c.canonical_error_signature ? `<span class="case-sig">${esc(c.canonical_error_signature)}</span>` : '';
     const scope = [c.chip_platform, c.android_version, c.certification_type, c.module].filter(Boolean).map(esc).join(' / ');
-    return `<div class="case-card ui-card" data-click="showCaseDetail" data-a0="${c.case_id}">
-      <div class="case-head"><span class="case-status ui-status ${status === 'approved' ? 'is-success' : status === 'draft' ? 'is-warning' : ''} ${esc(status)}">${badge}</span>${sig}</div>
-      <div class="case-title">${esc(c.title || '-')}</div>
+    return `<div class="case-card ui-compact-list-item ${selectedCaseEntry === `showCaseDetail:${c.case_id}` ? 'active' : ''}" data-click="showCaseDetail" data-a0="${c.case_id}">
+      <div class="ui-compact-list-copy"><div class="case-head"><span class="case-status ui-status ${status === 'approved' ? 'is-success' : status === 'draft' ? 'is-warning' : ''} ${esc(status)}">${badge}</span>${sig}</div>
+      <div class="case-title" title="${esc(c.title || '-')}">${esc(c.title || '-')}</div>
       <div class="case-scope muted">${scope || '-'}</div>
-      <div class="case-sources muted">来源: ${renderRedmineIssueLinks(c.source_issue_ids_json || [])}</div>
+      <div class="case-sources muted">来源: ${renderRedmineIssueLinks(c.source_issue_ids_json || [])}</div></div>
     </div>`;
-  }).join('') + `<div class="muted" style="padding:8px">共 ${total} 个案例</div>`;
+  }).join('') + `<div class="ui-sidebar-empty">共 ${total} 个案例</div>`;
 }
 
 async function showCaseDetail(caseId) {
+  selectCaseEntry("showCaseDetail", caseId);
   document.getElementById('caseDetailTitle').textContent = '案例 #' + caseId;
   const box = document.getElementById('caseDetail');
   box.innerHTML = '<div class="muted">加载中…</div>';
@@ -275,6 +286,7 @@ async function agentReplyDraft(issueId, btn) {
 }
 
 async function showCaseFact(issueId) {
+  selectCaseEntry("showCaseFact", issueId);
   openKnowledgeModal(`📚 案例结构化 #${issueId}`, loadingOrbitHtml('正在加载案例...'));
   try {
     const f = await api(`/api/redmine-agent/cases/${issueId}`);

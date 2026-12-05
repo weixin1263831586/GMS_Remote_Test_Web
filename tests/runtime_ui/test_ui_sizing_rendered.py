@@ -1077,6 +1077,49 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_redmine_sidebar_templates_and_temporary_splitter(self):
+        page = self.new_page()
+        try:
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.route("**/api/redmine-agent/**", lambda route: route.fulfill(
+                status=200, content_type="application/json", body='{"success":true,"data":{}}',
+            ))
+            page.goto(f"{self.base_url}/redmine-agent", wait_until="domcontentloaded")
+            for tab in ("cases", "runs"):
+                page.evaluate("(tab) => switchTab(tab)", tab)
+                grid = page.locator(f"#tab-{tab} .ui-workspace-grid--navigation")
+                sidebar = grid.locator(":scope > .ui-sidebar-list")
+                heading = sidebar.locator(".ui-sidebar-heading")
+                handle = grid.locator(":scope > .ui-workspace-resizer")
+                handle.wait_for(state="visible")
+                self.assertAlmostEqual(sidebar.bounding_box()["width"], 250, delta=1)
+                self.assertAlmostEqual(heading.bounding_box()["height"], 36, delta=1)
+                self.assertEqual(sidebar.locator(".ui-sidebar-body").evaluate(
+                    "el => getComputedStyle(el).paddingInlineStart"), "4px")
+                if tab == "cases":
+                    search = sidebar.locator("#caseSearchInput")
+                    self.assertAlmostEqual(search.bounding_box()["height"], 28, delta=1)
+                    self.assertTrue(sidebar.locator(".ui-segmented").is_visible())
+                box = handle.bounding_box()
+                page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 80)
+                page.mouse.down()
+                page.mouse.move(box["x"] + box["width"] / 2 + 120, box["y"] + 80, steps=8)
+                page.mouse.up()
+                self.assertAlmostEqual(sidebar.bounding_box()["width"], 370, delta=2)
+                handle.dblclick(position={"x": 4, "y": 80})
+                self.assertAlmostEqual(sidebar.bounding_box()["width"], 250, delta=1)
+                handle.focus()
+                handle.press("ArrowRight")
+                self.assertAlmostEqual(sidebar.bounding_box()["width"], 266, delta=1)
+            page.reload(wait_until="domcontentloaded")
+            for tab in ("cases", "runs"):
+                page.evaluate("(tab) => switchTab(tab)", tab)
+                self.assertAlmostEqual(page.locator(f"#tab-{tab} .ui-sidebar-list").bounding_box()["width"], 250, delta=1)
+            page.set_viewport_size({"width": 800, "height": 900})
+            self.assertFalse(page.locator("#tab-runs .ui-workspace-resizer").is_visible())
+        finally:
+            page.close()
+
     def test_redmine_daily_brief_uses_regular_form_control_height(self):
         page = self.new_page()
         try:

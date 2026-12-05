@@ -52,6 +52,9 @@ async def redmine_agent_page(request: Request):
         "{{REDMINE_CSS}}",
         (_UI_DIR / "page.css").read_text(encoding="utf-8").rstrip(),
     )
+    if "{{WORKSPACE_RESIZER}}" in html:
+        component = Path(__file__).resolve().parents[2] / "web/shell/components/workspace-resizer.html"
+        html = html.replace("{{WORKSPACE_RESIZER}}", component.read_text(encoding="utf-8").strip())
     return browser_session_page(request, html)
 
 

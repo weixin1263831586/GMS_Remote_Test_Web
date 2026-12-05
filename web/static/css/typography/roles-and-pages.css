@@ -327,7 +327,6 @@ html[data-ui-type-root="redmine"] .case-scope { font-size: var(--ui-type-size-sm
 html[data-ui-type-root="redmine"] .case-sources { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .redmine-issue-link { font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="redmine"] #knowledgeBody textarea { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="redmine"] .case-view-toggle button { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .workbench-title { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="redmine"] .kv-line { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .kv-line b { font-weight: var(--ui-type-weight-bold); }
