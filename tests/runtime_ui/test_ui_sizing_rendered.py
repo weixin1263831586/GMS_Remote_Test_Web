@@ -240,7 +240,7 @@ class UiSizingRenderedTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            for width, height in ((1440, 900), (1792, 856)):
+            for width, height in ((1280, 720), (1440, 900), (1792, 856), (1920, 1080)):
                 page.set_viewport_size({"width": width, "height": height})
                 page.evaluate("switchPage('test', null)")
                 page.wait_for_function(
@@ -268,6 +268,15 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                             height: el.getBoundingClientRect().height,
                             fontSize: parseFloat(getComputedStyle(el).fontSize),
                           })),
+                        hosts: ['cluster-worker', 'device-host', 'local-server'].map(id => {
+                          const control = document.getElementById(id);
+                          const box = control.getBoundingClientRect();
+                          const css = getComputedStyle(control);
+                          return {id, left: box.left, right: box.right, height: box.height,
+                            paddingStart: parseFloat(css.paddingInlineStart),
+                            borderStart: parseFloat(css.borderInlineStartWidth),
+                            appearance: css.appearance};
+                        }),
                         panelHeight: config.getBoundingClientRect().height,
                         logHeight: root.querySelector('.log-frame').getBoundingClientRect().height,
                       };
@@ -288,6 +297,13 @@ class UiSizingRenderedTests(RuntimeUiHarness):
                         self.assertEqual(len(column), 3, geometry)
                         for actual, expected in zip(column, geometry["rows"][0]):
                             self.assertAlmostEqual(actual, expected, delta=1, msg=str(geometry))
+                    worker, device, local = geometry["hosts"]
+                    for host in (device, local):
+                        for key in ("left", "right", "height", "borderStart"):
+                            self.assertAlmostEqual(worker[key], host[key], delta=.5, msg=str(geometry))
+                        # Native Chromium select text has its own 4px inset.
+                        self.assertEqual(worker["paddingStart"] + 4, host["paddingStart"], geometry)
+                    self.assertNotEqual(worker["appearance"], "none", geometry)
                     self.assertGreater(geometry["logHeight"], 0, geometry)
         finally:
             page.close()
