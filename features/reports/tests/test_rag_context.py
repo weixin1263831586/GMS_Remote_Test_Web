@@ -31,3 +31,13 @@ def test_report_prompt_contains_cdd_only_when_provided():
     prompt = analyzer._build_prompt("Class", "method", "error", "", None, retrieval_context=context)
     assert context[0]["reference"] in prompt and "适用性尚未验证" in prompt
     assert "公开 CDD 检索候选" not in analyzer._build_prompt("Class", "method", "error", "", None)
+
+
+def test_source_candidates_are_explicitly_unverified():
+    prompt = ReportFailureAnalyzer({})._build_prompt(
+        "Class", "method", "error", "", None,
+        source_candidates=[{"path": "frameworks/base/Test.java", "line": "10"}],
+    )
+    assert "frameworks/base/Test.java" in prompt
+    assert "版本未验证" in prompt
+    assert "不是已读取源码" in prompt

@@ -140,7 +140,7 @@ async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, An
         module=failure.get("module") or report.get("test_module") or "",
         test_type=details.get("test_type") or report.get("test_type") or "",
         suite_version=details.get("suite_version") or report.get("suite_version") or "",
-        android_version=details.get("android_version") or report.get("android_version") or "",
+        android_version=str(details.get("android_version") or report.get("android_version") or ""),
     )
 
     step_id = _append_step(session, "失败诊断", "running", req.test_name)

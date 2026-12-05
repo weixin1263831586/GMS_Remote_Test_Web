@@ -63,7 +63,7 @@ flowchart TD
 
 ## 2. Failure Identity / Cluster（失败身份层）
 
-`features/redmine/failure_identity.py`。相似检索（`analysis/similarity.py`，
+`foundation/failure_identity.py`。相似检索（`analysis/similarity.py`，
 retrieval score）与关系判定明确分层：score 高 ≠ 同一失败。
 
 ```mermaid

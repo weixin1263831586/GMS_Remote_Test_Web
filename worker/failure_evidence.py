@@ -24,11 +24,14 @@ from foundation.processes import run_local_command
 logger = logging.getLogger("gms-worker")
 
 _LOGCAT_WINDOW_SECONDS = 5 * 60
+# Retain normal log windows without unbounded command output.
+_MAX_EVIDENCE_CHARS = 8 * 1024 * 1024
 
 
 def _adb(serial: str, *args: str, timeout: int = 30) -> str:
     """尽力而为的 adb 调用；失败返回空串（取证不能阻塞任务收尾）。"""
-    result = run_local_command(["adb", "-s", serial, *args], timeout=timeout)
+    result = run_local_command(["adb", "-s", serial, *args], timeout=timeout,
+                               max_output_chars=_MAX_EVIDENCE_CHARS)
     if not result.ok or result.timed_out or result.truncated:
         logger.warning("adb evidence incomplete: %s (code=%s, timeout=%s, truncated=%s)",
                        " ".join(args[:2]), result.code, result.timed_out, result.truncated)

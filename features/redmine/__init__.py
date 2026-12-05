@@ -3,6 +3,8 @@ from typing import Any
 from fastapi import Path, Query, Request
 from fastapi.responses import JSONResponse
 
+from foundation.failure_identity import failure_identity
+
 from .agent import RESOLVED_STATUSES
 from .api import (
     configure_agent_factories,
@@ -15,7 +17,6 @@ from .api import (
 from .cases.case_extractor import RedmineCaseExtractor
 from .client import RedmineClient
 from .config import config_manager
-from .failure_identity import failure_identity
 from .indexing import redmine_index_jobs
 from .org_chart import load_redmine_user_map_for_owner
 from .repository import (

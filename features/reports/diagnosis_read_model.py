@@ -22,6 +22,7 @@ from foundation.diagnosis_read_model import (
     build_diagnosis_read_model,
     build_failure_cluster_stub,
 )
+from foundation.failure_identity import failure_identity
 
 
 def _code_search_reference(hit: dict[str, Any]) -> str:
@@ -33,16 +34,7 @@ def _code_search_reference(hit: dict[str, Any]) -> str:
 
 
 def _failure_identity_for(diagnosis: dict[str, Any]) -> dict[str, Any] | None:
-    """从报告失败上下文派生确定性指纹（跨 feature 经 redmine 公共面）。
-
-    失败原因是 Error Message 优先、堆栈兜底；suite 取 suite_target 的
-    匹配套件名。任何异常（含循环 import 防线失效）都降级为 ``None``，
-    不阻断诊断主流程。
-    """
-    try:
-        from features.redmine import failure_identity
-    except Exception:
-        return None
+    """从报告失败上下文派生公共确定性指纹。异常输入降级为 None。"""
     suite_target = diagnosis.get("suite_target") or {}
     suite = ""
     if isinstance(suite_target, dict):

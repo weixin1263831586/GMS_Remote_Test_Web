@@ -100,7 +100,7 @@ class ReportFailureAnalyzer(UniversalAIAnalyzer):
 
             prompt = self._build_prompt(class_name, method_name, error_message, stack_trace, source_code,
                                         **({"retrieval_context": retrieval_context} if retrieval_context else {}),
-                    **({"source_candidates": source_candidates} if source_candidates is not None else {}))
+                                        **({"source_candidates": source_candidates} if source_candidates is not None else {}))
 
             url, headers, data, api_format = build_chat_request(
                 provider_name,

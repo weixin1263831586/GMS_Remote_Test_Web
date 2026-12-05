@@ -136,12 +136,12 @@ class FailureIdentityDerivationTests(unittest.TestCase):
         self.assertTrue(identity["fingerprint"])
         self.assertEqual(model["failure_cluster"]["fingerprint"], identity["fingerprint"])
 
-    def test_identity_import_failure_degrades_to_none(self):
+    def test_identity_does_not_depend_on_redmine_import(self):
         with unittest.mock.patch.dict(
             "sys.modules", {"features.redmine": None, "features": None},
         ):
             model = read_model_from_report_diagnosis(_diagnosis())
-        self.assertIsNone(model["failure_identity"])
+        self.assertTrue(model["failure_identity"]["fingerprint"])
 
 
 if __name__ == "__main__":

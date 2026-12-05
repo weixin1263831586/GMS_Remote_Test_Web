@@ -68,13 +68,13 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
                 raise RuntimeError(
                     "Empty suite target factory is not configured"
                 ) from target_error
-            return dependencies.make_empty_suite_target(
+            return EvidenceBatch(dependencies.make_empty_suite_target(
                 test_type=request.test_type,
                 suite_version=request.suite_version,
                 test_name=request.test_name,
                 class_names=class_names,
                 match_notes=[f"Resolution failed: {redact_sensitive_text(target_error)}"],
-            )
+            ), "partial")
 
     # 第五路召回：Android 系统机制背景知识（ADR 0014, background-only）。
     # 报告上下文的 Android 版本统一转换为 API level 透传，version-aware
@@ -95,8 +95,9 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
             )
         except Exception as exc:
             logger.warning("Public CDD context unavailable: %s", type(exc).__name__)
-            context = []
-        return background_hits, context
+            return EvidenceBatch((background_hits, []), "partial" if background_hits else "failed")
+        return EvidenceBatch((background_hits, context),
+                             "available" if background_hits or context else "empty_or_unavailable")
 
     async def _collect_source():
         source_search_results = []
@@ -105,10 +106,10 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
         if failure_location and failure_location.get("file_name"):
             search_terms.append(failure_location["file_name"])
         search_terms.extend(keywords[:3])
-    
+
         source_search_coros = [
             asyncio.to_thread(search_indexed_source, term, failure_location, 5, request.android_version or '')
-            for term in search_terms if term
+            for term in dict.fromkeys(search_terms) if term
         ]
         if source_search_coros:
             seen_paths = set()
@@ -123,7 +124,7 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
                         seen_paths.add(dedup_key)
                         source_search_results.append(hit)
         return EvidenceBatch(source_search_results[:10],
-                             "partial" if failed_searches else
+                             ("partial" if source_search_results else "failed") if failed_searches else
                              ("available" if source_search_results else "empty_or_unavailable"))
 
     async def _synthesize(batches):
