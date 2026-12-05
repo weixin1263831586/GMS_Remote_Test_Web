@@ -189,3 +189,65 @@ class RuntimeArchitectureViewsTests(RuntimeUiHarness):
             self.assert_no_page_errors(errors)
         finally:
             page.close()
+
+    def test_architecture_plain_reload_and_shared_hard_refresh(self):
+        """Exercise the real Shell and child shortcut listeners; reload via Chromium CDP."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('architecture', null)")
+            frame = page.frame_locator('#architecture-iframe')
+
+            def assert_view(name):
+                expect(frame.locator(f'[data-arch="{name}"]')).to_have_attribute('aria-selected', 'true')
+                expect(frame.locator(f'[data-arch-pane="{name}"]')).to_be_visible()
+                expect(frame.locator('.arch-tab[aria-selected="true"]')).to_have_count(1)
+                expect(frame.locator('[data-arch-pane]:not([hidden])')).to_have_count(1)
+
+            def reload_shell(hard=False):
+                if hard:
+                    session = page.context.new_cdp_session(page)
+                    try:
+                        with page.expect_navigation(wait_until='domcontentloaded'):
+                            session.send('Page.reload', {'ignoreCache': True})
+                    finally:
+                        session.detach()
+                else:
+                    page.reload(wait_until='domcontentloaded')
+                expect(page.locator('#page-architecture')).to_be_visible(timeout=15000)
+                expect(page.locator('#architecture-iframe')).to_be_visible(timeout=15000)
+
+            frame.locator('[data-arch="identity"]').click()
+            assert_view('identity')
+            reload_shell()
+            assert_view('identity')
+
+            # Both focused contexts use exactly the same public one-shot marker.
+            # Synthetic key events exercise the document listener, while CDP
+            # performs the actual cache-bypassing reload (browser chrome shortcuts
+            # are not reliably delivered by headless Playwright keyboard.press).
+            for in_child, shortcut in ((False, {'key': 'R', 'ctrlKey': True, 'shiftKey': True}),
+                                       (True, {'key': 'F5', 'ctrlKey': True})):
+                frame.locator('[data-arch="knowledge-assistant"]').click()
+                child = self.frame_for(page, '#architecture-iframe')
+                target = child if in_child else page
+                target.evaluate("""options => window.dispatchEvent(
+                    new KeyboardEvent('keydown', {...options, bubbles: true}))""", shortcut)
+                self.assertEqual(page.evaluate(
+                    "() => gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"), 'architecture')
+                reload_shell(hard=True)
+                assert_view('platform')
+                child = self.frame_for(page, '#architecture-iframe')
+                self.assertTrue(child.evaluate('() => window.gmsForceFirstTab'))
+                self.assertNotIn('arch=', child.url)
+                self.assertEqual(child.evaluate(
+                    "() => gmsPrivateSessionStorage.getItem('gms_architecture_view')"), 'platform')
+                self.assertIsNone(page.evaluate(
+                    "() => gmsPrivateSessionStorage.getItem('gms_workspace_first_tab')"))
+                reload_shell()
+                assert_view('platform')
+                frame.locator('[data-arch="usbip"]').click()
+                reload_shell()
+                assert_view('usbip')
+        finally:
+            page.close()

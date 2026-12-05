@@ -15,7 +15,7 @@ from fastapi.responses import (
     Response,
 )
 
-from features.auth import browser_actor_key, get_authenticated_user, is_elevated
+from features.auth import browser_actor_key, browser_session_page, get_authenticated_user, is_elevated
 from features.system import gms_assistant_proxy, jq_binary
 from features.system.agent_package import registry as agent_package_registry
 from features.system.agent_package.signing import (
@@ -38,7 +38,6 @@ from features.system.websocket_security import (
     get_websocket_client_ip as _get_websocket_client_ip,
 )
 from features.users import runtime as users_runtime
-from foundation.browser_assets import version_browser_assets
 from foundation.cluster_port import get_local_worker_id as _get_local_worker_id
 from foundation.config import PROJECT_ROOT, config_manager
 from foundation.device_locks import device_lock_manager
@@ -287,7 +286,7 @@ ARCHITECTURE_TOPOLOGIES = {
 
 
 @router.get("/templates/architecture.html")
-async def get_architecture():
+async def get_architecture(request: Request):
     """获取系统架构页，提供八个本地架构视图及规范拓扑占位符渲染。"""
     architecture_file = os.path.join(PROJECT_ROOT, 'web', 'templates', 'architecture.html')
     if os.path.exists(architecture_file):
@@ -305,7 +304,7 @@ async def get_architecture():
             topology_file = os.path.join(PROJECT_ROOT, 'docs', 'architecture', source_name)
             with open(topology_file, encoding='utf-8') as source:
                 content = content.replace(marker, render_topology(source.read(), source_name=source_name))
-        return HTMLResponse(content=version_browser_assets(content))
+        return browser_session_page(request, content)
     return JSONResponse(status_code=404, content={"error": "Architecture diagram not found"})
 
 

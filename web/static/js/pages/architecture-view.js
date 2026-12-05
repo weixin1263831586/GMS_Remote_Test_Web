@@ -4,7 +4,7 @@
  * 全站页面 CSP 为 script-src 'self'（bootstrap/application.py 的
  * _STRICT_CSP），架构页脚本必须外置为静态文件加载，不允许 inline <script>。
  * 交互约定与 ATS 页 workflow-tab 一致：tab 行 + active 底线、aria tab 语义、
- * ?arch= URL 参数与 sessionStorage 记忆当前视图。
+ * ?arch= URL 参数与公共账号隔离会话存储记忆当前视图；强刷遵循公共首 Tab 标记。
  */
 (function () {
     'use strict';
@@ -31,7 +31,7 @@
             else if (inner.right > outer.right) strip.scrollLeft += inner.right - outer.right;
         }
         if (persist === false) return;
-        try { window.sessionStorage.setItem(STORAGE_KEY, name); } catch (_error) {}
+        window.gmsPrivateSessionStorage.setItem(STORAGE_KEY, name);
         try {
             const url = new URL(window.location.href);
             if (name === 'platform') url.searchParams.delete('arch');
@@ -63,12 +63,18 @@
         event.preventDefault();
     });
 
-    let initial = 'platform';
-    try {
-        initial = new URLSearchParams(window.location.search).get('arch')
-            || window.sessionStorage.getItem(STORAGE_KEY)
-            || 'platform';
-    } catch (_error) {}
-    showArch(initial, false);
+    // The shared browser-session runtime consumes the one-shot hard-refresh
+    // marker and removes arch from the URL before this deferred script runs.
+    // Persist the reset so a subsequent ordinary F5 cannot restore the old tab.
+    const first = tabs[0]?.dataset.arch || 'platform';
+    if (window.gmsForceFirstTab) {
+        showArch(first);
+    } else {
+        const requested = new URLSearchParams(window.location.search).get('arch');
+        const saved = window.gmsPrivateSessionStorage.getItem(STORAGE_KEY);
+        const valid = name => tabs.some(tab => tab.dataset.arch === name)
+            && panes.some(pane => pane.dataset.archPane === name);
+        showArch(valid(requested) ? requested : valid(saved) ? saved : first);
+    }
     window.GmsEmbeddedWorkspace.markReady();
 })();

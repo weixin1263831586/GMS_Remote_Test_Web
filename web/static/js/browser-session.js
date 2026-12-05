@@ -396,8 +396,11 @@
         'gerrit-dashboard': ['tab'],
         automation: ['tab', 'run'],
         'devices-console': [],
+        architecture: ['arch'],
     };
-    const workspaceName = location.pathname.replace(/^\/|\/$/g, '');
+    // The architecture workspace uses a template URL rather than its Shell page ID.
+    const workspacePath = location.pathname.replace(/^\/|\/$/g, '');
+    const workspaceName = workspacePath === 'templates/architecture.html' ? 'architecture' : workspacePath;
     const isWorkspace = Object.hasOwn(workspaceRefreshParams, workspaceName);
     const firstTabKey = 'gms_workspace_first_tab';
     const forceFirstTab = isWorkspace
