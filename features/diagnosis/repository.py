@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from foundation.database import connect_readonly, connect_sqlite
@@ -18,6 +19,18 @@ DIAGNOSIS = register_task_kind(TaskKindContract(
     terminal=frozenset({"completed", "failed", "cancelled"}),
     cancellable=frozenset({"running"}), owner_required=True,
 ))
+
+
+def _recent_enough(finished_at: str | None, max_age_seconds: float) -> bool:
+    """True when ``finished_at`` is newer than the caller's reuse window."""
+    if not finished_at:
+        return False
+    try:
+        finished = datetime.fromisoformat(str(finished_at).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    now = datetime.now(finished.tzinfo) if finished.tzinfo else datetime.now()
+    return (now - finished).total_seconds() <= max_age_seconds
 
 
 class DiagnosisRepository:
@@ -46,21 +59,29 @@ class DiagnosisRepository:
             if "subject_id" not in columns:
                 conn.execute("ALTER TABLE diagnosis_runs ADD COLUMN subject_id TEXT NOT NULL DEFAULT ''")
                 conn.execute("UPDATE diagnosis_runs SET subject_id=report_id")
+            if "input_fingerprint" not in columns:
+                conn.execute("ALTER TABLE diagnosis_runs ADD COLUMN input_fingerprint TEXT NOT NULL DEFAULT ''")
+                conn.execute("CREATE INDEX IF NOT EXISTS diagnosis_runs_fingerprint "
+                             "ON diagnosis_runs(owner_id, subject_type, input_fingerprint)")
             conn.execute("""CREATE TABLE IF NOT EXISTS diagnosis_leases (
                 diagnosis_id TEXT PRIMARY KEY REFERENCES diagnosis_runs(diagnosis_id) ON DELETE CASCADE,
                 expires_at INTEGER NOT NULL
             )""")
 
-    def begin(self, owner_id: str, actor_id: str, subject_id: str, *, subject_type: str = "report") -> str:
+    def begin(
+        self, owner_id: str, actor_id: str, subject_id: str, *, subject_type: str = "report",
+        input_fingerprint: str = "",
+    ) -> str:
         if not owner_id or not actor_id or not subject_id or not subject_type:
             raise ValueError("Diagnosis receipt requires owner, actor and subject")
         identifier = uuid.uuid4().hex
         report_id = subject_id if subject_type == "report" else ""
         with connect_sqlite(self.path) as conn:
             conn.execute("INSERT INTO diagnosis_runs "
-                         "(diagnosis_id,owner_id,actor_id,report_id,subject_type,subject_id,status,created_at) "
-                         "VALUES (?,?,?,?,?,?,?,?)",
-                         (identifier, owner_id, actor_id, report_id, subject_type, subject_id, "running", utc_iso()))
+                         "(diagnosis_id,owner_id,actor_id,report_id,subject_type,subject_id,status,created_at,"
+                         "input_fingerprint) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (identifier, owner_id, actor_id, report_id, subject_type, subject_id, "running",
+                          utc_iso(), input_fingerprint))
             conn.execute("INSERT INTO diagnosis_leases VALUES (?,CAST(strftime('%s','now') AS INTEGER)+?)",
                          (identifier, self.lease_seconds))
         return identifier
@@ -118,6 +139,47 @@ class DiagnosisRepository:
             )
             conn.execute("DELETE FROM diagnosis_leases")
             return result.rowcount
+
+    def find_reusable(
+        self, owner_id: str, actor_id: str, fingerprint: str, *, subject_type: str = "report",
+        max_age_seconds: float | None = None,
+    ) -> dict | None:
+        """Return this owner's completed diagnosis for the same input fingerprint.
+
+        Evidence is only reused inside the same authorization boundary: the
+        query is scoped to the owner (and the actor that ran it), only a
+        ``completed`` receipt is a candidate, an interrupted/failed receipt is
+        never returned, and ``max_age_seconds`` lets a caller refuse stale
+        evidence. ``report_input`` receipts (free-form failure text) are kept
+        actor-scoped because the actor is the only principal that supplied it.
+        """
+        clauses = ["owner_id=?", "status='completed'", "subject_type=?"]
+        parameters: list[object] = [owner_id, subject_type]
+        if subject_type == "report_input":
+            clauses.append("actor_id=?")
+            parameters.append(actor_id)
+        if max_age_seconds is not None:
+            clauses.append("finished_at IS NOT NULL")
+        with connect_readonly(self.path) as conn:
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(diagnosis_runs)")}
+            if "input_fingerprint" not in columns:
+                return None
+            clauses.append("input_fingerprint=?")
+            parameters.append(fingerprint)
+            rows = conn.execute(
+                f"SELECT * FROM diagnosis_runs WHERE {' AND '.join(clauses)} "
+                "ORDER BY finished_at DESC LIMIT 20",
+                parameters,
+            ).fetchall()
+        for row in rows:
+            record = dict(row)
+            record["result"] = json.loads(record.pop("result_json") or "{}")
+            if max_age_seconds is not None and not _recent_enough(record.get("finished_at"), max_age_seconds):
+                continue
+            record["historical"] = True
+            record["reused"] = True
+            return record
+        return None
 
     def get(self, identifier: str, owner_id: str, actor_id: str) -> dict | None:
         with connect_readonly(self.path) as conn:

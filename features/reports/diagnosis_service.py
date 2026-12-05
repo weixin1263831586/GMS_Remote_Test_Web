@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import uuid
 
 from fastapi import HTTPException, Request
@@ -61,14 +63,38 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
     status = "failed"
     receipt = {}
 
+    fingerprint = _diagnosis_fingerprint(request, report)
+
     def begin():
         nonlocal identifier
         # Assignment in the owning thread retains the committed receipt ID
         # even if the HTTP waiter is cancelled before it receives the result.
         if report is None:
-            identifier = repository.begin(owner, actor, uuid.uuid4().hex, subject_type="report_input")
+            identifier = repository.begin(
+                owner, actor, uuid.uuid4().hex, subject_type="report_input",
+                input_fingerprint=fingerprint,
+            )
         else:
-            identifier = repository.begin(owner, actor, request.report_id)
+            identifier = repository.begin(
+                owner, actor, request.report_id, input_fingerprint=fingerprint,
+            )
+
+    # Same owner, same input, same package/version: reuse the stored result
+    # instead of spending model calls again. Evidence never crosses owners.
+    try:
+        reusable = await run_owned_thread(
+            repository.find_reusable, owner, actor, fingerprint,
+            subject_type="report_input" if report is None else "report",
+            max_age_seconds=DIAGNOSIS_REUSE_MAX_AGE_SECONDS,
+        )
+    except Exception:
+        reusable = None
+        logger.debug("Diagnosis reuse lookup skipped", exc_info=True)
+    if reusable is not None:
+        cached = dict(reusable["result"])
+        cached["diagnosis_id"] = reusable["diagnosis_id"]
+        cached["reused"] = True
+        return cached
 
     try:
         await run_owned_thread(begin)
@@ -104,6 +130,35 @@ async def diagnose_report(request: ReportDiagnosisRequest, http_request: Request
                 logger.exception("Failed to finalize diagnosis receipt")
     result["diagnosis_id"] = identifier
     return result
+
+
+DIAGNOSIS_REUSE_MAX_AGE_SECONDS = 12 * 3600
+
+
+def _diagnosis_fingerprint(request: ReportDiagnosisRequest, report: dict | None) -> str:
+    """Stable identity of the diagnosis input within one owner.
+
+    Package/version and the failure payload are the parts that change the
+    conclusion; the requester and the report row are not. A different firmware
+    or a different stack trace must not reuse another run's evidence.
+    """
+    payload = {
+        "report_id": request.report_id or "",
+        "report_name": request.report_name,
+        "failure_index": request.failure_index,
+        "test_name": request.test_name,
+        "module": request.module,
+        "test_type": request.test_type,
+        "suite_version": request.suite_version,
+        "android_version": request.android_version,
+        # The report row's own build identity when one was loaded.
+        "build_fingerprint": (report or {}).get("build_fingerprint") or "",
+        "error": redact_sensitive_text(request.error_message),
+        "stack_trace": redact_sensitive_text(request.stack_trace),
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+    ).hexdigest()
 
 
 def _diagnosis_repository() -> DiagnosisRepository:

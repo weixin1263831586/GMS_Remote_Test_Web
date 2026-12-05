@@ -77,3 +77,36 @@ def test_expired_lease_cannot_publish_or_renew(tmp_path):
     assert receipt["status"] == "failed"
     assert receipt["result"]["reason"] == "lease_expired"
     assert repo.recover_expired() == 0
+
+
+def test_completed_diagnosis_is_reused_only_inside_the_owner_boundary(tmp_path):
+    repo = DiagnosisRepository(tmp_path / "diagnosis" / "runs.sqlite3")
+    key = repo.begin("owner-a", "actor-a", "report", input_fingerprint="fp-1")
+    repo.finish(key, "owner-a", "actor-a", "completed", {"conclusion": {"status": "pass"}})
+
+    reused = repo.find_reusable("owner-a", "actor-a", "fp-1")
+    assert reused is not None
+    assert reused["diagnosis_id"] == key
+    assert reused["reused"] is True
+    assert reused["result"]["conclusion"]["status"] == "pass"
+
+    # Another owner never reuses private evidence, even with an identical input.
+    assert repo.find_reusable("owner-b", "actor-a", "fp-1") is None
+    # A changed input (new stack trace / package) is a different diagnosis.
+    assert repo.find_reusable("owner-a", "actor-a", "fp-2") is None
+    # A caller may refuse stale evidence.
+    assert repo.find_reusable("owner-a", "actor-a", "fp-1", max_age_seconds=0) is None
+
+
+def test_interrupted_or_input_scoped_diagnosis_is_not_reused(tmp_path):
+    repo = DiagnosisRepository(tmp_path / "diagnosis" / "runs.sqlite3")
+    failed = repo.begin("owner", "actor", "report", input_fingerprint="fp-f")
+    repo.finish(failed, "owner", "actor", "failed", {})
+    assert repo.find_reusable("owner", "actor", "fp-f") is None
+
+    # Free-form failure input stays with the actor that supplied it.
+    supplied = repo.begin("owner", "actor-a", "input-1", subject_type="report_input",
+                          input_fingerprint="fp-i")
+    repo.finish(supplied, "owner", "actor-a", "completed", {})
+    assert repo.find_reusable("owner", "actor-a", "fp-i", subject_type="report_input") is not None
+    assert repo.find_reusable("owner", "actor-b", "fp-i", subject_type="report_input") is None

@@ -67,8 +67,8 @@ async def test_cancel_during_receipt_creation_finalizes_committed_run(monkeypatc
     identifiers = []
     original_begin = repository.begin
 
-    def delayed_begin(*args):
-        key = original_begin(*args)
+    def delayed_begin(*args, **kwargs):
+        key = original_begin(*args, **kwargs)
         identifiers.append(key)
         entered.set()
         assert proceed.wait(5)
