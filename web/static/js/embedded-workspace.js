@@ -83,10 +83,10 @@
     }, {once: false});
 
     let activeView = '';
-    const viewRequests = new Map();
+    // Use the same keyed request registry as Shell report/APK workspaces.
+    let viewRequests;
     function cancelViewRequests() {
-        for (const controller of viewRequests.values()) controller.abort();
-        viewRequests.clear();
+        viewRequests?.cancelAll();
     }
     function activateView(view) {
         if (activeView === view) return;
@@ -94,14 +94,14 @@
         activeView = view;
     }
     function beginViewRequest(view, key = view) {
-        const controller = new AbortController();
         if (disposed || !isVisible() || (activeView && activeView !== view)) {
-            controller.abort();
-            return controller.signal;
+            return AbortSignal.abort();
         }
-        viewRequests.get(key)?.abort();
-        viewRequests.set(key, controller);
-        return controller.signal;
+        viewRequests ??= window.gmsCreateRequestScope();
+        return viewRequests.begin(key);
+    }
+    function finishViewRequest(key, signal) {
+        viewRequests?.finish(key, signal);
     }
     window.addEventListener('pagehide', cancelViewRequests);
     window.GmsDocumentAbort?.signal.addEventListener('abort', cancelViewRequests, {once: true});
@@ -157,7 +157,7 @@
     document.addEventListener('visibilitychange', dispatchVisibility);
 
     window.GmsEmbeddedWorkspace = Object.freeze({
-        ready, get: snapshot, update, navigate, markReady, trackInitialData, activateView, beginViewRequest, isVisible
+        ready, get: snapshot, update, navigate, markReady, trackInitialData, activateView, beginViewRequest, finishViewRequest, isVisible
     });
     if (earlyHeader) {
         if (window.gmsForceFirstTab) {

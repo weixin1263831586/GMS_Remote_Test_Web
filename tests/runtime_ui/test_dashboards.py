@@ -946,9 +946,12 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 const first = lifecycle.beginViewRequest('scope-a', 'list');
                 const independent = lifecycle.beginViewRequest('scope-a', 'summary');
                 const second = lifecycle.beginViewRequest('scope-a', 'list');
+                lifecycle.finishViewRequest('list', first);
                 const replacement = first.aborted && !second.aborted && !independent.aborted;
+                const completed = lifecycle.beginViewRequest('scope-a', 'completed');
+                lifecycle.finishViewRequest('completed', completed);
                 lifecycle.activateView('scope-b');
-                const retired = second.aborted && independent.aborted;
+                const retired = second.aborted && independent.aborted && !completed.aborted;
                 const rejected = lifecycle.beginViewRequest('scope-a').aborted;
                 const current = lifecycle.beginViewRequest('scope-b');
                 window.__lifecycleTestSignal = current;

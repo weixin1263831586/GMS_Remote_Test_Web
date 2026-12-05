@@ -386,6 +386,7 @@ async function loadPersonal(refresh) {
     notifyUser('Gerrit 个人统计失败', e.message, 'error');
     refreshConnBanner({error: e.message, source: ''});
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('personal', signal);
     if (requestGeneration === gerritDashboardRequestGeneration.personal) {
       content.setAttribute('aria-busy', 'false');
       renderHeaderTabControls();
@@ -419,6 +420,7 @@ async function loadDepartment(refresh) {
     if (!hadRenderedDashboard) content.innerHTML = placeholderHtml('<span class="error">' + esc(e.message) + '</span>');
     notifyUser('Gerrit 部门统计失败', e.message, 'error');
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('department', signal);
     if (requestGeneration === gerritDashboardRequestGeneration.department) {
       content.setAttribute('aria-busy', 'false');
       renderHeaderTabControls();
@@ -461,6 +463,7 @@ async function loadChanges() {
       renderedGerritQueryScope = '';
     }
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('query', signal);
     if (requestGeneration === gerritDashboardRequestGeneration.query) {
       setActionButtonBusy(button, false);
       panel.setAttribute('aria-busy', 'false');

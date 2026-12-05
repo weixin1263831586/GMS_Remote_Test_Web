@@ -78,6 +78,7 @@ async function loadIssues(page) {
       document.getElementById('issuesPagination')?.replaceChildren();
     }
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('issues', signal);
     if (generation === issuesRequestGeneration) box.setAttribute('aria-busy', 'false');
   }
 }

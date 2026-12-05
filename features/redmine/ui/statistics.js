@@ -491,6 +491,7 @@ async function loadDepartmentOverdue(force) {
     if (hadRenderedDashboard) notifyUser('部门看板刷新失败', e.message, 'error');
     else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('department', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.department) box.setAttribute('aria-busy', 'false');
   }
 }
@@ -581,6 +582,7 @@ async function loadStatistics(force) {
     if (hadRenderedDashboard) notifyUser('个人看板刷新失败', e.message, 'error');
     else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('stats', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.stats) box.setAttribute('aria-busy', 'false');
   }
 }
@@ -690,6 +692,7 @@ async function loadProjectDashboard(force) {
     if (hadRenderedDashboard) notifyUser('项目看板刷新失败', e.message, 'error');
     else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('project', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.project) box.setAttribute('aria-busy', 'false');
   }
 }
