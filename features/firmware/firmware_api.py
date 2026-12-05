@@ -32,6 +32,7 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.files import sha256_file, sha256_stream
 from foundation.responses import error_response, success_response
 from foundation.task_lifecycle import TaskResourceScope
+from foundation.tasks import run_owned_task, run_owned_thread
 from foundation.uploads import upload_temp_root
 from foundation.websocket_registry import has_notification_target
 
@@ -361,6 +362,7 @@ async def burn_firmware(
     # Human admin sessions are unaffected.
     caller = get_authenticated_user(request)
     agent_burn = caller is not None and caller.role == AGENT_ROLE
+    approval_token = ""
     if agent_burn:
         # 令牌绝不进 URL：Controller/代理访问日志会留存 query。新 CLI 把
         # approval token 放在 X-GMS-Approval-Token 请求头；query 参数仅为
@@ -377,6 +379,24 @@ async def burn_firmware(
                 status_code=403,
             )
 
+    # Parse the request body before accepting ownership of its file handles.
+    # A disconnected/incomplete multipart body must not start a burn.
+    try:
+        form = await request.form()
+    except HTTPException:
+        raise
+    except Exception:
+        message = record_internal_error(logger, "烧写固件", "Error in burn_firmware")
+        return ApiError.internal(message).to_response()
+
+    # Accepted uploads and physical burn work must not release their staged
+    # files, SSH connection or device ownership merely because the HTTP
+    # waiter disappeared. The business workflow still owns all validation,
+    # approval consumption and terminal cleanup.
+    return await run_owned_task(_burn_firmware(request, form, agent_burn, approval_token))
+
+
+async def _burn_firmware(request: Request, form, agent_burn: bool, approval_token: str):
     client_id = ""
     merged_firmware = None
     burn_lock_path = None
@@ -406,7 +426,6 @@ async def burn_firmware(
         client_id = runtime.get_client_id_from_request(request)
         lock_owner_id = device_fencing_owner_id(request)
 
-        form = await request.form()
         finalize_upload = str(form.get("finalize_upload") or "").strip().lower() in {
             "1", "true", "yes"
         }
@@ -490,7 +509,7 @@ async def burn_firmware(
         # Staged browser uploads are local files, so reject malformed Rockchip
         # update images before spending time on SCP or rebooting a device.
         if merged_firmware:
-            local_validation = await asyncio.to_thread(
+            local_validation = await run_owned_thread(
                 validate_local_update_image,
                 local_tool,
                 firmware_path,
@@ -540,7 +559,7 @@ async def burn_firmware(
                     if agent_burn:
                         # SCP 前不消费地校验审批：垃圾令牌不得触发任何
                         # 远端写入。摘要取将要上传的确切本地字节。
-                        preflight_sha = await asyncio.to_thread(
+                        preflight_sha = await run_owned_thread(
                             _sha256_of_source, firmware_stream
                         )
                         preflight_failure = await _agent_approval_preflight_failure(
@@ -559,7 +578,7 @@ async def burn_firmware(
                     remote_firmware = os.path.join(gms_suite_dir, firmware_name)
 
                     if firmware_path.startswith("/") or firmware_path.startswith("./"):
-                        if await asyncio.to_thread(_remote_file_exists, ssh, firmware_path):
+                        if await run_owned_thread(_remote_file_exists, ssh, firmware_path):
                             remote_firmware = firmware_path
                         elif os.path.exists(firmware_path):
                             local_firmware_path = firmware_path
@@ -571,7 +590,7 @@ async def burn_firmware(
                         local_firmware_path = firmware_path
                     else:
                         remote_candidate = os.path.join(gms_suite_dir, firmware_path)
-                        if await asyncio.to_thread(_remote_file_exists, ssh, remote_candidate):
+                        if await run_owned_thread(_remote_file_exists, ssh, remote_candidate):
                             remote_firmware = remote_candidate
                         else:
                             return ApiError.not_found(
@@ -585,7 +604,7 @@ async def burn_firmware(
                                 "Firmware file is empty"
                             ).to_response()
                         if not merged_firmware:
-                            local_validation = await asyncio.to_thread(
+                            local_validation = await run_owned_thread(
                                 validate_local_update_image,
                                 local_tool,
                                 local_firmware_path,
@@ -600,7 +619,7 @@ async def burn_firmware(
                         if agent_burn:
                             # 同 multipart 分支：SCP 上传前做不消费的审批
                             # 预检（摘要取本地文件的真实字节）。
-                            preflight_sha = await asyncio.to_thread(
+                            preflight_sha = await run_owned_thread(
                                 _sha256_of_source, local_firmware_path
                             )
                             preflight_failure = (
@@ -708,7 +727,7 @@ async def burn_firmware(
 
                 # Validate the exact remote bytes that will be burned. This
                 # catches both invalid loader packages and transport damage.
-                remote_validation = await asyncio.to_thread(
+                remote_validation = await run_owned_thread(
                     validate_remote_update_image,
                     runtime.ssh_manager,
                     ssh,
@@ -731,7 +750,7 @@ async def burn_firmware(
                 if aoa_recovery and usbip_flash_routes:
                     return ApiError.conflict("USB/IP 源端烧写暂不支持自动接续 AOA").to_response()
 
-                protocols = await asyncio.to_thread(
+                protocols = await run_owned_thread(
                     _device_flash_protocols,
                     ssh,
                     devices,
@@ -844,7 +863,7 @@ async def burn_firmware(
                         )
                     )
                     if agent_burn:
-                        source_digest = await asyncio.to_thread(
+                        source_digest = await run_owned_thread(
                             _sha256_of_source, controller_firmware,
                         )
                         if source_digest != firmware_sha256:
@@ -981,7 +1000,7 @@ async def burn_firmware(
                 ]
                 for device in fastboot_devices:
                     cmd = f"fastboot -s {shlex.quote(device)} reboot"
-                    await asyncio.to_thread(
+                    await run_owned_thread(
                         runtime.ssh_manager.execute_command,
                         ssh,
                         cmd,

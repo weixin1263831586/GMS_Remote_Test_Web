@@ -6,13 +6,14 @@ Agent 按“修正参数”而非“重试/检查 USB”处理（全局错误码
 独立，避免继续膨胀该文件。
 """
 
+import asyncio
 import contextlib
 import threading
 import unittest
 from contextlib import asynccontextmanager
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -110,6 +111,46 @@ class BurnErrorSemanticsTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.runtime_directory.cleanup()
+
+    def test_cancelled_http_waiter_drains_accepted_firmware_operation(self):
+        async def run():
+            entered = asyncio.Event()
+            proceed = asyncio.Event()
+            cleaned = asyncio.Event()
+            form = {"firmware_path": "/tmp/update.img"}
+            request = SimpleNamespace(form=AsyncMock(return_value=form))
+
+            async def accepted(req, parsed, agent_burn, approval_token):
+                self.assertIs(req, request)
+                self.assertIs(parsed, form)
+                self.assertFalse(agent_burn)
+                self.assertEqual(approval_token, "")
+                entered.set()
+                try:
+                    await proceed.wait()
+                    return JSONResponse({"success": True})
+                finally:
+                    cleaned.set()
+
+            with (
+                patch.object(firmware_api, "get_authenticated_user", return_value=None),
+                patch.object(firmware_api, "_burn_firmware", new=accepted),
+            ):
+                task = asyncio.create_task(firmware_api.burn_firmware(request, help=False, h=None))
+                try:
+                    await asyncio.wait_for(entered.wait(), 2)
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    self.assertFalse(task.done())
+                    self.assertFalse(cleaned.is_set())
+                    request.form.assert_awaited_once()
+                finally:
+                    proceed.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertTrue(cleaned.is_set())
+
+        asyncio.run(run())
 
     def test_cleanup_failure_does_not_skip_later_cleanup(self):
         """A failed upload-lock cleanup still runs the device release callback."""
