@@ -416,7 +416,12 @@ async def diagnose_report_failure(request: ReportDiagnosisRequest, http_request:
     """Expose the shared diagnosis service through the existing API envelope."""
     from .diagnosis_service import ReportDiagnosisPermissionError, diagnose_report
 
-    require_authenticated_user(http_request)
+    principal = require_authenticated_user(http_request)
+    if not require_permission_reports_read(principal):
+        return error_response(
+            {"message": "Agent token scope 'reports.read' required", "scope_required": "reports.read"},
+            status_code=403,
+        )
     try:
         diagnosis = await diagnose_report(request, http_request)
         return success_response(diagnosis, message="Diagnosis complete")

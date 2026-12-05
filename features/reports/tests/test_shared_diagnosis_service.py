@@ -86,3 +86,18 @@ async def test_cancel_during_receipt_creation_finalizes_committed_run(monkeypatc
         await task
     assert repository.get(identifiers[0], "owner", "actor")["status"] == "cancelled"
     diagnose.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_diagnosis_route_rejects_missing_reports_scope_before_service(monkeypatch):
+    from features.reports import analysis_api
+
+    principal = SimpleNamespace(has_permission=lambda permission: False)
+    monkeypatch.setattr(analysis_api, "require_authenticated_user", lambda _: principal)
+    service = AsyncMock()
+    monkeypatch.setattr(diagnosis_service, "diagnose_report", service)
+    response = await analysis_api.diagnose_report_failure(
+        ReportDiagnosisRequest(test_name="test"), object()
+    )
+    assert response.status_code == 403
+    service.assert_not_awaited()
