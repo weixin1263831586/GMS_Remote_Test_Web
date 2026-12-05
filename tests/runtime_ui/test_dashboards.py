@@ -963,34 +963,41 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         finally:
             page.close()
 
-    def test_ats_detail_reads_cancel_on_replacement_and_pane_switch(self):
+    def test_ats_reads_cancel_on_replacement_and_pane_switch(self):
         page = self.new_page()
         try:
             self.goto_shell(page)
             page.evaluate("switchPage('automation')")
             frame = self.frame_for(page, "#automation-frame")
-            frame.wait_for_function("typeof withAtsDetailRead === 'function'")
+            frame.wait_for_function("typeof withAtsRead === 'function'")
             result = frame.evaluate("""async () => {
+                await atsInitialFlight;
                 switchWorkflowPane('runs', {load: false});
                 let first, second, completed;
                 const wait = signal => new Promise(resolve =>
                     signal.addEventListener('abort', resolve, {once: true}));
-                const pending = withAtsDetailRead('trace', undefined, signal => {
+                const pending = withAtsRead('trace', undefined, signal => {
                     first = signal;
                     return wait(signal);
                 });
-                const replacement = withAtsDetailRead('trace', undefined, signal => {
+                const replacement = withAtsRead('trace', undefined, signal => {
                     second = signal;
                     return wait(signal);
                 });
                 await pending;
-                await withAtsDetailRead('finished', undefined, signal => { completed = signal; });
+                await withAtsRead('finished', undefined, signal => { completed = signal; });
+                let listSignal;
+                const list = withAtsRead('runs', undefined, signal => {
+                    listSignal = signal;
+                    return wait(signal);
+                });
                 const replaced = first.aborted && !second.aborted;
                 switchWorkflowPane('plans', {load: false});
-                await replacement;
-                return {replaced, retired: second.aborted, completed: !completed.aborted};
+                const outcomes = await Promise.all([replacement, list]);
+                return {replaced, retired: second.aborted && listSignal.aborted,
+                        completed: !completed.aborted, cancelled: outcomes.every(value => value === false)};
             }""")
-            self.assertEqual(result, {"replaced": True, "retired": True, "completed": True})
+            self.assertEqual(result, {"replaced": True, "retired": True, "completed": True, "cancelled": True})
         finally:
             page.close()
 

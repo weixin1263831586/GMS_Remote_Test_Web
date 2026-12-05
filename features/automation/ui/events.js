@@ -2,7 +2,7 @@
 
 async function loadEvents(runId, {signal} = {}) {
     const background = Boolean(signal);
-    return withAtsDetailRead('events', signal, currentSignal =>
+    return withAtsRead('events', signal, currentSignal =>
         readEvents(runId, currentSignal, background));
 }
 

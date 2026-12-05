@@ -114,7 +114,12 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     } else if (target !== 'create') {
         atsBackgroundPane = target === 'plans' ? 'plans' : 'runs';
     }
-    if (target !== previous) atsDetailReads.cancelAll();
+    if (target !== previous) {
+        // Initial dependency prefetch is document-owned, not pane-owned.
+        if (atsInitialFlight) {
+            for (const key of ['events', 'trace', 'build-log']) atsReads.cancel(key);
+        } else atsReads.cancelAll();
+    }
     activeWorkflowPane = target;
     const base = target === 'create' ? atsBackgroundPane : target === 'events' ? 'runs' : target;
     for (const key of ['runs', 'plans', 'build', 'ops']) {
@@ -256,9 +261,13 @@ setStatusFilter(atsStatus, {persist: false, load: false});
 restoreRunHistoryControls();
 
 async function loadWorkerStatus({signal} = {}) {
+    return withAtsRead('worker-status', signal, readWorkerStatus);
+}
+
+async function readWorkerStatus(signal) {
     try {
         const data = await api('/api/automation/worker/status', {signal});
-        renderWorkerStatus(data);
+        if (!signal.aborted) renderWorkerStatus(data);
     } catch { /* worker status is informational only */ }
 }
 
@@ -286,6 +295,8 @@ async function loadAll(silent = false) {
 
 async function loadAtsData(silent, initial) {
     const failures = [];
+    const pane = activeWorkflowPane;
+    const current = () => window.GmsEmbeddedWorkspace.isVisible() && activeWorkflowPane === pane;
     async function settle(tasks) {
         for (const result of await Promise.allSettled(tasks)) {
             if (result.status === 'rejected') failures.push(result.reason?.message || String(result.reason));
@@ -299,11 +310,15 @@ async function loadAtsData(silent, initial) {
         await settle([applyAutomationWorkspaceContext(atsWorkspaceContext)]);
     } else {
         await settle([loadWorkerStatus(), loadOpsStatus()]);
+        if (!current()) return;
         if (activeWorkflowPane === 'runs' || activeWorkflowPane === 'events') await settle([loadDashboard()]);
+        if (!current()) return;
         if (activeWorkflowPane === 'create') {
             const checked = new Set([...document.querySelectorAll('#automation-device-list input:checked')].map(input => input.value));
             await settle([loadClusterWorkers(), refreshRegisteredBuildWorkspaces()]);
+            if (!current()) return;
             await settle([loadTestSuitesForAutomation(), loadDevices(false)]);
+            if (!current()) return;
             document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
                 if (!input.disabled) input.checked = checked.has(input.value);
             });
@@ -311,14 +326,17 @@ async function loadAtsData(silent, initial) {
             invalidateRunPreflight();
         }
         if (activeWorkflowPane === 'runs') await settle([loadRuns()]);
+        if (!current()) return;
         if (activeWorkflowPane === 'build') {
             await settle([loadBuildJobs()]);
-            if (selectedBuildJobId) await settle([loadBuildLog(selectedBuildJobId, {silent:true})]);
+            if (current() && selectedBuildJobId) await settle([loadBuildLog(selectedBuildJobId, {silent:true})]);
         }
-        if (activeWorkflowPane === 'events' && selectedRunId) await settle([loadRuns(), refreshSelectedEvents()]);
+        if (current() && activeWorkflowPane === 'events' && selectedRunId) await settle([loadRuns(), refreshSelectedEvents()]);
+        if (!current()) return;
     }
     if (activeWorkflowPane === 'plans') await settle([loadTestPlans()]);
     if (activeWorkflowPane === 'ops') await settle([loadOpsEvents(), loadOpsDisk()]);
+    if (!initial && !current()) return;
     if (failures.length) {
         if (initial) throw new Error(failures.join('；'));
         toast(failures.join('；'));
@@ -339,24 +357,26 @@ let automationRefreshStarted = false;
 async function refreshAutomationActivity(signal) {
     if (atsInitialFlight || document.documentElement.dataset.initialDataState !== 'settled' || userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
     try {
+        const pane = activeWorkflowPane;
+        const current = () => !signal.aborted && activeWorkflowPane === pane;
         const options = {signal};
         await loadWorkerStatus(options);
-        if (signal.aborted) return;
-        if (activeWorkflowPane === 'runs') {
+        if (!current()) return;
+        if (current() && activeWorkflowPane === 'runs') {
             await loadDashboard(options);
-            await loadRuns(options);
+            if (current()) await loadRuns(options);
         }
-        if (activeWorkflowPane === 'plans') await loadTestPlans(options);
-        if (activeWorkflowPane === 'ops') {
+        if (current() && activeWorkflowPane === 'plans') await loadTestPlans(options);
+        if (current() && activeWorkflowPane === 'ops') {
             await Promise.all([loadOpsStatus(options), loadOpsEvents(options), loadOpsDisk(options)]);
         }
-        if (activeWorkflowPane === 'build') {
+        if (current() && activeWorkflowPane === 'build') {
             await loadBuildJobs(options);
-            if (selectedBuildJobId) await loadBuildLog(selectedBuildJobId, {silent: true, signal});
+            if (current() && selectedBuildJobId) await loadBuildLog(selectedBuildJobId, {silent: true, signal});
         }
-        if (activeWorkflowPane === 'events' && selectedRunId) {
+        if (current() && activeWorkflowPane === 'events' && selectedRunId) {
             await loadRuns(options);
-            if (selectedRunId) await loadEvents(selectedRunId, options);
+            if (current() && selectedRunId) await loadEvents(selectedRunId, options);
         }
     } catch (_) { /* 后台刷新静默失败 */ }
 }
@@ -366,7 +386,7 @@ function syncAutomationAutoRefresh(event) {
         ?? window.GmsEmbeddedWorkspace?.isVisible?.()
         ?? true;
     if (!visible) {
-        atsDetailReads.cancelAll();
+        atsReads.cancelAll();
         automationRefreshInterval?.stop();
         automationRefreshInterval = null;
         return;

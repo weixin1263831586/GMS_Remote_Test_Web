@@ -1,15 +1,17 @@
 // Automation page state chunk; loaded by page.html in dependency order.
-const atsDetailReads = window.gmsCreateRequestScope();
+const atsReads = window.gmsCreateRequestScope();
 
-async function withAtsDetailRead(key, parentSignal, operation) {
-    const signal = atsDetailReads.begin(key, parentSignal);
+async function withAtsRead(key, parentSignal, operation) {
+    const signal = atsReads.begin(key, parentSignal);
     try {
         signal.throwIfAborted();
-        return await operation(signal);
+        const value = await operation(signal);
+        return signal.aborted ? false : value;
     } catch (error) {
         if (!signal.aborted) throw error;
+        return false;
     } finally {
-        atsDetailReads.finish(key, signal);
+        atsReads.finish(key, signal);
     }
 }
 
@@ -65,9 +67,7 @@ let lastPreflightData = null;
 let atsTestPlans = [];
 let atsPlanDraft = [];
 let atsEditingPlan = null;
-let atsPlanRequest = 0;
 let atsPreparationOrder = [];
-let atsHistoryRequest = 0;
 const atsHistoryViews = {};
 for (const view of ['runs']) {
     let stored = {};

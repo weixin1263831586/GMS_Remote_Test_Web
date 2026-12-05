@@ -1,7 +1,12 @@
 // Automation page build-jobs chunk; loaded by page.html in dependency order.
 
 async function loadBuildJobs({signal} = {}) {
+    return withAtsRead('build-jobs', signal, readBuildJobs);
+}
+
+async function readBuildJobs(signal) {
     const data = await api('/api/build/jobs?limit=20', {signal});
+    if (signal.aborted) return;
     buildJobs = data.items || [];
     qs('build-jobs').innerHTML = buildJobs.length
         ? buildJobs.map(job => {
@@ -61,7 +66,7 @@ async function compileAndJump() {
 }
 
 async function loadBuildLog(jobId, {silent = false, signal} = {}) {
-    return withAtsDetailRead('build-log', signal, currentSignal =>
+    return withAtsRead('build-log', signal, currentSignal =>
         readBuildLog(jobId, silent, currentSignal));
 }
 

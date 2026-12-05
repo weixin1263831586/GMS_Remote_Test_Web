@@ -6,7 +6,12 @@ function traceField(label, value) {
 }
 
 async function loadDashboard({signal} = {}) {
+    return withAtsRead('dashboard', signal, readDashboard);
+}
+
+async function readDashboard(signal) {
     const data = await api('/api/automation/dashboard', {signal});
+    if (signal.aborted) return;
     const stats = qs('dashboard-stats');
     if (!stats) return;
     const byStatus = data.run_by_status || {};
@@ -26,7 +31,7 @@ async function loadDashboard({signal} = {}) {
 }
 
 async function loadTrace(runId) {
-    return withAtsDetailRead('trace', undefined, signal => readTrace(runId, signal));
+    return withAtsRead('trace', undefined, signal => readTrace(runId, signal));
 }
 
 async function readTrace(runId, signal) {
@@ -112,7 +117,7 @@ function openTrace() {
     drawer.focus({preventScroll: true});
 }
 function closeTrace() {
-    atsDetailReads.cancel('trace');
+    atsReads.cancel('trace');
     qs('ats-trace-drawer').classList.remove('open');
     qs('workflow-pane-events').inert = false;
     qs('ats-trace-backdrop').classList.remove('open');

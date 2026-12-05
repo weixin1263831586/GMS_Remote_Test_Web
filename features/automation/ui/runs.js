@@ -15,6 +15,10 @@ async function loadRuns({signal} = {}) {
             catch (error) { toast(error.message); }
         });
     }
+    return withAtsRead('runs', signal, readRuns);
+}
+
+async function readRuns(signal) {
     const view = 'runs';
     const state = atsHistoryViews[view];
     const query = new URLSearchParams({limit: state.limit, cursor: state.cursors[state.index] || ''});
@@ -23,9 +27,8 @@ async function loadRuns({signal} = {}) {
     }
     if (state.reports_only) query.set('reports_only', 'true');
     if (atsStatus) query.set('status', atsStatus);
-    const request = ++atsHistoryRequest;
     const data = await api('/api/automation/runs?' + query, {signal});
-    if (request !== atsHistoryRequest) return;
+    if (signal.aborted) return;
     atsRuns = data.items || [];
     refreshHistoryFilterOptions();
     state.hasMore = Boolean(data.has_more && data.next_cursor);
