@@ -51,6 +51,46 @@ class RuntimeTerminalTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_serial_aside_aligns_with_shell_audit_and_api(self):
+        page = self.new_page()
+        page.route("**/api/devices/console/ports", lambda route: route.fulfill(json={
+            "success": True, "data": {"ports": [{"port_key": "ttyUSB0",
+                "devname": "/dev/ttyUSB0", "online": True, "binding": {
+                    "label": "Geometry fixture", "baudrate": 115200, "capture_enabled": False
+                }}]}
+        }))
+        page.route("**/api/devices/console/ports/ttyUSB0/logs?*", lambda route: route.fulfill(
+            json={"success": True, "data": {"content": "", "available_dates": []}}))
+        try:
+            self.goto_shell(page)
+            for width, expected in ((1920, 350), (1280, 310)):
+                page.set_viewport_size({"width": width, "height": 960})
+                columns = []
+                for name in ("security-audit", "api-docs"):
+                    page.evaluate("name => switchPage(name, null)", name)
+                    aside = page.locator(f"#page-{name} .ui-aside-stack:visible").first
+                    expect(aside).to_be_visible()
+                    columns.append(aside.bounding_box())
+                page.evaluate("switchPage('devices-console', null)")
+                frame = page.frame_locator("#devices-console-frame")
+                expect(frame.locator("#ports-section")).to_be_visible()
+                frame.get_by_role("button", name="打开控制台").click()
+                serial = frame.locator("#console-section .ui-aside-stack:visible")
+                expect(serial).to_be_visible()
+                columns.append(serial.bounding_box())
+                for box in columns:
+                    self.assertAlmostEqual(box["width"], expected, delta=1)
+                    self.assertAlmostEqual(box["x"] + box["width"], width - 8, delta=1)
+                    self.assertAlmostEqual(box["x"], columns[0]["x"], delta=1)
+                frame.locator("#ports-tab").click()
+            # Direct navigation must retain its own perimeter.
+            page.goto(f"{self.base_url}/devices-console", wait_until="domcontentloaded")
+            expect(page.locator("#ports-section")).to_be_visible()
+            self.assertEqual(page.locator("#ports-section").evaluate(
+                "el => getComputedStyle(el).padding"), "8px")
+        finally:
+            page.close()
+
     def test_devices_console_tabs_keep_multiple_console_sessions(self):
         page = self.new_page()
 
@@ -116,6 +156,64 @@ class RuntimeTerminalTests(RuntimeUiHarness):
             expect(tabs.nth(0)).to_have_class(re.compile(r"\bactive\b"))
             expect(page.locator("#console-pane-1")).to_be_visible()
             expect(page.locator("#console-pane-2")).to_be_hidden()
+            output = page.locator("#console-pane-1 .terminal-output")
+            expect(output.locator(".xterm-screen")).to_be_visible()
+            # Public UI typography must not override xterm\'s measured font or DOM rows.
+            metrics = output.evaluate("""el => {
+                const measure = el.querySelector(".xterm-char-measure-element");
+                const rows = el.querySelector(".xterm-rows");
+                const m = getComputedStyle(measure), r = getComputedStyle(rows);
+                return {measureFamily: m.fontFamily, rowFamily: r.fontFamily,
+                        measureSize: m.fontSize, rowSize: r.fontSize,
+                        measureWeight: m.fontWeight, rowWeight: r.fontWeight,
+                        measureWidth: measure.offsetWidth};
+            }""")
+            self.assertEqual(metrics["measureSize"], "13px")
+            self.assertEqual(metrics["rowSize"], metrics["measureSize"])
+            self.assertEqual(metrics["rowFamily"], metrics["measureFamily"])
+            self.assertEqual(metrics["rowWeight"], metrics["measureWeight"])
+            self.assertGreater(metrics["measureWidth"], 0)
+            self.assertEqual(output.evaluate("el => getComputedStyle(el).padding"), "8px")
+            self.assertEqual(page.locator("#console-pane-1 .history-output").evaluate("el => getComputedStyle(el).padding"), "8px")
+            sidebar = page.locator("#console-pane-1 .ui-aside-stack")
+            self.assertEqual(sidebar.locator(":scope > .ui-aside-card.ui-panel-frame").count(), 4)
+            self.assertEqual(sidebar.evaluate("el => getComputedStyle(el).gap"), "8px")
+            for card in sidebar.locator(":scope > .ui-aside-card").all():
+                self.assertEqual(card.evaluate("el => getComputedStyle(el).borderRadius"), "6px")
+                heading = card.locator(":scope > .ui-panel-heading")
+                self.assertAlmostEqual(heading.bounding_box()["height"], 36, delta=1)
+                self.assertEqual(card.locator(":scope > .ui-aside-body").evaluate(
+                    "el => getComputedStyle(el).padding"), "8px")
+            for selector in (".reload-log", ".log-date", ".log-tail", ".download-log", ".clear-logs"):
+                self.assertAlmostEqual(sidebar.locator(selector).bounding_box()["height"], 28, delta=1)
+            screen = output.locator(".xterm-screen")
+            self.assertAlmostEqual(screen.bounding_box()["x"] - output.bounding_box()["x"], 8, delta=1)
+            # FitAddon must reserve the real scrollbar width after subtracting the outer inset.
+            for width in (1280, 1920, 1440):
+                page.set_viewport_size({"width": width, "height": 960})
+                page.wait_for_function("""() => {
+                    const mount = document.querySelector("#console-pane-1 .ui-terminal-mount");
+                    const viewport = mount.querySelector(".xterm-viewport");
+                    const screen = mount.querySelector(".xterm-screen");
+                    const v = viewport.getBoundingClientRect(), s = screen.getBoundingClientRect();
+                    const box = mount.getBoundingClientRect();
+                    return s.width > 0 && s.right <= v.left + viewport.clientWidth
+                        && s.bottom <= box.bottom && v.right <= box.right;
+                }""")
+                geometry = output.evaluate("""el => {
+                    const mount = el.querySelector(".ui-terminal-mount");
+                    const viewport = mount.querySelector(".xterm-viewport");
+                    const screen = mount.querySelector(".xterm-screen");
+                    const v = viewport.getBoundingClientRect(), s = screen.getBoundingClientRect();
+                    const m = mount.getBoundingClientRect(), b = el.getBoundingClientRect();
+                    return {rightGap: b.right - m.right, padding: getComputedStyle(mount).padding,
+                            screenRight: s.right, contentRight: v.left + viewport.clientWidth,
+                            screenBottom: s.bottom, mountBottom: m.bottom};
+                }""")
+                self.assertEqual(geometry["rightGap"], 8)
+                self.assertEqual(geometry["padding"], "0px")
+                self.assertLessEqual(geometry["screenRight"], geometry["contentRight"])
+                self.assertLessEqual(geometry["screenBottom"], geometry["mountBottom"])
             # 关闭当前 tab 后自动切到剩余控制台（关闭按钮在 header 操作区，
             # 作用于当前激活会话）。
             expect(page.locator("#console-toolbar")).to_be_visible()
@@ -858,6 +956,16 @@ class RuntimeTerminalTests(RuntimeUiHarness):
                 }"""
             )
 
+            page.wait_for_function("""() => {
+                const term = terminalWorkspace.instances.get(0).terminal;
+                const mount = term.element.parentElement;
+                const viewport = term.element.querySelector(".xterm-viewport");
+                const screen = term.element.querySelector(".xterm-screen");
+                const v = viewport.getBoundingClientRect(), s = screen.getBoundingClientRect();
+                const box = mount.getBoundingClientRect();
+                return mount.classList.contains("ui-terminal-mount") && s.width > 0
+                    && s.right <= v.left + viewport.clientWidth && s.bottom <= box.bottom;
+            }""")
             marker = "/home/hcq/Launcher3QuickStepGo.apk"
             metrics = page.evaluate(
                 """marker => {

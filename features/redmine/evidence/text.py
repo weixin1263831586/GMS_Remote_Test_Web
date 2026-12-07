@@ -5,13 +5,13 @@ from __future__ import annotations
 import base64
 import codecs
 import json
-import os
 import shutil
 import tempfile
 import zipfile
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from foundation.private_config import atomic_binary_output
 
 from .service import DERIVED_TEXT_MAX_CHARS
 
@@ -102,22 +102,6 @@ def decoded_chunks(source, encoding: str):
     yield decoder.decode(b"", final=True)
 
 
-@contextmanager
-def atomic_output(destination: Path):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=f".{destination.name}.", suffix=".part", dir=destination.parent,
-    )
-    try:
-        with os.fdopen(descriptor, "wb") as output:
-            yield output
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, destination)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-
-
 def derive_text_file(store, artifact_id: str, snapshot_rel: str, source: Path):
     try:
         with source.open("rb") as handle:
@@ -125,7 +109,7 @@ def derive_text_file(store, artifact_id: str, snapshot_rel: str, source: Path):
             if encoding == "utf-8":
                 return "", ""
             relative = f"{snapshot_rel}/derived/{artifact_id}.txt"
-            with atomic_output(store.resolve_internal(relative)) as output:
+            with atomic_binary_output(store.resolve_internal(relative)) as output:
                 for text in decoded_chunks(handle, encoding):
                     output.write(text.encode("utf-8"))
         return relative, ""
@@ -153,7 +137,7 @@ def derive_member_index(store, artifact_id: str, snapshot_rel: str, members):
     errors = []
     index_members: list[dict[str, Any]] = []
     cursor = 0
-    with atomic_output(destination) as output:
+    with atomic_binary_output(destination) as output:
         for name, opener in members:
             # 累计预算：检查**本成员帧头 + 内容**能否全部放入剩余额度，
             # 而不是只看单成员是否超总预算。
@@ -217,7 +201,7 @@ def derive_member_index(store, artifact_id: str, snapshot_rel: str, members):
         return "", "; ".join(errors)
     sidecar = destination.parent / f"{destination.name}.idx.json"
     try:
-        with atomic_output(sidecar) as output:
+        with atomic_binary_output(sidecar) as output:
             output.write(json.dumps({
                 "version": 1,
                 "total_chars": cursor,

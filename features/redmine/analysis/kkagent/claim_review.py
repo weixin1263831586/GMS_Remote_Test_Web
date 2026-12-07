@@ -12,6 +12,8 @@ import json
 import re
 from typing import Any
 
+from foundation.diagnosis_version import SourceVersionMatch, resolve_source_version
+
 from .trace import expected_module, module_matches
 
 
@@ -74,7 +76,9 @@ Structural labels alone do not need independent evidence citations.
 2. Match the EXACT module, native ELF vs APK/JAR, reported suite version,
    device build variant and source commit. A protobuf declaration or search
    hit proves neither the runtime config nor the executed branch. A different
-   module/version and upstream main are comparison evidence only.
+   module/version and upstream main are comparison evidence only. If the
+   Controller target has no immutable source commit, keep test root cause
+   and responsibility tentative even when the suite labels match.
 3. Check each cited assertion's condition (user/userdebug, flags, setup).
    Check the full surrounding source, not a search snippet or symbol name.
 4. A temporal sequence or one RSS snapshot does not prove when a leak began
@@ -297,7 +301,9 @@ def validate_review(value, result, trace, entry):
                 ledger[ref].get("kind") == "source" and ledger[ref].get("source_operation") == "read"
                 and ledger[ref].get("reproducible") is True
                 and module_matches(source_calls[ref], trace, module)
-                and source_version_matches(ledger[ref].get("source_context") or {}, target_version, entry)
+                and resolve_source_version(
+                    ledger[ref].get("source_context") or {}, target_version, entry,
+                ) is SourceVersionMatch.SOURCE_COMMIT
                 for ref in refs
             ):
                 errors.append(f"{identifier}: test cause/owner requires relevant pinned source reads matching the reported version")
@@ -314,25 +320,6 @@ def validate_review(value, result, trace, entry):
         return None, errors
     return {"version": REVIEW_VERSION, "status": "passed", "report_sha256": report_digest(report),
             "method": "same_session_evidence_review", "target": target, "claims": claims}, []
-
-
-def source_version_matches(context, target_version, entry):
-    """Comparison versions cannot confirm a root cause in the reported build."""
-    def version(value):
-        match = re.search(r"\d+_r\d+(?:\.\d+)?", str(value), flags=re.I)
-        return match.group().lower() if match else str(value).strip().lower()
-
-    source_version = str(context.get("suite_version") or "")
-    if source_version:
-        return bool(target_version) and version(source_version) == version(target_version)
-    reported_revision = str(entry.get("source_revision") or "").strip()
-    source_commit = str(context.get("commit") or "").strip()
-    # A moving label such as HEAD/main or an OpenGrok requested_revision is
-    # not proof that the code matches the exact build. Only immutable commit
-    # IDs may confirm a causal/ownership claim against the target source.
-    if not re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", reported_revision):
-        return False
-    return reported_revision.lower() == source_commit.lower()
 
 
 def apply_review(result, review):

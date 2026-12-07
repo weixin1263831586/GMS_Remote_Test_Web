@@ -57,7 +57,7 @@
   color:#e0b9ff;
 }
 .tech-dialog--vpn-proxy .vpn-proxy-install-row input {
-  width:100%; min-width:0; height:var(--ui-control-height-dense); padding:5px 8px; text-overflow:ellipsis;
+  width:100%; min-width:0; height:var(--ui-control-height-dense); min-height:var(--ui-control-height-dense); text-overflow:ellipsis;
   box-sizing:border-box;
 }
 .tech-dialog--vpn-proxy .vpn-proxy-install-row button { min-height:var(--ui-control-height-dense); height:var(--ui-control-height-dense); white-space:nowrap; }

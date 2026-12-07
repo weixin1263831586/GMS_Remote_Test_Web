@@ -462,22 +462,12 @@ class AutomationOrchestrator:
             update_payload["started_at"] = utc_now_iso()
         updated, applied = self.store.update_run_if_status(
             run["id"], run["status"],
-            expected_lease_owner=self.claim_owner, **update_payload
+            expected_lease_owner=self.claim_owner,
+            transition_event=('success' if status == RUN_STATUS_COMPLETED else 'info', message, payload or {}),
+            **update_payload,
         )
         if not applied:
             return updated
-        operation_id = f"{run['id']}:transition:{updated.get('state_version', '')}"
-        self.store.append_event(
-            run["id"],
-            status,
-            "success" if status == RUN_STATUS_COMPLETED else "info",
-            message,
-            payload or {},
-            event_type="run.transition",
-            operation_id=operation_id,
-            from_status=run["status"],
-            to_status=status,
-        )
         self._audit(run, run.get("status", ""), status, message)
         if status == RUN_STATUS_COMPLETED:
 
@@ -530,6 +520,7 @@ class AutomationOrchestrator:
         updated, applied = self.store.update_run_if_status(
             run["id"], run["status"],
             expected_lease_owner=self.claim_owner,
+            transition_event=('error', error, failure_payload),
             status=status,
             current_stage=status,
             error=error,
@@ -537,13 +528,6 @@ class AutomationOrchestrator:
         )
         if not applied:
             return updated
-        self.store.append_event(
-            run["id"], status, "error", error, failure_payload,
-            event_type="run.transition",
-            operation_id=f"{run['id']}:transition:{updated.get('state_version', '')}",
-            from_status=run["status"],
-            to_status=status,
-        )
         self._audit(run, run.get("status", ""), status, error)
         return updated
 

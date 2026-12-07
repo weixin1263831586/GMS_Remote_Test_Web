@@ -5,7 +5,6 @@ import json
 import logging
 import re
 import shlex
-import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,6 +29,7 @@ from features.build.models import (
 )
 from features.build.repository import BuildConfigRepository, BuildStore
 from features.build.runtime_passwords import RuntimePasswordStore
+from foundation.cache import TTLCache
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.timestamps import elapsed_seconds
 from foundation.timestamps import utc_iso as utc_now_iso
@@ -59,8 +59,7 @@ class BuildService:
         self._runtime_passwords = RuntimePasswordStore(
             store.db_path.parent / "runtime_passwords.json",
         )
-        self._lunch_options_cache: dict[tuple[str, str], tuple[float, list[str]]] = {}
-        self._lunch_options_cache_ttl = 300.0
+        self._lunch_options_cache = TTLCache(300.0, max_entries=64)
 
     @staticmethod
     def new_job_id() -> str:
@@ -411,16 +410,15 @@ class BuildService:
         server = self._with_runtime_password(self._get_server(server_id), server_password)
         workspace = validate_workspace(workspace, str(server.get("workspace_root") or ""))
         cache_key = (server_id, workspace)
-        cached = self._lunch_options_cache.get(cache_key)
-        if (
-            not force_refresh
-            and cached
-            and time.monotonic() - cached[0] < self._lunch_options_cache_ttl
-        ):
-            return list(cached[1])
+        if force_refresh:
+            self._lunch_options_cache.invalidate(cache_key)
+        else:
+            cached = self._lunch_options_cache.get(cache_key)
+            if cached is not None:
+                return list(cached)
 
         def remember(options: list[str]) -> list[str]:
-            self._lunch_options_cache[cache_key] = (time.monotonic(), list(options))
+            self._lunch_options_cache.set(cache_key, list(options))
             return options
 
         backend = self._backend(server)

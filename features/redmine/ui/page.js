@@ -80,33 +80,38 @@ if (redmineAnalysisOnly) {
   });
   restoreRedmineProfileState();
   switchCaseView(caseView, {persist: false, load: false});
-  var initialTab = new URLSearchParams(window.location.search).get('tab') || (window.sessionStorage.getItem('redmineLastTab') || 'stats');
+  // tab-boot.js already resolved and painted this tab on the header before
+  // the frame was revealed; switchTab below makes the panes follow.
+  var initialTab = window.__redmineInitialTab || 'stats';
   if (!document.getElementById('tab-' + initialTab)) initialTab = 'stats';
+  var initialQuery = new URLSearchParams(window.location.search).get('issue') || new URLSearchParams(window.location.search).get('q') || '';
+  if (initialQuery) {
+    initialTab = 'issues';
+    var searchInput = document.getElementById('searchInput');
+    if (searchInput) searchInput.value = String(initialQuery).replace(/^#/, '');
+  }
   var redmineInitialLoad = Promise.resolve(switchTab(initialTab));
-  try {
-    var initialQuery = new URLSearchParams(window.location.search).get('issue') || new URLSearchParams(window.location.search).get('q') || '';
-    if (initialQuery) {
-      var searchInput = document.getElementById('searchInput');
-      if (searchInput) searchInput.value = String(initialQuery).replace(/^#/, '');
-      redmineInitialLoad = Promise.resolve(switchTab('issues')).then(function() {
-        return smartSearch();
-      });
-    }
-  } catch (_) {}
-  redmineInitialLoad.catch(function() {}).finally(function() {
-    window.GmsEmbeddedWorkspace && window.GmsEmbeddedWorkspace.markReady();
+  // switchTab has already moved the active classes; drop the first-paint
+  // override now so a later tab switch is not pinned to the initial pane.
+  delete document.documentElement.dataset.redmineInitialTab;
+  redmineInitialLoad = redmineInitialLoad.then(function() {
+    if (initialQuery && currentTab === 'issues') return smartSearch();
+  });
+  // switchTab has synchronously selected the tab, restored the toolbar and
+  // mounted its loading state. Reveal the interactive layout independently
+  // of the remote statistics/issue requests, as the cluster workspace does.
+  window.GmsEmbeddedWorkspace?.markReady();
+  window.GmsEmbeddedWorkspace.trackInitialData(redmineInitialLoad).catch(function(error) {
+    console.warn('[Redmine] Initial data load failed:', error);
   });
 }
 
 // Auto-refresh status. Hidden iframe pages do not need to keep polling.
 var redmineStatusRefreshInterval = null;
-var redmineStatusRefreshPromise = null;
 var redminePreviousVisible = null;
-function refreshRedmineAgentStatus() {
-  if (redmineStatusRefreshPromise) return redmineStatusRefreshPromise;
-  redmineStatusRefreshPromise = (async function() {
-   try {
-    const status = await api('/api/redmine-agent/status');
+async function refreshRedmineAgentStatus(signal) {
+  try {
+    const status = await api('/api/redmine-agent/status', {signal});
     var btn = document.getElementById('scanBtn');
     if (status.running) {
       document.title = '⏳ RedmineAgent (运行中...)';
@@ -115,9 +120,7 @@ function refreshRedmineAgentStatus() {
       if (btn && btn.disabled) btn.disabled = false;
       updateRedmineToolbar();
     }
-   } catch (_) {}
-  })().finally(function() { redmineStatusRefreshPromise = null; });
-  return redmineStatusRefreshPromise;
+  } catch (_) {}
 }
 function syncRedmineStatusRefresh(event) {
   var visible = event && event.detail && event.detail.visible;
@@ -128,24 +131,20 @@ function syncRedmineStatusRefresh(event) {
   }
   var becameVisible = visible && redminePreviousVisible === false;
   redminePreviousVisible = visible;
-  if (redmineStatusRefreshInterval) {
-    clearInterval(redmineStatusRefreshInterval);
-    redmineStatusRefreshInterval = null;
-  }
   if (!visible) {
+    redmineStatusRefreshInterval?.stop();
+    redmineStatusRefreshInterval = null;
     clearTimeout(dailyBriefAutoPollTimer);
     dailyBriefAutoPollTimer = null;
     return;
   }
-  refreshRedmineAgentStatus();
-  // The embedded iframe stays mounted across navigation. Refresh the
-  // Daily Brief and standalone Agent analysis history on re-entry.
-  if (becameVisible && currentTab === 'daily-brief') {
-    loadDailyBrief().catch(function(error) {
-      console.warn('[Redmine] Daily Brief re-entry refresh failed:', error);
+  redmineStatusRefreshInterval ??= window.gmsStartPolling(refreshRedmineAgentStatus, {interval: 10000, immediate: true});
+  // A hidden iframe cancels view reads, not server-side analysis jobs.
+  if (becameVisible) {
+    Promise.resolve(switchTab(currentTab)).catch(function(error) {
+      if (error.name !== 'AbortError') console.warn('[Redmine] Re-entry refresh failed:', error);
     });
   }
-  redmineStatusRefreshInterval = setInterval(refreshRedmineAgentStatus, 10000);
 }
 if (!redmineAnalysisOnly) {
   window.addEventListener('gms:embedded-visibility', syncRedmineStatusRefresh);

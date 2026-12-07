@@ -293,7 +293,7 @@ jobs:
       - name: Assistant / reports / redmine / kkagent / gerrit / knowledge / email tests
         run: |
           mkdir -p artifacts
-          pytest features/assistant features/reports features/redmine features/kkagent \
+          pytest features/diagnosis features/assistant features/reports features/redmine features/kkagent \
                  features/gerrit features/knowledge features/email features/retrieval \
             -q --junitxml=artifacts/unit-assistant-reports.xml --durations=30
       - name: Upload JUnit report

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import hashlib
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from foundation.command_result import CommandResult
 from worker.device_actions import browse_directory, copy_image_into, flash_gsi
 from worker.suite_actions import scan_suites, suite_details
 
@@ -96,12 +96,7 @@ def test_worker_gsi_uses_python_preparation_and_thin_script(tmp_path: Path) -> N
     vendor_img.write_bytes(b"vendor")
     config = SimpleNamespace(data_root=tmp_path)
     prepared = SimpleNamespace(oem_argument=lambda action: "board:unlock")
-    completed = subprocess.CompletedProcess(
-        [],
-        0,
-        stdout="done",
-        stderr="",
-    )
+    completed = CommandResult(stdout="done")
 
     with (
         patch(
@@ -110,7 +105,7 @@ def test_worker_gsi_uses_python_preparation_and_thin_script(tmp_path: Path) -> N
         ),
         patch("worker.device_actions.FastbootPreparer") as preparer,
         patch(
-            "worker.device_actions.subprocess.run",
+            "worker.device_actions.run_local_command",
             return_value=completed,
         ) as run,
     ):
@@ -148,8 +143,8 @@ def test_worker_gsi_accepts_vendor_only_image(tmp_path: Path) -> None:
         ),
         patch("worker.device_actions.FastbootPreparer") as preparer,
         patch(
-            "worker.device_actions.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, stdout="done", stderr=""),
+            "worker.device_actions.run_local_command",
+            return_value=CommandResult(stdout="done"),
         ) as run,
     ):
         preparer.return_value.prepare_gsi_fastbootd.return_value = prepared

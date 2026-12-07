@@ -1,4 +1,3 @@
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,14 +23,12 @@ class ConfigExplorerTests(unittest.TestCase):
 resource 0x01040000 bool/config_example
   () true
 """
-        completed = subprocess.CompletedProcess(
-            ["aapt2"], 0, stdout=output, stderr=""
-        )
+        completed = CommandResult(code=0, stdout=output, stderr="")
         config_explorer._parse_apk_resource_records.cache_clear()
         with patch.object(
             config_explorer, "_aapt2_path", return_value="aapt2"
         ), patch.object(
-            config_explorer.subprocess, "run", return_value=completed
+            config_explorer, "run_checked_command", return_value=completed
         ) as run:
             first = config_explorer.parse_apk_resources("/tmp/content-key.apk")
             first[0].default_value = "mutated"

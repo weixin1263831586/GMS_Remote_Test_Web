@@ -161,6 +161,7 @@ class UploadDeadlineTests(unittest.TestCase):
                 firmware_upload_progress={},
                 firmware_upload_progress_lock=threading.RLock(),
                 websocket_connections={},
+                websocket_connections_lock=threading.Lock(),
             ),
             safe_websocket_send=lambda *_args, **_kwargs: _noop_async(),
         )

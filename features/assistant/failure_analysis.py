@@ -14,9 +14,12 @@ from features.reports import ReportDiagnosisRequest, test_report_db
 from features.test_execution import SuiteApkAnalyzeRequest
 from features.users import owner_id_from_request
 from foundation.error_model import record_internal_error
+from foundation.tasks import run_owned_thread
 
 
 logger = logging.getLogger(__name__)
+MAX_DIAGNOSIS_GROUPS = 5
+APK_POLL_BUDGET_SECONDS = 180
 
 
 def _latest_report_for_client(client_id: str, exclude_timestamp: str | None = None) -> dict[str, Any] | None:
@@ -93,14 +96,15 @@ async def _analyze_saved_report(
         if not owner_id:
             update_step(session, step_id, "warning", "缺少当前用户身份")
             return None
-        report = test_report_db.get_report_by_timestamp(
+        report = await run_owned_thread(
+            test_report_db.get_report_by_timestamp,
             report_timestamp,
             owner_id=owner_id,
         )
         if not report:
             update_step(session, step_id, "warning", "报告不存在或不属于当前用户")
             return None
-        analysis = await asyncio.to_thread(
+        analysis = await run_owned_thread(
             test_report_manager.analyze_report_by_id,
             str(report["report_id"]),
             owner_id=owner_id,
@@ -125,9 +129,9 @@ async def _analyze_saved_report(
         return None
 
 
-async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, Any], analysis: dict[str, Any], failure: dict[str, Any]) -> dict[str, Any] | None:
+async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, Any], analysis: dict[str, Any], failure: dict[str, Any], request: AgentRequestShim) -> dict[str, Any] | None:
     """Run the existing report diagnosis pipeline for one failure."""
-    from features.reports import diagnose_report_failure
+    from features.reports import diagnose_report
 
     report_timestamp = report.get("timestamp", "")
     details = analysis.get("details") or {}
@@ -136,20 +140,17 @@ async def _diagnose_report_failure(session: dict[str, Any], report: dict[str, An
         error_message=failure.get("error_message") or "",
         stack_trace=failure.get("stack_trace") or "",
         report_name=report_timestamp,
+        report_id=str(report.get("report_id") or ""),
         failure_index=int(failure.get("index") or 0),
         module=failure.get("module") or report.get("test_module") or "",
         test_type=details.get("test_type") or report.get("test_type") or "",
         suite_version=details.get("suite_version") or report.get("suite_version") or "",
+        android_version=str(details.get("android_version") or report.get("android_version") or ""),
     )
 
     step_id = _append_step(session, "失败诊断", "running", req.test_name)
     try:
-        response = await diagnose_report_failure(req)
-        payload = _json_body(response)
-        if not payload.get("success"):
-            update_step(session, step_id, "warning", payload.get("error") or "诊断失败", payload)
-            return None
-        diagnosis = payload.get("data") or {}
+        diagnosis = await diagnose_report(req, request)
         root_cause = (diagnosis.get("ai_result") or {}).get("root_cause") or diagnosis.get("summary") or "诊断完成"
         suite_target = diagnosis.get("suite_target") or {}
         artifact = suite_target.get("artifact") or {}
@@ -190,13 +191,12 @@ def _extract_symbols_for_apk_lookup(diagnosis: dict[str, Any], failure: dict[str
 
 
 async def _wait_for_apk_analysis(
-    task_id: str, request: AgentRequestShim, timeout_seconds: int = 180
+    task_id: str, request: AgentRequestShim, deadline: float,
 ) -> dict[str, Any] | None:
     from features.apk import get_apk_status
 
-    deadline = time.time() + timeout_seconds
     last_status = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         payload = _json_body(await get_apk_status(task_id, request))
         data = payload.get("data") or {}
         last_status = data
@@ -204,7 +204,7 @@ async def _wait_for_apk_analysis(
             return data
         if data.get("status") == "error":
             return data
-        await asyncio.sleep(3)
+        await asyncio.sleep(max(0, min(3, deadline - time.monotonic())))
     return last_status
 
 
@@ -251,7 +251,7 @@ async def _read_apk_source_snippet(
 
 async def _run_apk_source_analysis(
     session: dict[str, Any], plan: dict[str, Any], diagnosis: dict[str, Any],
-    failure: dict[str, Any], request: AgentRequestShim,
+    failure: dict[str, Any], request: AgentRequestShim, *, deadline: float,
 ) -> dict[str, Any] | None:
     """Import a suite APK/JAR, decompile it, and read a likely source snippet."""
     from features.apk import analyze_apk
@@ -279,13 +279,17 @@ async def _run_apk_source_analysis(
         if not task_id:
             update_step(session, step_id, "warning", "反编译任务 ID 为空", create_payload)
             return None
+        if time.monotonic() >= deadline:
+            result = {"task_id": task_id, "task": task, "status": {"status": "not_started"}, "artifact": artifact}
+            update_step(session, step_id, "warning", "已导入构件，源码分析等待预算已耗尽", result)
+            return result
 
         start_payload = _json_body(await analyze_apk(task_id, request))
         if not start_payload.get("success"):
             update_step(session, step_id, "warning", start_payload.get("error") or "反编译启动失败", start_payload)
             return None
 
-        status = await _wait_for_apk_analysis(task_id, request)
+        status = await _wait_for_apk_analysis(task_id, request, deadline)
         if not status or status.get("status") != "completed":
             update_step(session, step_id, "warning", f"反编译未完成: {(status or {}).get('status', 'timeout')}", {"task_id": task_id, "status": status})
             return {"task_id": task_id, "status": status}
@@ -310,7 +314,7 @@ async def _run_failure_analysis_pipeline(
     session: dict[str, Any], plan: dict[str, Any], report: dict[str, Any],
     request: AgentRequestShim,
 ) -> dict[str, Any]:
-    """Analyze report failures, diagnose the first failure, and optionally inspect APK source."""
+    """Diagnose a bounded set of distinct failures; retain explicit coverage."""
     report_timestamp = report.get("timestamp", "")
     analysis = await _analyze_saved_report(session, report_timestamp, request)
     if not analysis:
@@ -321,35 +325,72 @@ async def _run_failure_analysis_pipeline(
         for idx, item in enumerate(analysis.get("failures") or [])
     ]
     failures = [item for item in failures if item.get("test_name") or item.get("error_message")]
+    summary = analysis.get("summary") or {}
+    try:
+        total_failures = max(len(failures), int(summary.get("fail", summary.get("failed", 0)) or 0))
+    except (TypeError, ValueError):
+        total_failures = len(failures)
     result = {"report_timestamp": report_timestamp, "report_analysis": analysis, "failures": failures[:10]}
     if not failures:
         _append_message(session, "assistant", f"报告 {report_timestamp} 已分析，但没有提取到明确失败用例。")
         return result
 
     primary_failure = failures[0]
-    diagnosis = await _diagnose_report_failure(session, report, analysis, primary_failure)
+    # Only identical inputs in this report share a diagnosis, not similar symptoms.
+    unique = {}
+    for failure in failures:
+        key = tuple(failure.get(field) or "" for field in
+                    ("module", "test_name", "error_message", "stack_trace"))
+        unique.setdefault(key, []).append(failure)
+    groups = list(unique.values())
+    selected = groups[:MAX_DIAGNOSIS_GROUPS]
+    diagnoses = []
+    for group in selected:
+        outcome = await _diagnose_report_failure(session, report, analysis, group[0], request)
+        diagnoses.append({"failure_indices": [item["index"] for item in group], "diagnosis": outcome})
+    diagnosis = diagnoses[0]["diagnosis"]
     result["diagnosis"] = diagnosis
+    result["diagnoses"] = diagnoses
+    completed_diagnoses = [item for item in diagnoses if item["diagnosis"] is not None]
+    result["diagnosis_coverage"] = {
+        "total_failures": total_failures, "distinct_groups": len(groups),
+        "unparsed_failures": total_failures - len(failures),
+        "attempted_groups": len(selected),
+        "completed_groups": len(completed_diagnoses),
+        "omitted_groups": len(groups) - len(selected),
+        "diagnosed_failures": sum(len(item["failure_indices"]) for item in completed_diagnoses),
+    }
 
-    apk_result = None
-    if diagnosis and (plan.get("policy") or {}).get("apk_source_analysis"):
-        apk_result = await _run_apk_source_analysis(
-            session, plan, diagnosis, primary_failure, request
+    if (plan.get("policy") or {}).get("apk_source_analysis"):
+        deadline = time.monotonic() + APK_POLL_BUDGET_SECONDS
+        for group, item in zip(selected, diagnoses):
+            if item["diagnosis"] is None:
+                continue
+            if time.monotonic() >= deadline:
+                item["apk_source_status"] = "budget_exhausted"
+                continue
+            apk_result = await _run_apk_source_analysis(
+                session, plan, item["diagnosis"], group[0], request, deadline=deadline,
+            )
+            item["apk_source_analysis"] = apk_result
+            snippet = (apk_result or {}).get("snippet") or {}
+            item["apk_source_status"] = "source_found" if snippet.get("snippet") else "source_unavailable"
+        result["apk_source_analysis"] = next(
+            (item["apk_source_analysis"] for item in diagnoses if item.get("apk_source_analysis")), None,
         )
-        result["apk_source_analysis"] = apk_result
 
     root_cause = ((diagnosis or {}).get("ai_result") or {}).get("root_cause") or (diagnosis or {}).get("summary") or "未生成根因"
     message_lines = [
         f"报告分析完成：{report_timestamp}",
-        f"- 失败用例数: {len(failures)}",
+        f"- 失败用例: {total_failures} 个，提取到 {len(failures)} 个",
+        f"- 诊断分组: {len(completed_diagnoses)}/{len(groups)}（每次最多分析 {MAX_DIAGNOSIS_GROUPS} 组）",
         f"- 首个失败: {primary_failure.get('test_name') or 'Unknown'}",
         f"- 模块: {primary_failure.get('module') or '未知'}",
-        f"- 根因: {root_cause}",
+        f"- 首组候选根因: {root_cause}",
     ]
-    if apk_result:
-        snippet = apk_result.get("snippet") or {}
-        message_lines.append(f"- APK任务: {apk_result.get('task_id')}")
-        if snippet.get("path"):
-            message_lines.append(f"- 源码命中: {snippet.get('path')}:{snippet.get('line')}")
+    if result.get("apk_source_analysis"):
+        hits = sum(item.get("apk_source_status") == "source_found" for item in diagnoses)
+        message_lines.append(f"- APK 源码命中分组: {hits}/{len(completed_diagnoses)}")
     message_lines.append("后台分析已完成，当前仍保留在私人助理页面；需要查看详情时点击“打开报告分析”或“打开APK分析”。")
     _append_message(
         session,

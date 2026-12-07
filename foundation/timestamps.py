@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from collections.abc import Collection
 from datetime import datetime, time, timedelta, timezone, tzinfo
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 Precision = Literal["auto", "seconds", "milliseconds", "microseconds"]
@@ -117,6 +120,33 @@ def instant_order_key(value: Any) -> float:
 def local_clock(zone: ZoneInfo | None = None) -> datetime:
     """Aware local clock; None preserves the Controller's configured host timezone."""
     return utc_now().astimezone(zone)
+
+
+@lru_cache(maxsize=1)
+def local_zone() -> ZoneInfo:
+    """The Controller's host timezone, for schedules expressed in wall-clock time.
+
+    Resolved from ``TZ`` or the system zone configuration so the result carries
+    DST rules; a host whose zone cannot be named falls back to its current
+    fixed offset, which is exact between transitions.
+    """
+    candidates: list[str] = []
+    if os.environ.get("TZ"):
+        candidates.append(os.environ["TZ"].lstrip(":"))
+    try:
+        candidates.append(Path("/etc/timezone").read_text(encoding="utf-8").strip())
+    except OSError:
+        pass
+    target = os.path.realpath("/etc/localtime")
+    if "zoneinfo/" in target:
+        candidates.append(target.split("zoneinfo/", 1)[1])
+    for name in candidates:
+        try:
+            return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            continue
+    offset = datetime.now().astimezone().utcoffset() or timedelta(0)
+    return timezone(offset)
 
 
 def register_sqlite_time_functions(conn: sqlite3.Connection) -> None:

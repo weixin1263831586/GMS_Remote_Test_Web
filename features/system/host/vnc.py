@@ -22,7 +22,8 @@ from foundation.common_utils import CommonUtils
 from foundation.config import config_manager, get_ubuntu_user
 from foundation.networking import is_local_host
 from foundation.novnc import NOVNC_WEB_PORT, novnc_http_ready, novnc_url
-from foundation.processes import command_reports_running, start_detached_process
+from foundation.processes import command_reports_running, run_checked_command, start_detached_process
+from foundation.ssh_connection import sftp_session
 
 from .ssh import ssh_manager
 
@@ -102,10 +103,8 @@ def start_remote_vnc(
             temp_passwd_path = vnc_password_temp_path()
             try:
                 passwd_content = f"{vnc_password}\n{vnc_password}\n"
-                sftp = ssh.open_sftp()
-                with sftp.file(temp_passwd_path, 'w') as f:
+                with sftp_session(ssh) as sftp, sftp.file(temp_passwd_path, 'w') as f:
                     f.write(passwd_content)
-                sftp.close()
                 quoted_temp_passwd_path = shlex.quote(temp_passwd_path)
                 create_passwd_cmd = (
                     f"x11vnc -display {VNC_DISPLAY} "
@@ -466,16 +465,12 @@ class VNCManager:
                     *X11VNC_KEYMAP_FLAGS,
                     '-bg'
                 ]
-                subprocess.run(x11vnc_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+                run_checked_command(x11vnc_cmd, timeout=10)
                 logger.info("[VNC] Started x11vnc")
-                repeat_result = subprocess.run(
-                    ['xset', '-display', VNC_DISPLAY, 'r', 'on'],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
+                repeat_result = run_checked_command(
+                    ['xset', '-display', VNC_DISPLAY, 'r', 'on'], timeout=5,
                 )
-                if repeat_result.returncode:
+                if repeat_result.code:
                     logger.warning("[VNC] Failed to enable X11 key auto repeat")
                 time.sleep(0.5)
 
@@ -536,7 +531,7 @@ class VNCManager:
 
     @staticmethod
     def _is_local_process_running(pattern: str) -> bool:
-        return subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True).returncode == 0
+        return run_checked_command(['pgrep', '-f', pattern], timeout=5).code == 0
 
     @staticmethod
     def _is_local_port_listening(port: int) -> bool:
@@ -572,7 +567,7 @@ class VNCManager:
         if force:
             command.append('-9')
         command.extend(['-f', pattern])
-        subprocess.run(command, capture_output=True)
+        run_checked_command(command, timeout=10)
 
     # websockify 可用性在进程内缓存。
     _websockify_available: bool | None = None
@@ -585,12 +580,8 @@ class VNCManager:
         if standalone:
             cls._websockify_standalone = standalone
             return True
-        result = subprocess.run(
-            ['python3', '-m', 'websockify', '--help'],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
-        return result.returncode == 0
+        result = run_checked_command(['python3', '-m', 'websockify', '--help'], timeout=10)
+        return result.code == 0
 
     @classmethod
     def _has_local_websockify(cls) -> bool:

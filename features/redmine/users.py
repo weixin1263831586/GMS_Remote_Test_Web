@@ -9,6 +9,7 @@ from typing import Any
 
 from foundation.config import settings
 from foundation.config_paths import owner_config_path, sanitize_owner_id
+from foundation.tasks import run_owned_thread
 from foundation.timestamps import as_utc, instant_order_key, try_parse_utc, utc_iso
 
 
@@ -253,16 +254,6 @@ def _looks_like_rk_actor(
     return False
 
 
-def _merge_issue_snapshot(db: Any, issue: dict[str, Any], *, resolved: bool = False) -> None:
-    if not isinstance(issue, dict) or not issue.get("issue_id"):
-        return
-    payload = dict(db.get_issue(int(issue["issue_id"])) or {})
-    payload.update({key: value for key, value in issue.items() if value is not None})
-    if resolved:
-        payload["is_resolved"] = 1
-    db.upsert_issue(payload)
-
-
 async def refresh_assignee_issue_snapshots(
     client: Any,
     db: Any,
@@ -272,7 +263,6 @@ async def refresh_assignee_issue_snapshots(
     window_days: int = 0,
 ) -> bool:
     """Refresh open and recently closed snapshots for workload statistics."""
-    changed = False
     try:
         live_issues = await client.fetch_open_issue_snapshots_by_assignee(
             int(user_id),
@@ -281,9 +271,7 @@ async def refresh_assignee_issue_snapshots(
         )
     except Exception:
         live_issues = []
-    for issue in live_issues or []:
-        _merge_issue_snapshot(db, issue, resolved=False)
-        changed = True
+    open_changed = await run_owned_thread(db.merge_issue_snapshots, live_issues or [])
 
     start = ""
     if int(window_days or 0) > 0:
@@ -297,10 +285,8 @@ async def refresh_assignee_issue_snapshots(
         )
     except Exception:
         resolved_issues = []
-    for issue in resolved_issues or []:
-        _merge_issue_snapshot(db, issue, resolved=True)
-        changed = True
-    return changed
+    resolved_changed = await run_owned_thread(db.merge_issue_snapshots, resolved_issues or [], resolved=True)
+    return open_changed or resolved_changed
 
 
 async def compute_user_overdue_stats(
@@ -324,7 +310,7 @@ async def compute_user_overdue_stats(
     owner_names = display_names_from_mapping(user)
     user_id = int(user["id"])
     counts = await client.count_issues_by_assignee(user_id)
-    workload = db.get_workload_statistics(
+    workload_filters = dict(
         owner_names=owner_names,
         stale_days=stale_days,
         list_limit=min(issue_limit, 100),
@@ -332,6 +318,7 @@ async def compute_user_overdue_stats(
         window_days=window_days,
         organization_user_map=organization_user_map,
     )
+    workload = await run_owned_thread(db.get_workload_statistics, **workload_filters)
     if force_refresh or (counts.get("open_count") and int(workload.get("open_count") or 0) == 0):
         changed = await refresh_assignee_issue_snapshots(
             client,
@@ -341,17 +328,10 @@ async def compute_user_overdue_stats(
             window_days=window_days,
         )
         if changed:
-            workload = db.get_workload_statistics(
-                owner_names=owner_names,
-                stale_days=stale_days,
-                list_limit=min(issue_limit, 100),
-                display_names=owner_names,
-                window_days=window_days,
-                organization_user_map=organization_user_map,
-            )
+            workload = await run_owned_thread(db.get_workload_statistics, **workload_filters)
     if force_refresh and hasattr(client, "fetch_issue_metadata_snapshot"):
         stale_items = list((workload.get("lists") or {}).get("no_reply_3_days") or [])
-        changed = False
+        snapshots = []
         for item in stale_items[: min(issue_limit, 100)]:
             try:
                 issue_id = int(item.get("issue_id") or 0)
@@ -363,17 +343,9 @@ async def compute_user_overdue_stats(
                 snapshot = await client.fetch_issue_metadata_snapshot(issue_id)
             except Exception:
                 continue
-            _merge_issue_snapshot(db, snapshot, resolved=bool(snapshot.get("is_resolved")))
-            changed = True
-        if changed:
-            workload = db.get_workload_statistics(
-                owner_names=owner_names,
-                stale_days=stale_days,
-                list_limit=min(issue_limit, 100),
-                display_names=owner_names,
-                window_days=window_days,
-                organization_user_map=organization_user_map,
-            )
+            snapshots.append(snapshot)
+        if await run_owned_thread(db.merge_issue_snapshots, snapshots):
+            workload = await run_owned_thread(db.get_workload_statistics, **workload_filters)
     # 实时读取成员趋势，失败时保留本地数据库结果。
     try:
         live_trends = await client.resolved_trends_by_assignee(user_id)

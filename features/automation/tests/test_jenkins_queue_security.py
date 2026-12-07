@@ -20,6 +20,7 @@ def test_untrusted_queue_location_never_uses_authenticated_transport(url):
     client = JenkinsClient({'base_url': 'https://jenkins/jenkins', 'username': 'build', 'api_token': 'test-only'},
                            session=session)
     assert client.get_queue_item(url)['success'] is False
+    assert client.cancel_queue_item(url)['success'] is False
     assert session.calls == []
 
 

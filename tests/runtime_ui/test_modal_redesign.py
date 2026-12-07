@@ -229,17 +229,194 @@ class ModalRedesignTests(RuntimeUiHarness):
             expect(page.locator("#test-results-modal")).to_be_hidden()
             results_chip = page.locator("#test-results-minimized")
             expect(results_chip).to_be_visible()
-            page.evaluate("""() => {
-                ModalManager.open('report-diagnosis-modal');
-                minimizeReportDiagnosisWorkbench();
-            }""")
+            page.evaluate("ModalManager.open('report-diagnosis-modal')")
+            diagnosis = page.locator("#report-diagnosis-modal")
+            header = diagnosis.locator(".modal-window-header-actions")
+            footer = diagnosis.locator(".modal-buttons")
+            expect(footer.locator("button")).to_have_count(2)
+            expect(footer.locator('[data-click="rerunReportDiagnosis"]')).to_be_visible()
+            expect(footer.locator('[data-click="copyReportDiagnosis"]')).to_be_visible()
+            minimize = header.get_by_role("button", name="缩小报告诊断工作台")
+            close = header.get_by_role("button", name="关闭报告诊断工作台")
+            for control in (minimize, close):
+                self.assertAlmostEqual(control.bounding_box()["width"], 30, delta=1)
+                self.assertAlmostEqual(control.bounding_box()["height"], 30, delta=1)
+            minimize.click()
+            expect(diagnosis).to_be_hidden()
+            self.assertTrue(page.evaluate("ModalManager.isMinimized('report-diagnosis-modal')"))
             diagnosis_chip = page.locator("#report-diagnosis-minimized")
             expect(diagnosis_chip).to_be_visible()
             results_box, diagnosis_box = results_chip.bounding_box(), diagnosis_chip.bounding_box()
             self.assertLessEqual(results_box["y"] + results_box["height"], diagnosis_box["y"])
+            diagnosis_chip.get_by_role("button", name="报错诊断").click()
+            expect(diagnosis).to_be_visible()
+            expect(diagnosis_chip).to_be_hidden()
+            minimize.click()
+            expect(diagnosis_chip).to_be_visible()
+            page.evaluate("ModalManager.closeAll()")
+            expect(diagnosis_chip).to_be_hidden()
+            expect(results_chip).to_be_hidden()
+            page.evaluate("ModalManager.open('test-results-modal'); minimizeTestResultsModal()")
             page.evaluate("restoreTestResultsModal()")
             expect(page.locator("#test-results-modal")).to_be_visible()
             expect(results_chip).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_device_windows_share_minimize_restore_and_close_lifecycle(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            page.evaluate("""() => {
+                // No physical device writes: hold read-only requests in browser fixtures.
+                window.__dockReads = {packages: 0, query: 0, ui: 0};
+                loadDeviceConfigPackages = () => { window.__dockReads.packages++; };
+                runDeviceConfigQuery = () => { window.__dockReads.query++; };
+                const originalApi = apiCall;
+                window.__dockUiPending = {};
+                apiCall = (url, ...args) => {
+                    if (url === '/api/devices/ui/screenshot' || url === '/api/devices/ui/layout') {
+                        window.__dockReads.ui++;
+                        return new Promise(resolve => { window.__dockUiPending[url] = resolve; });
+                    }
+                    return originalApi(url, ...args);
+                };
+                openDeviceConfigExplorer('DOCK-A', 'ats-worker-controller');
+                window.__dockConfigContext = dcfgCaptureContext();
+                dcfgOvrPollTimer = setTimeout(() => {}, 60000);
+                window.__dockTimer = dcfgOvrPollTimer;
+            }""")
+            config = page.locator("#device-config-modal")
+            config_chip = page.locator("#device-config-minimized")
+            config.get_by_role("button", name="缩小设备配置").click()
+            expect(config).to_be_hidden()
+            expect(config_chip).to_be_visible()
+            expect(config_chip.locator(".modal-minimized-title")).to_contain_text("DOCK-A")
+            self.assertTrue(page.evaluate("""() => ModalManager.isMinimized('device-config-modal')
+                && dcfgContextIsCurrent(window.__dockConfigContext) && dcfgOvrPollTimer === window.__dockTimer"""))
+            page.evaluate("() => { void openUiControl('DOCK-B'); }")
+            ui = page.locator("#ui-control-modal")
+            ui_chip = page.locator("#ui-control-minimized")
+            page.wait_for_function("Object.keys(window.__dockUiPending).length === 2")
+            page.evaluate("() => { window.__dockUiGeneration = uiControlRefreshId; }")
+            ui.get_by_role("button", name="缩小智能 UI 操控").click()
+            expect(ui).to_be_hidden()
+            expect(ui_chip).to_be_visible()
+            expect(config_chip).to_be_visible()
+            self.assertTrue(page.evaluate("""() => ModalManager.isMinimized('ui-control-modal')
+                && uiControlSerial === 'DOCK-B' && uiControlRefreshId === window.__dockUiGeneration"""))
+            page.evaluate("""() => {
+                window.__dockUiPending['/api/devices/ui/screenshot']({success: true,
+                    image: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'});
+                window.__dockUiPending['/api/devices/ui/layout']({success: true, elements: []});
+            }""")
+            page.wait_for_function("uiControlLayoutState === 'ready'")
+            ui_chip.get_by_role("button", name="智能 UI 操控").click()
+            expect(ui).to_be_visible()
+            expect(ui_chip).to_be_hidden()
+            expect(page.locator("#ui-control-status")).to_contain_text("已加载 0 个元素")
+            self.assertEqual(page.evaluate("window.__dockReads.ui"), 2)
+            page.keyboard.press("Escape")
+            expect(ui).to_be_hidden()
+            self.assertTrue(page.evaluate("""() => uiControlSerial === null
+                && uiControlRefreshId > window.__dockUiGeneration"""))
+            config_chip.get_by_role("button", name="设备配置").click()
+            expect(config).to_be_visible()
+            expect(config_chip).to_be_hidden()
+            self.assertTrue(page.evaluate("""() => dcfgContextIsCurrent(window.__dockConfigContext)
+                && dcfgOvrPollTimer === window.__dockTimer"""))
+            self.assertEqual(page.evaluate("window.__dockReads.packages"), 1)
+            self.assertEqual(page.evaluate("window.__dockReads.query"), 1)
+            config.get_by_role("button", name="缩小设备配置").click()
+            expect(config_chip).to_be_visible()
+            page.evaluate("() => { void openUiControl('DOCK-C'); }")
+            ui.get_by_role("button", name="缩小智能 UI 操控").click()
+            expect(ui_chip).to_be_visible()
+            page.evaluate("ModalManager.closeAll()")
+            expect(config_chip).to_be_hidden()
+            expect(ui_chip).to_be_hidden()
+            self.assertTrue(page.evaluate("""() => !ModalManager.isMinimized('device-config-modal')
+                && !ModalManager.isMinimized('ui-control-modal')
+                && !dcfgContextIsCurrent(window.__dockConfigContext)
+                && dcfgDeviceSerial === null && dcfgOvrPollTimer === null
+                && uiControlSerial === null && uiControlLayoutState === 'idle'"""))
+            page.evaluate("""() => {
+                window.__dockUiPending['/api/devices/ui/screenshot']({success: false});
+                window.__dockUiPending['/api/devices/ui/layout']({success: true, elements: [{text: 'stale'}]});
+            }""")
+            page.wait_for_function("uiControlSerial === null && uiControlElements.length === 0")
+        finally:
+            page.close()
+
+    def test_all_minimized_dock_chips_share_fixed_responsive_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.close_initial_modals(page)
+            chips = page.locator(".modal-minimized-dock > .modal-minimized-chip")
+            self.assertEqual(chips.count(), 5)
+            # Geometry fixture only: other tests exercise real minimize/restore.
+            chips.evaluate_all("""items => items.forEach((chip, index) => {
+                chip.style.display = 'flex';
+                chip.querySelector('.modal-minimized-title').textContent =
+                    index % 2 ? '短状态' : 'Very long upload or device status '.repeat(40);
+            })""")
+            for width, height in ((1920, 1080), (1792, 856), (960, 680), (390, 844), (320, 640)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    samples = chips.evaluate_all("""items => items.map(chip => {
+                        const rect = el => {
+                            const r = el.getBoundingClientRect();
+                            return {x:r.x, y:r.y, width:r.width, height:r.height, right:r.right, bottom:r.bottom};
+                        };
+                        const status = chip.querySelector('.modal-minimized-title');
+                        return {card:rect(chip), restore:rect(chip.firstElementChild),
+                                close:rect(chip.lastElementChild), status:rect(status),
+                                ellipsis:getComputedStyle(status).textOverflow,
+                                actionWidth:parseFloat(getComputedStyle(chip).getPropertyValue('--ui-action-width-short')),
+                                denseHeight:parseFloat(getComputedStyle(chip).getPropertyValue('--ui-control-height-dense')),
+                                restoreContentFits:(() => {
+                                    const button = chip.firstElementChild;
+                                    const bounds = button.getBoundingClientRect();
+                                    const range = document.createRange();
+                                    range.selectNodeContents(button);
+                                    return [...range.getClientRects()].every(rect =>
+                                        rect.left >= bounds.left + 1 - .5 && rect.right <= bounds.right - 1 + .5);
+                                })(),
+                                padding:['Top','Right','Bottom','Left'].map(side => parseFloat(getComputedStyle(chip)['padding'+side])),
+                                border:['Top','Right','Bottom','Left'].map(side => parseFloat(getComputedStyle(chip)['border'+side+'Width'])),
+                                overflow:chip.scrollWidth - chip.clientWidth};
+                    })""")
+                    first = samples[0]
+                    for i, sample in enumerate(samples):
+                        card = sample["card"]
+                        self.assertAlmostEqual(card["width"], min(350, width - 36), delta=1)
+                        self.assertAlmostEqual(card["height"], 42, delta=1)
+                        self.assertGreaterEqual(card["x"], 0)
+                        self.assertLessEqual(card["right"], width)
+                        self.assertLessEqual(card["bottom"], height)
+                        self.assertAlmostEqual(card["x"], first["card"]["x"], delta=1)
+                        self.assertEqual(sample["actionWidth"], 56)
+                        self.assertEqual(sample["denseHeight"], 28)
+                        self.assertTrue(sample["restoreContentFits"], sample)
+                        for key, expected in (("restore", 100), ("close", sample["actionWidth"])):
+                            self.assertAlmostEqual(sample[key]["width"], expected, delta=1)
+                            self.assertAlmostEqual(sample[key]["height"], sample["denseHeight"], delta=1)
+                            self.assertAlmostEqual(sample[key]["x"], first[key]["x"], delta=1)
+                        self.assertEqual(sample["padding"], [6, 6, 6, 6])
+                        top, right, bottom, left = sample["border"]
+                        for button in (sample["restore"], sample["close"]):
+                            self.assertAlmostEqual(button["y"] - card["y"] - top, 6, delta=1)
+                            self.assertAlmostEqual(card["bottom"] - button["bottom"] - bottom, 6, delta=1)
+                        self.assertAlmostEqual(sample["restore"]["x"] - card["x"] - left, 6, delta=1)
+                        self.assertAlmostEqual(card["right"] - sample["close"]["right"] - right, 6, delta=1)
+                        self.assertLessEqual(sample["restore"]["right"], sample["status"]["x"])
+                        self.assertLessEqual(sample["status"]["right"], sample["close"]["x"])
+                        self.assertEqual(sample["ellipsis"], "ellipsis")
+                        self.assertLessEqual(sample["overflow"], 1)
+                        if i:
+                            self.assertLessEqual(samples[i-1]["card"]["bottom"], card["y"])
         finally:
             page.close()
 

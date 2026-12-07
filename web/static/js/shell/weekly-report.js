@@ -47,9 +47,8 @@ async function loadWeeklyReportMembers() {
     if (!sel) return;
     const keep = sel.value;
     try {
-        const resp = await fetch('/api/reports/weekly-report/department');
-        const result = await resp.json().catch(() => ({ success: false }));
-        if (!result.success) return;
+        // The member list is optional: a failure keeps just "我自己" and stays silent.
+        const result = await apiCall('/api/reports/weekly-report/department', 'GET', null, {silentToast: true});
         weeklyReportMembers = (result.data || {}).members || [];
         sel.innerHTML = weeklyReportMembers.map(m => `<option value="${_esc(m.owner)}">${_esc(m.name)}</option>`).join('');
         // 去掉「我自己」后，默认选第一个成员（若无成员则保留原样）
@@ -116,15 +115,7 @@ async function generateWeeklyReport() {
         const url = owner
             ? `${base}/department?owner=${encodeURIComponent(owner)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&${scopes}`
             : `${base}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&${scopes}`;
-        const resp = await fetch(url);
-        const result = await resp.json().catch(() => ({ success: false }));
-        if (!result.success) {
-            // Server-provided error strings must be escaped before
-            // innerHTML insertion (consistency with _esc elsewhere).
-            const msg = _esc(result.error || result.message || '未知错误');
-            if (content) content.innerHTML = `<div style="color: var(--danger-color); padding: 12px;">生成失败：${msg}</div>`;
-            return;
-        }
+        const result = await apiCall(url, 'GET', null, {silentToast: true});
         const data = _normalizeReportData(result);
         window.__weeklyReportData = data;
         weeklyReportMarkdown = buildWeeklyReportMarkdown(data);
@@ -147,23 +138,12 @@ async function generateWeeklyReportAi(silent) {
     if (status) status.textContent = 'AI 正在阅读工单详情并总结...';
     try {
         const owner = (document.getElementById('weekly-report-member') || {}).value || '';
-        const resp = await fetch('/api/reports/weekly-report/ai-summary', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                start: (d.range || {}).start, end: (d.range || {}).end,
-                owner, name: d.name || '',
-                redmine: d.redmine, gerrit: d.gerrit,
-                android17: d.android17, gms_test: d.gms_test,
-            }),
-        });
-        const result = await resp.json().catch(() => ({ success: false }));
-        if (!result.success) {
-            if (!silent) showToast('AI 总结失败：' + (result.error || '未知错误'), 'error');
-            if (status) status.textContent = 'AI 总结失败：' + (result.error || '未配置 AI') + '（可点「重新总结」重试）';
-            renderWeeklyReportAiError(result.error || '未配置 AI');
-            return;
-        }
+        const result = await apiCall('/api/reports/weekly-report/ai-summary', 'POST', {
+            start: (d.range || {}).start, end: (d.range || {}).end,
+            owner, name: d.name || '',
+            redmine: d.redmine, gerrit: d.gerrit,
+            android17: d.android17, gms_test: d.gms_test,
+        }, {silentToast: true});
         d.aiSummary = (result.data || {}).summary || '';
         d.aiProvider = (result.data || {}).provider || '';
         weeklyReportMarkdown = buildWeeklyReportMarkdown(d);
@@ -632,24 +612,15 @@ async function sendWeeklyReportEmail() {
     const status = document.getElementById('weekly-report-status');
     if (status) status.textContent = '正在发送邮件...';
     try {
-        const resp = await fetch('/api/email/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                to: to.trim(),
-                cc: cc || undefined,
-                subject,
-                body: weeklyReportMarkdown,
-                is_html: false,
-                sender_name: '周报总结',
-            }),
-        });
-        const result = await resp.json().catch(() => ({ success: false }));
-        if (result.success) {
-            showToast(`邮件已发送至 ${result.data.to.length} 位收件人`, 'success');
-        } else {
-            showToast('邮件发送失败：' + (result.error || '未知错误'), 'error');
-        }
+        const result = await apiCall('/api/email/send', 'POST', {
+            to: to.trim(),
+            cc: cc || undefined,
+            subject,
+            body: weeklyReportMarkdown,
+            is_html: false,
+            sender_name: '周报总结',
+        }, {silentToast: true});
+        showToast(`邮件已发送至 ${result.data.to.length} 位收件人`, 'success');
     } catch (err) {
         showToast('邮件发送失败：' + (err.message || err), 'error');
     } finally {

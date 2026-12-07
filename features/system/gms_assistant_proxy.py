@@ -11,12 +11,11 @@ Split out of ``api.py`` to keep the system router reviewable
 (see docs/architecture/adr/0002-feature-foundation-boundary.md).
 """
 
+import asyncio
 import logging
-import os
 import re
 from urllib.parse import urlparse
 
-import aiohttp
 from fastapi import APIRouter, Request
 from fastapi.responses import (
     HTMLResponse,
@@ -26,20 +25,23 @@ from fastapi.responses import (
 )
 from yarl import URL
 
+from foundation import runtime_env
+from foundation.browser_assets import version_browser_assets
 from foundation.config import config_manager
 from foundation.gms_assistant_url import (
     assistant_is_loopback,
     assistant_transport_allowed,
     assistant_url_parts,
 )
+from foundation.outbound import resolve_outbound_target, url_hostname
+from foundation.outbound_aiohttp import pinned_http_session
 
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# Query marker that makes /gms-assistant/ proxy the upstream index. The
-# local boot shell points its inner frame at it; without the marker the
-# empty path returns the boot shell itself (no recursion).
+# Explicit upstream-index proxy path for direct requests. The local boot
+# shell uses /entry to preserve the configured BrowserRouter pathname.
 _ASSISTANT_UPSTREAM_BOOT_QUERY = "__gms_boot=upstream"
 
 # Hard cap for buffered upstream responses: the proxy reads the whole body
@@ -81,8 +83,9 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GMS助手</title>
-<link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">
+<link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
+<link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
+<link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
 <style>
   html, body { margin: 0; height: 100%; background: var(--page-background);
       }
@@ -98,73 +101,22 @@ _ASSISTANT_BOOT_SHELL = """<!doctype html>
       border-radius: 50%; animation: boot-spin 0.9s linear infinite; }
   #assistant-boot.error .boot-spinner { display: none; }
   @keyframes boot-spin { to { transform: rotate(360deg); } }
-  #assistant-boot-retry { margin-top: 14px; padding: 8px 22px;
-      border: 1px solid var(--border-color); border-radius: 8px; background: var(--primary-gradient); color: var(--text-on-accent);
+  #assistant-boot-retry { margin-top: 14px; min-height: var(--ui-control-height); min-width: var(--ui-action-width-short); padding: 0 var(--ui-button-inset);
+      border: 1px solid var(--border-color); border-radius: var(--ui-radius-control); background: var(--primary-gradient); color: var(--text-on-accent);
       cursor: pointer; }
   #assistant-boot-retry:hover { background: var(--primary-gradient-hover); }
 </style>
 </head>
 <body>
-<iframe id="assistant-upstream-frame" src="/gms-assistant/?__GMS_BOOT_MARKER__"
+<iframe id="assistant-upstream-frame" data-src="/gms-assistant/entry"
         title="GMS助手"></iframe>
 <div id="assistant-boot"><div class="boot-card">
   <div class="boot-spinner"></div>
   <div id="assistant-boot-text">正在连接 GMS 助手…</div>
   <button id="assistant-boot-retry" type="button" hidden>重试</button>
 </div></div>
-<script>
-(function () {
-  var BOOT_TIMEOUT_MS = 20000;
-  var frame = document.getElementById('assistant-upstream-frame');
-  var boot = document.getElementById('assistant-boot');
-  var text = document.getElementById('assistant-boot-text');
-  var retry = document.getElementById('assistant-boot-retry');
-  var settled = false;
-  var timer = null;
-
-  function armTimer() {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(fail, BOOT_TIMEOUT_MS);
-  }
-  function settle() {
-    if (settled) return;
-    settled = true;
-    if (timer) clearTimeout(timer);
-    boot.classList.add('done');
-  }
-  function fail() {
-    if (settled) return;
-    settled = true;
-    if (timer) clearTimeout(timer);
-    boot.classList.add('error');
-    text.textContent = 'GMS 助手服务暂不可用（未配置或上游无响应）';
-    retry.hidden = false;
-  }
-  retry.addEventListener('click', function () {
-    settled = false;
-    boot.classList.remove('error');
-    retry.hidden = true;
-    text.textContent = '正在连接 GMS 助手…';
-    frame.src = '/gms-assistant/?__GMS_BOOT_MARKER__&retry=' + Date.now();
-    armTimer();
-  });
-  frame.addEventListener('error', fail);
-  frame.addEventListener('load', function () {
-    // Same-origin peek: the proxy answers hard failures with a small JSON
-    // error body instead of the upstream document — treat that as a boot
-    // failure instead of hiding the overlay over an error page.
-    try {
-      var doc = frame.contentDocument;
-      var bodyText = doc && doc.body ? (doc.body.textContent || '') : '';
-      var payload = null;
-      try { payload = JSON.parse(bodyText); } catch (parseError) { payload = null; }
-      if (payload && payload.boot_error === true) { fail(); return; }
-    } catch (err) { /* cross-origin: trust the load event */ }
-    settle();
-  });
-  armTimer();
-})();
-</script>
+<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" defer></script>
+<script src="/static/js/pages/gms-assistant-boot.js?v=9f519c2c3eb7" defer></script>
 </body>
 </html>
 """
@@ -180,12 +132,12 @@ _EXTERNAL_GOOGLE_FONT_LINK_RE = re.compile(
 
 
 def _gms_assistant_boot_shell() -> str:
-    return _ASSISTANT_BOOT_SHELL.replace("__GMS_BOOT_MARKER__", _ASSISTANT_UPSTREAM_BOOT_QUERY)
+    return version_browser_assets(_ASSISTANT_BOOT_SHELL)
 
 
 def _gms_assistant_entry_url() -> str:
     """Resolve the full entry URL from environment or product config."""
-    env_url = str(os.getenv("GMS_ASSISTANT_URL") or "").strip()
+    env_url = runtime_env.assistant_url_override()
     if env_url:
         return env_url.rstrip("/")
     config = config_manager.load_config()
@@ -219,7 +171,7 @@ async def gms_assistant_entry():
 
 def _gms_assistant_api_key() -> str:
     """Return the server-side API key used by the Assistant upstream."""
-    env_key = str(os.getenv("GMS_ASSISTANT_API_KEY") or "").strip()
+    env_key = runtime_env.assistant_api_key()
     if env_key:
         return env_key
     external = config_manager.load_config().get("external_services") or {}
@@ -232,9 +184,8 @@ def _cleartext_assistant_key_allowed() -> bool:
     Off by default: anyone able to read that segment can replay the key
     against the Assistant. HTTPS and loopback upstreams never need this.
     """
-    env_value = str(os.getenv("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY") or "").strip().lower()
-    if env_value:
-        return env_value in {"1", "true", "yes", "on"}
+    if runtime_env.env_text("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY"):
+        return runtime_env.env_flag("GMS_ASSISTANT_ALLOW_CLEARTEXT_KEY")
     external = config_manager.load_config().get("external_services") or {}
     return external.get("gms_assistant_allow_cleartext_key") is True
 
@@ -350,7 +301,7 @@ async def _proxy_gms_assistant_path(path: str, request: Request, proxy_base: str
         if path.startswith("public/agents/") and path.endswith("/chat"):
             return HTMLResponse(
                 """<!doctype html><html lang='zh-CN' data-ui-type-root='assistant-unconfigured'><meta charset='utf-8'>
-<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells"><link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader"><style>
+<title>GMS助手未配置</title><link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d"><link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8"><link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28"><style>
 body{margin:0;color:var(--text-primary);background:var(--page-background)}
 main{max-width:640px;margin:8vh auto;padding:28px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:12px}
 code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
@@ -444,10 +395,12 @@ code{background:var(--lighter-bg);padding:3px 6px;border-radius:4px}
         )
 
     try:
-        timeout = aiohttp.ClientTimeout(total=60)
-        async with aiohttp.ClientSession(timeout=timeout) as session, session.request(
+        resolved = await asyncio.to_thread(
+            resolve_outbound_target, upstream_url, allowed_private_hosts={url_hostname(upstream)},
+        )
+        async with pinned_http_session(resolved, timeout=60) as session, session.request(
             request.method,
-            upstream_url,
+            resolved.url,
             headers=request_headers,
             data=body,
             allow_redirects=False,
@@ -552,47 +505,15 @@ async def gms_assistant_root():
     return HTMLResponse(_gms_assistant_boot_shell())
 
 
-# --- root-level compatibility routes (DEPRECATED) --------------------------
-# The public chat document retains the upstream BrowserRouter pathname.
-# All of its API/module resources are rewritten under /gms-assistant/.
-# Other root aliases remain deprecated for old bookmarks.
-_ASSISTANT_ROOT_SHIM_SUNSET = "Wed, 31 Dec 2025 23:59:59 GMT"
-# 到期跟进：Sunset 已过期/临近时，先确认线上无根级路径流量
-# （前端已核实无引用，仅存历史书签），再删除整个 root-level shim 段落。
-
-
-def _deprecation_headers() -> dict[str, str]:
-    return {
-        "Deprecation": "true",
-        "Sunset": _ASSISTANT_ROOT_SHIM_SUNSET,
-        'Link': '</gms-assistant>; rel="successor-version"',
-    }
-
-
-@router.api_route(
-    "/public/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    include_in_schema=False,
-)
-async def proxy_gms_assistant_public(path: str, request: Request):
-    if re.fullmatch(r"agents/[A-Za-z0-9_-]+/chat/?", path):
-        return await _proxy_gms_assistant_path(
-            f"public/{path}", request, proxy_base="/gms-assistant"
-        )
-    response = await _proxy_gms_assistant_path(f"public/{path}", request)
-    response.headers.update(_deprecation_headers())
-    return response
-
-
-@router.api_route(
-    "/assets/{path:path}",
-    methods=["GET"],
-    include_in_schema=False,
-)
-async def proxy_gms_assistant_assets(path: str, request: Request):
-    response = await _proxy_gms_assistant_path(f"assets/{path}", request)
-    response.headers.update(_deprecation_headers())
-    return response
+# BrowserRouter owns the native document pathname; API and module assets
+# are exclusively served under /gms-assistant/. Do not reintroduce root aliases.
+@router.get("/public/agents/{agent_id}/chat", include_in_schema=False)
+async def proxy_gms_assistant_chat_document(agent_id: str, request: Request):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", agent_id):
+        return _assistant_boot_error("GMS 助手地址无效", request, 404)
+    return await _proxy_gms_assistant_path(
+        f"public/agents/{agent_id}/chat", request, proxy_base="/gms-assistant"
+    )
 
 
 def _gms_assistant_dev_proxy_enabled() -> bool:
@@ -604,7 +525,7 @@ def _gms_assistant_dev_proxy_enabled() -> bool:
     set GMS_ASSISTANT_DEV_PROXY=1 when developing against a dev upstream.
     """
 
-    return os.getenv("GMS_ASSISTANT_DEV_PROXY", "").strip() == "1"
+    return runtime_env.env_flag("GMS_ASSISTANT_DEV_PROXY")
 
 
 if _gms_assistant_dev_proxy_enabled():
@@ -656,14 +577,3 @@ if _gms_assistant_dev_proxy_enabled():
     )
     async def proxy_gms_assistant_vite_fs(path: str, request: Request):
         return await _proxy_gms_assistant_path(f"@fs/{path}", request)
-
-
-@router.api_route(
-    "/api/public/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    include_in_schema=False,
-)
-async def proxy_gms_assistant_public_api(path: str, request: Request):
-    response = await _proxy_gms_assistant_path(f"api/public/{path}", request)
-    response.headers.update(_deprecation_headers())
-    return response

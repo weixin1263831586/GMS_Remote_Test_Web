@@ -1,5 +1,6 @@
 import json
 import shutil
+import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -83,6 +84,39 @@ class AutomationStoreTests(unittest.TestCase):
                 store.update_run_if_status(
                     "run_1", "waiting_device", status="reporting", current_stage="reporting"
                 )
+
+    def test_transition_and_timeline_entry_commit_or_roll_back_together(self):
+        from features.automation.models import AutomationRunCreateRequest
+        from features.automation.repository import AutomationStore
+        from foundation.database import connect_sqlite
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'automation.sqlite3'
+            store = AutomationStore(path)
+            store.create_run(AutomationRunCreateRequest().to_run_dict('run_1'))
+            event = ('info', 'waiting for device', {})
+            with connect_sqlite(path) as conn:
+                conn.execute('''
+                    CREATE TRIGGER prevent_event_insert BEFORE INSERT ON automation_run_events
+                    BEGIN SELECT RAISE(ABORT, 'event write rejected'); END
+                ''')
+            with self.assertRaisesRegex(sqlite3.IntegrityError, 'event write rejected'):
+                store.update_run_if_status('run_1', 'queued', status='waiting_device', transition_event=event)
+            self.assertEqual(store.get_run('run_1')['status'], 'queued')
+            self.assertEqual(store.get_run('run_1')['state_version'], 1)
+            self.assertEqual(store.list_events('run_1'), [])
+
+            with connect_sqlite(path) as conn:
+                conn.execute('DROP TRIGGER prevent_event_insert')
+            _, applied = store.update_run_if_status('run_1', 'queued', status='waiting_device', transition_event=event)
+            self.assertTrue(applied)
+            _, applied = store.update_run_if_status('run_1', 'queued', status='waiting_device', transition_event=event)
+            self.assertFalse(applied)
+            [entry] = store.list_events('run_1')
+            self.assertEqual(entry['operation_id'], 'run_1:transition:2')
+            self.assertEqual(entry['from_status'], 'queued')
+            self.assertEqual(entry['to_status'], 'waiting_device')
+            self.assertEqual(entry['trace_id'], 'run_1')
 
     def test_expired_claim_recovery_is_persisted_and_observable(self):
         from features.automation.models import AutomationRunCreateRequest

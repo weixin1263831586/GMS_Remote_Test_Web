@@ -8,6 +8,8 @@ import subprocess
 import time
 from typing import Any
 
+from foundation.processes import run_checked_command
+
 
 logger = logging.getLogger(__name__)
 
@@ -137,13 +139,8 @@ def _collect_local_ips() -> set[str]:
 
     # Linux 下通过 hostname -I 补齐所有网卡地址。
     try:
-        result = subprocess.run(
-            ['hostname', '-I'],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        if result.returncode == 0:
+        result = run_checked_command(['hostname', '-I'], timeout=2)
+        if result.code == 0:
             local_ips.update(ip for ip in result.stdout.split() if ip)
     except (OSError, subprocess.SubprocessError):
         pass

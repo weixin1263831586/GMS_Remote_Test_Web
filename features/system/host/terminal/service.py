@@ -17,6 +17,12 @@ from features.system.host.ssh import ssh_manager
 from features.system.state import global_state
 from foundation.config import config_manager
 from foundation.networking import is_local_host
+from foundation.processes import run_checked_command
+from foundation.ssh_connection import (
+    acquire_ssh_terminal_async,
+    close_ssh_terminal_result,
+    open_ssh_terminal,
+)
 
 from .output import LocalPtyChannel, close_terminal_session_resources, start_terminal_output_pump
 
@@ -154,13 +160,7 @@ def _live_adb_device_confirmed(
         if config_manager.is_config_host_local(probe_config):
             from foundation.adb_binary import adb_binary
 
-            completed = subprocess.run(
-                [adb_binary(), "devices"],
-                capture_output=True,
-                text=True,
-                timeout=8,
-                check=False,
-            )
+            completed = run_checked_command([adb_binary(), "devices"], timeout=8, check=False)
             snapshot = completed.stdout or ""
         else:
             # The live probe must reach the selected Worker, rather than the
@@ -292,6 +292,8 @@ async def handle_adb_shell_connect(
     claim_source_id: str,
 ):
     """处理ADB Shell连接 - 通过SSH执行adb shell命令"""
+    ssh = channel = None
+    registered = False
     try:
         if config_manager.is_config_host_local(config):
             ssh = None
@@ -304,12 +306,12 @@ async def handle_adb_shell_connect(
                 conn = ssh_manager.get_connection(config)
                 if not conn:
                     return None, None
-                ch = conn.invoke_shell(term='xterm-256color')
-                ch.setblocking(0)
+                ch = open_ssh_terminal(conn, resize=False)
                 return conn, ch
 
-            ssh, channel = await asyncio.to_thread(_open_adb_channel)
+            ssh, channel = await acquire_ssh_terminal_async(_open_adb_channel)
             if not ssh:
+                close_websocket_terminal(websocket)
                 await websocket.send_json({
                     'type': 'terminal_error',
                     'error': 'SSH连接失败'
@@ -374,6 +376,7 @@ async def handle_adb_shell_connect(
                 'websocket': websocket,
                 'event_loop': loop
             }
+        registered = True
         if stale_session is not None:
             try:
                 close_terminal_session_resources(stale_session)
@@ -406,7 +409,14 @@ async def handle_adb_shell_connect(
             maintain_session=renew_claim,
         )
 
+    except asyncio.CancelledError:
+        if not registered:
+            close_ssh_terminal_result((ssh, channel))
+        close_websocket_terminal(websocket)
+        raise
     except Exception as e:
+        if not registered:
+            close_ssh_terminal_result((ssh, channel))
         close_websocket_terminal(websocket)
         logger.error(f"[TERMINAL] ADB Shell connection error: {e}")
         await websocket.send_json({
@@ -556,14 +566,12 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
                 conn = ssh_manager.create_connection(ssh_config, raise_on_error=True)
                 if not conn:
                     return None, None, None
-                ch = conn.invoke_shell(term='xterm-256color')
-                ch.setblocking(0)
-                ch.resize_pty(width=80, height=24)
+                ch = open_ssh_terminal(conn)
                 return conn, ch, None
             except Exception as exc:
                 return None, None, exc
 
-        ssh, channel, connection_error = await asyncio.to_thread(_open_terminal_channel)
+        ssh, channel, connection_error = await acquire_ssh_terminal_async(_open_terminal_channel)
         if not ssh:
             close_websocket_terminal(websocket)
             host_key_error = "known_hosts" in str(connection_error or "").lower()
@@ -616,6 +624,9 @@ async def handle_terminal_connect(client_id: str, websocket: WebSocket, data: di
             notify_disconnect=True,
         )
 
+    except asyncio.CancelledError:
+        close_websocket_terminal(websocket)
+        raise
     except paramiko.AuthenticationException:
         close_websocket_terminal(websocket)
         await websocket.send_json({'type': 'terminal_error', 'error': 'SSH认证失败：用户名或密码错误'})

@@ -133,8 +133,8 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                     if (location.pathname !== '/gerrit-dashboard'
                         || sessionStorage.getItem(SCOPED_TAB_KEY) !== 'department') return;
                     const gate = new Promise(resolve => { window.releaseGerritConfig = resolve; });
-                    const originalFetch = window.fetch;
-                    window.fetch = async (url, options) => {
+                    const originalFetch = window.GmsApi.requestRaw;
+                    window.GmsApi.requestRaw = async (url, options) => {
                         if (url === '/api/gerrit-dashboard/config') await gate;
                         return originalFetch(url, options);
                     };
@@ -192,6 +192,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                         arg=selector,
                     )
                     self.assertTrue(frame.evaluate(f"Boolean({timer_name})"))
+                    frame.evaluate(f'window.previousPoll = {timer_name}')
 
                     page.evaluate("switchPage('test', null)")
                     page.wait_for_function(
@@ -200,6 +201,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                         arg=selector,
                     )
                     self.assertFalse(frame.evaluate(f"Boolean({timer_name})"))
+                    self.assertTrue(frame.evaluate('window.previousPoll.signal.aborted'))
 
                     page.evaluate("name => switchPage(name, null)", page_name)
                     page.wait_for_function(
@@ -208,6 +210,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                         arg=selector,
                     )
                     self.assertTrue(frame.evaluate(f"Boolean({timer_name})"))
+                    self.assertTrue(frame.evaluate(f'{timer_name} !== window.previousPoll && !{timer_name}.signal.aborted'))
         finally:
             page.close()
 
@@ -215,17 +218,18 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
         page = self.new_page()
         try:
             self.goto_shell(page)
-            timers = [
-                ("users", "usersRefreshInterval"),
-                ("devices", "devicesRefreshInterval"),
-                ("reports", "reportsRefreshInterval"),
+            polls = [
+                ("users", "usersPolling"),
+                ("devices", "devicesPolling"),
+                ("reports", "reportsPolling"),
             ]
-            for page_name, timer_name in timers:
+            for page_name, poll_name in polls:
                 with self.subTest(page=page_name):
                     page.evaluate("name => switchPage(name, null)", page_name)
-                    page.wait_for_function(f"Boolean({timer_name})")
+                    page.wait_for_function(f"{poll_name} && !{poll_name}.signal.aborted")
+                    page.evaluate(f"window.retiringPollSignal = {poll_name}.signal")
                     page.evaluate("switchPage('test', null)")
-                    page.wait_for_function(f"!{timer_name}")
+                    page.wait_for_function(f"!{poll_name} && window.retiringPollSignal.aborted")
         finally:
             page.close()
 
@@ -335,7 +339,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 "window.__rejectStableRedmine(new Error('simulated refresh failure'))"
             )
             expect(page.locator("#statsContent")).to_have_attribute("aria-busy", "false")
-            page.evaluate("api = window.__originalRedmineApiForStableRefresh")
+            page.evaluate("() => { api = window.__originalRedmineApiForStableRefresh; }")
             expect(page.locator("#statsContent")).to_contain_text(
                 "old-redmine-dashboard"
             )
@@ -371,7 +375,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 "window.__rejectStableGerrit(new Error('simulated refresh failure'))"
             )
             expect(page.locator("#personalContent")).to_have_attribute("aria-busy", "false")
-            page.evaluate("api = window.__originalGerritApiForStableRefresh")
+            page.evaluate("() => { api = window.__originalGerritApiForStableRefresh; }")
             expect(page.locator("#personalContent")).to_contain_text(
                 "old-gerrit-dashboard"
             )
@@ -806,7 +810,7 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.evaluate("page(-1)")
 
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.locator('body[data-automation-ready="true"]').wait_for()
+            page.locator('html[data-initial-data-state="settled"]').wait_for()
             page.locator('button[data-workflow="runs"]').click()
             status_filter = page.locator('#history-status-runs')
             expect(status_filter).to_be_visible()
@@ -830,23 +834,21 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
             page.close()
 
     def test_redmine_tab_loading_stage_center_matches_shell_skeleton(self):
-        """根滚动条预留带不能改变整页加载动画的视口中心。"""
+        """首帧布局不等待业务接口，交接时加载动画圆心保持一致。"""
         page = self.new_page()
         try:
-            page.route("**/api/redmine-agent/**", lambda route: None)
+            pending_api = []
+            pending_document = []
+            page.route("**/api/redmine-agent/**", lambda route: pending_api.append(route))
+            page.route(re.compile(r"/redmine-agent(?:\?.*)?$"), lambda route: pending_document.append(route))
             self.goto_shell(page)
             page.evaluate("switchPage('redmine-agent', null)")
-
-            frame = None
+            expect(page.locator("#redmine-agent-frame")).to_be_attached()
             for _ in range(60):
-                try:
-                    frame = self.frame_for(page, "#redmine-agent-frame")
-                except AssertionError:
-                    frame = None
-                if frame and frame.query_selector(".loading-orbit--stage .loading-orbit-bar"):
+                if pending_document:
                     break
                 page.wait_for_timeout(100)
-            self.assertIsNotNone(frame, "iframe 文档未出现 Tab 加载舞台")
+            self.assertTrue(pending_document, "Redmine iframe document request missing")
 
             shell_geometry = page.evaluate(
                 """() => {
@@ -865,7 +867,14 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 }"""
             )
             self.assertEqual(shell_geometry["frameState"], "loading", shell_geometry)
-
+            for route in pending_document:
+                route.continue_()
+            expect(page.locator("#redmine-agent-frame").locator("..")).to_have_attribute("data-frame-state", "ready")
+            frame = self.frame_for(page, "#redmine-agent-frame")
+            expect(frame.locator(".workspace-tabs")).to_be_visible()
+            expect(frame.locator("#refreshBtn")).to_be_visible()
+            expect(frame.locator(".loading-orbit--stage .loading-orbit-bar")).to_be_visible()
+            self.assertTrue(pending_api, "Business requests must still be pending")
             stage_box = frame.query_selector(
                 ".loading-orbit--stage .loading-orbit-bar"
             ).bounding_box()
@@ -918,8 +927,265 @@ class RuntimeDashboardsTests(RuntimeUiHarness):
                 msg=f"星轨尺寸不一致: {context}",
             )
             self.assertEqual(shell_geometry["textLineHeight"], stage_text_line_height, shell_geometry)
+            # Exercise another fixed tab before any initial statistics response.
+            frame.get_by_role("tab", name="部门看板").click()
+            expect(frame.get_by_role("tab", name="部门看板")).to_have_attribute("aria-selected", "true")
         finally:
             page.close()
+
+    def test_embedded_view_read_scopes_cancel_on_replacement_and_navigation(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('gerrit-dashboard')")
+            frame = self.frame_for(page, "#gerrit-dashboard-frame")
+            frame.wait_for_function("Boolean(window.GmsEmbeddedWorkspace?.beginViewRequest)")
+            result = frame.evaluate("""() => {
+                const lifecycle = GmsEmbeddedWorkspace;
+                lifecycle.activateView('scope-a');
+                const first = lifecycle.beginViewRequest('scope-a', 'list');
+                const independent = lifecycle.beginViewRequest('scope-a', 'summary');
+                const second = lifecycle.beginViewRequest('scope-a', 'list');
+                lifecycle.finishViewRequest('list', first);
+                const replacement = first.aborted && !second.aborted && !independent.aborted;
+                const completed = lifecycle.beginViewRequest('scope-a', 'completed');
+                lifecycle.finishViewRequest('completed', completed);
+                lifecycle.activateView('scope-b');
+                const retired = second.aborted && independent.aborted && !completed.aborted;
+                const rejected = lifecycle.beginViewRequest('scope-a').aborted;
+                const current = lifecycle.beginViewRequest('scope-b');
+                window.__lifecycleTestSignal = current;
+                return {replacement, retired, rejected, current: !current.aborted};
+            }""")
+            self.assertEqual(result, {"replacement": True, "retired": True, "rejected": True, "current": True})
+            page.evaluate("switchPage('notes')")
+            frame.wait_for_function("window.__lifecycleTestSignal.aborted")
+        finally:
+            page.close()
+
+    def test_ats_reads_cancel_on_replacement_and_pane_switch(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('automation')")
+            frame = self.frame_for(page, "#automation-frame")
+            frame.wait_for_function("typeof withAtsRead === 'function' && typeof atsInitialFlight !== 'undefined' && ['settled', 'error', 'cancelled'].includes(document.documentElement.dataset.initialDataState)")
+            result = frame.evaluate("""async () => {
+                await atsInitialFlight;
+                switchWorkflowPane('runs', {load: false});
+                let first, second, completed;
+                const wait = signal => new Promise(resolve =>
+                    signal.addEventListener('abort', resolve, {once: true}));
+                const pending = withAtsRead('trace', undefined, signal => {
+                    first = signal;
+                    return wait(signal);
+                });
+                const replacement = withAtsRead('trace', undefined, signal => {
+                    second = signal;
+                    return wait(signal);
+                });
+                await pending;
+                await withAtsRead('finished', undefined, signal => { completed = signal; });
+                let listSignal;
+                const list = withAtsRead('runs', undefined, signal => {
+                    listSignal = signal;
+                    return wait(signal);
+                });
+                const replaced = first.aborted && !second.aborted;
+                switchWorkflowPane('plans', {load: false});
+                const outcomes = await Promise.all([replacement, list]);
+                return {replaced, retired: second.aborted && listSignal.aborted,
+                        completed: !completed.aborted, cancelled: outcomes.every(value => value === false)};
+            }""")
+            self.assertEqual(result, {"replaced": True, "retired": True, "completed": True, "cancelled": True})
+        finally:
+            page.close()
+
+    def test_hard_reload_renders_first_workspace_tab_before_page_script(self):
+        for workspace, script_path, key, saved, private in (
+            ("redmine-agent", "/redmine-agent/assets/page.js", "redmineLastTab", "issues", False),
+            ("cluster", "/cluster/page.js", "gms_cluster_active_tab", "management", False),
+            ("gerrit-dashboard", "/gerrit-dashboard/page.js", "gerritCurrentTab", "query", True),
+            ("automation", "/automation/page.js", "gms_automation_workflow_pane", "plans", True),
+            ("devices-console", "/devices-console/page.js", "gms_serial_console_workspace_v1", json.dumps({
+                "portKeys": ["ttyUSB0"], "activeView": "console", "activeKey": "ttyUSB0",
+            }), True),
+        ):
+            with self.subTest(workspace=workspace):
+                page = self.new_page()
+                held_dialog = []
+                held_page = []
+                try:
+                    self.goto_shell(page)
+                    if workspace == "devices-console":
+                        page.route("**/api/devices/console/ports", lambda route: route.fulfill(json={
+                            "success": True, "data": {"ports": [{
+                                "port_key": "ttyUSB0", "devname": "/dev/ttyUSB0", "online": True,
+                                "binding": {"label": "Test serial port", "baudrate": 115200},
+                            }]},
+                        }))
+                    selector = f"#{workspace}-frame"
+                    page.evaluate("name => switchPage(name)", workspace)
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame = self.frame_for(page, selector)
+                    if workspace == "devices-console":
+                        frame.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+                    frame.evaluate("""args => {
+                        const [key, value, privateKey] = args;
+                        (privateKey ? gmsPrivateSessionStorage : sessionStorage).setItem(key, value);
+                    }""", [key, saved, private])
+                    shortcut_target = frame if private else page
+                    shortcut_target.evaluate("""() => window.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'R', ctrlKey: true, shiftKey: true, bubbles: true
+                    }))""")
+                    page.route(
+                        "**/static/js/modal-lifecycle.js?*",
+                        lambda route, _request, held_dialog=held_dialog: (
+                            held_dialog.append(route) if route.request.frame.parent_frame else route.fallback()
+                        ),
+                    )
+                    page.route(
+                        "**" + script_path + "?*",
+                        lambda route, _request, held_page=held_page: held_page.append(route),
+                    )
+                    page.reload(wait_until="domcontentloaded")
+
+                    tabs = page.frame_locator(selector).locator("header .workspace-tabs")
+                    first = tabs.locator('[role="tab"]').first
+                    expect(tabs).to_be_visible()
+                    expect(first).to_have_attribute("aria-selected", "true")
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "loading")
+                    expect(page.locator(f"#page-{workspace}")).to_have_attribute("data-layout-state", "painted")
+                    for routes in (held_dialog, held_page):
+                        for _ in range(50):
+                            if routes:
+                                break
+                            page.wait_for_timeout(100)
+                        self.assertTrue(routes, "The iframe script must still be intercepted")
+                        expect(tabs).to_be_visible()
+                        for route in routes:
+                            route.continue_()
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame = self.frame_for(page, selector)
+                    self.assertTrue(frame.evaluate("window.gmsForceFirstTab"))
+                    expect(first).to_have_attribute("aria-selected", "true")
+                    if workspace == "devices-console":
+                        expect(frame.locator(".console-tab")).to_have_count(1)
+                        expect(first).to_have_attribute("aria-selected", "true")
+                finally:
+                    page.close()
+
+    def test_plain_reload_paints_the_restored_tab_before_page_script(self):
+        """F5 on a non-default tab must not flash the HTML default tab first.
+
+        The header is revealed before the deferred page scripts run, so the
+        first-paint tab has to be resolved by the header boot script for the
+        Redmine, Gerrit and ATS workspaces.
+        """
+        for workspace, page_script, storage_key, private, saved, default, panel, initial_global, dataset in (
+            ("redmine-agent", "/redmine-agent/assets/page.js", "redmineLastTab", True, "project",
+             "stats", "#tab-project", "__redmineInitialTab", "redmineInitialTab"),
+            ("gerrit-dashboard", "/gerrit-dashboard/page.js", "gerritCurrentTab", True, "department",
+             "personal", "#tab-department", "__gerritInitialTab", "gerritInitialTab"),
+            ("automation", "/automation/page.js", "gms_automation_workflow_pane", True, "plans",
+             "runs", "#workflow-pane-plans", "__automationInitialPane", "automationInitialPane"),
+        ):
+            with self.subTest(workspace=workspace):
+                page = self.new_page()
+                held_page = []
+                try:
+                    self.goto_shell(page)
+                    page.evaluate("name => switchPage(name)", workspace)
+                    selector = f"#{workspace}-frame"
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame = self.frame_for(page, selector)
+                    # Every workspace keeps its last tab in the identity-scoped
+                    # private store; its own switch code owns that key.
+                    frame.evaluate(
+                        "args => (args[2] ? gmsPrivateSessionStorage : sessionStorage).setItem(args[0], args[1])",
+                        [storage_key, saved, private],
+                    )
+                    page.route("**" + page_script + "?*", lambda route, _request, held_page=held_page: held_page.append(route))
+                    page.reload(wait_until="domcontentloaded")
+                    frame = self.frame_for(page, selector)
+
+                    tabs = page.frame_locator(selector).locator("header .workspace-tabs")
+                    restored = saved
+                    selected = tabs.locator(f'[data-tab="{restored}"], [data-workflow="{restored}"]')
+                    html_default = tabs.locator(f'[data-tab="{default}"], [data-workflow="{default}"]')
+                    expect(tabs).to_be_visible()
+                    for _ in range(50):
+                        if held_page:
+                            break
+                        page.wait_for_timeout(100)
+                    self.assertTrue(held_page, "The page script must still be intercepted")
+                    # Header and pane follow the saved tab before the page script ran.
+                    expect(selected).to_have_attribute("aria-selected", "true")
+                    expect(html_default).to_have_attribute("aria-selected", "false")
+                    expect(page.locator(f"#page-{workspace}")).to_have_attribute("data-layout-state", "painted")
+                    self.assertEqual(frame.evaluate(f"window.{initial_global}"), restored)
+                    pane_visibility = frame.evaluate("""args => ({
+                        restored: getComputedStyle(document.querySelector(args[0])).display,
+                        default: getComputedStyle(document.querySelector(args[1])).display,
+                        initial: document.documentElement.dataset[args[2]] || '',
+                    })""", [panel, panel.replace(restored, default), dataset])
+                    self.assertNotEqual(pane_visibility["restored"], "none")
+                    self.assertEqual(pane_visibility["default"], "none")
+                    self.assertEqual(pane_visibility["initial"], restored)
+
+                    for route in held_page:
+                        route.continue_()
+                    expect(page.locator(selector).locator("..")).to_have_attribute("data-frame-state", "ready")
+                    frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                    expect(selected).to_have_attribute("aria-selected", "true")
+                    self.assertTrue(frame.evaluate(
+                        "selector => document.querySelector(selector).classList.contains('active')", panel))
+                    # The first-paint override is gone once the page script owns the tabs.
+                    self.assertEqual(frame.evaluate(f"document.documentElement.dataset.{dataset} || ''"), "")
+                finally:
+                    page.close()
+
+    def test_embedded_layout_ready_while_initial_business_requests_are_pending(self):
+        """Fixed headers must not depend on a successful business response."""
+        for workspace, api_path, tab_selector in (
+            ("redmine-agent", "redmine-agent", ".workspace-tabs"),
+            ("gerrit-dashboard", "gerrit-dashboard", ".workspace-tabs"),
+            ("automation", "automation", ".workspace-tabs"),
+            ("devices-console", "devices/console", "#console-view-tabs"),
+            ("cluster", "cluster", ".workspace-tabs"),
+        ):
+            with self.subTest(workspace=workspace):
+                page = self.new_page()
+                pending = []
+                try:
+                    page.route(
+                        "**/api/" + api_path + "/**",
+                        lambda route, _request, pending=pending: pending.append(route),
+                    )
+                    self.goto_shell(page)
+                    page.evaluate("name => switchPage(name, null)", workspace)
+                    selector = "#" + workspace + "-frame"
+                    page.wait_for_function(
+                        "selector => document.querySelector(selector).closest('.embedded-frame-shell').dataset.frameState === 'ready'",
+                        arg=selector,
+                    )
+                    frame = self.frame_for(page, selector)
+                    expect(frame.locator(tab_selector)).to_be_visible()
+                    frame.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                    frame.wait_for_function("document.documentElement.dataset.initialDataState === 'loading'")
+                    for _ in range(50):
+                        if pending:
+                            break
+                        page.wait_for_timeout(100)
+                    self.assertTrue(pending, "The business request must remain unresolved")
+                    header = frame.locator(tab_selector)
+                    before = header.bounding_box()
+                    page.wait_for_timeout(300)
+                    after = header.bounding_box()
+                    for key in ("x", "y", "width", "height"):
+                        self.assertAlmostEqual(before[key], after[key], delta=1)
+                finally:
+                    page.close()
 
     def test_cluster_initial_loading_skeleton_stays_in_panel(self):
         """The management loading skeleton must not overflow its viewport."""

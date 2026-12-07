@@ -10,11 +10,13 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 from typing import Any
 
 from foundation.automation_port import AutomationWorkerStatus
 from foundation.config import config_manager
+from foundation.tasks import run_periodic
 from foundation.test_execution_options import validate_execution_options
 from foundation.timestamps import elapsed_seconds, utc_iso
 
@@ -23,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 _task: asyncio.Task | None = None
 _advancement_task: asyncio.Task | None = None
+_advancement_stop = threading.Event()
 _stale_swept: bool = False
 _last_build_poll_at: float = 0.0
 _last_ops_sweep_at: float = 0.0
@@ -383,6 +386,7 @@ def advance_runs_sync(
     cfg: dict[str, Any],
     *,
     automation_service: Any | None = None,
+    stop_requested: threading.Event | None = None,
 ) -> dict[str, int]:
     """在单航班长任务通道中推进持久化 run。
 
@@ -391,6 +395,8 @@ def advance_runs_sync(
     （``run_maintenance_sync``）不受影响——停机不等于冻结，超时清理、
     磁盘卫生与告警照常运行（ADR 0030）。
     """
+    if stop_requested is not None and stop_requested.is_set():
+        return {'advanced_runs': 0}
     try:
         from foundation.automation_port import advancement_paused
 
@@ -412,6 +418,8 @@ def advance_runs_sync(
     cap = 25
     previous_signature: tuple[str, str] | None = None
     while advanced_runs < cap:
+        if stop_requested is not None and stop_requested.is_set():
+            break
         # 每个认领边界都重查 kill-switch：暂停发生在循环中途时，
         # 不得继续认领后续 run。
         try:
@@ -475,7 +483,7 @@ async def _tick_once(cfg: dict[str, Any]) -> None:
         _advancement_task = None
     if _advancement_task is None:
         _advancement_task = asyncio.create_task(
-            asyncio.to_thread(advance_runs_sync, cfg)
+            asyncio.to_thread(advance_runs_sync, cfg, stop_requested=_advancement_stop)
         )
     _last_tick_at = asyncio.get_event_loop().time()
     _last_tick_result = {
@@ -486,28 +494,25 @@ async def _tick_once(cfg: dict[str, Any]) -> None:
 
 
 async def _loop() -> None:
-    global _stale_swept
     cfg = _load_worker_config()
     logger.info(
         "[AutomationWorker] started (interval=%ds, executor=%s)",
         cfg["interval_seconds"],
         cfg["executor"],
     )
-    while True:
-        try:
-            cfg = _load_worker_config()
-            if cfg["enabled"]:
-                await _tick_once(cfg)
-            await asyncio.sleep(cfg["interval_seconds"])
-        except asyncio.CancelledError:
-            break
-        except Exception:
-            logger.exception("[AutomationWorker] loop error")
-            await asyncio.sleep(60)
+
+    async def tick() -> float:
+        config = _load_worker_config()
+        if config["enabled"]:
+            await _tick_once(config)
+        return config["interval_seconds"]
+
+    await run_periodic(tick, interval=cfg["interval_seconds"], error_delay=60,
+                       logger=logger, name='Automation worker tick')
 
 
 def start_automation_worker() -> asyncio.Task | None:
-    global _advancement_task, _last_build_poll_at, _stale_swept, _task
+    global _advancement_stop, _last_build_poll_at, _stale_swept, _task
     if _task and not _task.done():
         return _task
     cfg = _load_worker_config()
@@ -516,26 +521,22 @@ def start_automation_worker() -> asyncio.Task | None:
         return None
     _stale_swept = False
     _last_build_poll_at = 0.0
-    _advancement_task = None
+    _advancement_stop = threading.Event()
     _task = asyncio.create_task(_loop())
     return _task
 
 
 async def stop_automation_worker() -> None:
-    global _advancement_task, _task
+    global _task
+    # Cancelling asyncio.to_thread does not stop the running stage. Stop the
+    # claim loop and keep tracking that stage so a new worker can reuse its lane.
+    _advancement_stop.set()
     if _task:
         _task.cancel()
         try:
             await _task
         except asyncio.CancelledError:
             pass
-    if _advancement_task:
-        _advancement_task.cancel()
-        try:
-            await _advancement_task
-        except asyncio.CancelledError:
-            pass
-        _advancement_task = None
     _task = None
     logger.info("[AutomationWorker] stopped")
 

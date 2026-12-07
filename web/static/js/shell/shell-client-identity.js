@@ -33,7 +33,7 @@
         async function initClientInfo() {
             try {
                 // 获取IP
-                const ipResp = await fetch('/api/users/current');
+                const ipResp = await window.GmsApi.requestRaw('/api/users/current');
                 const ipData = await ipResp.json();
                 clientInfo.ip = ipData.ip;
                 updateClientDisplay();
@@ -44,7 +44,7 @@
                 if (savedUser && savedUser !== 'guest' && savedUser !== 'unknown') {
                     clientInfo.username = savedUser;
                 } else {
-                    const detectResp = await fetch('/api/users/detect', {
+                    const detectResp = await window.GmsApi.requestRaw('/api/users/detect', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ ip: clientInfo.ip })
@@ -71,7 +71,7 @@
                 }
 
                 // 记录到服务器（使用 /api/users/set-username 接口）
-                const recordResp = await fetch('/api/users/set-username', {
+                const recordResp = await window.GmsApi.requestRaw('/api/users/set-username', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ username: clientInfo.username, ip: clientInfo.ip })

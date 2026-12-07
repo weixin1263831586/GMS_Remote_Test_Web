@@ -2245,6 +2245,12 @@
   },
   {
     "methods": [
+      "DELETE"
+    ],
+    "path": "/api/knowledge/spaces/{space_id}"
+  },
+  {
+    "methods": [
       "GET"
     ],
     "path": "/api/knowledge/tags"
@@ -2260,6 +2266,12 @@
       "POST"
     ],
     "path": "/api/knowledge/upload"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
+    "path": "/api/knowledge/upload/progress/{upload_id}"
   },
   {
     "methods": [
@@ -2338,17 +2350,6 @@
       "GET"
     ],
     "path": "/api/ops/status"
-  },
-  {
-    "methods": [
-      "DELETE",
-      "GET",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
-    ],
-    "path": "/api/public/{path:path}"
   },
   {
     "methods": [
@@ -2984,6 +2985,12 @@
     "methods": [
       "GET"
     ],
+    "path": "/api/reports/diagnosis/{diagnosis_id}"
+  },
+  {
+    "methods": [
+      "GET"
+    ],
     "path": "/api/reports/download"
   },
   {
@@ -3584,12 +3591,6 @@
     "methods": [
       "GET"
     ],
-    "path": "/assets/{path:path}"
-  },
-  {
-    "methods": [
-      "GET"
-    ],
     "path": "/automation"
   },
   {
@@ -3767,14 +3768,9 @@
   },
   {
     "methods": [
-      "DELETE",
-      "GET",
-      "OPTIONS",
-      "PATCH",
-      "POST",
-      "PUT"
+      "GET"
     ],
-    "path": "/public/{path:path}"
+    "path": "/public/agents/{agent_id}/chat"
   },
   {
     "methods": [

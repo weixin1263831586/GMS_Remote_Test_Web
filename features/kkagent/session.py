@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from features.kkagent.errors import classify_failure
 from features.kkagent.process import read_bounded, terminate_process_tree
 from features.kkagent.sandbox import restricted_runtime
+from foundation.processes import start_async_process
 
 
 logger = logging.getLogger(__name__)
@@ -141,9 +142,9 @@ async def run_headless_turn(
                        "--output-format", "stream-json", "--max-turns", str(max_turns)]
             if session_id:
                 command += ["--resume", session_id]
-            process = await asyncio.create_subprocess_exec(
+            process = await start_async_process(
                 *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                env=env, cwd=directory, start_new_session=True,
+                env=env, cwd=directory,
             )
             readers = [
                 asyncio.create_task(read_bounded(process.stdout, on_line=line_callback)),

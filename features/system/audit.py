@@ -46,6 +46,8 @@ async def record_security_page_view(req: SecurityPageViewRequest, request: Reque
             'path': '/#' + req.page,
             'status_code': 200,
             'duration_ms': 0,
+            'request_id': getattr(request.state, 'request_id', ''),
+            'trace_id': getattr(request.state, 'trace_id', ''),
             **identity_fields,
             'user_agent': request.headers.get('user-agent', '')[:300],
         },

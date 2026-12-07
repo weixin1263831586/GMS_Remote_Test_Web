@@ -2,6 +2,8 @@
 
 const VALID_LEVELS = ['success', 'warning', 'error', 'info'];
 let notificationPanelEscHandler = null;
+let clearNotificationsPromise = null;
+let notificationLoadGeneration = 0;
 
 function normalizeNotification(notification) {
     const now = new Date().toISOString();
@@ -129,8 +131,12 @@ function notifyOperationResult(title, message, level = 'info', category = 'syste
 }
 
 async function loadNotifications() {
+    const generation = ++notificationLoadGeneration;
     try {
-        const result = await apiCall('/api/notifications?limit=100', 'GET');
+        const result = await apiCall('/api/notifications?limit=100', 'GET', null, {
+            timeoutMs: 10000, silentToast: true
+        });
+        if (generation !== notificationLoadGeneration || clearNotificationsPromise) return;
         const payload = result.data || {};
         const serverRecords = (payload.records || []).map(normalizeNotification);
 
@@ -408,16 +414,27 @@ async function markAllNotificationsRead() {
     }
 }
 
-async function clearNotifications() {
-    state.notifications = [];
-    state.unreadNotifications = 0;
-    renderNotificationList();
-    try {
-        await apiCall('/api/notifications/clear', 'POST', {});
-    } catch (error) {
-        debugLog('[Notification] Clear failed:', error);
-    }
+function clearNotifications() {
+    if (clearNotificationsPromise) return clearNotificationsPromise;
+    const visibleIds = new Set(state.notifications.map(item => item.id));
+    clearNotificationsPromise = (async () => {
+        try {
+            await apiCall('/api/notifications/clear', 'POST', {}, {
+                timeoutMs: 10000, silentToast: true
+            });
+            notificationLoadGeneration++;
+            state.notifications = state.notifications.filter(item => !visibleIds.has(item.id));
+            state.unreadNotifications = state.notifications.filter(item => !item.read).length;
+            renderNotificationList();
+        } catch (error) {
+            if (!isApiRequestCancelled(error)) showToast('清空通知失败：' + error.message, 'error');
+        } finally {
+            clearNotificationsPromise = null;
+        }
+    })();
+    return clearNotificationsPromise;
 }
+
 
 async function createLocalNotification(title, message = '', level = 'info', category = 'system', data = {}) {
     try {

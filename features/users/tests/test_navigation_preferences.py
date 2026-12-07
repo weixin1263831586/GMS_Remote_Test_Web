@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -97,9 +97,14 @@ class NavigationPreferencesTests(unittest.TestCase):
         self.assertEqual(response.json()["effective_suites_path"], "/home/tester/GMS-Suite")
 
     def test_host_configuration_does_not_use_the_opaque_account_id(self):
+        manager = Mock()
+        manager.load_config.return_value = {}
+        manager.get_runtime_config.return_value = {}
+        manager.get_ubuntu_user.return_value = "tester"
         with (
             patch.object(config_api, "get_client_display_id_from_request", return_value="192.0.2.9"),
-            patch.object(config_api.config_manager, "get_runtime_config", return_value={}),
+            patch.object(config_api, "config_manager", manager),
+            patch.object(config_api.runtime.get_runtime(), "get_or_create_user_state", return_value={}),
         ):
             response = self.client.get("/api/config/client", headers={"X-Test-User": "different-account"})
         self.assertEqual(response.status_code, 200)

@@ -1,9 +1,10 @@
 """Radar scan adapter and projection of committed GMS change events."""
 import hashlib
 import json
-import sqlite3
 from contextlib import closing
 from pathlib import Path
+
+from foundation.database import open_sqlite
 
 from .. import service
 from ..sources import TASK_SOURCES, sources_for_tasks
@@ -31,7 +32,7 @@ def inventory_counts(path: Path) -> dict[str, int]:
     result = dict.fromkeys(CATEGORIES, 0)
     if not path.exists():
         return result
-    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+    with closing(open_sqlite(path, readonly=True)) as conn:
         # One consistent read snapshot across all business tables.
         conn.execute('BEGIN')
         available = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -65,8 +66,7 @@ def batch_changes(path: Path, run_id: int, before, after, categories):
         for category in categories
     }
     changes = []
-    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
+    with closing(open_sqlite(path, readonly=True)) as conn:
         rows = conn.execute(
             'SELECT entity_type, change_type, before_json, after_json '
             'FROM gms_update_change_events WHERE run_id=? ORDER BY id', (run_id,))

@@ -289,18 +289,12 @@
             const nav = getSidebarNav();
             const order = nav ? getSidebarPages(nav) : getAllSidebarPages();
             try {
-                const response = await fetch('/api/sidebar-order', {
+                await window.GmsApi.requestJson('/api/sidebar-order', {
+                    requireSuccess: true,
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ order, visible_pages: visiblePages })
                 });
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}`);
-                }
-                const data = await response.json();
-                if (data.success === false) {
-                    throw new Error(data.error || 'Save failed');
-                }
             } catch (e) {
                 console.error('[Sidebar] Failed to save visibility:', e);
             }
@@ -308,10 +302,8 @@
 
         async function loadSidebarConfigFromBackend() {
             try {
-                const response = await fetch('/api/sidebar-order');
-                if (!response.ok) return;
-                const data = await response.json();
-                if (data.success === false || !data.data) return;
+                const data = await window.GmsApi.requestJson('/api/sidebar-order', {requireSuccess: true});
+                if (!data.data) return;
 
                 const nav = getSidebarNav();
                 if (nav && Array.isArray(data.data.order) && data.data.order.length > 0) {
@@ -390,7 +382,7 @@
             if (text) text.textContent = message;
         }
 
-        function revealLazyFrame(frame, deferUntilPaint = true) {
+        function revealLazyFrame(frame, deferUntilPaint = true, layoutState = 'ready') {
             const shell = frame?.closest('.embedded-frame-shell');
             if (!shell || shell.dataset.frameState !== 'loading') return;
             if (frame.__surfaceReadyFallbackTimer) {
@@ -405,6 +397,8 @@
                 if (shell.dataset.frameState === 'loading') {
                     shell.dataset.frameHasContent = 'true';
                     shell.dataset.frameState = 'ready';
+                    const page = frame.closest('.page-content');
+                    if (page) page.dataset.layoutState = layoutState;
                     shell.dataset.frameProgress = 'hidden';
                 }
             };
@@ -412,12 +406,26 @@
             else reveal();
         }
 
+        function markLazyFrameHeaderPainted(frame) {
+            const shell = frame?.closest('.embedded-frame-shell');
+            if (shell?.dataset.frameState !== 'loading' || !canLoadLazyFrame()
+                    || frame.contentDocument?.documentElement?.dataset.layoutState !== 'painted') return;
+            // Paint the real header before the rest of the iframe scripts settle.
+            // Focus and final layout readiness still use embedded-surface-ready.
+            shell.dataset.frameHasContent = 'true';
+            const page = frame.closest('.page-content');
+            if (page) page.dataset.layoutState = 'painted';
+        }
+        window.markLazyFrameHeaderPainted = markLazyFrameHeaderPainted;
+
         function markLazyFrameReady(frame) {
             if (!frame) return;
             frame.dataset.surfaceReadyReceived = 'true';
             // 子页主动发出的 ready 表示它的稳定首帧已经完成布局，比 iframe
             // load（可能被图表/CDN/慢接口拖延）更可靠；收到后即可揭示。
             revealLazyFrame(frame, false);
+            const page = frame.closest('.page-content');
+            if (page) page.dataset.layoutState = 'ready';
             flushEmbeddedActiveTabFocus(frame);
         }
         window.markLazyFrameReady = markLazyFrameReady;
@@ -542,10 +550,10 @@
                 flushEmbeddedActiveTabFocus(frame);
                 if (frame.dataset.waitForReady === 'true'
                         && frame.dataset.surfaceReadyReceived !== 'true') {
-                    // 同源微前端在首批数据已原子渲染后主动通知。
+                    // 同源微前端在固定布局和交互入口就绪后主动通知，不等待业务接口。
                     // 超时只是容错，避免子页异常时永久遮挡诊断信息。
                     frame.__surfaceReadyFallbackTimer = setTimeout(
-                        () => markLazyFrameReady(frame),
+                        () => revealLazyFrame(frame, false, 'degraded'),
                         2500
                     );
                     return;
@@ -593,6 +601,8 @@
             }, LAZY_FRAME_PROGRESS_DELAY_MS);
             frame.dataset.documentLoaded = 'false';
             frame.dataset.surfaceReadyReceived = 'false';
+            const page = frame.closest('.page-content');
+            if (page) page.dataset.layoutState = 'loading';
             frame.setAttribute('src', source);
             return true;
         }
@@ -600,7 +610,7 @@
 
         // 页面切换函数：iframe 微前端懒加载
         // 解决 F5 刷新后 iframe 内容丢失的问题
-        function ensureLazyFrameLoaded(pageName, forceReload = false) {
+        function ensureLazyFrameLoaded(pageName) {
             const frameMap = {
                 'gms-assistant': 'gms-assistant-frame',
                 'automation': 'automation-frame',
@@ -622,46 +632,65 @@
                 return;
             }
 
-            const hasSrc = frame.hasAttribute('src');
-
-            // 首次加载：iframe 没有 src，从 data-src 加载
-            if (!hasSrc || frame.closest('.embedded-frame-shell')?.dataset.frameState === 'auth-required') {
-                if (setLazyFrameSource(frame, dataSrc)) frame.dataset.lazyLoadedAt = String(Date.now());
-                return;
-            }
-
-            // F5 刷新后：iframe 有 src 但内容可能空白。
-            // 只有 forceReload=true 时才强制重新加载（避免页面切换时不必要的重载）。
-            // 如果 iframe 在 10 秒内刚被加载过（例如 DOMContentLoaded 提前触发），
-            // 跳过重复重载，避免用户看到二次结构骨架。
-            if (forceReload) {
-                const loadedAt = Number(frame.dataset.lazyLoadedAt || 0);
-                if (loadedAt && Date.now() - loadedAt < 10000) return;
-                const currentSrc = frame.getAttribute('src');
-                if (currentSrc) setLazyFrameSource(frame, currentSrc);
+            const frameState = frame.closest('.embedded-frame-shell')?.dataset.frameState;
+            if (!frame.hasAttribute('src') || ['auth-required', 'error'].includes(frameState)) {
+                setLazyFrameSource(frame, frame.getAttribute('src') || dataSrc);
             }
         }
 
         let pageInitialization = null;
 
         window.GmsPageLifecycle = {
+            refresh: window.GmsPageRefresh,
             get ready() { return pageInitialization?.promise || Promise.resolve(); },
             get status() { return pageInitialization?.status || 'idle'; },
             signalFor(pageName) {
                 return pageInitialization?.page === pageName
-                    ? pageInitialization.controller.signal : window.GmsDocumentAbort?.signal;
+                    ? pageInitialization.signal : window.GmsDocumentAbort?.signal;
             },
-            cancel() { pageInitialization?.controller.abort(); }
+            cancel() {
+                const context = pageInitialization;
+                if (!context || context.controller.signal.aborted) return;
+                context.controller.abort();
+                context.status = 'cancelled';
+                const element = document.getElementById('page-' + context.page);
+                if (element) element.dataset.initState = 'cancelled';
+            },
+            activateView(pageName, view) {
+                const context = pageInitialization;
+                if (context?.page !== pageName || context.signal.aborted) return;
+                if (context.view === view) return;
+                context.viewController?.abort();
+                context.view = view;
+                context.viewController = new AbortController();
+            },
+            viewSignalFor(pageName, view) {
+                const context = pageInitialization;
+                if (context?.page !== pageName) return this.signalFor(pageName);
+                if (context.view !== view) return AbortSignal.abort();
+                return AbortSignal.any([context.signal, context.viewController.signal]);
+            },
+            onDispose(pageName, cleanup) {
+                const context = pageInitialization;
+                if (!context || context.page !== pageName || context.signal.aborted) {
+                    cleanup();
+                    return;
+                }
+                context.signal.addEventListener('abort', cleanup, {once: true});
+            }
         };
         window.addEventListener('pagehide', () => window.GmsPageLifecycle.cancel());
-        window.addEventListener('pageshow', event => {
-            if (event.persisted) initializePageSafely(currentPage);
-        });
 
         function initializePageSafely(pageName) {
+            if (pageInitialization?.page === pageName && pageInitialization.status === 'loading'
+                    && !pageInitialization.signal.aborted) return pageInitialization.promise;
             window.GmsPageLifecycle.cancel();
             const context = {page: pageName, controller: new AbortController(), status: 'loading'};
-            const signal = context.controller.signal;
+            const documentSignal = window.GmsDocumentAbort?.signal;
+            const signal = documentSignal
+                ? AbortSignal.any([context.controller.signal, documentSignal])
+                : context.controller.signal;
+            context.signal = signal;
             pageInitialization = context;
             const element = document.getElementById(`page-${pageName}`);
             if (element) element.dataset.initState = 'loading';
@@ -688,6 +717,16 @@
 
         async function runPageInitializers(pageName, signal) {
             const backgroundTasks = [];
+            function startBackgroundTask(operation) {
+                return Promise.resolve().then(() => {
+                    signal.throwIfAborted();
+                    return operation();
+                }).catch(error => {
+                    if (!isApiRequestCancelled(error, signal)) {
+                        console.error(`[Navigation] Background task failed on ${pageName}:`, error);
+                    }
+                });
+            }
             if (!state.authReady) {
                 await new Promise((resolve, reject) => {
                     const cleanup = () => {
@@ -709,6 +748,7 @@
                 // Resolve infrastructure + persisted workspace scope before
                 // either host workspace is allowed to choose its layout.
                 await initializeClusterMode();
+                signal.throwIfAborted();
             }
             // 页面切换和刷新恢复使用相同初始化入口。
             if (pageName === 'test') {
@@ -718,14 +758,15 @@
                 // 等待 workspace 上下文就绪后再加载设备，避免先闪现本机设备。
                 if (typeof loadDevices === 'function') {
                     backgroundTasks.push((window.GmsWorkspace?.ready || Promise.resolve())
-                        .then(() => loadDevices(false))
+                        .then(() => { signal.throwIfAborted(); return loadDevices(false, {signal}); })
                         .catch(() => {}));
                 }
-                if (typeof loadTestSuites === 'function') backgroundTasks.push(loadTestSuites(false).catch(() => {}));
-                if (typeof checkInitialTestStatus === 'function') backgroundTasks.push(checkInitialTestStatus().catch(() => {}));
+                if (typeof loadTestSuites === 'function') backgroundTasks.push(loadTestSuites(false, {signal}).catch(() => {}));
+                if (typeof checkInitialTestStatus === 'function') backgroundTasks.push(checkInitialTestStatus(signal));
             }
             if (pageName === 'terminal') {
                 if (!await ensureTerminalElevation()) return;
+                signal.throwIfAborted();
                 // Load local xterm assets while fetching the host directory so
                 // the first terminal pane can open immediately afterwards. A
                 // local target does not depend on the cluster round trip, so
@@ -747,6 +788,7 @@
                     await terminalAssetsReady;
                     terminalHostsReady.catch(() => {});
                 }
+                signal.throwIfAborted();
                 const pendingCommand = window.gmsReadPrivateStorage('pending_terminal_command', true);
                 const commandSource = window.gmsReadPrivateStorage('command_source', true);
 
@@ -784,13 +826,13 @@
             }
 
             if (pageName === 'users') {
-                const savedUsersView = sessionStorage.getItem('gms_users_view');
+                const savedUsersView = window.gmsPrivateSessionStorage.getItem('gms_users_view');
                 if (window.agentAccessPanelIsOpen?.()) {
                     stopUsersAutoRefresh();
-                    agentAccessReload();
+                    void startBackgroundTask(() => agentAccessReload());
                 } else if (window.sdkConfigPanelIsOpen?.()) {
                     stopUsersAutoRefresh();
-                    sdkConfigLoadSources();
+                    void startBackgroundTask(() => sdkConfigLoadSources());
                 } else if ((savedUsersView === 'agent' || savedUsersView === 'sdk')
                         && typeof usersViewSwitch === 'function'
                         && (agentAccessIsAdmin() || state.elevated)) {
@@ -801,7 +843,7 @@
                     // 未提权时 loadUsersList 会等待交互式提权弹框，
                     // 不能阻塞页面初始化的完成语义：定时器立即启动，
                     // 加载（含提权流程）在后台继续，tick 内部有守卫。
-                    loadUsersList();
+                    void startBackgroundTask(() => loadUsersList(false, {signal}));
                     startUsersAutoRefresh();
                 }
             } else {
@@ -809,21 +851,17 @@
             }
 
             if (pageName === 'security-audit') {
-                if (!securityAuditState.loaded) await loadSecurityAudit(true);
-                const savedAuditView = sessionStorage.getItem('gms_audit_view');
-                if (savedAuditView === 'retention') sessionStorage.removeItem('gms_audit_view');
-                if (typeof switchSecurityAuditView === 'function'
-                        && (['outbox', 'disk'].includes(savedAuditView) && state.elevated)) {
-                    // F5 恢复「历史邮件 / 磁盘审计」视图；未提权时保留日志授权提示。
-                    await switchSecurityAuditView(savedAuditView);
-                }
+                const savedAuditView = window.gmsPrivateSessionStorage.getItem('gms_audit_view');
+                const view = ['outbox', 'disk'].includes(savedAuditView) && state.elevated
+                    ? savedAuditView : 'logs';
+                await switchSecurityAuditView(view);
             }
             if (pageName === 'devices') {
-                await loadDevicesManagement();
-                if (currentPage === 'devices' && !aoaViewIsOpen()
-                        && sessionStorage.getItem('gms_devices_view') === 'aoa'
+                if (!aoaViewIsOpen() && window.gmsPrivateSessionStorage.getItem('gms_devices_view') === 'aoa'
                         && typeof aoaViewToggle === 'function') {
                     await aoaViewToggle(true);
+                } else {
+                    await loadDevicesManagement({signal});
                 }
             } else {
                 stopDevicesAutoRefresh();
@@ -839,20 +877,26 @@
             if (pageName === 'test-suites') {
                 await initTestSuiteBrowserPage(signal);
             }
+            if (pageName === 'report-analysis') {
+                initReportAnalysis();
+                resumeReportAnalysisClock();
+                window.GmsPageLifecycle.onDispose(pageName, pauseReportAnalysisClock);
+            }
             if (pageName === 'apk-analysis') {
                 if (typeof window.initApkAnalysisPage === 'function') await window.initApkAnalysisPage();
             }
             if (pageName === 'terminal' && terminalInitialized && terminal && window.gmsReadPrivateStorage('pending_terminal_command', true)) {
                 setTimeout(() => {
-                    terminal.focus();
+                    if (!signal.aborted && currentPage === 'terminal') terminal?.focus();
                 }, 100);
             }
             if (pageName === 'desktop') {
                 if (!await ensureTerminalElevation(false, '打开主机桌面', '主机桌面')) return;
+                signal.throwIfAborted();
                 await ensureDesktopInitialized();
             }
             if (pageName === 'websites') {
-                await loadToolsList();
+                await loadToolsList(signal);
             }
             if (pageName === 'tools') {
                 await ut_loadToolsList();
@@ -894,9 +938,12 @@
 
             // 显示目标页面
             pageEl.classList.add('active');
+            // Non-embedded pages already have their fixed layout in the shell.
+            // data-init-state remains the independent business initialization status.
+            if (!pageEl.querySelector('.embedded-frame-shell')) pageEl.dataset.layoutState = 'ready';
             ensureLazyFrameLoaded(pageName);
             window.GmsWorkspace?.setActivePage(pageName);
-            window.GmsWorkspace?.update({origin_page: pageName}, {source: 'navigation'});
+            window.GmsWorkspace?.update({origin_page: pageName}, {source: 'navigation', persist: !options.initial});
             window.GmsWorkspace?.postToFrame(pageName);
             if (document.readyState !== 'complete') {
                 window.__shellPageSwitchedBeforeLoad = true;
@@ -915,7 +962,11 @@
 
             // 动态更新页面标题
             document.title = PAGE_TITLES[pageName] || 'GMS远程测试';
-            if (state.authReady && typeof recordSecurityPageView === 'function') {
+            if (options.initial) {
+                runAfterAuthReady(() => {
+                    if (currentPage === pageName && typeof recordSecurityPageView === 'function') recordSecurityPageView(pageName);
+                });
+            } else if (state.authReady && typeof recordSecurityPageView === 'function') {
                 recordSecurityPageView(pageName);
             }
 

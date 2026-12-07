@@ -6,8 +6,35 @@
     --ui-page-edge: 8px;
     --ui-control-height: 32px;
     --ui-control-height-dense: 28px;
+    /* Content geometry is independent of the outer control height. */
+    --ui-field-inset: 8px;
+    --ui-field-inset-compact: 4px;
+    /* Test workspace is the reference for every visible single-select label. */
+    --ui-select-leading-inset: 4px;
+    /* Header Worker selector: room for controller name and picker/check icons. */
+    --ui-header-host-select-width: 200px;
+    --ui-short-filter-select-width: 112px; /* Five CJK characters plus picker/checkmark */
+    --ui-native-select-inset: 4px; /* Legacy native picker label inset */
+    --ui-content-inset: 8px; /* Log, file preview and terminal content surface */
+    --ui-select-option-height: var(--ui-control-height-dense);
+    --ui-field-multiline-padding-block: 6px;
+    --ui-button-inset: 10px;
+    --ui-button-inset-compact: 6px;
+    --ui-control-icon-gap-compact: 3px;
+    --ui-control-line-height: 1.4;
+    --ui-control-icon-gap: 6px;
+    --ui-control-icon-size: 16px;
+    --ui-status-height: 24px;
+    --ui-status-padding-block: 2px;
+    --ui-status-padding-inline: 6px;
     --ui-workspace-toolbar-height: 36px;
     --ui-workspace-navigation-width: 250px;
+    --ui-compact-list-item-height: 44px;
+    --ui-compact-list-inset: var(--ui-spacing-xs);
+    --ui-compact-list-item-inline-inset: 6px;
+    --ui-compact-list-gap: var(--ui-spacing-xs);
+    --ui-compact-list-content-gap: 6px;
+    --ui-compact-list-line-gap: 2px;
     --ui-workspace-aside-min: 305px;
     --ui-workspace-aside-max: 350px;
 
@@ -24,8 +51,7 @@
     /* AOA replay rows fit a 720p viewport: preserve their audited density. */
     --ui-aoa-command-button-height: 20px;
     --ui-aoa-command-editor-height: 22px;
-    --ui-tab-height: 42px; /* full workbench tab strip */
-    --ui-tab-height-narrow: 38px; /* narrow viewport tab strip */
+    --ui-tab-height: var(--ui-workspace-toolbar-height); /* shared 36px top row */
     --ui-touch-target-height: 40px;
     --ui-touch-target-danger-height: 44px;
     --ui-modal-header-height-dense: 50px;
@@ -59,13 +85,16 @@
     min-height: var(--ui-workspace-toolbar-height);
     padding: 3px var(--ui-spacing-sm);
 }
+/* Compact divided rows reserve the full height without consuming a border pixel. */
+.ui-workspace-toolbar.ui-workspace-divider:not(.ui-workspace-toolbar--filter) {
+    padding-block: calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2);
+}
 /* Single-row workspace footers share the compact toolbar geometry. */
 .ui-workspace-footer {
     height: var(--ui-workspace-toolbar-height);
     border-top: 1px solid var(--border-color);
     color: var(--text-secondary);
 }
-.ui-workspace-footer--fill > .ui-workspace-control { flex: 1 1 0; min-width: 0; }
 .ui-workspace-footer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-workspace-toolbar .ui-workspace-control,
 .ui-control.ui-control--dense {
@@ -73,20 +102,31 @@
     height: var(--ui-control-height-dense);
     min-height: var(--ui-control-height-dense);
     max-height: var(--ui-control-height-dense);
-    padding-block: 2px;
+    padding-block: 0;
     margin-block: 0;
 }
 .ui-toolbar > :is(button,.btn-xs,.btn-xxs,.btn-small),
 .ui-control:is(button,select) { white-space: nowrap; }
 
-/* Standalone search, filter and action bars share the same compact frame.
-   Heading bars retain the existing 28px controls. */
+/* One desktop search/filter/action role: 28px controls in a 36px row.
+   Ordinary form controls retain their independent 32px role. */
 .ui-workspace-toolbar.ui-workspace-toolbar--filter {
-    --ui-filter-control-height: var(--ui-control-height);
+    --ui-filter-control-height: var(--ui-control-height-dense);
     min-height: calc(var(--ui-filter-control-height) + 2 * var(--ui-spacing-xs));
     min-width: 0;
     padding: var(--ui-spacing-xs) var(--ui-spacing-sm);
     flex-wrap: wrap;
+}
+/* A 1px frame on either the toolbar or its parent counts toward 36px.
+   Use minimum height, not clipping, so wrapped rows and progress can grow. */
+@media (min-width: 561px) {
+    .ui-workspace-toolbar.ui-workspace-toolbar--filter.ui-panel-frame,
+    .ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter {
+        padding-block: calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2 - 1px);
+    }
+    .ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter {
+        min-height: calc(var(--ui-workspace-toolbar-height) - 2px);
+    }
 }
 .ui-toolbar-fields, .ui-toolbar-actions {
     display: flex;
@@ -116,8 +156,8 @@
 .ui-workspace-toolbar--filter > button,
 .ui-workspace-toolbar--filter .ui-toolbar-actions > button { flex-shrink: 0; white-space: nowrap; }
 .ui-search-field { position: relative; display: flex; align-items: center; flex: 1 1 180px; min-width: 0; }
-.ui-search-field > .ui-icon { position: absolute; left: 9px; width: 16px; height: 16px; color: var(--text-muted); pointer-events: none; }
-.ui-search-field > :is(input.combo-box, input.entry-field) { width: 100%; min-width: 0; padding-inline-start: 30px; }
+.ui-search-field > .ui-icon { position: absolute; inset-inline-start: calc(var(--ui-field-inset) + 1px); width: var(--ui-control-icon-size); height: var(--ui-control-icon-size); color: var(--text-muted); pointer-events: none; }
+.ui-search-field > :is(input.combo-box, input.entry-field) { width: 100%; min-width: 0; padding-inline-start: calc(var(--ui-field-inset) + var(--ui-control-icon-size) + var(--ui-control-icon-gap)); }
 @media (max-width: 800px) {
     .ui-toolbar-select--regular { flex: 1 1 140px; }
     .ui-toolbar-search--grow { flex-basis: 100%; }
@@ -195,4 +235,12 @@ table.ui-detail-table > tbody > tr > :is(th, td) {
 .page-content.container {
     box-sizing: border-box;
     padding: var(--ui-page-edge);
+}
+
+/* Shell owns the inline and bottom perimeter of every navigation iframe.
+   The child owns only the gap below its own tab/header row.
+   Standalone workspaces retain the ordinary 8px perimeter. */
+.ui-embedded-workspace .ui-page-edge {
+    padding-inline: 0;
+    padding-block-end: 0;
 }

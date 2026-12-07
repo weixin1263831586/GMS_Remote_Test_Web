@@ -13,6 +13,16 @@ import time
 from pathlib import Path
 from typing import Any
 
+from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.processes import settle_reader_future, start_async_process, terminate_process_tree
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    register_task_kind,
+    task_identity,
+    validate_transition,
+)
+
 from . import runtime
 from .suite_archives import extract_archive_local_with_progress
 from .suite_download_security import (
@@ -23,8 +33,32 @@ from .suite_download_security import (
 )
 
 
+SUITE_TRANSFER = register_task_kind(TaskKindContract(
+    kind="suite_transfer",
+    transitions={
+        "queued": {"downloading", "extracting", "recovering", "completed", "error", "interrupted"},
+        "downloading": {"downloading", "recovering", "completed", "error"},
+        "extracting": {"extracting", "completed", "error", "interrupted"},
+        "recovering": {"recovering", "downloading", "completed", "error"},
+    },
+    phases={
+        "queued": TaskPhase.QUEUED,
+        "downloading": TaskPhase.RUNNING,
+        "extracting": TaskPhase.RUNNING,
+        "recovering": TaskPhase.QUEUED,
+        "completed": TaskPhase.SUCCEEDED,
+        "error": TaskPhase.FAILED,
+        "interrupted": TaskPhase.FAILED,
+    },
+    terminal=frozenset({"completed", "error", "interrupted"}),
+    resumable=frozenset({"queued", "downloading", "recovering"}),
+    progress_field="progress",
+    owner_required=True,
+))
+
+
 class SuiteTaskStore:
-    ACTIVE_STATES = {"queued", "downloading", "extracting", "recovering"}
+    ACTIVE_STATES = frozenset(SUITE_TRANSFER.transitions)
 
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
@@ -33,8 +67,7 @@ class SuiteTaskStore:
         self._initialize()
 
     def _initialize(self) -> None:
-        with self._schema_lock, self._open_connection() as connection:
-            connection.execute("PRAGMA journal_mode=WAL")
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as connection:
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS suite_tasks (
@@ -56,10 +89,7 @@ class SuiteTaskStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.db_path, timeout=30)
-        connection.execute("PRAGMA busy_timeout=30000")
-        connection.row_factory = sqlite3.Row
-        return connection
+        return open_write_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         connection = self._open_connection()
@@ -78,16 +108,16 @@ class SuiteTaskStore:
         return json.loads(str(row["payload_json"])) if row else None
 
     def create(self, task: dict[str, Any]) -> None:
-        owner_id = str(task.get("owner_id") or "").strip()
-        task_id = str(task.get("task_id") or "").strip()
+        identity = task_identity("suite_transfer", task)
+        task_id, owner_id = identity.task_id, identity.owner_id
         kind = str(task.get("kind") or "").strip()
-        if not owner_id or not task_id or kind not in {"download", "extract"}:
-            raise ValueError("suite task_id, owner_id and kind are required")
+        if kind not in {"download", "extract"}:
+            raise ValueError("suite transfer kind must be download or extract")
         created_at = float(task.get("created_at") or time.time())
-        payload = dict(task)
+        payload = {**task, "task_id": task_id, "owner_id": owner_id, "kind": kind}
         payload["created_at"] = created_at
         payload["updated_at"] = float(payload.get("updated_at") or created_at)
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             connection.execute(
                 """INSERT INTO suite_tasks
                        (task_id, owner_id, kind, status, created_at,
@@ -105,7 +135,7 @@ class SuiteTaskStore:
             )
 
     def update(self, task_id: str, **updates: Any) -> dict[str, Any] | None:
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT payload_json FROM suite_tasks WHERE task_id=?", (task_id,)
@@ -114,6 +144,11 @@ class SuiteTaskStore:
             if task is None:
                 connection.rollback()
                 return None
+            current = str(task.get("status") or "queued")
+            if current in SUITE_TRANSFER.terminal or (
+                "status" in updates and not validate_transition("suite_transfer", current, updates["status"])
+            ):
+                return task
             task.update(updates)
             task["updated_at"] = time.time()
             connection.execute(
@@ -130,7 +165,7 @@ class SuiteTaskStore:
         return task
 
     def get(self, task_id: str, owner_id: str) -> dict[str, Any] | None:
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             row = connection.execute(
                 """SELECT payload_json FROM suite_tasks
                    WHERE task_id=? AND owner_id=?""",
@@ -140,7 +175,7 @@ class SuiteTaskStore:
 
     def list_active(self) -> list[dict[str, Any]]:
         placeholders = ",".join("?" for _ in self.ACTIVE_STATES)
-        with self._connect() as connection:
+        with sqlite_transaction(self._connect()) as connection:
             rows = connection.execute(
                 f"""SELECT payload_json FROM suite_tasks
                     WHERE status IN ({placeholders}) ORDER BY created_at""",
@@ -157,12 +192,14 @@ class SuiteTaskStore:
         return None
 
     def delete_finished_before(self, cutoff: float) -> int:
-        with self._connect() as connection:
+        terminal = tuple(sorted(SUITE_TRANSFER.terminal))
+        placeholders = ",".join("?" for _ in terminal)
+        with sqlite_transaction(self._connect()) as connection:
             cursor = connection.execute(
-                """DELETE FROM suite_tasks
-                   WHERE status IN ('completed', 'error', 'interrupted')
+                f"""DELETE FROM suite_tasks
+                   WHERE status IN ({placeholders})
                      AND updated_at < ?""",
-                (float(cutoff),),
+                (*terminal, float(cutoff)),
             )
         return int(cursor.rowcount)
 
@@ -226,7 +263,7 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
 
     process = None
     try:
-        process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        process = await start_async_process(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         buffer = ""
         while True:
             chunk = await process.stderr.read(4096)
@@ -272,12 +309,11 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
         update_suite_task(task_id, status="completed", progress=100, downloaded_size=file_size, archive_path=archive_path, speed_bps=0, message=f"Download complete: {filename}")
     except asyncio.CancelledError:
         if process and process.returncode is None:
-            process.terminate()
+            draining = asyncio.create_task(process.communicate())
             try:
-                await asyncio.wait_for(process.wait(), timeout=5)
-            except asyncio.TimeoutError:
-                process.kill()
-                await process.wait()
+                await terminate_process_tree(process)
+            finally:
+                await settle_reader_future(draining)
         update_suite_task(
             task_id,
             status="recovering",
@@ -287,8 +323,11 @@ async def run_suite_download_task(task_id: str, url: str, archive_path: str):
         raise
     except Exception as e:
         if process and process.returncode is None:
-            process.kill()
-            await process.wait()
+            draining = asyncio.create_task(process.communicate())
+            try:
+                await terminate_process_tree(process, grace=0.1)
+            finally:
+                await settle_reader_future(draining)
         # 任务 error 会随任务状态接口回传给所有者：原文只进日志。
         logger.error(f"[Suite Download] Failed: {e}", exc_info=True)
         update_suite_task(

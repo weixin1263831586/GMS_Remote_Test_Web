@@ -20,6 +20,7 @@ from features.devices import (
     usbip_source_host_for_device,
 )
 from foundation.error_model import ApiError
+from foundation.websocket_registry import has_notification_target
 
 from . import runtime
 
@@ -376,7 +377,7 @@ def partition_devices_by_flash_state(
 
 
 async def notify_skipped_devices(client_id: str, offline: list[str]) -> None:
-    if not offline or client_id not in runtime.global_state.websocket_connections:
+    if not offline or not has_notification_target(runtime.global_state, client_id):
         return
     with contextlib.suppress(Exception):
         await runtime.safe_websocket_send(client_id, {

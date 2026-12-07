@@ -11,6 +11,8 @@ import hashlib
 import subprocess
 from typing import Any
 
+from foundation.processes import run_checked_command
+
 from .source_git_search import grep_matches
 from .source_provider_contract import (
     _COMMIT_RE,
@@ -143,16 +145,16 @@ class LocalGitProvider:
 
     def _blob(self, commit: str, path: str) -> bytes | None:
         try:
-            completed = subprocess.run(
+            completed = run_checked_command(
                 ["git", "-C", self.config.repo_root, "show", f"{commit}:{path}"],
-                capture_output=True,
                 timeout=GIT_TIMEOUT_SECONDS,
+                text=False,
             )
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
             return None
-        if completed.returncode != 0:
+        if completed.code != 0:
             return None
-        blob = completed.stdout
+        blob = completed.stdout_bytes
         if len(blob) > MAX_BLOB_BYTES:
             return None
         return blob

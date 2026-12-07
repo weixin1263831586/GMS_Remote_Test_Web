@@ -39,3 +39,18 @@
 - 新增 SSH 调用必须 import foundation 执行层并适配其结果对象（`result.ok` / `result.code` / `result.stdout` / `result.stderr`）；偶尔需要 raw channel 语义时必须显式登记白名单并写明理由，否则 CI 失败。
 - 执行器成为平台 SSH 行为的单点：对超时、编码、PTY 行为的修改会影响所有 Feature，需要回归测试（`features/system/tests/test_ssh_executor.py` 等）。
 - Build Template 与 Shell Boundary 的参数约束（`trusted_shell_fragment` 必须 `pattern` 或 `choices`）成为安全契约的一部分，修改这些机制属于高危变更。
+
+## Connection lease boundary
+
+All Paramiko client creation goes through `foundation/ssh_connection.py`.
+The synchronous manager, device-host adapter and asynchronous command facade
+share `foundation/ssh_pool.py`: exclusive checkout, bounded idle leases,
+credential/authorization scope and host-key file version, expiry and shutdown.
+The controller's configured machine credentials retain a machine scope;
+interactive terminal and credential-verification flows use fresh connections.
+The command executor remains the only business command execution boundary.
+
+SFTP construction is centralized in `open_sftp_channel` and
+`sftp_session` in the connection boundary. Streaming consumers retain
+ownership until their response finishes; synchronous operations may scope
+channel ownership. PTY acquisition uses cancellation-aware cleanup.

@@ -20,8 +20,24 @@ function syncAutomationWorkspaceSelection(extra = {}) {
     });
 }
 
-async function applyAutomationWorkspaceContext(next, navigate = false) {
+function restoreAtsDeviceSelection() {
+    const worker = atsWorkspaceContext.scope_mode === 'cluster'
+        ? (atsWorkspaceContext.worker_id || atsLocalWorkerId) : atsLocalWorkerId;
+    const selected = new Set(worker === selectedWorkerId()
+        ? (atsWorkspaceContext.device_ids || []).map(workspaceDeviceSerial) : []);
+    document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
+        input.checked = !input.disabled && selected.has(workspaceDeviceSerial(input.value));
+    });
+}
+
+let contextReadSignal = null;
+async function applyAutomationWorkspaceContext(next, navigate = false, {signal} = {}) {
     atsWorkspaceContext = {...atsWorkspaceContext, ...(next || {})};
+    return withAtsRead('workspace-context', signal, currentSignal => readAutomationWorkspaceContext(navigate, currentSignal));
+}
+
+async function readAutomationWorkspaceContext(navigate, signal) {
+    contextReadSignal = signal;
     applyingWorkspaceContext = true;
     try {
         const worker = atsWorkspaceContext.scope_mode === 'cluster'
@@ -34,30 +50,31 @@ async function applyAutomationWorkspaceContext(next, navigate = false) {
             const changed = workerSelect.value !== worker;
             workerSelect.value = worker;
             if (changed) {
-                await loadTestSuitesForAutomation();
-                await loadDevices(false);
+                if (await loadTestSuitesForAutomation({signal}) === false || signal.aborted) return false;
+                if (await loadDevices(false, {signal}) === false || signal.aborted) return false;
             }
         }
         if (atsWorkspaceContext.suite_path) {
             setSelectValue('automation-test-suite', atsWorkspaceContext.suite_path);
         }
-        const selected = new Set((atsWorkspaceContext.device_ids || []).map(workspaceDeviceSerial));
-        document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
-            input.checked = !input.disabled && selected.has(workspaceDeviceSerial(input.value));
-        });
+        restoreAtsDeviceSelection();
         if (atsWorkspaceContext.gerrit_change_id) {
             if (qs('dryrun-change-id')) qs('dryrun-change-id').value = atsWorkspaceContext.gerrit_change_id;
             if (qs('dryrun-patchset')) qs('dryrun-patchset').value = atsWorkspaceContext.gerrit_patchset || '';
         }
         if (navigate && atsWorkspaceContext.automation_run_id) {
-            await loadRuns();
+            await loadRuns({signal});
+            if (signal.aborted) return false;
             if (atsRuns.some(run => run.id === atsWorkspaceContext.automation_run_id)) {
                 await loadEvents(atsWorkspaceContext.automation_run_id);
             }
         }
         updateStepIndicators();
     } finally {
-        applyingWorkspaceContext = false;
+        if (contextReadSignal === signal) {
+            contextReadSignal = null;
+            applyingWorkspaceContext = false;
+        }
     }
 }
 
@@ -65,24 +82,28 @@ function selectedWorkerId() {
     return qs('automation-worker')?.value || atsLocalWorkerId;
 }
 
-async function loadClusterWorkers() {
+async function loadClusterWorkers({signal} = {}) {
+    return withAtsRead('workers', signal, readClusterWorkers);
+}
+
+async function readClusterWorkers(signal) {
     const select = qs('automation-worker');
     if (!select) return;
     try {
-        const statusResponse = await fetch('/api/cluster/status', {cache: 'no-store'});
-        const status = await statusResponse.json();
+        const status = await window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store', signal});
+        if (signal.aborted) return false;
         atsLocalWorkerId = String(status.local_worker_id || atsLocalWorkerId);
         const contextWorker = atsWorkspaceContext.scope_mode === 'cluster'
             ? atsWorkspaceContext.worker_id : atsLocalWorkerId;
         const previous = contextWorker || select.value || atsLocalWorkerId;
-        if (!statusResponse.ok || !status.enabled) {
+        if (!status.enabled) {
             select.innerHTML = `<option value="${esc(atsLocalWorkerId)}">Controller / Local Worker（需启用集群 Agent）</option>`;
             select.disabled = true;
             select.title = 'GMS ATS 使用持久化任务队列，请先启用集群能力和 Worker Agent';
             return;
         }
-        const response = await fetch('/api/cluster/workers', {cache: 'no-store'});
-        const payload = await response.json();
+        const payload = await window.GmsApi.requestJson('/api/cluster/workers', {cache: 'no-store', signal});
+        if (signal.aborted) return false;
         const workers = payload.workers || [];
         const workerAvailability = worker => {
             if (worker.status === 'draining') return '停止派发';
@@ -115,8 +136,10 @@ async function loadClusterWorkers() {
         const selected = eligible.find(worker => worker.id === previous) || eligible[0];
         if (selected) select.value = selected.id;
     } catch (_) {
+        if (signal.aborted) return false;
         select.innerHTML = `<option value="${esc(atsLocalWorkerId)}">Controller / Local Worker</option>`;
         select.disabled = true;
-    } finally { refreshHistoryFilterOptions(); }
+        return false;
+    } finally { if (!signal.aborted) refreshHistoryFilterOptions(); }
 }
 

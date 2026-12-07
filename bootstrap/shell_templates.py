@@ -8,7 +8,8 @@ from pathlib import Path
 from jinja2 import FileSystemLoader, TemplateNotFound, TemplateSyntaxError, meta, nodes
 from starlette.templating import Jinja2Templates
 
-from bootstrap.shell_assets import ShellAssetVersioner, ShellRuntimeBundle, ShellStylesBundle
+from bootstrap.shell_assets import ShellRuntimeBundle, ShellStylesBundle
+from foundation.browser_assets import StaticAssetVersioner
 
 
 _INCLUDE = re.compile(r"{%\s*include\s+(['\"])([^'\"]+)\1\s*%}")
@@ -106,7 +107,7 @@ def create_shell_templates(
     templates.style_bundle = ShellStylesBundle(static_directory) if build_assets else None
     templates.env.loader = ShellTemplateLoader(
         directory, runtime_bundle=templates.runtime_bundle, style_bundle=templates.style_bundle,
-        asset_versioner=ShellAssetVersioner(static_directory) if build_assets else None,
+        asset_versioner=StaticAssetVersioner(static_directory) if build_assets else None,
     )
     # Deployed source is immutable for the lifetime of a process. Development
     # still reloads changes in any fragment, including nested includes.

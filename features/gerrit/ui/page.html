@@ -4,8 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gerrit 看板</title>
-  <script src="/static/js/utils.js?v=20261202-modal-residue-final"></script>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
+  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
   <style>
     :root { color-scheme: dark; --bg:var(--dark-bg); --panel:var(--card-bg); --panel2:var(--light-bg); --border:var(--border-color); --text:var(--text-primary); --muted:var(--text-secondary); --primary:var(--primary-color); --ok:var(--success-color); --warn:var(--warning-color); --bad:var(--danger-color); --surface:var(--light-bg); --accent:var(--lighter-bg); }
     * { box-sizing:border-box; }
@@ -22,6 +21,12 @@
     #owner { width:clamp(180px, 18vw, 260px); min-width:180px; }
     .tab-content { display:none; }
     .tab-content.active { display:block; }
+    /* 首帧页签由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
+       避免 HTML 默认的个人看板先闪一下；page.js 切换后删除该属性。 */
+    html[data-gerrit-initial-tab] .tab-content { display:none !important; }
+    html[data-gerrit-initial-tab="personal"] #tab-personal,
+    html[data-gerrit-initial-tab="department"] #tab-department,
+    html[data-gerrit-initial-tab="query"] #tab-query { display:block !important; }
     .stats-grid { grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); }
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
@@ -85,21 +90,18 @@
 :where(table) tbody tr:hover { background: color-mix(in srgb, var(--primary) 5%, var(--panel)); }
 
 </style>
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261203-action-icons">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
-<script src="/static/js/password-controls.js?v=20261202-modal-residue-final" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261203-redmine-modal">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
-<script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
-<script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final"></script>
-  <script src="/static/js/dialog-prompts.js?v=20261202-modal-residue-final"></script>
-<script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">
+<link rel="stylesheet" href="/static/css/loading-orbit.css?v=6a07290aa46e">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
+<link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
+<script src="/static/js/password-controls.js?v=3e79274f7905" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ad791225362c">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
+<script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
+    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
 </head>
 <body>
 <header class="workspace-header">
@@ -123,7 +125,15 @@
       <button class="ui-icon-button" data-click="showSettings" title="设置" aria-label="设置"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#settings"></use></svg></button>
     </div>
   </div>
+  <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧页签；page.js 复用同一结果。 -->
+  <script src="/gerrit-dashboard/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
+<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" data-embedded-header></script>
+<script src="/static/js/utils.js?v=21d0f4ebab7a"></script>
+<script src="/static/js/toast.js?v=85469d097bf4"></script>
+<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
+<script src="/static/js/dialog-prompts.js?v=ff25eeb0b9ed"></script>
+<script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee"></script>
 <div id="connBanner" class="conn-banner">
   <div class="conn-msg">
     <div id="connMsg"></div>
@@ -228,10 +238,9 @@
     <div class="modal-body modal-grid" id="routeCheckBody"><div class="muted">正在探测 Gerrit 服务器可达性…</div></div>
   </div>
 </div>
-<script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20261202-modal-residue-final"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20261202-modal-residue-final"></script>
-<script src="/gerrit-dashboard/render.js?v=20261202-explicit-time"></script>
-<script src="/gerrit-dashboard/page.js?v=20261126-query-auth-status"></script>
+<script src="/static/js/shell/act-bridge.js?v=c144ccedfe3a" defer></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=c8e02319321d"></script>
+<script src="/gerrit-dashboard/render.js?v=20261204-lifecycle-closure"></script>
+<script src="/gerrit-dashboard/page.js?v=20261204-first-tab-paint"></script>
 </body>
 </html>

@@ -25,7 +25,7 @@ def test_source_ssh_uses_configured_host_port_and_strict_host_keys():
     with (
         patch.object(source_flash.runtime, "config_manager", config),
         patch("paramiko.SSHClient") as factory,
-        patch.object(source_flash, "configure_strict_host_keys") as strict,
+        patch("foundation.ssh_connection.configure_strict_host_keys") as strict,
     ):
         client = source_flash.open_windows_ssh("tester@source-host:2222")
     config.find_device_host_password.assert_called_once_with("tester@source-host:2222")
@@ -33,6 +33,7 @@ def test_source_ssh_uses_configured_host_port_and_strict_host_keys():
     strict.assert_called_once_with(client)
     client.connect.assert_called_once_with(
         "source-host", port=2222, username="tester", password="fixture", timeout=15,
+        banner_timeout=15, auth_timeout=15, allow_agent=False, look_for_keys=False,
     )
 
 

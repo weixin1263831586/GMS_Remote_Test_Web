@@ -55,6 +55,13 @@ class SuiteTaskStoreTests(unittest.TestCase):
         )
         self.assertIsNone(self.store.get("task-1", "owner-1"))
 
+    def test_late_transfer_callback_cannot_change_a_terminal_row(self) -> None:
+        self.store.create(self.task())
+        self.store.update("task-1", status="downloading", progress=30.1)
+        self.store.update("task-1", status="completed", progress=100)
+        updated = self.store.update("task-1", status="recovering", progress=0)
+        self.assertEqual((updated["status"], updated["progress"]), ("completed", 100))
+
     def test_active_archive_lookup_does_not_disclose_owner_in_api_layer(self) -> None:
         self.store.create(self.task())
         found = self.store.find_active_download("/srv/suites/cts.zip")

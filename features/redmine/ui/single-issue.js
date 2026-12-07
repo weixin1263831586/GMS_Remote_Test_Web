@@ -768,9 +768,7 @@ async function loadSingleIssueDevices() {
     var oldValues = selectedSingleIssueDevices();
     picker.setAttribute('aria-busy', 'true');
     try {
-      var response = await fetch('/api/devices/list?force_refresh=true', {credentials: 'same-origin'});
-      if (!response.ok) throw new Error('设备列表读取失败（HTTP ' + response.status + '）');
-      var devices = await response.json();
+      var devices = await window.GmsApi.requestJson('/api/devices/list?force_refresh=true', {credentials: 'same-origin'});
       if (!Array.isArray(devices)) throw new Error('设备列表格式不正确');
       var options = devices.filter(function (device) {
         return device && device.protocol === 'adb' && device.status === 'online'

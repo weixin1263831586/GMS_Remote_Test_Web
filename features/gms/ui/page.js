@@ -4,7 +4,7 @@
     const allTabs = [...monitorTabs, ...issueTabs];
     let initialTab = new URLSearchParams(window.location.search).get('tab') || '';
     if (!allTabs.includes(initialTab)) {
-      try { initialTab = window.sessionStorage.getItem(TAB_STORAGE_KEY) || ''; } catch (_) { initialTab = ''; }
+      initialTab = window.gmsReadPrivateStorage(TAB_STORAGE_KEY, true) || '';
     }
     let tab = allTabs.includes(initialTab) ? initialTab : 'changes';
     let globalSearchActive = false;
@@ -12,7 +12,7 @@
     const limit = 100;
     let total = 0;
     let queryGeneration = 0;
-    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const esc = escapeHtml;
     // External bulletin / suite URLs originate in indexed upstream documents.
     // HTML escaping does not prevent javascript: or data: navigation.
     const safeExternalHref = value => {
@@ -70,16 +70,7 @@
     // 全局搜索（跨三类）统一聚合列规范，与 GMS Update Monitor 相同。
     const GLOBAL_HEADERS = ['类别', '标识', '摘要', '时间/发布', '操作'];
     const GLOBAL_WIDTHS = ['130px', '260px', '', '210px', '80px'];
-    async function fetchJson(url) {
-      const r = await fetch(url);
-      const data = await r.json();
-      if (!r.ok || !data.success) {
-        const error = new Error(data.error || 'HTTP ' + r.status);
-        error.status = r.status;
-        throw error;
-      }
-      return data;
-    }
+    const fetchJson = url => window.GmsApi.requestJson(url, {requireSuccess: true});
     function sectionBadgeText(text) {
       const badge = document.getElementById('section-badge');
       badge.textContent = text;
@@ -361,7 +352,7 @@
     }
     function rememberTab() {
       try {
-        window.sessionStorage.setItem(TAB_STORAGE_KEY, tab);
+        window.gmsWritePrivateStorage(TAB_STORAGE_KEY, tab, true);
       } catch (_) {}
     }
     function setTab(next) {
@@ -904,22 +895,9 @@
       updatePager();
 
     }
-    function showToast(message, type='info') {
-      const el = document.getElementById('toast');
-      if (!el) return;
-      el.textContent = message;
-      el.className = 'toast' + (type === 'error' ? ' error' : '');
-      el.style.display = 'block';
-      clearTimeout(showToast._timer);
-      showToast._timer = setTimeout(() => { el.style.display = 'none'; }, 3600);
-    }
     function notifyUser(title, message, level, data = {}) {
       level = level || 'info';
-      try {
-        if (window.parent && window.parent !== window) {
-          window.parent.postMessage({type:'gms-update-monitor-notification', title:title, message:message, level:level, data}, window.location.origin);
-        }
-      } catch (_) {}
+      window.publishWorkspaceNotification('gms-update-monitor-notification', title, message, level, data);
       showToast(title + (message ? ': ' + message : ''), level);
     }
     function startSuiteDownload(url) {
@@ -994,9 +972,14 @@
     }
 
     function updatePager() {
-      document.getElementById('pageinfo').textContent=total ? (offset+1)+'-'+Math.min(offset+limit,total)+' / '+total : '0 / 0';
-      document.querySelector('.pager [data-a0="-1"]').disabled=offset<=0;
-      document.querySelector('.pager [data-a0="1"]').disabled=offset+limit>=total;
+      renderPagerControls({
+        label: document.getElementById('pageinfo'),
+        previous: document.querySelector('.pager [data-a0="-1"]'),
+        next: document.querySelector('.pager [data-a0="1"]'),
+        canPrevious: offset > 0,
+        canNext: offset + limit < total,
+        text: total ? (offset + 1) + '-' + Math.min(offset + limit, total) + ' / ' + total : '0 / 0',
+      });
     }
     function page(delta) {
       if (globalSearchActive) return;

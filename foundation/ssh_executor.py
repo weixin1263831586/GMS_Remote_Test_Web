@@ -32,12 +32,15 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from threading import Event
 
 import paramiko
 
 from foundation.command_result import CommandResult
 from foundation.common_utils import CommonUtils
 from foundation.redaction import redact_sensitive_text
+from foundation.ssh_connection import acquire_ssh_async
+from foundation.tasks import run_owned_thread
 
 
 logger = logging.getLogger(__name__)
@@ -223,7 +226,10 @@ class SSHExecutor:
             if stderr_truncated:
                 stderr_text += _TRUNCATION_MARKER
             exit_code = channel.recv_exit_status()
-            return CommandResult(stdout=stdout_text, stderr=stderr_text, code=exit_code)
+            return CommandResult(
+                stdout=stdout_text, stderr=stderr_text, code=exit_code,
+                truncated=stdout_truncated or stderr_truncated,
+            )
         except Exception as e:
             logger.error(f"[SSH] Command execution error: {redact_sensitive_text(e)}")
             # 返回值与日志同纪律：异常原文可能内嵌凭据，出 SSH 边界前脱敏。
@@ -247,8 +253,10 @@ class SSHExecutor:
         input_text: str | None = None,
     ) -> CommandResult:
         """Non-blocking execution for async routes (thread offload)."""
-        return await asyncio.to_thread(
-            self.run, ssh, command, timeout, get_pty, None, input_text,
+        cancelled = Event()
+        return await run_owned_thread(
+            self.run, ssh, command, timeout, get_pty, cancelled.is_set, input_text,
+            cancel_event=cancelled,
         )
 
     async def run_stream(
@@ -275,11 +283,12 @@ class SSHExecutor:
         logger.info(f"[SSH] Executing command: {redact_sensitive_text(command)[:100]}")
         channel = None
         try:
-            _stdin, stdout, _stderr = await asyncio.to_thread(
+            _stdin, stdout, _stderr = await acquire_ssh_async(
                 ssh.exec_command,
                 command,
                 get_pty=get_pty,
                 timeout=timeout,
+                dispose=lambda streams: streams[1].channel.close(),
             )
             channel = stdout.channel
             stdout_capture = bytearray()
@@ -342,7 +351,7 @@ class SSHExecutor:
             while True:
                 made_progress = False
                 if channel.recv_ready():
-                    data = await asyncio.to_thread(channel.recv, _READ_CHUNK)
+                    data = await run_owned_thread(channel.recv, _READ_CHUNK)
                     if data:
                         stdout_pending, truncated = await consume_chunk(
                             data, stdout_pending, stdout_capture, "info",
@@ -356,7 +365,7 @@ class SSHExecutor:
                     if _cancel_requested():
                         raise RuntimeError("SSH command cancelled by caller")
                 if channel.recv_stderr_ready():
-                    data = await asyncio.to_thread(channel.recv_stderr, _READ_CHUNK)
+                    data = await run_owned_thread(channel.recv_stderr, _READ_CHUNK)
                     if data:
                         stderr_pending, truncated = await consume_chunk(
                             data, stderr_pending, stderr_capture, "error",
@@ -410,10 +419,11 @@ class SSHExecutor:
             stderr_text = captured_text(stderr_capture, stderr_truncated)
 
             # drain 完成后再取退出码，并移入线程避免阻塞事件循环。
-            exit_code = await asyncio.to_thread(channel.recv_exit_status)
+            exit_code = await run_owned_thread(channel.recv_exit_status)
             logger.info(f"[SSH] Command completed with exit code: {exit_code}")
             return CommandResult(
                 stdout=stdout_text, stderr=stderr_text, code=exit_code,
+                truncated=stdout_truncated or stderr_truncated,
             )
 
         except Exception as e:
@@ -433,7 +443,7 @@ class SSHExecutor:
             # 级别的远端取消协议。
             if channel is not None:
                 with suppress(Exception):
-                    await asyncio.to_thread(channel.close)
+                    await run_owned_thread(channel.close)
 
 
 # 全局执行器实例（无状态，可在同步与异步上下文共用）

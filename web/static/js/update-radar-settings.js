@@ -7,14 +7,18 @@
     const owner = () => window.ModalManager || window.EmbeddedModalController;
     const tasks = () => [...modal().querySelectorAll('[name="radar-task"]')];
     async function request(method, body) {
-        const response = await fetch('/api/gms-update-radar/settings', {method,
-            ...(body ? {headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {})});
-        const result = await response.json();
-        if (!response.ok || !result.success) {
-            throw new Error(response.status === 403 ? '仅管理员可修改雷达配置' : result.error
-                || (Array.isArray(result.detail) ? result.detail.map(item => item.msg).join('；') : '雷达设置请求失败'));
+        try {
+            const result = await window.GmsApi.requestJson('/api/gms-update-radar/settings', {
+                page: 'gms-update-radar',
+                method,
+                requireSuccess: true,
+                ...(body ? {headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {})
+            });
+            return result.data;
+        } catch (error) {
+            if (error.status === 403) error.message = '仅管理员可修改雷达配置';
+            throw error;
         }
-        return result.data;
     }
     function syncTasks() {
         const count = tasks().filter(task => task.checked).length;
@@ -43,9 +47,8 @@
         field('settings-save').disabled = false;
         owner().open(id);
         try {
-            const response = await fetch('/api/email/smtp');
-            const data = await response.json();
-            field('smtp-status').textContent = response.ok && data.data?.smtp_host
+            const data = await window.GmsApi.requestJson('/api/email/smtp');
+            field('smtp-status').textContent = data.data?.smtp_host
                 ? `复用全局 SMTP：${data.data.smtp_host}${data.data.enabled === false ? '（邮件总开关已关闭）' : ''}。配置入口：导航设置与使用帮助 → 系统配置 → 邮件发送方。`
                 : '尚未配置 SMTP：请在「导航设置与使用帮助 → 系统配置 → 邮件发送方」配置。扫描记录会独立保留。';
         } catch (_) { /* Optional SMTP status; settings remain editable. */ }

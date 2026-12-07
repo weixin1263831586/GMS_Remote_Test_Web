@@ -4,27 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GMS ATS</title>
-    <link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
+    <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
     <style>
 {{AUTOMATION_CSS}}
     </style>
-<link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
-<script src="/static/js/password-controls.js?v=20261202-modal-residue-final" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261203-redmine-modal">
-<link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261203-action-icons">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
-<script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
-<script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final"></script>
-  <script src="/static/js/dialog-prompts.js?v=20261202-modal-residue-final"></script>
-<script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">
+<link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
+<script src="/static/js/password-controls.js?v=3e79274f7905" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ad791225362c">
+<link rel="stylesheet" href="/static/css/loading-orbit.css?v=6a07290aa46e">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
+<script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
+    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
 </head>
-<body class="ui-standalone-controls" data-automation-ready="false">
+<body class="ui-standalone-controls">
     <main class="ats-shell">
 <header class="ats-toolbar workspace-header">
     <nav class="workflow-tabs workspace-tabs" role="tablist" aria-label="GMS ATS workflow">
@@ -37,9 +34,9 @@
         <button type="button" data-click="loadAll" data-busy-size="short">刷新</button>
         <button type="button" class="primary" data-workflow="create" data-click="switchWorkflowPane" data-a0="create">新建任务</button>
         <button type="button" id="ats-new-plan" class="primary" data-click="newTestPlan" hidden>新建计划</button>
-        <details class="ats-more-menu">
-            <summary class="ats-more-btn">更多</summary>
-            <div class="ats-more-dropdown">
+        <details class="ats-more-menu ui-more-menu">
+            <summary class="ats-more-btn ui-more-trigger">更多</summary>
+            <div class="ats-more-dropdown ui-more-dropdown">
                 <div id="ats-plan-menu" hidden><button type="button" data-click="openPlanImport">导入计划</button><button type="button" id="plan-export-selected" data-click="exportSelectedPlan" disabled>导出所选模板</button><button type="button" id="plan-bulk-pause" data-click="bulkPauseTestPlans" disabled>批量暂停所选</button><button type="button" id="plan-bulk-edit" data-click="openPlanBatchEditor" disabled>批量设置调度</button></div>
                 <button type="button" data-click="switchWorkflowPane" data-a0="build">独立构建任务</button>
                 <button type="button" data-click="pollGerrit">轮询 Gerrit</button>
@@ -47,7 +44,13 @@
             </div>
         </details>
     </div>
+  <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧面板；state.js 复用同一结果。 -->
+  <script src="/automation/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
+<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" data-embedded-header></script>
+<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
+<script src="/static/js/dialog-prompts.js?v=ff25eeb0b9ed"></script>
+<script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee"></script>
 
 <section class="workflow-surface ui-page-edge">
     <section id="workflow-pane-plans" class="workflow-pane" aria-hidden="true">
@@ -470,21 +473,20 @@
         </div>
     </aside>
 
-    <script src="/static/js/utils.js?v=20261202-modal-residue-final"></script>
-    <script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
-    <script src="/static/js/embedded-workspace.js?v=20261202-modal-residue-final"></script>
-    <script src="/automation/state.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/patch-utils.js"></script>
+    <script src="/static/js/utils.js?v=21d0f4ebab7a"></script>
+    <script src="/static/js/shell/act-bridge.js?v=c144ccedfe3a" defer></script>
+    <script src="/automation/state.js?v=20261204-first-tab-paint"></script>
+    <script src="/automation/patch-utils.js?v=20261204-lifecycle-retry"></script>
     <script src="/automation/view-restore.js"></script>
-    <script src="/automation/build-config.js?v=20261202-modal-final"></script>
-    <script src="/automation/devices.js?v=20261125-suite-options"></script>
+    <script src="/automation/build-config.js?v=20261203"></script>
+    <script src="/automation/devices.js?v=20261204-lifecycle-retry"></script>
     <script src="/automation/runs.js?v=20261201-ats-task-dialog"></script>
-    <script src="/automation/events.js"></script>
+    <script src="/automation/events.js?v=20261203"></script>
     <script src="/automation/build-jobs.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/run-launch.js?v=20261125-run-consolidation"></script>
     <script src="/automation/plans.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/ops-panel.js?v=20261201-ats-task-dialog"></script>
     <script src="/automation/trace.js?v=20261202-modal-final"></script>
-    <script src="/automation/page.js?v=20261202-modal-final"></script>
+    <script src="/automation/page.js?v=20261204-first-tab-paint"></script>
 </body>
 </html>

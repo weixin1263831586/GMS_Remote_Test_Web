@@ -8,8 +8,10 @@ import logging
 import os
 import re
 import shlex
-import time
 from typing import Any
+
+from foundation.cache import TTLCache
+from foundation.ssh_connection import acquire_ssh_async
 
 from . import runtime
 from .suites import get_default_suites_path, is_config_host_local
@@ -33,13 +35,16 @@ _FP_PROJECT_RE = re.compile(r'/(RK\d{4}(?:_\w+)?)', re.IGNORECASE)
 _PRODUCT_PROJECT_RE = re.compile(r'([Rr][Kk]\d{4}(?:_\w+)?)')
 
 # ---- Result cache ----
-# Caches parsed+enriched results per suite_path with a 120s TTL.
-# The cache is checked BEFORE launching tradefed (the expensive JVM
+# Parsed and enriched results per host-scoped key, held by the shared TTL
+# cache. The cache is checked BEFORE launching tradefed (the expensive JVM
 # startup), so repeat opens return instantly. For local hosts the key
 # also includes a lightweight result-dir probe (count + newest dir) so
 # that a genuinely new test result invalidates the cache immediately.
 _CACHE_TTL_SECONDS = 120
-_result_cache: dict[str, dict[str, Any]] = {}
+_CACHE_MAX_ENTRIES = 20
+_result_cache: TTLCache[str, dict[str, Any]] = TTLCache(
+    _CACHE_TTL_SECONDS, max_entries=_CACHE_MAX_ENTRIES,
+)
 
 
 def _local_results_meta(suite_path: str) -> tuple[int, str, int, int, int]:
@@ -93,24 +98,14 @@ def _build_cache_key(
 
 
 def _cache_get(key: str) -> dict[str, Any] | None:
-    entry = _result_cache.get(key)
-    if not entry:
-        return None
-    if time.monotonic() - entry["_ts"] > _CACHE_TTL_SECONDS:
-        _result_cache.pop(key, None)
-        return None
-    payload = entry.get("payload")
-    return copy.deepcopy(payload) if payload is not None else None
+    # Callers mutate the returned mapping; the cache never hands out its copy.
+    return copy.deepcopy(_result_cache.get(key))
 
 
 def _cache_put(key: str, payload: dict[str, Any]) -> None:
     cached_payload = copy.deepcopy(payload)
     cached_payload["cached"] = True
-    _result_cache[key] = {"payload": cached_payload, "_ts": time.monotonic()}
-    # Prevent unbounded growth: keep at most 20 entries.
-    if len(_result_cache) > 20:
-        oldest = min(_result_cache, key=lambda k: _result_cache[k]["_ts"])
-        _result_cache.pop(oldest, None)
+    _result_cache.set(key, cached_payload)
 
 
 def _extract_project(fingerprint: str) -> str:
@@ -303,7 +298,7 @@ async def collect_tradefed_results(
             execute_tradefed_command_local, suite_path, launcher
         )
     else:
-        ssh = await asyncio.to_thread(runtime.ssh_manager.get_connection, config)
+        ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
         if not ssh:
             return {"success": False, "status_code": 500, "error": "SSH connection failed"}
         try:
@@ -335,7 +330,7 @@ async def collect_tradefed_results(
         if is_local:
             _enrich_local_results(results, suite_path)
         else:
-            ssh2 = await asyncio.to_thread(runtime.ssh_manager.get_connection, config)
+            ssh2 = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
             try:
                 if ssh2:
                     _enrich_remote_results(results, ssh2, suite_path)

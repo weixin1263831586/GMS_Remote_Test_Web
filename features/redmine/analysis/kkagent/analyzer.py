@@ -9,7 +9,6 @@ import contextvars
 import functools
 import json
 import logging
-import os
 import pathlib
 import re
 import time
@@ -30,6 +29,7 @@ from features.kkagent import (
     terminate_process_tree,
 )
 from foundation.config import config_manager
+from foundation.processes import start_async_process
 
 from ...daily_brief.prompt import issue_result_schema_json, prompt_template_for
 from .claim_review import (
@@ -567,7 +567,7 @@ class KkAgentRedmineAnalyzer:
                 trace.status = trace.error_type = "policy_authorization_changed"
                 trace.error = "规范文件或模型授权已变更，请重新发起分析"
                 return trace, raw, False
-            process = await asyncio.create_subprocess_exec(
+            process = await start_async_process(
                 *command,
                 cwd=self.cwd,
                 stdout=asyncio.subprocess.PIPE,
@@ -575,7 +575,6 @@ class KkAgentRedmineAnalyzer:
                 env=env,
                 # 隔离于 Web/Worker 的进程组。宿主重启时只取消 Worker，
                 # 再由受控清理终止 kkagent 及其 MCP 子进程树。
-                start_new_session=os.name == "posix",
                 limit=STREAM_LINE_LIMIT_BYTES,
             )
         except FileNotFoundError:

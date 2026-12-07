@@ -275,8 +275,12 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("runPageInitializers(pageName, signal)", shell)
         self.assertIn("if (isApiRequestCancelled(error, signal))", shell)
         self.assertIn("initializePageSafely(pageName)", shell)
-        # 刷新恢复（boot）与页面切换共用同一初始化入口。
-        self.assertIn("initializePageSafely(targetPage)", shell)
+        # 首次呈现和刷新恢复经由 switchPage 进入同一初始化路径。
+        boot = read_text("web/static/js/shell/shell-main.js")
+        self.assertIn("switchPage(targetPage, null, {initial: true})", boot)
+        self.assertNotIn("initializePageSafely(", boot)
+        self.assertNotIn("dataset.lazyLoadedAt", shell)
+        self.assertIn("AbortSignal.any([context.controller.signal, documentSignal])", shell)
 
     def test_shell_stops_boot_when_navigation_bundle_is_unavailable(self):
         shell = read_shell_bundle()
@@ -583,10 +587,16 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("stage_only: '1'", firmware)
         self.assertIn("finalizeForm.append('finalize_upload', '1')", firmware)
         self.assertIn("if (uploadResult.staged)", firmware)
-        self.assertIn("return await new Promise((resolve, reject)", chunks)
+        # Chunks travel on the shared XHR transport (document lifetime, actor
+        # header, timeouts); a document/caller cancellation is never retried.
+        self.assertNotIn("new XMLHttpRequest()", chunks)
+        self.assertEqual(chunks.count("window.gmsCreateXhr()"), chunks.count("await window.gmsSendXhr("))
+        self.assertGreater(chunks.count("window.gmsCreateXhr()"), 0)
+        self.assertIn("if (signal.aborted || error?.name === 'AbortError')", chunks)
         self.assertIn("const uploadError = error instanceof Error", chunks)
         self.assertIn("formData.append('chunk_size', chunkSize)", chunks)
-        self.assertIn("chunk-upload.js?v=20260910-elev-recovery", shell)
+        # Cache tags are content digests (tools/scripts/maintenance/asset_revisions.py).
+        self.assertRegex(shell, r'/static/js/chunk-upload\.js\?v=[0-9a-f]{12}"')
         self.assertNotIn("普通固件烧写需要 ADB 设备", firmware)
         self.assertRegex(shell, r'/static/js/pages/firmware-burn\.js\?v=[^"\s]+')
         # 提权过期（403 elevation_required）时：分片不再整块重试，
@@ -652,6 +662,7 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         desktop_initializer = """if (pageName === 'desktop') {
                 if (!await ensureTerminalElevation(false, '打开主机桌面', '主机桌面')) return;
+                signal.throwIfAborted();
                 await ensureDesktopInitialized();"""
         self.assertIn(desktop_initializer, shell)
 
@@ -855,7 +866,8 @@ class FrontendIntegrityTests(unittest.TestCase):
 
         self.assertRegex(
             main_text,
-            r'<label data-multi-host-control[^>]*>主机\s*<select id="suite-worker-select"[^>]+disabled[^>]*>\s*<option value="">正在加载主机',
+            r'<label (?=[^>]*data-multi-host-control)[^>]*>主机\s*'
+            r'<select id="suite-worker-select"[^>]+disabled[^>]*>\s*<option value="">正在加载主机',
         )
         self.assertIn("_suiteWorkerSelectorPromise", navigation_text)
         self.assertRegex(main_text, r'<input type="url" id="gms-assistant-url"[^>]*autocomplete="off"')
@@ -895,7 +907,8 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("await loadTestSuites(true)", navigation_text)
         self.assertIn("setActionButtonBusy(button, true, '刷新中')", navigation_text)
         self.assertIn("setActionButtonBusy(button, false)", navigation_text)
-        self.assertIn("if (forceRefresh) return loadTestSuites(true)", navigation_text)
+        self.assertIn("if (forceRefresh || testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh, {signal})",
+                      navigation_text)
 
     def test_single_mode_hides_multi_host_controls_and_sidebar_has_descriptions(self):
         main_text = read_shell_bundle()
@@ -910,11 +923,11 @@ class FrontendIntegrityTests(unittest.TestCase):
         self.assertIn("workspace-scope-single", main_text)
         self.assertIn("body.workspace-scope-pending [data-multi-host-control]", main_text)
         self.assertIn(
-            "includeCluster\n                        ? fetch('/api/cluster/status'",
+            "includeCluster\n                        ? window.GmsApi.requestRaw('/api/cluster/status'",
             main_text,
         )
         self.assertIn(
-            "await mgmtLoadGroups();\n                // Group loading is another asynchronous boundary.",
+            "await mgmtLoadGroups(signal);\n                window.GmsApi.requireActiveRequest(signal);",
             main_text,
         )
         self.assertIn("workspace-scope-pending", main_text)
@@ -1030,8 +1043,10 @@ class FrontendIntegrityTests(unittest.TestCase):
     def test_automation_api_handles_non_json_errors_without_unhandled_promises(self):
         automation_text = read_text("features/automation/ui/page.js")
 
-        self.assertIn("const text = await resp.text()", automation_text)
-        self.assertIn("data = text ? JSON.parse(text) : {}", automation_text)
+        self.assertIn("window.GmsApi.requestJson(path", automation_text)
+        transport = read_text("web/static/js/browser-session.js")
+        self.assertIn("if (!(error instanceof SyntaxError)) throw error;", transport)
+        self.assertIn("throw responseError(response, null", transport)
         self.assertIn("loadRuns().catch(err => toast(err.message))", automation_text)
         self.assertIn("loadBuildJobs().catch(err => toast(err.message))", automation_text)
 
@@ -1123,8 +1138,20 @@ class FrontendIntegrityTests(unittest.TestCase):
             with self.subTest(path=path):
                 text = read_text(path)
                 self.assertIn("function notifyUser", text)
-                self.assertIn("postMessage", text)
-                self.assertIn("window.location.origin", text)
+                shared = read_text("web/static/js/toast.js")
+                if path == "features/redmine/ui/page.js":
+                    text += read_text("features/redmine/ui/core.js")
+                    self.assertIn("showDashboardToast", text)
+                    self.assertIn("redmine-agent-notification", text)
+                elif path == "features/gerrit/ui/page.js":
+                    self.assertIn("showDashboardToast", text)
+                    self.assertIn("gms-dashboard-notification", text)
+                else:
+                    self.assertIn("publishWorkspaceNotification", text)
+                    self.assertIn("gms-update-monitor-notification", text)
+                self.assertIn("window.parent.postMessage", shared)
+                self.assertIn("location.origin", shared)
+                self.assertNotIn("}, '*')", shared)
                 self.assertNotIn("}, '*')", text)
                 self.assertNotIn("alert(", text)
 
@@ -1227,7 +1254,9 @@ class FrontendIntegrityTests(unittest.TestCase):
         """
         agent = read_text("web/static/js/pages/conversational-agent.js")
         self.assertIn("function stopAgentPolling()", agent)
-        self.assertIn("clearInterval(agentPollTimer);", agent)
+        self.assertIn('agentPollTimer = window.gmsStartPolling(fetchAgentSession', agent)
+        self.assertIn('agentPollTimer?.stop();', agent)
+        self.assertIn('agentPollFlight?.controller.abort();', agent)
         switching = read_text("web/static/js/shell/shell-page-switching.js")
         self.assertIn(
             "if (pageName !== 'agent' && typeof stopAgentPolling === 'function') stopAgentPolling();",
@@ -1326,7 +1355,9 @@ class WorkspaceIdentityRegressions(unittest.TestCase):
         self.assertIn("_logQueue.splice(index, 1)", text)
         self.assertIn("const nodeWorker = String(node.dataset.workerId || '')", text)
         self.assertIn("!scope || !nodeWorker || nodeWorker === scope", text)
-        self.assertIn("isLocalWorkspaceWorker(scope)", text)
+        test_control = read_text("web/static/js/pages/test-control.js")
+        self.assertIn("const workerId = workspaceWorkerId();", test_control)
+        self.assertIn("clearWorkerLogs(workerId);", test_control)
 
     def test_modal_visibility_is_owned_exclusively_by_modal_manager(self):
         """ModalManager 是 .modal 对话框可见性的唯一真源。

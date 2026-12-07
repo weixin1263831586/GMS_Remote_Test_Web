@@ -1,5 +1,4 @@
 import json
-import subprocess
 
 import pytest
 from fastapi import FastAPI
@@ -7,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from features.auth import CurrentUser
 from features.users import config_api
+from foundation.command_result import CommandResult
 from foundation.error_model import register_api_error_handler
 
 
@@ -75,12 +75,12 @@ def test_tailscale_status_uses_daemon_state_without_exposing_login_data(monkeypa
 
     def read_status(command, **kwargs):
         probes.append(command)
-        return subprocess.CompletedProcess(command, 0, json.dumps({
+        return CommandResult(code=0, stdout=json.dumps({
             'BackendState': state, 'TailscaleIPs': ips,
             'AuthURL': 'https://login.tailscale.com/a/fixture-link',
         }))
 
-    monkeypatch.setattr(config_api.subprocess, 'run', read_status)
+    monkeypatch.setattr(config_api, 'run_checked_command', read_status)
     app = FastAPI()
     register_api_error_handler(app)
 

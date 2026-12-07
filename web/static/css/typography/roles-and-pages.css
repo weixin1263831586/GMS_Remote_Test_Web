@@ -1,6 +1,7 @@
 /* Semantic defaults for Shell, standalone pages and embedded workspaces.
    Layout constraints must not reduce standard control text. */
 html[data-ui-type-root] button:not(.modal-close) { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root] .ui-more-trigger { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root] :is(input, select, textarea) { font-size: var(--ui-type-size-small); }
 .ui-dashboard[data-ui-type-root] button.select-add-btn { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root] table :is(th, td) { font-size: var(--ui-type-size-small); }
@@ -12,11 +13,13 @@ html[data-ui-type-root] :is(.list-table, .ui-table, .users-table, .audit-table, 
 }
 :where(button, input, select, textarea) { font-family: inherit; }
 :where(pre, code, kbd, samp, .ui-mono, .file-path, .log-text,
-  .log-output, .log-content, .xterm, .xterm-screen) {
+  .log-output) {
   font-family: var(--ui-type-font-mono);
 }
 :where(.page-stat-value, .workbench-stat-value, .dash-stat-card .num,
   .stat-card .value, .audit-duration-cell) { font-variant-numeric: tabular-nums; }
+
+html[data-ui-type-root] .ui-panel-heading strong { font-size: var(--ui-type-size-card); font-weight: var(--ui-type-weight-semibold); }
 
 /* Page heading typography is independent of the shared header layout height. */
 .page-content .page-header-row > .section-title {
@@ -36,7 +39,7 @@ html[data-ui-type-root="shell"] #page-test .section-title {
 
 .page-content :is(.pane-title, .suite-browser-title, .report-section-head,
   .audit-panel-heading strong, .audit-side-heading strong,
-  .analysis-upload-title, .workbench-section-title) {
+  .analysis-upload-title) {
   font-size: var(--ui-type-size-card) !important;
   font-weight: var(--ui-type-weight-semibold);
 }
@@ -127,9 +130,7 @@ html[data-ui-type-root="automation"] .history-filters label { font-size: var(--u
 html[data-ui-type-root="automation"] .history-pager > span { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] .history-pager label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="automation"] .history-help { font-size: var(--ui-type-size-body); }
-html[data-ui-type-root="automation"] .run-identifiers,
-html[data-ui-type-root="automation"] .run-retry-source { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="automation"] .run-retry-source button { font-size: var(--ui-type-size-small); }
+html[data-ui-type-root="automation"] .run-identifiers { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] .test-outcome { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] .live-progress table { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="automation"] :where(button, select, input, textarea) { font-family: inherit; }
@@ -196,8 +197,6 @@ html[data-ui-type-root="devices"] .port-title { font-size: var(--ui-type-size-ca
 html[data-ui-type-root="devices"] .port-error { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .mono { font-family: var(--ui-type-font-mono); }
 html[data-ui-type-root="devices"] .notice { font-weight: var(--ui-type-weight-semibold); }
-html[data-ui-type-root="devices"] .terminal .xterm-helpers,
-html[data-ui-type-root="devices"] .terminal .xterm-rows { font-family: var(--ui-type-font-mono); font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-regular); }
 html[data-ui-type-root="devices"] .modal-hint { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .console-tab .tab-close { font-size: var(--ui-type-size-card); }
 html[data-ui-type-root="devices"] .console-sidebar .history-output { font-size: var(--ui-type-size-compact); }
@@ -326,7 +325,6 @@ html[data-ui-type-root="redmine"] .case-scope { font-size: var(--ui-type-size-sm
 html[data-ui-type-root="redmine"] .case-sources { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .redmine-issue-link { font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="redmine"] #knowledgeBody textarea { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="redmine"] .case-view-toggle button { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .workbench-title { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-bold); }
 html[data-ui-type-root="redmine"] .kv-line { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="redmine"] .kv-line b { font-weight: var(--ui-type-weight-bold); }
@@ -423,3 +421,19 @@ html[data-ui-type-root="update-radar"] :is(.radar-subtitle,.radar-added,.radar-m
 /* Keep Markdown code and line-number metrics identical. */
 .markdown-code pre.markdown-code-numbered > code,
 .markdown-code-gutter { font: inherit; line-height: inherit; }
+
+/* Shared transient dashboard feedback follows the normal small text role. */
+.ui-dashboard-local-toast { font-size: var(--ui-type-size-small); }
+@supports (appearance: base-select) and selector(::picker(select)) {
+    select::picker(select),
+    select:not([multiple]):is(:not([size]), [size="1"]) option {
+        font: inherit;
+    }
+}
+
+/* Two 16px text lines + 2px gap + 8px inset + 2px border = 44px. */
+.ui-compact-list-copy > * { line-height: 16px; }
+
+.ui-sidebar-title { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
+.ui-sidebar-count { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-semibold); }
+.ui-sidebar-list :is(.ui-sidebar-footer, .ui-sidebar-empty) { font-size: var(--ui-type-size-small); }

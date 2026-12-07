@@ -4,7 +4,7 @@
   build date），随 job 事件上报，任务详情直接可见，用于识别
   "测的包 ≠ 刷的包"。
 - 任务失败时自动采集设备现场证据并作为工件上传：
-  ① 失败前后各 5 分钟 logcat（-v threadtime）
+  ① 采集时刻前约 5 分钟 logcat（非精确失败窗口）（-v threadtime）
   ② 设备快照：getprop、/proc/version、dumpsys input/bluetooth_manager 关键段
   采集失败不阻塞结果上报（尽力而为）。
 """
@@ -14,28 +14,29 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from foundation.processes import run_local_command
 
 
 logger = logging.getLogger("gms-worker")
 
 _LOGCAT_WINDOW_SECONDS = 5 * 60
+# Retain normal log windows without unbounded command output.
+_MAX_EVIDENCE_CHARS = 8 * 1024 * 1024
 
 
 def _adb(serial: str, *args: str, timeout: int = 30) -> str:
     """尽力而为的 adb 调用；失败返回空串（取证不能阻塞任务收尾）。"""
-    try:
-        completed = subprocess.run(
-            ["adb", "-s", serial, *args],
-            capture_output=True, text=True, timeout=timeout, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.warning("adb %s failed: %s", " ".join(args[:2]), exc)
+    result = run_local_command(["adb", "-s", serial, *args], timeout=timeout,
+                               max_output_chars=_MAX_EVIDENCE_CHARS)
+    if not result.ok or result.timed_out or result.truncated:
+        logger.warning("adb evidence incomplete: %s (code=%s, timeout=%s, truncated=%s)",
+                       " ".join(args[:2]), result.code, result.timed_out, result.truncated)
         return ""
-    return completed.stdout or "" if completed.returncode == 0 else ""
+    return result.stdout or ""
 
 
 def collect_device_fingerprint(serial: str) -> dict[str, str]:
@@ -123,14 +124,22 @@ def collect_failure_evidence(
             logger.exception("failure evidence collection failed for %s", serial)
         for path in collected:
             try:
+                # Controller flattens artifact filenames within an attempt.
+                # Keep the device digest in the uploaded basename to prevent overwrites.
+                original_name = path.name
+                target = path.with_name(f"{device_dir.name}__{original_name}")
+                path.rename(target)
+                path = target
                 retry(lambda p=path: upload_artifact(
                     job_id, attempt_id, p, "failure-evidence"
                 ))
             except Exception:
                 logger.warning("evidence upload failed: %s", path.name)
+                continue
             uploaded.append({
                 "serial": serial,
-                "filename": path.name,
+                "filename": original_name,
+                "artifact_filename": path.name,
                 "path": str(path),
             })
     return uploaded

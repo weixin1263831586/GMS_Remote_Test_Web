@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.database import open_write_sqlite
+from foundation.websocket_registry import websocket_registry
 
 from .agent_enrollment import AgentTokenEnrollmentMixin
 from .agent_tokens import AgentTokenServiceMixin
@@ -95,18 +97,14 @@ class AuthService(
         self._ensure_initialized()
         # Recreate the schema if data/ was removed after startup.
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.execute('PRAGMA busy_timeout=30000')
-        conn.row_factory = sqlite3.Row
+        conn = open_write_sqlite(self.db_path)
         existing_tables = {str(row[0]) for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()}
         if not self._REQUIRED_TABLES.issubset(existing_tables):
             conn.close()
             self.initialize()
-            conn = sqlite3.connect(self.db_path, timeout=30)
-            conn.execute('PRAGMA busy_timeout=30000')
-            conn.row_factory = sqlite3.Row
+            conn = open_write_sqlite(self.db_path)
         return conn
 
     def users_exist(self) -> bool:
@@ -365,10 +363,16 @@ class AuthService(
                 (to_utc_iso(utc_now()), token_hash),
             )
             conn.commit()
+        websocket_registry.revoke_sessions((token_hash,))
 
     def revoke_user_sessions(self, user_id: str) -> int:
         with self._connect() as conn:
-            cursor = conn.execute(
+            conn.execute("BEGIN IMMEDIATE")
+            keys = [row["token_hash"] for row in conn.execute(
+                "SELECT token_hash FROM platform_sessions WHERE user_id = ? AND revoked_at IS NULL",
+                (user_id,),
+            )]
+            conn.execute(
                 """
                 UPDATE platform_sessions
                 SET revoked_at = ?
@@ -377,7 +381,8 @@ class AuthService(
                 (to_utc_iso(utc_now()), user_id),
             )
             conn.commit()
-            return cursor.rowcount
+        websocket_registry.revoke_sessions(keys)
+        return len(keys)
 
     def update_user(
         self,

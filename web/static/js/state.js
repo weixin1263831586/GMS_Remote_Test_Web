@@ -48,8 +48,6 @@ const state = {
     followFilter: true,
     collapsedGroups: new Set(),
     domCache: {},
-    lastLogCount: 0,
-    wsLogStallTicks: 0,
     currentLogTab: 'system',
     pendingDeviceRefresh: null,
     deviceRefreshPromise: null,

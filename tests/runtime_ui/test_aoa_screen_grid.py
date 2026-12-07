@@ -548,7 +548,7 @@ class RuntimeAoaScreenGridTests(RuntimeUiHarness):
             assert page.evaluate("aoaLiveScreen.isActive()") is True
 
             # 第一次断开（模拟 USB 重枚举杀会话）→ 应自动重连。
-            page.evaluate("window.__fakeSockets[0].onclose()")
+            page.evaluate('window.__fakeSockets[0].onclose(new CloseEvent("close", {code: 1006}))')
             page.wait_for_timeout(100)
             status = page.evaluate("() => document.getElementById('aoa-screen-status').textContent")
             assert '自动重连' in status, status
@@ -557,7 +557,7 @@ class RuntimeAoaScreenGridTests(RuntimeUiHarness):
             assert len(page.evaluate("window.__fakeSockets")) == 2  # 第二条连接
 
             # 重连后再次断开 → 重试预算已用完 → 回退截图模式。
-            page.evaluate("window.__fakeSockets[1].onclose()")
+            page.evaluate('window.__fakeSockets[1].onclose(new CloseEvent("close", {code: 1006}))')
             page.wait_for_timeout(3400)
             assert page.evaluate("aoaLiveScreen.isActive()") is False
             button = page.evaluate(

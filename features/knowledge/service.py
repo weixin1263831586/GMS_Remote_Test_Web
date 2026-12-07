@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from features.kkagent import model_catalog_fingerprint
+from foundation.document_progress import check_document_cancelled, document_progress
 
 from .intelligent import (
     local_document_model,
@@ -18,6 +19,7 @@ from .intelligent import (
 )
 from .parsers import parse_file
 from .storage import POLICY_IMPORT_SOURCE, PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE, KnowledgeStore
+from .upload_progress import report_parser_progress, report_upload
 
 
 # 解耦 seam（test_feature_dependency_cycles）：ask() 需要 AI 生成答案，但
@@ -140,10 +142,12 @@ class KnowledgeService:
         tags: Any = None,
         policy_import: bool = False,
     ) -> dict[str, Any]:
-        parsed = parse_file(file_path, filename, policy_import=policy_import)
+        report_upload("parsing", 30)
+        with document_progress(report_parser_progress):
+            parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
-        if not text:
-            return {"error": f"无法从文件 {filename} 提取文本"}
+        check_document_cancelled()
+        report_upload("saving", 85)
         doc = self.store.create_doc(
             user_id,
             space_id=space_id,
@@ -157,17 +161,21 @@ class KnowledgeService:
             source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
             source_file=filename,
             original_path=file_path,
+            parsed_structure=parsed.get("structure"),
         )
         return doc
 
     def replace_doc_from_file(self, user_id, doc_id, *, file_path, filename, policy_import=False):
-        parsed = parse_file(file_path, filename, policy_import=policy_import)
+        report_upload("parsing", 30)
+        with document_progress(report_parser_progress):
+            parsed = parse_file(file_path, filename, policy_import=policy_import)
         text = (parsed.get("text") or "").strip()
-        if not text:
-            return {"error": f"无法从文件 {filename} 提取文本"}
+        check_document_cancelled()
+        report_upload("saving", 85)
         return self.store.replace_import(user_id, doc_id, source_path=file_path, filename=filename,
                                          text=text, summary=_summary(text),
-                                         source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload")
+                                         source=POLICY_IMPORT_SOURCE if policy_import else parsed.get("source") or "upload",
+                                          parsed_structure=parsed.get("structure"))
 
     def document_understanding(self, user_id, *, approved_only=False, sync=False, batch_size=4):
         """Process only the authenticated owner's ordinary or explicitly approved corpus."""

@@ -19,6 +19,7 @@ from fastapi import Request
 from features.assistant import session_store
 from foundation.error_model import ApiError
 from foundation.responses import error_response, success_response
+from foundation.tasks import cancel_keyed_task, start_keyed_task
 from foundation.timestamps import instant_time_key
 from foundation.timestamps import utc_iso_seconds_offset as _now_iso
 
@@ -31,6 +32,15 @@ AGENT_SESSION_MAX_LIFETIME_SECONDS = 24 * 60 * 60
 _agent_sessions: dict[str, dict[str, Any]] = {}
 _agent_sessions_lock = asyncio.Lock()
 _agent_monitor_tasks: dict[str, asyncio.Task] = {}
+
+
+def start_monitor_task(session_id, operation):
+    return start_keyed_task(_agent_monitor_tasks, session_id, operation)
+
+
+def cancel_monitor_task(session_id):
+    cancel_keyed_task(_agent_monitor_tasks, session_id)
+
 # 会话恢复临界锁：查找内存会话 → 决定复用/重建 → 登记回注册表必须
 # 原子完成，避免两个客户端同时恢复同一 session_id 时互相覆盖。
 # 恢复路径无 await，线程锁足够。
@@ -144,9 +154,10 @@ async def cleanup_sessions() -> None:
             removed = _agent_sessions.pop(sid)
             removed.update(status="cancelled", active_run=None, discarded=True)
     for sid, owner_id in stale_sessions:
-        task = _agent_monitor_tasks.pop(sid, None)
-        if task and not task.done():
-            task.cancel()
+        cancel_monitor_task(sid)
+        from features.assistant.project_agent import cancel_project_turn
+
+        cancel_project_turn(sid)
         # 被清扫的会话同步清掉持久锚点与对话记录，避免残留可恢复入口。
         try:
             session_store.drop_anchor(sid, owner_id=owner_id)
@@ -398,9 +409,7 @@ def delete_session(session_id: str, client_id: str, owner_id: str):
         _logger.warning("删除 Agent 会话持久记录失败", exc_info=True)
         return ApiError.dependency_unavailable("会话暂未删除，请重试").to_response()
     session.update(status="cancelled", active_run=None, discarded=True)
-    task = _agent_monitor_tasks.pop(session_id, None)
-    if task and not task.done():
-        task.cancel()
+    cancel_monitor_task(session_id)
     from features.assistant.project_agent import cancel_project_turn
 
     cancel_project_turn(session_id)

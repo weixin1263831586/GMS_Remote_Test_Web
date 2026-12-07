@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, BinaryIO, TextIO
 
@@ -23,13 +23,13 @@ def read_json_object(path: Path) -> dict[str, Any]:
     return value
 
 
-def _write_atomic(
-    path: Path, writer: Callable[[TextIO | BinaryIO], object], *,
-    sync_directory: bool = False, binary: bool = False,
-) -> None:
+@contextmanager
+def _atomic_output(
+    path: Path, *, sync_directory: bool = False, binary: bool = False, sync_file: bool = True,
+) -> Iterator[TextIO | BinaryIO]:
     """Publish a complete private file through a uniquely created 0600 temporary file."""
     path = Path(path)
-    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    descriptor, name = tempfile.mkstemp(prefix='.gms-', suffix='.tmp', dir=path.parent)
     temporary = Path(name)
     try:
         try:
@@ -40,9 +40,10 @@ def _write_atomic(
                 os.close(descriptor)
             raise
         with handle:
-            writer(handle)
-            handle.flush()
-            os.fsync(handle.fileno())
+            yield handle
+            if sync_file:
+                handle.flush()
+                os.fsync(handle.fileno())
         os.replace(temporary, path)
         if sync_directory:
             directory = os.open(path.parent, os.O_RDONLY)
@@ -55,28 +56,38 @@ def _write_atomic(
 
 
 def write_atomic_text(path: Path, payload: str, *, sync_directory: bool = False) -> None:
-    _write_atomic(path, lambda handle: handle.write(payload), sync_directory=sync_directory)
+    with _atomic_output(path, sync_directory=sync_directory) as handle:
+        handle.write(payload)
+
+
+@contextmanager
+def atomic_binary_output(
+    path: Path, *, sync_file: bool = True, sync_directory: bool = False,
+) -> Iterator[BinaryIO]:
+    """Stage a complete binary stream in the destination directory and publish it atomically."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _atomic_output(path, binary=True, sync_file=sync_file or sync_directory,
+                        sync_directory=sync_directory) as handle:
+        yield handle
 
 
 def write_atomic_bytes(path: Path, payload: bytes, *, sync_directory: bool = False) -> None:
     """Publish binary evidence without decoding it or leaving partial files."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(path, lambda handle: handle.write(payload),
-                  sync_directory=sync_directory, binary=True)
+    with atomic_binary_output(path, sync_directory=sync_directory) as handle:
+        handle.write(payload)
 
 
 def atomic_write_json(path: Path, value: Any) -> None:
     """Write user preference JSON, retaining the existing two-space format."""
-    _write_atomic(path, lambda handle: json.dump(value, handle, ensure_ascii=False, indent=2))
+    with _atomic_output(path) as handle:
+        json.dump(value, handle, ensure_ascii=False, indent=2)
 
 
 def write_private_json(path: Path, value: dict[str, Any]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
 
-    def write(handle: TextIO) -> None:
+    with _atomic_output(path, sync_directory=True) as handle:
         json.dump(value, handle, ensure_ascii=False, indent=4)
         handle.write("\n")
-
-    _write_atomic(path, write, sync_directory=True)

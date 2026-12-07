@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
 from features.ops.notify import (
     _webhook_payload,
@@ -28,87 +29,72 @@ class FormatTests(unittest.TestCase):
 
 
 class WebhookTests(unittest.TestCase):
-    def test_signature_covers_body(self):
-        captured = {}
+    def setUp(self):
+        dns = mock.patch(
+            "foundation.outbound.socket.getaddrinfo",
+            return_value=[(0, 0, 0, "", ("93.184.215.14", 443))],
+        )
+        dns.start()
+        self.addCleanup(dns.stop)
+        outbound = mock.patch("features.ops.notify.open_outbound")
+        self.open = outbound.start()
+        self.addCleanup(outbound.stop)
+        self.open.return_value.__enter__.return_value.status = 200
 
-        class Response:
-            status_code = 200
-
-        def fake_post(url, content=None, headers=None, timeout=None, **_kwargs):
-            captured.update({"url": url, "content": content, "headers": headers})
-            return Response()
-
-        with mock.patch("httpx.post", side_effect=fake_post):
-            result = send_webhook(
-                {"kind": "k", "message": "m"},
-                {"webhook_url": "https://example/hook", "webhook_format": "generic",
-                 "webhook_token_file": ""},
-            )
+    def test_unsigned_request_uses_pinned_target(self):
+        result = send_webhook({"kind": "k"}, {"webhook_url": "https://example/hook"})
+        request, target = self.open.call_args.args
         self.assertTrue(result["sent"])
-        self.assertNotIn("X-GMS-Ops-Signature", captured["headers"])
-
-    def test_redirect_status_is_not_marked_sent(self):
-        # follow_redirects=False 下 3xx 表示告警未送达接收端，必须保持
-        # sent=False 以便退避重试，不能把跳转响应当作成功。
-        class Response:
-            status_code = 302
-
-        def fake_post(url, content=None, headers=None, timeout=None, **_kwargs):
-            return Response()
-
-        with mock.patch("httpx.post", side_effect=fake_post):
-            result = send_webhook(
-                {"kind": "k", "message": "m"},
-                {"webhook_url": "https://example/hook", "webhook_format": "generic",
-                 "webhook_token_file": ""},
-            )
-
-        self.assertFalse(result["sent"])
-        self.assertEqual(result["status_code"], 302)
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.full_url, target.url)
+        self.assertEqual(target.addresses, ("93.184.215.14",))
+        self.assertIsNone(request.get_header("X-gms-ops-signature"))
+        self.open.return_value.__exit__.assert_called_once()
 
     def test_signature_present_with_token_file(self):
         import tempfile
         from pathlib import Path
 
-        captured = {}
-
-        class Response:
-            status_code = 200
-
-        def fake_post(url, content=None, headers=None, timeout=None, **_kwargs):
-            captured.update({"content": content, "headers": headers})
-            return Response()
-
         with tempfile.TemporaryDirectory() as tmp:
             token_path = Path(tmp) / "token"
             token_path.write_bytes(b"sekret")
-            with mock.patch("httpx.post", side_effect=fake_post):
-                result = send_webhook(
-                    {"kind": "k"},
-                    {"webhook_url": "https://example/hook", "webhook_format": "generic",
-                     "webhook_token_file": str(token_path)},
-                )
+            result = send_webhook(
+                {"kind": "k"},
+                {"webhook_url": "https://example/hook", "webhook_token_file": str(token_path)},
+            )
         self.assertTrue(result["sent"])
-        expected = hmac.new(
-            b"sekret", captured["content"], hashlib.sha256
-        ).hexdigest()
-        self.assertEqual(
-            captured["headers"]["X-GMS-Ops-Signature"], f"sha256={expected}"
-        )
+        request = self.open.call_args.args[0]
+        expected = hmac.new(b"sekret", request.data, hashlib.sha256).hexdigest()
+        self.assertEqual(request.get_header("X-gms-ops-signature"), f"sha256={expected}")
 
     def test_missing_url_is_skipped(self):
         self.assertEqual(
             send_webhook({}, {"webhook_url": ""})["reason"], "no webhook_url"
         )
+        self.open.assert_not_called()
 
-    def test_http_error_is_reported_not_raised(self):
-        class Response:
-            status_code = 500
+    def test_http_errors_and_redirects_are_reported_as_unsent(self):
+        url = "https://example/hook"
+        for code in (302, 500):
+            with self.subTest(code=code):
+                body = mock.Mock()
+                self.open.side_effect = HTTPError(url, code, "", {}, body)
+                result = send_webhook({}, {"webhook_url": url})
+                self.assertFalse(result["sent"])
+                self.assertEqual(result["status_code"], code)
+                body.close.assert_called_once()
 
-        with mock.patch("httpx.post", return_value=Response()):
-            result = send_webhook({}, {"webhook_url": "https://example/hook"})
-        self.assertFalse(result["sent"])
-        self.assertEqual(result["status_code"], 500)
+    def test_private_https_and_non_loopback_localhost_are_blocked(self):
+        for address, url in (
+            ("192.168.1.4", "https://example/hook"),
+            ("93.184.215.14", "http://localhost:9000/hook"),
+        ):
+            with self.subTest(url=url), mock.patch(
+                "foundation.outbound.socket.getaddrinfo",
+                return_value=[(0, 0, 0, "", (address, 0))],
+            ):
+                self.assertFalse(send_webhook({}, {"webhook_url": url})["sent"])
+        self.open.assert_not_called()
 
 
 class DispatchTests(unittest.TestCase):
@@ -166,17 +152,12 @@ class WebhookUrlGuardTests(unittest.TestCase):
             self.assertFalse(result["sent"], url)
 
     def test_localhost_http_allowed(self):
-        class Response:
-            status_code = 200
-
-        with mock.patch("httpx.post", return_value=Response()) as post:
-            result = send_webhook(
-                {"kind": "k"},
-                {"webhook_url": "http://127.0.0.1:9000/hook",
-                 "webhook_format": "generic", "webhook_token_file": ""},
-            )
+        with mock.patch("features.ops.notify.open_outbound") as opener:
+            opener.return_value.__enter__.return_value.status = 200
+            result = send_webhook({"kind": "k"}, {"webhook_url": "http://127.0.0.1:9000/hook"})
         self.assertTrue(result["sent"])
-        self.assertFalse(post.call_args.kwargs.get("follow_redirects", True))
+        self.assertEqual(opener.call_args.args[1].addresses, ("127.0.0.1",))
+        self.assertEqual(opener.call_args.args[1].port, 9000)
 
     def test_bad_numeric_config_falls_back_to_defaults(self):
         with mock.patch.dict("os.environ", {

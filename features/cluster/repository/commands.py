@@ -10,6 +10,8 @@ from datetime import timedelta
 from typing import Any, TypedDict
 
 from foundation.aoa_profile import MAX_AOA_OPERATION_SECONDS
+from foundation.log_setup import request_correlation
+from foundation.task_lifecycle import is_terminal
 from foundation.timestamps import utc_iso, utc_now
 
 from ..state_machine import InvalidJobTransitionError
@@ -264,10 +266,12 @@ class ClusterCommandRepositoryMixin:
             job = conn.execute(
                 "SELECT trace_id FROM cluster_jobs WHERE id=?", (job_id,)
             ).fetchone() if job_id else None
+            correlation = request_correlation.get()
             trace_id = str(
                 data.get("trace_id")
                 or (job["trace_id"] if job else "")
                 or (data.get("payload") or {}).get("automation_run_id")
+                or (correlation[1] if correlation else "")
                 or f"trace-{uuid.uuid4().hex}"
             )
             conn.execute("""
@@ -560,10 +564,10 @@ class ClusterCommandRepositoryMixin:
                 return None
             current_status = current["status"]
             incoming_status = data["status"]
-            terminal = {"completed", "failed", "cancelled"}
+            terminal_status = is_terminal("device_command", current_status)
             progress_rank = {"queued": 0, "delivered": 1, "accepted": 2, "running": 3}
             if (
-                current_status in terminal
+                terminal_status
                 or progress_rank.get(incoming_status, 4)
                 < progress_rank.get(current_status, 0)
             ):

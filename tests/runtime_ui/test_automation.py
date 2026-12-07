@@ -16,11 +16,38 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             folder.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(folder / (name + ".png")))
 
+    def test_initial_inventory_failure_keeps_create_disabled_and_refresh_retries(self):
+        page = self.new_page()
+        blocked = [True]
+        requests = []
+        def suites(route):
+            requests.append(route.request.url)
+            if blocked[0]:
+                route.fulfill(status=503, json={"success": False, "error": "inventory unavailable"})
+            else:
+                route.fulfill(json={"success": True, "suites": [], "data": {"suites": []}})
+        page.route("**/api/test/suites*", suites)
+        page.route("**/api/cluster/suites*", suites)
+        try:
+            page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'error'")
+            self.assertTrue(requests)
+            expect(page.locator('.ats-actions [data-workflow="create"]')).to_be_disabled()
+            refresh = page.locator('.ats-actions [data-click="loadAll"]')
+            expect(refresh).to_be_enabled()
+            blocked[0] = False
+            refresh.click()
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
+            expect(page.locator('.ats-actions [data-workflow="create"]')).to_be_enabled()
+            self.assertGreaterEqual(len(requests), 2)
+        finally:
+            page.close()
+
     def test_automation_workflow_and_status_filter_survive_refresh(self):
         page = self.new_page()
         try:
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             page.locator('[data-workflow="runs"]').focus()
             page.locator('[data-workflow="runs"]').press("ArrowRight")
             expect(page.locator('[data-workflow="plans"]')).to_have_attribute("aria-selected", "true")
@@ -33,7 +60,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             expect(page.locator('#history-status-runs')).to_have_value('queued')
 
             page.reload(wait_until="domcontentloaded")
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
 
             expect(page.locator('[data-workflow="runs"]')).to_have_attribute(
                 "aria-selected", "true"
@@ -93,7 +120,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         try:
             page.set_viewport_size({"width": 1792, "height": 856})
             page.goto(f"{self.base_url}/automation?tab=create", wait_until="domcontentloaded")
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             expect(page.locator('.workflow-tab')).to_have_count(2)
             self.assertEqual(page.locator('.workflow-tab').all_text_contents(),
                              ["自动化任务", "定时计划"])
@@ -254,7 +281,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         )
         try:
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             page.evaluate("document.querySelector('button[data-workflow=\"create\"]').click()")
             page.select_option("#automation-flash-mode", "firmware")
             page.locator("#task-wizard-next").click()
@@ -278,7 +305,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             page.locator('#history-reports-only-runs').uncheck()
             page.evaluate(
                 """async () => {
-                    const response = await fetch('/api/automation/worker/tick?executor=stub', {method: 'POST'});
+                    const response = await window.GmsApi.requestRaw('/api/automation/worker/tick?executor=stub', {method: 'POST'});
                     if (!response.ok) throw new Error(`stub tick failed: ${response.status}`);
                     await loadRuns();
                 }"""
@@ -311,7 +338,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
             route.fulfill(
                 status=200,
                 content_type="application/json",
-                body=json.dumps({"success": True, "data": None}),
+                body=json.dumps({"success": True, "data": (None if path.endswith("/worker/tick") else {"items": []})}),
             )
 
         page.route("**/api/automation/**", fulfill_automation)
@@ -346,7 +373,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         try:
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
             page.wait_for_function(
-                "document.body.dataset.automationReady === 'true'"
+                "document.documentElement.dataset.initialDataState === 'settled'"
             )
             result = page.evaluate(
                 """async () => {
@@ -483,7 +510,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         )
         try:
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             page.evaluate("document.querySelector('button[data-workflow=\"create\"]').click()")
             guided_copy_layout = page.locator("#workflow-pane-create .guided-copy").first.evaluate(
                 """element => ({
@@ -634,7 +661,7 @@ class RuntimeAutomationTests(RuntimeUiHarness):
         page.route("**/api/cluster/**", fulfill_cluster)
         try:
             page.goto(f"{self.base_url}/automation", wait_until="domcontentloaded")
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             page.evaluate("document.querySelector('button[data-workflow=\"create\"]').click()")
             page.select_option("#automation-flash-mode", "build")
             page.locator("#task-wizard-next").click()

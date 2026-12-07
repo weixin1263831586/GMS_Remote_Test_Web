@@ -130,6 +130,7 @@ class EmailApiTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()['code'], 'PAYLOAD_TOO_LARGE')
         send_email_mock.assert_not_called()
 
     @patch("features.email.api.send_email")
@@ -158,6 +159,7 @@ class EmailApiTests(unittest.TestCase):
             [200] * email_api.RATE_LIMIT_MAX_SENDS,
         )
         self.assertEqual(statuses[-1], 429)
+        self.assertEqual(response.json()['code'], 'RATE_LIMITED')
         self.assertIn("发送过于频繁", response.json()["error"])
         email_api._rate_events.clear()
 

@@ -183,29 +183,34 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
         "created_at": "2026-01-01T00:00:00",
         "updated_at": "2026-01-01T00:00:00",
     }
-    api._agent_sessions["s-race"] = session
-
     saved_sessions = dict(api._agent_sessions)
     saved_tasks = dict(api._agent_monitor_tasks)
-
-    class _FakeRepository:
-        def get_job(self, job_id):
-            return {"cluster_job_id": job_id, "status": "running"}
-
-    class _FakeService:
-        repository = _FakeRepository()
+    api._agent_sessions["s-race"] = session
 
     async def scenario():
+        old_polling = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        class _FakeRepository:
+            def get_job(self, job_id):
+                loop.call_soon_threadsafe(old_polling.set)
+                return {"cluster_job_id": job_id, "status": "running"}
+
+        service = SimpleNamespace(repository=_FakeRepository())
+
         request = _agent_request("owner-1")
         shim = api.AgentRequestShim(request)
+
+        async def replacement_monitor(*_args):
+            await asyncio.Event().wait()
+
         with patch(
-            "features.cluster.get_cluster_service", return_value=_FakeService()
+            "features.cluster.get_cluster_service", return_value=service
         ):
-            old_task = asyncio.create_task(
-                api._monitor_agent_run("s-race", shim, "gen-old")
+            old_task = session_registry.start_monitor_task(
+                "s-race", api._monitor_agent_run("s-race", shim, "gen-old"),
             )
-            # 让旧任务进入集群任务轮询（内部 await sleep 挂起）。
-            await asyncio.sleep(0.01)
+            await asyncio.wait_for(old_polling.wait(), timeout=2)
 
             with patch.object(
                 test_runs, "_latest_report_for_client", return_value=None
@@ -215,7 +220,7 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
                 test_runs, "_start_test_with_plan",
                 new=AsyncMock(return_value={"success": True}),
             ), patch.object(
-                test_runs, "_monitor_agent_run", new=AsyncMock()
+                test_runs, "_monitor_agent_run", new=AsyncMock(side_effect=replacement_monitor)
             ), patch.object(
                 session_registry.session_store, "save_anchor"
             ) as save_anchor, patch.object(
@@ -227,12 +232,15 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
                 # 让旧任务的取消回调真正执行（晚于新任务注册的竞争顺序）。
                 try:
                     await asyncio.wait_for(old_task, timeout=2)
-                except (asyncio.CancelledError, asyncio.TimeoutError):
+                except asyncio.CancelledError:
                     pass
-                return old_task, new_token, save_anchor, drop_anchor
+                assert old_task.cancelled()
+                current = api._agent_monitor_tasks.get("s-race")
+                assert current is not None and current is not old_task and not current.done()
+                return new_token, save_anchor, drop_anchor
 
     try:
-        old_task, new_token, save_anchor, drop_anchor = asyncio.run(scenario())
+        new_token, save_anchor, drop_anchor = asyncio.run(scenario())
         # 新一轮监控状态未被旧任务取消清理覆盖。
         assert session["status"] == "monitoring", session["status"]
         assert session["active_run"]["monitor_token"] == new_token
@@ -241,8 +249,7 @@ def test_stale_monitor_cancellation_does_not_clobber_new_run():
         # 新一轮 active_run 注册时锚点照常刷新。
         save_anchor.assert_called()
         # 任务表里登记的是新一轮任务，旧任务退出时不得误删。
-        current = api._agent_monitor_tasks.get("s-race")
-        assert current is not None and current is not old_task
+        assert "s-race" not in api._agent_monitor_tasks  # loop shutdown reclaimed the replacement
     finally:
         task = api._agent_monitor_tasks.pop("s-race", None)
         if task and not task.done():

@@ -137,13 +137,13 @@
 .tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions)::after { content: none !important; }
 .tech-dialog .tech-footer-decoration {
   position: absolute; left: 18px; bottom: 4px; width: 38%; height: 11px; pointer-events: none; opacity: .95; z-index: 0;
-  background: url('/static/icons/modal-footer-trace.svg?v=20261116-shell-palette') left bottom / 100% 20px no-repeat;
+  background: url('/static/icons/modal-footer-trace.svg?v=a6df6d6ca901') left bottom / 100% 20px no-repeat;
 }
 .tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions,.agent-access-form-actions) button:not(.modal-close),
 .tech-dialog .tech-row-action {
   width: var(--ui-action-reserved-width, auto); min-height: var(--ui-control-height); height: auto;
-  min-width: var(--ui-action-reserved-width, 68px); padding: 5px var(--ui-action-padding-inline, 12px);
-    line-height: 1.4;
+  min-width: var(--ui-action-reserved-width, 68px); padding: 0 var(--ui-action-padding-inline, var(--ui-button-inset));
+    line-height: var(--ui-control-line-height);
   color: var(--text-primary); border: 1px solid var(--border-light) !important; border-radius: var(--ui-radius-control) !important;
   background: var(--tech-panel) !important; box-shadow: inset 0 0 12px color-mix(in srgb, var(--primary-color) 12%, transparent);
 }
@@ -169,10 +169,11 @@
 
 .tech-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea) {
   min-width: 0; max-width: 100%; box-sizing: border-box;
-  padding: 5px 8px; min-height: var(--ui-control-height);
+  padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); min-height: var(--ui-compound-height, var(--ui-control-height));
   color: var(--text-primary); background: #191625; border: 1px solid #82719c;
   border-radius: var(--ui-radius-control); line-height: 1.5; box-shadow: none;
 }
+.tech-dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]),select,textarea):is(textarea,select[multiple],select[size]:not([size="1"])) { padding-block: var(--ui-field-multiline-padding-block); }
 .tech-dialog :is(.modal-buttons,.modal-footer,.modal-actions,.agent-access-form-actions) button:not(.modal-close) {
   border-color: #a76dd5 !important;
 }
@@ -242,7 +243,7 @@
   stroke-width: 3;
   filter: drop-shadow(0 0 3px rgb(195 100 255 / 55%));
 }
-:is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head) > :is(.tech-title-group,.modal-close,.report-diagnosis-actions) {
+:is(.modal,.modal-backdrop,.auth-gate) .tech-dialog > :is(.modal-header,.modal-head,.section-head) > :is(.tech-title-group,.modal-close) {
   position: relative;
   z-index: 2;
 }

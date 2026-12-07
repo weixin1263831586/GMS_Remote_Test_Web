@@ -12,8 +12,11 @@ import importlib
 import os
 import unittest
 from unittest import mock
+from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
+
+from foundation.outbound import ResolvedOutboundTarget
 
 
 # Isolated data root + locked environment for every test in this file.
@@ -108,10 +111,11 @@ class GmsAssistantBootShellTests(_IsolatedEnvTestCase):
         self.assertIn("assistant-upstream-frame", body)
         self.assertIn("assistant-boot", body)
         self.assertIn("重试", body)
-        self.assertIn("payload.boot_error === true", body)
-        # The boot marker opts the inner frame into proxying.
-        self.assertIn("__gms_boot=upstream", body)
-        self.assertNotIn("__GMS_BOOT_MARKER__", body)
+        self.assertIn('data-src="/gms-assistant/entry"', body)
+        self.assertIn("/static/js/pages/gms-assistant-boot.js", body)
+        self.assertIn("/static/js/embedded-workspace.js", body)
+        self.assertNotIn("<script>", body)
+        self.assertNotIn('src="/gms-assistant/?', body)
 
     def test_bare_assistant_page_without_trailing_slash(self):
         app = _load_app()
@@ -164,7 +168,15 @@ class GmsAssistantBootShellTests(_IsolatedEnvTestCase):
         # Production routes stay registered.
         self.assertIn("/gms-assistant", paths)
         self.assertIn("/gms-assistant/{path:path}", paths)
-        self.assertIn("/assets/{path:path}", paths)
+        self.assertIn("/public/agents/{agent_id}/chat", paths)
+        for old_path in ("/assets/{path:path}", "/api/public/{path:path}", "/public/{path:path}"):
+            self.assertNotIn(old_path, paths)
+
+    def test_expired_root_aliases_cannot_reach_upstream(self):
+        client = TestClient(_load_app())
+        for path in ("/assets/obsolete.js", "/api/public/obsolete", "/public/obsolete"):
+            with self.subTest(path=path):
+                self.assertEqual(client.get(path).status_code, 404)
 
     def test_dev_proxy_routes_registered_with_env_flag(self):
         os.environ["GMS_ASSISTANT_DEV_PROXY"] = "1"
@@ -270,7 +282,15 @@ class GmsAssistantProxySecurityTests(_IsolatedEnvTestCase):
             mock.patch.object(
                 assistant_proxy, "_gms_assistant_upstream", return_value=upstream_url
             ),
-            mock.patch.object(assistant_proxy.aiohttp, "ClientSession", _FakeSession),
+            mock.patch.object(assistant_proxy, "pinned_http_session", _FakeSession),
+            mock.patch.object(
+                assistant_proxy, "resolve_outbound_target",
+                side_effect=lambda url, **kwargs: ResolvedOutboundTarget(
+                    url, urlsplit(url).hostname,
+                    urlsplit(url).port or (443 if urlsplit(url).scheme == "https" else 80),
+                    ("192.0.2.1",),
+                ),
+            ),
         ]
         if max_bytes is not None:
             patches.append(

@@ -203,6 +203,21 @@ class TypographyContractTests(unittest.TestCase):
                 )
 
 
+    def test_terminal_grid_owns_its_font_metrics(self):
+        self.assertIn("--ui-type-font-terminal:", STYLE.read_text(encoding="utf-8"))
+        for css in (STYLE.parent / "typography").glob("*.css"):
+            with self.subTest(css=css.name):
+                self.assertNotRegex(css.read_text(encoding="utf-8"), r"\.xterm(?:-helpers|-rows|-screen)?\b")
+        for path in (
+            "features/devices/ui/page.js",
+            "web/static/js/shell/shell-terminal.js",
+            "web/static/js/shell/shell-terminal-workspace.js",
+        ):
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn("getPropertyValue('--ui-type-font-terminal')", source)
+                self.assertNotIn('"DejaVu Sans Mono"', source)
+
     def test_canonical_entrypoint_owns_only_tokens_and_imports(self):
         entry = STYLE.read_text(encoding="utf-8")
         self.assertEqual(entry.count("@import url("), 5)

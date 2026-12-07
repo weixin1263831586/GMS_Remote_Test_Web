@@ -45,9 +45,9 @@ class ShellTitleGeometryTests(RuntimeUiHarness):
             for page_name in ("desktop", "terminal", "users", "reports"):
                 self.assertIsNotNone(offsets[page_name], f"{page_name} 缺少 .section-title")
             for page_name in ("desktop", "terminal"):
-                # 各页面标题垂直偏移允许 1px 的渲染误差。
-                self.assertAlmostEqual(
-                    offsets[page_name]["offset"], offsets["users"]["offset"], delta=1,
+                # 固定标题相对位置严格一致，不接受像素误差。
+                self.assertEqual(
+                    offsets[page_name]["offset"], offsets["users"]["offset"],
                     msg=f"{page_name} 标题相对页面顶部的偏移应与标准页一致",
                 )
                 self.assertAlmostEqual(

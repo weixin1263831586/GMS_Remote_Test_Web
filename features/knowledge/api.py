@@ -4,9 +4,11 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import logging
 import os
 import re
 import sqlite3
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -19,13 +21,17 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from features.auth import require_elevated_admin, require_human_principal, require_human_principal_when_auth_required
 from features.kkagent import model_catalog_fingerprint
 from features.retrieval import embedding_configuration_issue
+from foundation.document_parser import DocumentParseError, document_api_error
+from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.redaction import redact_sensitive_data
 from foundation.responses import error_response, success_response
+from foundation.tasks import run_owned_thread
 from foundation.uploads import save_upload_to_path
 
 from .evidence_bundle import retrieve_personal_bundle
 from .markdown_bundle import bundle_assets, read_bundle_asset
+from .pdf_evidence import pdf_assets, read_pdf_asset
 from .personal_semantic import PersonalSemantic, _revision, read_personal_reference, retrieve_personal_contexts
 from .policy_imports import (
     IMPORT_SUFFIXES,
@@ -41,14 +47,24 @@ from .storage import (
     LEGACY_DEFAULT_SPACES,
     POLICY_IMPORT_SOURCE,
     PUBLIC_KNOWLEDGE_OWNER,
+    PUBLIC_KNOWLEDGE_SPACE,
     ImportedDocumentReadOnlyError,
     file_sha256,
+)
+from .upload_progress import (
+    decode_upload,
+    finish_upload,
+    reconcile_interrupted_imports,
+    report_upload,
+    track_upload,
+    upload_status,
 )
 
 
 router = APIRouter(prefix="/api/knowledge")
 page_router = APIRouter()
 _service = KnowledgeService()
+logger = logging.getLogger(__name__)
 
 # 外部知识源联邦路由（ADR 0014）：随本 feature 的主 router 一起挂载，
 # 路径前缀各自独立（/api/knowledge/external/*、/api/knowledge/android-internals/*）。
@@ -100,6 +116,54 @@ async def _stage_upload(file: UploadFile, user_id: str, *, limit: int = MAX_UPLO
     finally:
         with contextlib.suppress(Exception):
             tmp_path.unlink()
+
+
+# 暂存文件只服务一次请求；超过冷却期仍存在的只能是进程在清理前退出
+# （崩溃、被杀）留下的遗留文件。
+STAGED_UPLOAD_COOLDOWN_SECONDS = 6 * 3600
+
+
+def reconcile_registry_tasks() -> list[str]:
+    """Close every non-terminal durable task record left by the previous process."""
+    return reconcile_interrupted_imports()
+_STAGED_UPLOAD_NAME = re.compile(r"[0-9a-f]{12}_.+")
+
+
+def purge_staged_uploads(
+    *, max_age_seconds: float = STAGED_UPLOAD_COOLDOWN_SECONDS, now: float | None = None,
+) -> list[str]:
+    """删除超过冷却期的暂存上传文件，返回已删除路径。
+
+    只处理 _stage_upload 自己命名的文件；_tmp 下的其他内容一律不碰。
+    单个文件删除失败只记日志，不中断其余清理。
+    """
+    root = Path(ATTACHMENT_DIR) / "_tmp"
+    moment = time.time() if now is None else now
+    removed: list[str] = []
+    try:
+        user_dirs = list(root.iterdir())
+    except OSError:
+        return removed
+    for user_dir in user_dirs:
+        if not user_dir.is_dir():
+            continue
+        try:
+            entries = list(user_dir.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if not entry.is_file() or not _STAGED_UPLOAD_NAME.fullmatch(entry.name):
+                    continue
+                if moment - entry.stat().st_mtime < max_age_seconds:
+                    continue
+                entry.unlink()
+                removed.append(str(entry))
+            except OSError:
+                logger.debug("Staged upload purge skipped %s", entry, exc_info=True)
+        with contextlib.suppress(OSError):
+            user_dir.rmdir()
+    return removed
 
 
 def _user(request: Request) -> str:
@@ -190,6 +254,19 @@ async def create_space(request: Request):
     return success_response(data=_service.store.create_space(_user(request), name, str(data.get("icon") or "")))
 
 
+@personal_router.delete("/spaces/{space_id}")
+@handle_api_errors
+async def delete_space(request: Request, space_id: str):
+    owner = _user(request)
+    shared = space_id == PUBLIC_KNOWLEDGE_SPACE
+    if shared:
+        owner, _ = storage_scope(_service.store, request, space_id, write=True)
+    # Exact private IDs only: never resolve a legacy alias or create a default space on DELETE.
+    if not await asyncio.to_thread(_service.store.delete_space, owner, space_id):
+        return error_response("知识库不存在", 404)
+    return success_response(message="公共知识库已清空" if shared else "知识库已删除")
+
+
 @personal_router.get("/tree")
 @handle_api_errors
 async def get_tree(request: Request, space_id: str = Query("gms")):
@@ -272,7 +349,13 @@ def _attachment_path(user_id: str, doc_id: str, attachment: dict) -> Path | None
 
 
 def _bundle_document(user_id: str, doc_id: str, document: dict) -> dict:
-    if Path(document.get("source_file") or "").suffix.lower() != ".zip":
+    suffix = Path(document.get("source_file") or "").suffix.lower()
+    if suffix == ".pdf":
+        artifact = _service.store.get_document_artifact(user_id, doc_id, version_id=document.get("version_id"),
+                                                   expected_markdown=document.get("content_md"))
+        return {**document, "bundle_assets": pdf_assets(artifact),
+                "pdf_bookmarks": (artifact or {}).get("bookmarks", [])}
+    if suffix != ".zip":
         return document
     attachment_id = document.get("original_attachment_id")
     if not attachment_id or not document.get("original_sha256"):
@@ -566,7 +649,7 @@ async def sync_personal_semantic(request: Request, batch_size: int = Query(128, 
         result = await asyncio.to_thread(
             lambda: PersonalSemantic(_service.store, owner).sync(batch_size=batch_size))
     except Exception:
-        return error_response("知识空间语义索引未完成，请检查本地模型配置", 502)
+        return ApiError.dependency_unavailable("知识空间语义索引未完成，请检查本地模型配置").to_response()
     return success_response(data=result)
 
 
@@ -610,7 +693,7 @@ def _preview_media_type(filename: str, magic: bytes, *, allow_pdf: bool = True) 
 @personal_router.get("/docs/{doc_id}/attachments/{attachment_id}/download")
 @handle_api_errors
 async def download_attachment(request: Request, doc_id: str, attachment_id: str, preview: bool = Query(False),
-                              resource: str = Query("")):
+                              resource: str = Query(""), pdf_version: str = Query("")):
     user_id = resource_owner(_service.store, request, doc_id)
     attachment = _service.store.get_attachment(user_id, doc_id, attachment_id)
     if not attachment:
@@ -631,10 +714,20 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
                "Content-Security-Policy": "sandbox", "Referrer-Policy": "no-referrer"}
     if resource:
-        if not expected or Path(filename).suffix.lower() != ".zip":
+        suffix = Path(filename).suffix.lower()
+        if not expected or suffix not in {".zip", ".pdf"}:
             return error_response("文档资源不存在", 404)
         try:
-            payload = await asyncio.to_thread(read_bundle_asset, path, resource)
+            if suffix == ".pdf":
+                shown = _service.store.get_version(user_id, doc_id, pdf_version) if pdf_version else doc
+                if not shown or shown.get("original_attachment_id") != attachment_id:
+                    return error_response("文档资源不存在", 404)
+                artifact = await asyncio.to_thread(
+                    _service.store.get_document_artifact, user_id, doc_id, version_id=pdf_version or None,
+                    expected_markdown=shown.get("content_md"))
+                payload = read_pdf_asset(artifact, resource)
+            else:
+                payload = await asyncio.to_thread(read_bundle_asset, path, resource)
         except (OSError, ValueError, KeyError, BadZipFile):
             return error_response("文档资源不存在", 404)
         inline_type = _preview_media_type(resource, payload[:12], allow_pdf=False) if preview else ""
@@ -649,6 +742,12 @@ async def download_attachment(request: Request, doc_id: str, attachment_id: str,
                         media_type=inline_type or "application/octet-stream",
                         content_disposition_type="inline" if inline_type else "attachment",
                         headers=headers)
+
+
+@personal_router.get("/upload/progress/{upload_id}")
+@handle_api_errors
+async def get_upload_progress(request: Request, upload_id: str):
+    return success_response(data=upload_status(_user(request), upload_id) or {"phase": "inactive"})
 
 
 @personal_router.post("/docs/{doc_id}/versions/upload")
@@ -672,21 +771,25 @@ async def upload_doc_version(request: Request, doc_id: str, file: UploadFile | N
         if not catalog:
             return error_response("当前模型目录无法验证", 422)
     try:
-        async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
-            doc = await asyncio.to_thread(_service.replace_doc_from_file, user_id, doc_id,
-                                          file_path=str(path), filename=name, policy_import=policy_import)
+        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
+            async with _stage_upload(file, user_id, limit=MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE) as (path, name):
+                doc = await decode_upload(request, _service.replace_doc_from_file, user_id, doc_id,
+                                              file_path=str(path), filename=name, policy_import=policy_import)
+            if not doc:
+                return error_response("文档不存在", 404)
+            report_upload("finalizing", 95)
+            if policy_import:
+                try:
+                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
+                except (OSError, sqlite3.Error, ValueError):
+                    finish_upload("partial")
+                    return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
+            finish_upload("completed")
+            return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
+    except DocumentParseError as exc:
+        raise document_api_error(exc) from exc
     except ImportedDocumentReadOnlyError as exc:
         return error_response(str(exc), 409)
-    if not doc:
-        return error_response("文档不存在", 404)
-    if doc.get("error"):
-        return error_response(doc["error"], 400)
-    if policy_import:
-        try:
-            await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=catalog)
-        except (OSError, sqlite3.Error, ValueError):
-            return error_response("新版本已保存，但模型授权未生效", 409, data={"doc_id": doc_id})
-    return success_response(data=with_access(doc, request, user_id), message="文档版本已更新")
 
 
 @personal_router.post("/upload")
@@ -713,27 +816,33 @@ async def upload_doc_file(
         if not model_catalog_hash:
             return error_response('当前模型目录无法验证', 422)
     limit = MAX_IMPORT_BYTES if policy_import else MAX_UPLOAD_SIZE
-    async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
-        doc = await asyncio.to_thread(
-            _service.create_doc_from_file,
-            user_id,
-            space_id=resolved,
-            parent_id=parent_id,
-            file_path=str(tmp_path),
-            filename=safe_name,
-            tags=tags,
-            policy_import=policy_import,
-        )
-    if doc.get("error"):
-        return error_response(doc["error"], 400)
-    if policy_import and doc.get("import_status") != "existing_version":
-        try:
-            await asyncio.to_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
-        except (OSError, sqlite3.Error, ValueError):
-            return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
-    message = {"duplicate": "文件已存在，未重复导入",
-               "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
-    return success_response(data=with_access(doc, request, user_id), message=message)
+    try:
+        with track_upload(_user(request), request.headers.get("X-GMS-Upload-ID")):
+            async with _stage_upload(file, user_id, limit=limit) as (tmp_path, safe_name):
+                doc = await decode_upload(
+                    request,
+                    _service.create_doc_from_file,
+                    user_id,
+                    space_id=resolved,
+                    parent_id=parent_id,
+                    file_path=str(tmp_path),
+                    filename=safe_name,
+                    tags=tags,
+                    policy_import=policy_import,
+                )
+            report_upload("finalizing", 95)
+            if policy_import and doc.get("import_status") != "existing_version":
+                try:
+                    await run_owned_thread(approve_policy_import, user_id, doc, model_catalog_hash=model_catalog_hash)
+                except (OSError, sqlite3.Error, ValueError):
+                    finish_upload("partial")
+                    return error_response("文档已保存，但模型授权未生效", 409, data={"doc_id": doc["doc_id"]})
+            message = {"duplicate": "文件已存在，未重复导入",
+                       "existing_version": "文件已存在于历史版本，未重复导入"}.get(doc.get("import_status"), "文件已入库")
+            finish_upload("completed")
+            return success_response(data=with_access(doc, request, user_id), message=message)
+    except DocumentParseError as exc:
+        raise document_api_error(exc) from exc
 
 
 @personal_router.post("/ask")

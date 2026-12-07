@@ -2,11 +2,12 @@
 import argparse
 import json
 import os
-import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from foundation.database import open_sqlite
 
 from .repository import DB_PATH
 from .scan_locks import acquire_sources, release_sources, source_lock
@@ -57,7 +58,7 @@ def main():
             with TemporaryDirectory(prefix='gms-update-audit-') as directory:
                 target=Path(directory)/'audit.sqlite3'
                 if args.db.exists():
-                    with closing(sqlite3.connect(args.db.resolve().as_uri()+'?mode=ro',uri=True)) as src, closing(sqlite3.connect(target)) as dst:
+                    with closing(open_sqlite(args.db, readonly=True)) as src, closing(open_sqlite(target)) as dst:
                         src.backup(dst)
                 result=execute(target)
         else:

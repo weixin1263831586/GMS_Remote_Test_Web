@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -41,11 +42,13 @@ from features.system.security_audit_utils import (
 )
 from features.users import audit_request_identity
 from foundation.error_model import register_api_error_handler
+from foundation.log_setup import correlated_logs
 from foundation.product import (
     APPLICATION_DESCRIPTION,
     APPLICATION_TITLE,
     APPLICATION_VERSION,
 )
+from foundation.responses import error_response
 from foundation.runtime_settings import allowed_origins, runtime_environment
 from foundation.security_audit import classify_request_source, security_audit_logger
 
@@ -299,6 +302,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
 
     @app.middleware('http')
     async def audit_and_security_headers(request, call_next):
+        started_at = time.perf_counter()
         path = request.url.path
         def correlation_id(header: str, prefix: str) -> str:
             supplied = str(request.headers.get(header, '') or '').strip()[:128]
@@ -316,7 +320,12 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         # cookie or anonymous identity (fail closed).
         from features.auth.access import get_authenticated_user
 
-        current_user = get_authenticated_user(request)
+        current_user = None
+        if not path.startswith('/static/') and path != '/api/system/health/live':
+            if request.headers.get('Authorization') or request.cookies.get(AUTH_COOKIE_NAME):
+                current_user = await run_in_threadpool(get_authenticated_user, request)
+            else:
+                current_user = get_authenticated_user(request)
         if current_user:
             request.state.current_user = current_user
 
@@ -333,7 +342,6 @@ def create_app(services: AppServices | None = None) -> FastAPI:
         response_summary = {}
         error_text = None
         response = None
-        started_at = time.perf_counter()
         try:
             try:
                 request_summary = await summarize_audit_request(
@@ -359,12 +367,11 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 "/api/users/current",
             }
             if check_actor and expected_actor is not None and unquote(expected_actor) != browser_actor_key(current_user):
-                response = JSONResponse(
-                    content={"success": False, "error": "登录身份已变化，请刷新页面",
-                             "error_code": "account_changed"},
-                    status_code=409,
-                    headers={"X-GMS-Identity-Changed": "1", "Cache-Control": "no-store"},
+                response = error_response(
+                    "登录身份已变化，请刷新页面", status_code=409, error_code="account_changed"
                 )
+                response.headers["X-GMS-Identity-Changed"] = "1"
+                response.headers["Cache-Control"] = "no-store"
             elif (
                 (auth_required and session_required and not current_user)
                 or (credentials_rejected and session_required)
@@ -393,27 +400,16 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                     else:
                         response = RedirectResponse(url='/', status_code=303)
                 else:
-                    response = JSONResponse(
-                        content={
-                            'success': False,
-                            'error': 'Authentication required',
-                            'detail': 'Authentication required',
-                        },
-                        status_code=401,
+                    response = error_response(
+                        'Authentication required', status_code=401, detail='Authentication required'
                     )
             else:
                 csrf_error = csrf_rejection_reason(request)
                 if csrf_error:
-                    response = JSONResponse(
-                        content={
-                            'success': False,
-                            'error': csrf_error,
-                            'detail': csrf_error,
-                        },
-                        status_code=403,
-                    )
+                    response = error_response(csrf_error, status_code=403, detail=csrf_error)
                 else:
-                    response = await call_next(request)
+                    with correlated_logs(request_id, trace_id):
+                        response = await call_next(request)
         except Exception as exc:
             error_text = str(exc)
             raise
@@ -430,7 +426,7 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                 except Exception:
                     response_summary = {'captured': False}
             if final_audit:
-                with suppress(Exception):
+                def write_audit_event():
                     security_audit_logger.log_event(
                         {
                             **audit_request_identity(request),
@@ -471,6 +467,8 @@ def create_app(services: AppServices | None = None) -> FastAPI:
                             ),
                         }
                     )
+                with suppress(Exception):
+                    await run_in_threadpool(write_audit_event)
             with suppress(Exception):
                 observe_request(
                     request,

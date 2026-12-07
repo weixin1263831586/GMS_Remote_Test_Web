@@ -5,16 +5,16 @@
                 <button class="btn-xs" data-click="exportAgentSessionTranscript">导出记录</button>
             {% include 'components/page-header-end.html' %}
 
-            <div class="ui-workspace-grid agent-layout agent-layout-with-sessions ui-workspace-resizable ui-workspace-resizable--stack-900">
-                <div class="ui-workspace-panel agent-sessions-pane">
-                    <div class="agent-sessions-heading ui-workspace-toolbar ui-workspace-divider">
-                        <strong>会话列表</strong>
+            <div class="ui-workspace-grid ui-workspace-grid--navigation agent-layout agent-layout-with-sessions ui-workspace-resizable ui-workspace-resizable--stack-900">
+                <div class="ui-workspace-panel agent-sessions-pane ui-sidebar-list">
+                    <div class="agent-sessions-heading ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading">
+                        <strong class="ui-sidebar-title">会话列表</strong>
                     </div>
-                    <div class="agent-session-search ui-workspace-toolbar ui-workspace-divider">
+                    <div class="agent-session-search ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
                         <input id="agent-session-search" class="entry-field ui-workspace-control" type="search" aria-label="搜索会话标题" placeholder="搜索会话标题" data-input="renderAgentSessionDirectory" autocomplete="off">
                     </div>
-                    <div id="agent-session-list" class="ui-workspace-scroll">
-                        <div class="agent-session-empty">暂无历史会话</div>
+                    <div id="agent-session-list" class="ui-workspace-scroll ui-sidebar-body ui-compact-list">
+                        <div class="agent-session-empty ui-sidebar-empty">暂无历史会话</div>
                     </div>
                 </div>
                 <div class="ui-workspace-panel agent-conversation-pane">

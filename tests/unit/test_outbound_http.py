@@ -1,3 +1,4 @@
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -8,8 +9,17 @@ import pytest
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL, open_outbound
 
 
-def test_pinned_transport_uses_validated_ip_and_preserves_host():
+def test_pinned_transport_uses_validated_ip_and_preserves_host(monkeypatch):
     hosts = []
+    connects = []
+    create_connection = socket.create_connection
+
+    def track_connection(address, timeout, source_address):
+        connected = create_connection(address, timeout, source_address)
+        connects.append((address, timeout, connected))
+        return connected
+
+    monkeypatch.setattr(socket, 'create_connection', track_connection)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -28,11 +38,18 @@ def test_pinned_transport_uses_validated_ip_and_preserves_host():
     origin = f'http://unresolvable.invalid:{server.server_port}'
     target = ResolvedOutboundTarget(origin, 'unresolvable.invalid', server.server_port, ('127.0.0.1',))
     try:
-        with open_outbound(urllib.request.Request(origin + '/'), target) as response:
+        with open_outbound(
+            urllib.request.Request(origin + '/'), target, timeout=3, connect_timeout=1,
+        ) as response:
             assert response.read() == b'pinned'
+            [(address, connect_timeout, connected)] = connects
+            assert address == ('127.0.0.1', server.server_port)
+            assert connect_timeout == 1
+            assert connected.gettimeout() == 3
         with pytest.raises(urllib.error.HTTPError) as error:
             open_outbound(urllib.request.Request(origin + '/redirect'), target)
-        assert error.value.code == 302
+        with error.value:
+            assert error.value.code == 302
         assert hosts == [f'unresolvable.invalid:{server.server_port}'] * 2
         with pytest.raises(UnsafeOutboundURL):
             open_outbound(urllib.request.Request('http://other.invalid/'), target)

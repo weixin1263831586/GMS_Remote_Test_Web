@@ -498,7 +498,7 @@ def test_force_kill_adb_port_escalates_to_kill_until_port_drains():
         "worker.adb_proxy._listeners_on_loopback_port",
         side_effect=lambda _port: listeners.pop(0),
     ), patch(
-        "worker.adb_proxy.subprocess.run",
+        "worker.adb_proxy.run_checked_command",
         side_effect=lambda cmd, **kwargs: runs.append(cmd),
     ), patch(
         "worker.adb_proxy.time.sleep"

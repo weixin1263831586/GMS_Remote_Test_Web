@@ -515,11 +515,13 @@ class EvidencePipelineTests(EvidencePipelineFixture, unittest.TestCase):
             self.assertFalse(
                 _snapshot_fresh(store.get_snapshot(snapshot_id), EVIDENCE_CACHE_TTL_SECONDS)
             )
-            # partial 快照即使新鲜也不算可复用（终态判断由调用方负责，
-            # 这里验证 partial 不被误判 fresh ready）
-            store.update_snapshot(snapshot_id, status="partial")
-            partial = store.get_snapshot(snapshot_id)
-            self.assertNotEqual(partial["status"], "ready")
+            # partial 快照即使新鲜也不算可复用：复用判定要求 status == ready，
+            # 终态快照也不能被改写回另一终态，所以用快照字典验证判定。
+            partial = {**store.get_snapshot(snapshot_id), "status": "partial"}
+            self.assertFalse(
+                str(partial["status"]) == "ready"
+                and _snapshot_fresh(partial, EVIDENCE_CACHE_TTL_SECONDS)
+            )
 
 if __name__ == "__main__":
     unittest.main()

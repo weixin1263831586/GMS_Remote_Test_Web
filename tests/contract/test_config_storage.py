@@ -10,6 +10,11 @@ from foundation.runtime_config_store import RuntimeConfigStore
 from scripts.backup.gms_backup import _stage_sources
 
 
+@pytest.fixture(autouse=True)
+def use_fixture_project_storage(monkeypatch):
+    monkeypatch.delenv("GMS_DATA_ROOT", raising=False)
+
+
 def test_cached_config_returns_independent_nested_snapshots(tmp_path):
     manager = ConfigManager(project_root=tmp_path)
     manager.update_runtime_config({'nested': {'list': [1], 'password': 'fixture'}})

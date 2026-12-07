@@ -16,7 +16,6 @@ from features.auth.service import (
     AGENT_ROLE,
     APPROVAL_TOKEN_TTL_SECONDS,
     AuthService,
-    CurrentUser,
 )
 
 
@@ -134,7 +133,11 @@ class ApprovalTokenServiceTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.service = AuthService(db_path=Path(self._tmp.name) / "auth.sqlite3")
         self.service.initialize()
-        self.user = CurrentUser("hcq@1.2.3.4", "hcq@1.2.3.4", "user")
+        # approval tokens reference platform_users(id) and foreign keys are
+        # enforced, so the requester must be a stored account.
+        self.user = self.service.create_user(
+            "hcq@1.2.3.4", "password123", role="user", allow_client_form=True,
+        )
 
     def test_single_use_correct_binding(self):
         record = self.service.create_approval_token(

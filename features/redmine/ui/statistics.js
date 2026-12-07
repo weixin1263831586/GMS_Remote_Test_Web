@@ -464,11 +464,13 @@ async function loadDepartmentOverdue(force) {
   const box = document.getElementById('departmentContent');
   if (!box) return;
   const requestGeneration = ++redmineDashboardRequestGeneration.department;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('department');
   const hadRenderedDashboard = box.dataset.loaded === 'true';
   box.setAttribute('aria-busy', 'true');
   if (!hadRenderedDashboard) setLoadingOrbit(box, '正在统计部门Redmine数据...', true);
   try {
     await loadStatsConfig();
+    signal.throwIfAborted();
     var sd = statsConfig.stale_days || 20;
     var defaults = (statsConfig.dashboard || {}).defaults || {};
     var url = '/api/redmine-agent/statistics/department-overdue?stale_days=' + sd
@@ -476,8 +478,8 @@ async function loadDepartmentOverdue(force) {
       + '&issue_limit=' + (defaults.issue_limit || 500)
       + '&profile_id=' + encodeURIComponent(departmentProfileId || '');
     if (force) url += '&refresh=true';
-    const data = await api(url);
-    if (requestGeneration !== redmineDashboardRequestGeneration.department) return;
+    const data = await api(url, {signal});
+    if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.department) return;
     if (data && data.configured === false) {
       box.innerHTML = renderRedmineNotConfigured();
       box.dataset.loaded = 'true';
@@ -485,10 +487,11 @@ async function loadDepartmentOverdue(force) {
     }
     renderDepartmentOverdue(data);
   } catch (e) {
-    if (requestGeneration !== redmineDashboardRequestGeneration.department) return;
+    if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.department) return;
     if (hadRenderedDashboard) notifyUser('部门看板刷新失败', e.message, 'error');
     else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('department', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.department) box.setAttribute('aria-busy', 'false');
   }
 }
@@ -497,6 +500,7 @@ async function loadStatistics(force) {
   const box = document.getElementById('statsContent');
   if (!box) return;
   const requestGeneration = ++redmineDashboardRequestGeneration.stats;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('stats');
   const hadRenderedDashboard = box.dataset.loaded === 'true';
   box.setAttribute('aria-busy', 'true');
   if (!hadRenderedDashboard) setLoadingOrbit(box, '正在加载个人看板数据...', true);
@@ -507,6 +511,7 @@ async function loadStatistics(force) {
   } catch(_) {}
   try {
     await loadStatsConfig();
+    signal.throwIfAborted();
     var selectedName = savedName || '';
     var q = new URLSearchParams(window.location.search);
     if (!selectedName) selectedName = q.get('name') || '';
@@ -515,10 +520,10 @@ async function loadStatistics(force) {
     if (selectedName) workloadUrl += '&name=' + encodeURIComponent(selectedName);
     if (force) workloadUrl += '&refresh=true';
     const [basic, workload] = await Promise.all([
-      api('/api/redmine-agent/statistics'),
-      api(workloadUrl)
+      api('/api/redmine-agent/statistics', {signal}),
+      api(workloadUrl, {signal})
     ]);
-    if (requestGeneration !== redmineDashboardRequestGeneration.stats) return;
+    if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.stats) return;
     if (workload && workload.configured === false) {
       box.innerHTML = renderRedmineNotConfigured();
       box.dataset.loaded = 'true';
@@ -573,10 +578,11 @@ async function loadStatistics(force) {
       if (sel) sel.value = selectedName;
     }
   } catch (e) {
-    if (requestGeneration !== redmineDashboardRequestGeneration.stats) return;
+    if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.stats) return;
     if (hadRenderedDashboard) notifyUser('个人看板刷新失败', e.message, 'error');
     else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('stats', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.stats) box.setAttribute('aria-busy', 'false');
   }
 }
@@ -663,11 +669,13 @@ async function loadProjectDashboard(force) {
   const box = document.getElementById('projectContent');
   if (!box) return;
   const requestGeneration = ++redmineDashboardRequestGeneration.project;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('project');
   const hadRenderedDashboard = box.dataset.loaded === 'true';
   box.setAttribute('aria-busy', 'true');
   if (!hadRenderedDashboard) setLoadingOrbit(box, '正在统计项目 Redmine 当前情况...', true);
   try {
     await loadStatsConfig();
+    signal.throwIfAborted();
     if (!projectProfiles().length) {
       box.innerHTML = '<div class="muted" style="padding:20px">暂无项目看板配置。<button style="margin-left:10px" data-click="showAddProjectModal">添加项目</button></div>';
       box.dataset.loaded = 'true';
@@ -676,14 +684,15 @@ async function loadProjectDashboard(force) {
     var selected = projectProfileId || (projectProfiles()[0] || {}).id || '';
     var url = '/api/redmine-agent/statistics/project?profile_id=' + encodeURIComponent(selected);
     if (force) url += '&refresh=true';
-    const data = await api(url);
-    if (requestGeneration !== redmineDashboardRequestGeneration.project) return;
+    const data = await api(url, {signal});
+    if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.project) return;
     renderProjectDashboard(data);
   } catch (e) {
-    if (requestGeneration !== redmineDashboardRequestGeneration.project) return;
+    if (signal.aborted || requestGeneration !== redmineDashboardRequestGeneration.project) return;
     if (hadRenderedDashboard) notifyUser('项目看板刷新失败', e.message, 'error');
     else box.innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('project', signal);
     if (requestGeneration === redmineDashboardRequestGeneration.project) box.setAttribute('aria-busy', 'false');
   }
 }

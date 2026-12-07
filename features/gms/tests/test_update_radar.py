@@ -545,7 +545,6 @@ def test_status_exposes_read_only_scan_capability_without_admin_settings_probe(c
     # A successful temporary admin verification also grants admin-only routes.
     from features.auth import access
     monkeypatch.setattr(access, 'is_elevated', lambda _: True)
-    monkeypatch.setattr(api, 'is_elevated', lambda _: True)
     elevated = client.get(status_url, headers={'x-test-role': 'user'})
     assert elevated.json()['data']['can_manage'] is True
     assert client.get('/api/gms-update-radar/settings',

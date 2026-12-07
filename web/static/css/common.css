@@ -1,7 +1,7 @@
 /* ==================== Reset & Base ==================== */
-@import url("/static/css/theme.css?v=20261201-compact-table-cells");
-@import url("/static/css/apk-analysis.css?v=20261201-compact-table-cells");
-@import url("/static/css/form-controls.css?v=20261201-compact-table-cells");
+@import url("/static/css/theme.css?v=410fc6ba827d");
+@import url("/static/css/apk-analysis.css?v=d17f7aa1a9a4");
+@import url("/static/css/form-controls.css?v=695213fc1be9");
 
 * {
     margin: 0;
@@ -211,11 +211,15 @@ body {
 
 .notification-badge {
     position: absolute;
-    top: -6px;
-    right: -6px;
+    /* Keep the unread counter within the sidebar's horizontal edge. The
+       footer already reserves 8px above the 24px bell for the raised badge. */
+    inset-block-start: -4px;
+    inset-inline-end: 0;
     min-width: 16px;
     height: 16px;
-    padding: 0 4px;
+    padding: 0 2px;
+    text-align: center;
+    white-space: nowrap;
     border-radius: 999px;
     background: var(--danger-color);
     color: #fff;
@@ -883,8 +887,12 @@ body {
     top: 0;
     z-index: 2;
 }
+/* One painted divider for shared Shell list headers; no layout border. */
+:is(.list-table, .users-table, .audit-table, .agent-access-table) > thead > tr > :is(th, td) {
+    border-bottom: 0;
+    box-shadow: inset 0 -1px var(--border-color);
+}
 .list-table th {
-    border-bottom: 1px solid var(--border-color);
 
 
 
@@ -912,34 +920,22 @@ body {
     max-width: 160px;
     box-sizing: border-box;
 }
-#page-test-suites .page-header-actions label[data-multi-host-control] {
+/* Shared rightmost host field: preceding filters do not change its anchor. */
+.page-header-actions:has(> .ui-header-host-field) {
+    gap: var(--ui-spacing-sm);
+}
+.page-header-actions > .ui-header-host-field {
     color: var(--text-secondary);
+    flex: 0 0 auto;
 }
 .page-header-actions .header-host-select {
-    width: 130px;
-    box-sizing: border-box;
-    padding: 3px 6px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: var(--darker-bg);
-    color: var(--text-primary);
-
+    width: var(--ui-header-host-select-width);
+    flex: none;
 }
 .page-header-actions label input[type="checkbox"] { cursor: pointer; }
 
-/* 知识库、私人助理 等分栏页共用的面板。列宽由 .kb-layout / .agent-layout 决定。 */
-
-.kb-layout { grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr); }
-
 .pane-bar.spread { justify-content: space-between; }
 .pane-bar.end { align-items: flex-end; }
-.pane-label {
-    padding: 8px 10px;
-    border-top: 1px solid var(--border-color);
-    color: var(--text-secondary);
-
-
-}
 .pane-grow { flex: 1; min-width: 0; }
 
 /* 页面标题行公共规范：24px 动作按钮点击目标（只看关注/外部知识库共用）。 */
@@ -1109,7 +1105,8 @@ body {
 .device-group-toolbar select.btn-xxs {
     min-height: var(--ui-control-height-dense);
     height: var(--ui-control-height-dense);
-    padding: 0 6px;
+    padding-block: 0;
+    padding-inline-end: var(--ui-button-inset-compact);
 
 }
 
@@ -1385,8 +1382,7 @@ body {
     height: 100%;
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
-    border-radius: 6px;
-    padding: 12px;
+    border-radius: var(--ui-radius-control);
     overflow-y: scroll;
     overflow-x: auto;
 

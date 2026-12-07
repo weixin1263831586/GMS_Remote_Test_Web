@@ -1,4 +1,5 @@
 let atsBackgroundPane = 'runs';
+let atsInitialFlight = null;
 let atsDialogFocus = null;
 let atsWizardStep = 1;
 let atsReturnToPlanEditor = false;
@@ -113,6 +114,12 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
     } else if (target !== 'create') {
         atsBackgroundPane = target === 'plans' ? 'plans' : 'runs';
     }
+    if (target !== previous) {
+        // Initial dependency prefetch is document-owned, not pane-owned.
+        if (atsInitialFlight) {
+            for (const key of ['events', 'trace', 'build-log']) atsReads.cancel(key);
+        } else atsReads.cancelAll();
+    }
     activeWorkflowPane = target;
     const base = target === 'create' ? atsBackgroundPane : target === 'events' ? 'runs' : target;
     for (const key of ['runs', 'plans', 'build', 'ops']) {
@@ -138,7 +145,7 @@ function switchWorkflowPane(pane, {persist = true, load = true} = {}) {
         url.searchParams.set('tab', target);
         history.replaceState({}, '', url.toString());
     }
-    if (!load) return;
+    if (!load || atsInitialFlight) return;
     if (base === 'runs') { loadDashboard().catch(err => toast(err.message)); loadRuns().catch(err => toast(err.message)); }
     if (target === 'build') loadBuildJobs().catch(err => toast(err.message));
     if (target === 'plans') loadTestPlans().catch(err => toast(err.message));
@@ -246,14 +253,21 @@ function setStatusFilter(status, {persist = true, load = true} = {}) {
 
 // page.html 先绘制默认骨架；脚本加载后、首批 API 请求前恢复当前标签页状态，
 // 避免刷新时先触发错误面板的额外请求或覆盖已保存筛选。
-switchWorkflowPane(activeWorkflowPane, {persist: false, load: false});
+switchWorkflowPane(activeWorkflowPane, {persist: window.gmsForceFirstTab, load: false});
+// The active classes have moved; drop the first-paint override so a later
+// pane switch is not pinned to the initial pane.
+delete document.documentElement.dataset.automationInitialPane;
 setStatusFilter(atsStatus, {persist: false, load: false});
 restoreRunHistoryControls();
 
-async function loadWorkerStatus() {
+async function loadWorkerStatus({signal} = {}) {
+    return withAtsRead('worker-status', signal, readWorkerStatus);
+}
+
+async function readWorkerStatus(signal) {
     try {
-        const data = await api('/api/automation/worker/status');
-        renderWorkerStatus(data);
+        const data = await api('/api/automation/worker/status', {signal});
+        if (!signal.aborted) renderWorkerStatus(data);
     } catch { /* worker status is informational only */ }
 }
 
@@ -273,25 +287,41 @@ async function loadAll(silent = false) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', () => loadAll(silent));
     }
+    if (document.documentElement.dataset.initialDataState !== 'settled') {
+        return startAtsInitialData();
+    }
+    return loadAtsData(silent, false);
+}
+
+async function loadAtsData(silent, initial, signal) {
     const failures = [];
+    const pane = activeWorkflowPane;
+    const current = () => window.GmsEmbeddedWorkspace.isVisible() && activeWorkflowPane === pane;
     async function settle(tasks) {
         for (const result of await Promise.allSettled(tasks)) {
             if (result.status === 'rejected') failures.push(result.reason?.message || String(result.reason));
+            else if (result.value === false) failures.push('部分数据读取失败');
         }
+        signal?.throwIfAborted();
     }
-    const initial = document.body.dataset.automationReady !== 'true';
     if (initial) {
-        await settle([loadDashboard(), loadBuildConfig(), loadClusterWorkers(), loadWorkerStatus(), loadOpsStatus()]);
-        await settle([loadTestSuitesForAutomation()]);
-        await settle([loadDevices(false), loadProfiles(), loadRuns(), loadBuildJobs()]);
-        await settle([applyAutomationWorkspaceContext(atsWorkspaceContext)]);
+        const options = {signal};
+        signal.throwIfAborted();
+        await settle([loadDashboard(options), loadBuildConfig(options), loadClusterWorkers(options), loadWorkerStatus(options), loadOpsStatus(options)]);
+        await settle([loadTestSuitesForAutomation(options)]);
+        await settle([loadDevices(false, options), loadProfiles(options), loadRuns(options), loadBuildJobs(options)]);
+        await settle([applyAutomationWorkspaceContext(atsWorkspaceContext, false, options)]);
     } else {
         await settle([loadWorkerStatus(), loadOpsStatus()]);
+        if (!current()) return;
         if (activeWorkflowPane === 'runs' || activeWorkflowPane === 'events') await settle([loadDashboard()]);
+        if (!current()) return;
         if (activeWorkflowPane === 'create') {
             const checked = new Set([...document.querySelectorAll('#automation-device-list input:checked')].map(input => input.value));
             await settle([loadClusterWorkers(), refreshRegisteredBuildWorkspaces()]);
+            if (!current()) return;
             await settle([loadTestSuitesForAutomation(), loadDevices(false)]);
+            if (!current()) return;
             document.querySelectorAll('#automation-device-list input[type="checkbox"]').forEach(input => {
                 if (!input.disabled) input.checked = checked.has(input.value);
             });
@@ -299,16 +329,21 @@ async function loadAll(silent = false) {
             invalidateRunPreflight();
         }
         if (activeWorkflowPane === 'runs') await settle([loadRuns()]);
+        if (!current()) return;
         if (activeWorkflowPane === 'build') {
             await settle([loadBuildJobs()]);
-            if (selectedBuildJobId) await settle([loadBuildLog(selectedBuildJobId, {silent:true})]);
+            if (current() && selectedBuildJobId) await settle([loadBuildLog(selectedBuildJobId, {silent:true})]);
         }
-        if (activeWorkflowPane === 'events' && selectedRunId) await settle([loadRuns(), refreshSelectedEvents()]);
+        if (current() && activeWorkflowPane === 'events' && selectedRunId) await settle([loadRuns(), refreshSelectedEvents()]);
+        if (!current()) return;
     }
-    if (activeWorkflowPane === 'plans') await settle([loadTestPlans()]);
-    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents(), loadOpsDisk()]);
-    if (failures.length) toast(failures.join('；'));
-    else if (!silent) toast('已刷新');
+    if (activeWorkflowPane === 'plans') await settle([loadTestPlans({signal})]);
+    if (activeWorkflowPane === 'ops') await settle([loadOpsEvents({signal}), loadOpsDisk({signal})]);
+    if (!initial && !current()) return;
+    if (failures.length) {
+        if (initial) throw new Error(failures.join('；'));
+        toast(failures.join('；'));
+    } else if (!silent) toast('已刷新');
 }
 
 function userIsEditing() {
@@ -322,32 +357,30 @@ function userIsEditing() {
 // 页面隐藏时暂停请求，重新进入后立即追平一次状态。
 let automationRefreshInterval = null;
 let automationRefreshStarted = false;
-let automationRefreshPromise = null;
-async function refreshAutomationActivity() {
-    if (automationRefreshPromise) return automationRefreshPromise;
-    automationRefreshPromise = refreshAutomationActivityOnce().finally(() => {
-        automationRefreshPromise = null;
-    });
-    return automationRefreshPromise;
-}
-
-async function refreshAutomationActivityOnce() {
-    if (userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
+async function refreshAutomationActivity(signal) {
+    if (atsInitialFlight || document.documentElement.dataset.initialDataState !== 'settled' || userIsEditing() || document.querySelector('#workflow-pane-plan-editor.show, #workflow-pane-plan-import.show, #workflow-pane-plan-history.show')) return;
     try {
-        await loadWorkerStatus();
-        if (activeWorkflowPane === 'runs') await loadDashboard();
-        if (activeWorkflowPane === 'plans') await loadTestPlans();
-        if (activeWorkflowPane === 'runs') await loadRuns();
-        if (activeWorkflowPane === 'ops') {
-            await loadOpsStatus();
-            await loadOpsEvents();
-            await loadOpsDisk();
+        const pane = activeWorkflowPane;
+        const current = () => !signal.aborted && activeWorkflowPane === pane;
+        const options = {signal};
+        await loadWorkerStatus(options);
+        if (!current()) return;
+        if (current() && activeWorkflowPane === 'runs') {
+            await loadDashboard(options);
+            if (current()) await loadRuns(options);
         }
-        if (activeWorkflowPane === 'build') {
-            await loadBuildJobs();
-            if (selectedBuildJobId) await loadBuildLog(selectedBuildJobId, {silent: true});
+        if (current() && activeWorkflowPane === 'plans') await loadTestPlans(options);
+        if (current() && activeWorkflowPane === 'ops') {
+            await Promise.all([loadOpsStatus(options), loadOpsEvents(options), loadOpsDisk(options)]);
         }
-        if (activeWorkflowPane === 'events' && selectedRunId) { await loadRuns(); await refreshSelectedEvents(); }
+        if (current() && activeWorkflowPane === 'build') {
+            await loadBuildJobs(options);
+            if (current() && selectedBuildJobId) await loadBuildLog(selectedBuildJobId, {silent: true, signal});
+        }
+        if (current() && activeWorkflowPane === 'events' && selectedRunId) {
+            await loadRuns(options);
+            if (current() && selectedRunId) await loadEvents(selectedRunId, options);
+        }
     } catch (_) { /* 后台刷新静默失败 */ }
 }
 
@@ -355,14 +388,19 @@ function syncAutomationAutoRefresh(event) {
     const visible = event?.detail?.visible
         ?? window.GmsEmbeddedWorkspace?.isVisible?.()
         ?? true;
-    if (automationRefreshInterval) {
-        clearInterval(automationRefreshInterval);
+    if (!visible) {
+        atsReads.cancelAll();
+        automationRefreshInterval?.stop();
         automationRefreshInterval = null;
+        return;
     }
-    if (!visible) return;
-    if (automationRefreshStarted) refreshAutomationActivity();
+    if (!atsInitialFlight && document.documentElement.dataset.initialDataState === 'cancelled') {
+        startAtsInitialData();
+    }
+    automationRefreshInterval ??= window.gmsStartPolling(refreshAutomationActivity, {
+        interval: 8000, immediate: automationRefreshStarted
+    });
     automationRefreshStarted = true;
-    automationRefreshInterval = setInterval(refreshAutomationActivity, 8000);
 }
 window.addEventListener('gms:embedded-workspace', event => {
     applyAutomationWorkspaceContext(
@@ -374,9 +412,6 @@ window.addEventListener('gms:embedded-visibility', syncAutomationAutoRefresh);
 syncAutomationAutoRefresh();
 
 document.addEventListener('DOMContentLoaded', () => {
-    // E2E 以 automationReady 为就绪信号：必须在首轮 loadAll 完成（成功或
-    // 失败）后置位，否则测试会在首轮 API 重绘表单前操作，丢失草稿状态
-    // 。
     // 首屏区域占位：整页级容器渲染超新星动画，数据到达后被各自 load 覆盖。
     for (const [id, label] of [
         ['dashboard-stats', '正在加载任务统计...'],
@@ -385,14 +420,37 @@ document.addEventListener('DOMContentLoaded', () => {
         const box = document.getElementById(id);
         setLoadingOrbit(box, label, true);
     }
-    loadAll(true)
-        .catch(() => {})
-        .finally(() => {
-            document.body.dataset.automationReady = 'true';
-            window.GmsEmbeddedWorkspace?.markReady();
-            focusRunFromDeepLink();
-        });
+    window.GmsEmbeddedWorkspace.markReady();
+    startAtsInitialData();
+
 });
+
+// A failed initial load can be retried through the existing Refresh action.
+function startAtsInitialData() {
+    if (atsInitialFlight) return atsInitialFlight;
+    const createActions = document.querySelectorAll('.ats-actions [data-workflow="create"], #ats-new-plan, #ats-plan-menu [data-click="openPlanImport"]');
+    const refresh = document.querySelector('.ats-actions [data-click="loadAll"]');
+    createActions.forEach(button => { button.disabled = true; });
+    if (refresh) refresh.disabled = true;
+    const signal = atsReads.begin('initial');
+    const pending = window.GmsEmbeddedWorkspace.trackInitialData(loadAtsData(true, true, signal));
+    atsInitialFlight = pending.then(() => {
+        createActions.forEach(button => { button.disabled = false; });
+        focusRunFromDeepLink();
+    }, error => {
+        if (!signal.aborted) toast('初始化未完成，请刷新重试：' + error.message);
+    }).finally(() => {
+        atsReads.finish('initial', signal);
+        atsInitialFlight = null;
+        if (refresh) refresh.disabled = false;
+        if (signal.aborted && !window.GmsDocumentAbort.signal.aborted && window.GmsEmbeddedWorkspace.isVisible()) {
+            queueMicrotask(() => {
+                if (!atsInitialFlight && document.documentElement.dataset.initialDataState === 'cancelled') startAtsInitialData();
+            });
+        }
+    });
+    return atsInitialFlight;
+}
 
 // 深链直达：shell 侧把 #automation?run=<id> 解析为 sessionStorage 暂存，
 // iframe 首帧加载后消费并打开该 run 的全链路时间线。60 秒新鲜度防止
@@ -408,7 +466,7 @@ function focusRunFromDeepLink() {
     } catch (_error) { return; }
     const runId = String(stashed?.id || '').trim();
     const age = Date.now() - Number(stashed?.ts || 0);
-    if (!runId || age < 0 || age > 60000) return;
+    if (window.gmsForceFirstTab || !runId || age < 0 || age > 60000) return;
     loadEvents(runId).catch(() => {});
 }
 

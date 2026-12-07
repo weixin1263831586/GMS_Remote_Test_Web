@@ -42,8 +42,7 @@ class BroadcastDeviceChangeTests(unittest.TestCase):
         page_ws = _FakeWebSocket()
         terminal_ws = _FakeWebSocket()
         connections = {
-            "user-a": page_ws,
-            "user-a:terminal_workspace_0_123_abc": terminal_ws,
+            "user-a": {page_ws, terminal_ws},
         }
         runtime_stub = _runtime_with_notification_store(stored)
         # connections_lock used via `with`, emulate no-op context manager.
@@ -71,7 +70,7 @@ class BroadcastDeviceChangeTests(unittest.TestCase):
                           runtime_stub.global_state):
             asyncio.run(run())
 
-        # One persisted notification for the base client id only.
+        # One persisted notification for the registered owner, not per socket.
         self.assertEqual(len(stored), 1)
         self.assertEqual(stored[0]["owner"], "user-a")
         self.assertEqual(stored[0]["title"], "USB设备断开")

@@ -5,29 +5,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RedmineAgent</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
-  <link rel="stylesheet" href="/static/css/markdown.css?v=20261203-code-metadata">
+  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
+  <link rel="stylesheet" href="/static/css/markdown.css?v=1b6c12ba3d05">
   <style>
 {{REDMINE_CSS}}
   </style>
-  <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261128-css-reference-cleanup">
+  <link rel="stylesheet" href="/redmine-agent/assets/case-library.css?v=20261205-control-insets-v4">
   <link rel="stylesheet" href="/redmine-agent/assets/daily-brief-session.css?v=20261128-component-audit">
-  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/ui-foundations.css?v=20261203-action-icons">
-<link rel="stylesheet" href="/static/css/modal.css?v=20261202-modal-residue-final">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261201-compact-table-cells">
-<link rel="stylesheet" href="/static/css/form-controls.css?v=20261201-compact-table-cells">
-<script src="/static/js/password-controls.js?v=20261202-modal-residue-final" defer></script>
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=20261203-redmine-modal">
-<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
-<script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
-<script src="/static/js/modal-lifecycle.js?v=20261202-modal-residue-final"></script>
-  <script src="/static/js/dialog-prompts.js?v=20261202-modal-residue-final"></script>
-<script src="/static/js/utils.js?v=20261202-modal-residue-final"></script>
- <script src="/static/js/dialog-frame.js?v=20261202-modal-residue-final"></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">
+  <link rel="stylesheet" href="/static/css/loading-orbit.css?v=6a07290aa46e">
+<link rel="stylesheet" href="/static/css/ui-foundations.css?v=167b1470836d">
+<link rel="stylesheet" href="/static/css/modal.css?v=5198d36d6b52">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
+<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
+<script src="/static/js/password-controls.js?v=3e79274f7905" defer></script>
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
+<link rel="stylesheet" href="/static/css/modal-tech-cases.css?v=ad791225362c">
+<link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
+<script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
+    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
 </head>
 <body>
 <!-- REDMINE_WORKSPACE_START -->
@@ -67,7 +63,11 @@
       <button class="secondary danger" data-click="showResetModal" data-busy-size="short">重置</button>
     </div>
   </div>
+  <!-- 在 embedded-workspace.js 提前绘制头部之前选中首帧页签；page.js 复用同一结果。 -->
+  <script src="/redmine-agent/assets/tab-boot.js?v=20261204-first-tab-paint"></script>
 </header>
+<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" data-embedded-header></script>
+<script src="/static/js/workspace-resizer.js?v=49079c282397" defer></script>
 
 <!-- Reset confirmation modal -->
 <div id="resetModal" class="modal">
@@ -103,36 +103,39 @@
 </div>
 
 <div id="tab-cases" class="tab-content ui-page-edge">
-  <div class="two-col">
-    <section class="panel">
-      <h2>📚 知识库</h2>
-      <div class="filter-bar case-filter-bar">
-        <div class="case-view-toggle">
-          <button id="viewBtnFacts" class="active" data-click="switchCaseView" data-a0="facts"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 工单事实</button>
-          <button id="viewBtnCases" data-click="switchCaseView" data-a0="cases"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#layout"></use></svg> 成熟案例</button>
+  <div class="ui-workspace-grid ui-workspace-grid--navigation ui-workspace-resizable ui-workspace-resizable--stack-900">
+    <section class="ui-workspace-panel ui-sidebar-list">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading"><strong class="ui-sidebar-title">📚 知识库</strong></div>
+      <div class="ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
+        <div class="ui-segmented">
+          <button id="viewBtnFacts" class="btn-xs active" data-click="switchCaseView" data-a0="facts"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 工单事实</button>
+          <button id="viewBtnCases" class="btn-xs" data-click="switchCaseView" data-a0="cases"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#layout"></use></svg> 成熟案例</button>
         </div>
-        <input type="text" id="caseSearchInput" placeholder="搜索（模块/签名/关键词）..." data-keydown="loadCases" data-key="Enter" class="ui-toolbar-grow">
-        <button data-busy-size="short" data-click="loadCases">搜索</button>
       </div>
-      <div id="casesList" class="scroll"><div class="muted">点击顶部「📚 导入」结构化历史工单，导入后在此查看结构化结果。</div></div>
+      <div class="ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
+        <input type="text" id="caseSearchInput" placeholder="模块/签名/关键词（回车搜索）" data-keydown="submitCaseSearch" data-key="Enter" data-r0="event" class="entry-field ui-workspace-control" aria-label="搜索工单事实和成熟案例">
+      </div>
+      <div id="casesList" class="ui-workspace-scroll ui-sidebar-body ui-compact-list"><div class="ui-sidebar-empty">点击顶部「📚 导入」结构化历史工单，导入后在此查看结构化结果。</div></div>
     </section>
-    <section class="panel">
-      <h2 id="caseDetailTitle">详情</h2>
-      <div id="caseDetail" class="scroll dashboard-detail-content"><div class="muted">选择左侧条目查看结构化结论。</div></div>
+    <section class="ui-workspace-panel">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider"><strong id="caseDetailTitle" class="ui-sidebar-title">详情</strong></div>
+      <div id="caseDetail" class="ui-workspace-scroll dashboard-detail-content"><div class="muted">选择左侧条目查看结构化结论。</div></div>
     </section>
+    {{WORKSPACE_RESIZER}}
   </div>
 </div>
 
 <div id="tab-runs" class="tab-content ui-page-edge">
-  <div class="two-col">
-    <section class="panel">
-      <h2>扫描记录</h2>
-      <div id="runsList" class="scroll"></div>
+  <div class="ui-workspace-grid ui-workspace-grid--navigation ui-workspace-resizable ui-workspace-resizable--stack-900">
+    <section class="ui-workspace-panel ui-sidebar-list">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading"><strong class="ui-sidebar-title">扫描记录</strong></div>
+      <div id="runsList" class="ui-workspace-scroll ui-sidebar-body ui-compact-list"></div>
     </section>
-    <section class="panel">
-      <h2 id="runDetailTitle">日报详情</h2>
-      <div id="runDetail" class="scroll dashboard-detail-content"><div class="muted">选择一次扫描记录查看结果。</div></div>
+    <section class="ui-workspace-panel">
+      <div class="ui-workspace-toolbar ui-workspace-heading ui-workspace-divider"><strong id="runDetailTitle" class="ui-sidebar-title">日报详情</strong></div>
+      <div id="runDetail" class="ui-workspace-scroll dashboard-detail-content"><div class="muted">选择一次扫描记录查看结果。</div></div>
     </section>
+    {{WORKSPACE_RESIZER}}
   </div>
 </div>
 
@@ -319,24 +322,28 @@
 </div>
 
 <!-- REDMINE_WORKSPACE_END -->
-<script src="/static/js/shell/act-bridge.js?v=20261202-modal-residue-final" defer></script>
-<script src="/static/js/embedded-workspace.js?v=20261202-modal-residue-final"></script>
-<script src="/static/js/embedded-ui/modal-controller.js?v=20261202-modal-residue-final"></script>
-<script src="/static/vendor/markdown/markdown-it.min.js?v=15.0.3"></script>
-<script src="/static/vendor/markdown/purify.min.js?v=3.4.18"></script>
-<script src="/static/vendor/markdown/highlight.min.js?v=11.12.0"></script>
-<script src="/static/js/markdown-renderer.js?v=20261203-reader-modes"></script>
-<script src="/redmine-agent/assets/core.js?v=20261203-unified-markdown"></script>
+<script src="/static/js/modal-lifecycle.js?v=661d0d988030"></script>
+<script src="/static/js/dialog-prompts.js?v=ff25eeb0b9ed"></script>
+<script src="/static/js/utils.js?v=21d0f4ebab7a"></script>
+<script src="/static/js/toast.js?v=85469d097bf4"></script>
+<script src="/static/js/dialog-frame.js?v=f1ae96eaf2ee"></script>
+<script src="/static/js/shell/act-bridge.js?v=c144ccedfe3a" defer></script>
+<script src="/static/js/embedded-ui/modal-controller.js?v=c8e02319321d"></script>
+<script src="/static/vendor/markdown/markdown-it.min.js?v=4c647a9d66ef"></script>
+<script src="/static/vendor/markdown/purify.min.js?v=8053ee2a6a09"></script>
+<script src="/static/vendor/markdown/highlight.min.js?v=8ab71eb09c51"></script>
+<script src="/static/js/markdown-renderer.js?v=4672debd1945"></script>
+<script src="/redmine-agent/assets/core.js?v=20261204-lifecycle-closure"></script>
 <script src="/redmine-agent/assets/settings.js"></script>
-<script src="/redmine-agent/assets/issues.js?v=20261128-component-audit"></script>
+<script src="/redmine-agent/assets/issues.js?v=20261204-lifecycle-closure"></script>
 <script src="/redmine-agent/assets/statistics.js"></script>
-<script src="/redmine-agent/assets/knowledge.js?v=20261203-live-actions"></script>
+<script src="/redmine-agent/assets/knowledge.js?v=20261205-enter-search"></script>
 <script src="/redmine-agent/assets/daily-brief-session.js?v=20261202-modal-residue"></script>
 <script src="/redmine-agent/assets/daily-brief-timeline.js"></script>
 <script src="/redmine-agent/assets/analysis-timeline.js?v=20261202-modal-residue"></script>
-<script src="/redmine-agent/assets/single-issue.js?v=20261202-modal-residue"></script>
+<script src="/redmine-agent/assets/single-issue.js?v=20261203"></script>
 <script src="/redmine-agent/assets/daily-brief.js?v=20261203-live-actions"></script>
-<script src="/redmine-agent/assets/page.js?v=20261202-modal-final"></script>
+<script src="/redmine-agent/assets/page.js?v=20261204-first-tab-paint"></script>
 <!-- REDMINE_SCRIPTS_END -->
 
 <!-- Batch Import Modal -->

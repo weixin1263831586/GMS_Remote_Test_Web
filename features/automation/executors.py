@@ -6,15 +6,12 @@ import json
 import logging
 import os
 import re
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import requests
-
-from features.automation.artifacts import open_jenkins_artifact
+from features.automation.artifacts import open_jenkins_artifact, validate_jenkins_artifact_url
 from features.automation.executor_contract import (
     AutomationExecutor as AutomationExecutor,
 )
@@ -26,6 +23,8 @@ from features.automation.recovery_executor import RecoveryExecutorMixin
 
 # 活跃态清单唯一事实源（与 cluster state_machine 同源设计）；内联副本已收口。
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
+from foundation.outbound import create_http_session
+from foundation.private_config import atomic_binary_output
 from foundation.test_execution_options import matches_device_selector, validate_execution_options
 
 
@@ -62,19 +61,17 @@ def _run_build_plan(run: dict[str, Any]) -> dict[str, Any]:
     return build
 
 
-def _artifact_stage_target(run_id: str, filename: str) -> tuple[Path, Path]:
-    """Return an atomic Controller-local staging target for a firmware artifact."""
+def _artifact_stage_target(run_id: str, filename: str) -> Path:
+    """Return the Controller-local destination for a staged firmware artifact."""
     from foundation.config import settings
 
     safe_run_id = re.sub(r"[^A-Za-z0-9._-]", "_", run_id or "ats")[:128]
     safe_filename = re.sub(
         r"[^A-Za-z0-9._+-]", "_", Path(filename or "firmware.img").name
     )[:255]
-    directory = settings.data_root / "automation" / "artifact-stage" / safe_run_id
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / safe_filename
-    temporary = directory / f".{safe_filename}.{uuid.uuid4().hex}.part"
-    return target, temporary
+    if safe_run_id in {'.', '..'} or safe_filename in {'', '.', '..'}:
+        raise ValueError('Invalid build artifact staging path')
+    return settings.data_root / 'automation' / 'artifact-stage' / safe_run_id / safe_filename
 
 
 def _artifact_limit_bytes() -> int:
@@ -219,7 +216,7 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             or f"http://127.0.0.1:{port}"
         ).rstrip("/")
         injected = session is not None
-        self.session = session or requests.Session()
+        self.session = session or create_http_session()
         # TLS 端点必须有匹配的信任源；只设置在自建 session 上，
         # 测试注入的 session 保持原样。
         if not injected and self.base_url.startswith("https://"):
@@ -307,7 +304,8 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         if not config.get("base_url"):
             return {"success": False, "error": "Jenkins config missing"}
         jenkins_plan = _run_jenkins_plan(run)
-        result = JenkinsClient(config).trigger_build(run.get("jenkins_job", ""), jenkins_plan.get("parameters") or {})
+        with JenkinsClient(config) as client:
+            result = client.trigger_build(run.get('jenkins_job', ''), jenkins_plan.get('parameters') or {})
         return {
             **result,
             "jenkins_queue_url": result.get("queue_url", ""),
@@ -360,20 +358,20 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         if not config.get("base_url"):
             return {"success": False, "error": "Jenkins config missing"}
         jenkins_plan = _run_jenkins_plan(run)
-        client = JenkinsClient(config)
-        build_number = run.get("jenkins_build_number", "")
-        if not build_number and run.get("jenkins_queue_url"):
-            queue = client.get_queue_item(run["jenkins_queue_url"])
-            if not queue.get("success"):
-                return queue
-            if queue.get("cancelled"):
-                return {"success": False, "error": "Jenkins queue item was cancelled"}
-            build_number = queue.get("build_number", "")
+        with JenkinsClient(config) as client:
+            build_number = run.get("jenkins_build_number", "")
+            if not build_number and run.get("jenkins_queue_url"):
+                queue = client.get_queue_item(run["jenkins_queue_url"])
+                if not queue.get("success"):
+                    return queue
+                if queue.get("cancelled"):
+                    return {"success": False, "error": "Jenkins queue item was cancelled"}
+                build_number = queue.get("build_number", "")
+                if not build_number:
+                    return {"success": True, "building": True, "jenkins_queue_url": run["jenkins_queue_url"]}
             if not build_number:
-                return {"success": True, "building": True, "jenkins_queue_url": run["jenkins_queue_url"]}
-        if not build_number:
-            return {"success": False, "error": "Jenkins build number missing"}
-        result = client.get_build(run.get("jenkins_job", ""), build_number)
+                return {"success": False, "error": "Jenkins build number missing"}
+            result = client.get_build(run.get("jenkins_job", ""), build_number)
         result["jenkins_build_number"] = build_number
         if result.get("success") and not result.get("building") and result.get("result") == "SUCCESS":
             artifact = JenkinsClient.select_artifact(result, str(jenkins_plan.get("artifact_pattern") or ""))
@@ -758,7 +756,6 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
 
     def _stage_ssh_build_artifact(self, run: dict[str, Any], artifact_path: str) -> dict[str, Any]:
         """Stream an approved SSH build artifact onto the Controller."""
-        temporary: Path | None = None
         try:
             from features.build import open_build_artifact
 
@@ -772,26 +769,23 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             ) as (source, size):
                 if size <= 0:
                     return {"success": False, "error": "SSH build artifact is empty"}
-                if size > _artifact_limit_bytes():
+                limit = _artifact_limit_bytes()
+                if size > limit:
                     return {"success": False, "error": "SSH build artifact exceeds the ATS size limit"}
-                target, temporary = _artifact_stage_target(
+                target = _artifact_stage_target(
                     str(run.get("id") or "ats"), Path(artifact_path).name
                 )
                 total = 0
-                with temporary.open("wb") as output:
+                with atomic_binary_output(target) as output:
                     while chunk := source.read(4 * 1024 * 1024):
                         total += len(chunk)
-                        if total > _artifact_limit_bytes():
+                        if total > limit:
                             raise ValueError("SSH build artifact exceeds the ATS size limit")
                         output.write(chunk)
-                    output.flush()
-                    os.fsync(output.fileno())
-                if total != size:
-                    raise ValueError(
-                        f"SSH build artifact size changed during transfer: expected {size}, got {total}"
-                    )
-                temporary.replace(target)
-                temporary = None
+                    if total != size:
+                        raise ValueError(
+                            f"SSH build artifact size changed during transfer: expected {size}, got {total}"
+                        )
             return {
                 "success": True,
                 "firmware_path": str(target),
@@ -800,34 +794,14 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             }
         except Exception as exc:
             return {"success": False, "error": f"Failed to stage build artifact on Controller: {exc}"}
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
 
     def _stage_http_artifact(self, run: dict[str, Any], artifact_url: str) -> dict[str, Any]:
         """Stream a Jenkins artifact to the Controller without buffering it."""
         response = None
-        temporary: Path | None = None
         try:
             jenkins = _jenkins_config_from_run(run, self.jenkins_config)
             configured_url = str(jenkins.get("base_url") or "").strip()
-            requested = urlparse(artifact_url)
-            configured = urlparse(configured_url)
-            if (
-                requested.scheme not in {"http", "https"}
-                or not configured_url
-                or requested.scheme != configured.scheme
-                or requested.netloc != configured.netloc
-                or requested.username
-                or requested.password
-            ):
-                return {"success": False, "error": "Artifact URL is outside the configured Jenkins origin"}
-            configured_path = configured.path.rstrip("/")
-            if configured_path and not (
-                requested.path == configured_path
-                or requested.path.startswith(configured_path + "/")
-            ):
-                return {"success": False, "error": "Artifact URL is outside the configured Jenkins path"}
+            requested = validate_jenkins_artifact_url(artifact_url, configured_url)
             auth = None
             if jenkins.get("username") and (jenkins.get("api_token") or jenkins.get("token")):
                 auth = (jenkins["username"], jenkins.get("api_token") or jenkins.get("token"))
@@ -843,9 +817,9 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
             if declared_size > limit:
                 return {"success": False, "error": "HTTP artifact exceeds the ATS size limit"}
             filename = Path(requested.path.rstrip("/")).name or "update.img"
-            target, temporary = _artifact_stage_target(str(run.get("id") or "ats"), filename)
+            target = _artifact_stage_target(str(run.get("id") or "ats"), filename)
             total = 0
-            with temporary.open("wb") as output:
+            with atomic_binary_output(target) as output:
                 for chunk in response.iter_content(chunk_size=4 * 1024 * 1024):
                     if not chunk:
                         continue
@@ -853,16 +827,10 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                     if total > limit:
                         raise ValueError("HTTP artifact exceeds the ATS size limit")
                     output.write(chunk)
-                output.flush()
-                os.fsync(output.fileno())
-            if not total:
-                raise ValueError("HTTP artifact is empty")
-            if declared_size and total != declared_size:
-                raise ValueError(
-                    f"HTTP artifact is incomplete: expected {declared_size}, got {total}"
-                )
-            temporary.replace(target)
-            temporary = None
+                if not total:
+                    raise ValueError('HTTP artifact is empty')
+                if declared_size and total != declared_size:
+                    raise ValueError(f'HTTP artifact is incomplete: expected {declared_size}, got {total}')
             return {
                 "success": True,
                 "firmware_path": str(target),
@@ -872,8 +840,6 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
         except Exception as exc:
             return {"success": False, "error": f"Failed to stage HTTP artifact on Controller: {exc}"}
         finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
             if response is not None:
                 response.close()
 
@@ -1105,15 +1071,15 @@ class HttpAutomationExecutor(RecoveryExecutorMixin):
                     config = _jenkins_config_from_run(run, self.jenkins_config)
                     if not config.get("base_url"):
                         return {"success": False, "error": "Jenkins config missing"}
-                    client = JenkinsClient(config)
                     build_number = str(run.get("jenkins_build_number") or "")
                     queue_url = str(run.get("jenkins_queue_url") or "")
-                    if build_number:
-                        result = client.cancel_build(run.get("jenkins_job", ""), build_number)
-                    elif queue_url:
-                        result = client.cancel_queue_item(queue_url)
-                    else:
+                    if not build_number and not queue_url:
                         return {"success": False, "error": "Jenkins build correlation missing"}
+                    with JenkinsClient(config) as client:
+                        if build_number:
+                            result = client.cancel_build(run.get('jenkins_job', ''), build_number)
+                        else:
+                            result = client.cancel_queue_item(queue_url)
                     if not result.get("success"):
                         return result
             except Exception as exc:

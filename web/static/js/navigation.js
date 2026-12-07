@@ -28,8 +28,7 @@ let usbipManualDisconnectUntil = 0;
 let usbipReconnectWaiting = false;
 let usbipOperationGeneration = 0;
 let adbProxyStatus = null;
-let adbProxyDeviceRefreshTimer = null;
-let adbProxyDeviceRefreshRunning = false;
+let adbProxyDevicePolling = null;
 let usbipSourceRefreshTimer = null;
 let usbipSourceRefreshRunning = false;
 let usbipRoutingOperationRunning = false;
@@ -182,10 +181,9 @@ async function getRedmineConfig() {
         return cachedRedmineConfig;
     }
 
-    const configResponse = await fetch('/api/config/redmine');
-    const configResult = await configResponse.json();
+    const configResult = await window.GmsApi.requestJson('/api/config/redmine', {requireSuccess: true});
 
-    if (!configResult.success || !configResult.data || !configResult.data.domain) {
+    if (!configResult.data?.domain) {
         throw new Error(configResult.error || 'Redmine 未配置或配置不完整');
     }
 
@@ -242,13 +240,9 @@ async function continueAppInitialization() {
     if (!state.authReady || _appInitStarted) return;
     _appInitStarted = true;
     const initialPage = window.__targetPage || 'test';
-    const needsTestWorkspace = initialPage === 'test';
-    const latencySensitivePage = ['test', 'desktop', 'terminal', 'reports'].includes(initialPage);
-    // 文件浏览和传输功能依赖服务端路径配置。
+    // Configuration is document-scoped data, not an authentication prerequisite.
     const configReady = loadConfig();
-    // 首屏敏感页面只依赖模板中的主机配置，可与完整配置读取并行初始化。
-    if (!latencySensitivePage) await configReady;
-    // 通知页面恢复逻辑认证状态已就绪。
+    // Notify all pages immediately after identity confirmation.
     window.dispatchEvent(new CustomEvent('gms:auth-ready'));
 
     initEventListeners();
@@ -256,37 +250,29 @@ async function continueAppInitialization() {
     renderNotificationList();
 
     const clusterModeReady = initializeClusterMode();
-    if (needsTestWorkspace) {
-        void window.GmsWorkspace.loadInitialTestData(clusterModeReady);
-    }
 
     // 🚀 优先加载客户端信息，确保所有API调用都有正确的clientId
     try {
-        const currentUserResponse = await fetch('/api/users/current');
-        if (currentUserResponse.ok) {
-            const userData = await currentUserResponse.json();
-            if (userData.client_id) {
-                state.clientId = userData.client_id;
-                state.clientDisplayId = userData.display_client_id || userData.client_id;
-                if (userData.user) state.currentUser = userData.user;
-                debugLog('[Init] ✅ Set state.clientId from /api/users/current:', state.clientId);
+        const userData = await window.GmsApi.requestJson('/api/users/current');
+        if (userData.client_id) {
+            state.clientId = userData.client_id;
+            state.clientDisplayId = userData.display_client_id || userData.client_id;
+            if (userData.user) state.currentUser = userData.user;
+            debugLog('[Init] ✅ Set state.clientId from /api/users/current:', state.clientId);
 
-                // 检查是否是 unknown 用户（apiCall 中会统一处理弹框）
-                if (userData.client_id.startsWith('unknown@')) {
-                    debugLog('[Init] Detected unknown client, will show username modal via apiCall');
-                } else {
-                    loadNotifications();
-                    // 已获取到正确的用户名，延迟检查 USB/IP 和 VPN 状态（避免阻塞关键请求）
-                    setTimeout(() => {
-                        const statusChecks = [checkUsbipStatus(), checkVpnStatus()];
-                        Promise.all(statusChecks).catch(error => {
-                            debugLog('[Init] Background status check failed:', error);
-                        });
-                    }, 3000);
-                }
+            // 检查是否是 unknown 用户（apiCall 中会统一处理弹框）
+            if (userData.client_id.startsWith('unknown@')) {
+                debugLog('[Init] Detected unknown client, will show username modal via apiCall');
+            } else {
+                loadNotifications();
+                // 已获取到正确的用户名，延迟检查 USB/IP 和 VPN 状态（避免阻塞关键请求）
+                setTimeout(() => {
+                    const statusChecks = [checkUsbipStatus(), checkVpnStatus()];
+                    Promise.all(statusChecks).catch(error => {
+                        debugLog('[Init] Background status check failed:', error);
+                    });
+                }, 3000);
             }
-        } else {
-            debugLog('[Init] Failed to call /api/users/current');
         }
     } catch (error) {
         debugLog('[Init] Error getting current user:', error);
@@ -296,16 +282,6 @@ async function continueAppInitialization() {
     initWebSocket();
 
     await Promise.all([clusterModeReady, configReady]);
-
-    // ⚙️ 延迟加载非关键数据（避免阻塞关键请求）
-    setTimeout(() => {
-        if (needsTestWorkspace) {
-            loadTestSuites();
-            checkInitialTestStatus().catch(error => {
-                console.warn('[Init] Test status check failed:', error);
-            });
-        }
-    }, 1000);
 
     startStatusPolling();
     scheduleDeferredPagePreload(initialPage);
@@ -431,7 +407,9 @@ function initEventListeners() {
     $('test-type').addEventListener('change', onTestTypeChange);
     $('test-suite')?.addEventListener('change', event => {
         const suitePath = String(event.target.value || '');
-        window.GmsWorkspace?.update({suite_path: suitePath, suite_key: suitePath}, {source: 'test'});
+        window.GmsWorkspace?.update({suite_path: suitePath, suite_key: suitePath}, {
+            source: 'test', persist: event.detail?.persist !== false,
+        });
     });
 
     $('test-module').addEventListener('input', onInputChange);
@@ -506,7 +484,7 @@ function onTestTypeChange() {
         addLogEntry('测试类型已更改，清空测试报告', 'info');
     }
 
-    renderTestSuitesDropdown();
+    renderTestSuitesDropdown({persistSelection: true});
 }
 
 // Whether the currently selected suite still exists in the fresh list.
@@ -526,7 +504,7 @@ function currentTestSuiteStillValid(selectedPath, testType) {
     return selectedType === requested;
 }
 
-function autoSelectTestSuite(testType) {
+function autoSelectTestSuite(testType, {persist = true} = {}) {
     // 手动选择保持不变；首次进入或类型变更才自动选最新
     // （有效性判定见 currentTestSuiteStillValid）。
     const selectElement = document.getElementById('test-suite');
@@ -632,7 +610,7 @@ function autoSelectTestSuite(testType) {
         });
 
         const latestSuite = matchingSuites[0];
-        publishSelectedSuite(latestSuite.tools_path);
+        publishSelectedSuite(latestSuite.tools_path, persist);
 
         debugLog(`[autoSelectTestSuite] 已选择套件:`, {
             version: latestSuite.version,
@@ -641,15 +619,15 @@ function autoSelectTestSuite(testType) {
         });
     } else {
         addLogEntry(`未找到 ${testType} 类型的测试套件`, 'warning');
-        publishSelectedSuite('');
+        publishSelectedSuite('', persist);
     }
 }
 
-function publishSelectedSuite(suitePath) {
+function publishSelectedSuite(suitePath, persist) {
     const selectElement = document.getElementById('test-suite');
     if (!selectElement) return;
     selectElement.value = suitePath;
-    selectElement.dispatchEvent(new Event('change', { bubbles: true }));
+    selectElement.dispatchEvent(new CustomEvent('change', {bubbles: true, detail: {persist}}));
 }
 
 async function saveLocalServer(value) {

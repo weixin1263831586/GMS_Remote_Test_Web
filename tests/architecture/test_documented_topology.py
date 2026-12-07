@@ -111,17 +111,15 @@ def test_architecture_page_script_is_external_for_strict_csp():
     assert '/static/js/pages/architecture-view.js' in content
     assert '<script>' not in content
     script = (ROOT / 'web/static/js/pages/architecture-view.js').read_text(encoding='utf-8')
-    for token in (
-        'ArrowLeft',
-        'ArrowRight',
-        'ArrowUp',
-        'ArrowDown',
-        'embedded-focus-active-tab',
-        'embedded-sidebar-arrow',
-        'aria-selected',
-        'sessionStorage',
-    ):
+    shared = (ROOT / 'web/static/js/embedded-workspace.js').read_text(encoding='utf-8')
+    assert '/static/js/embedded-workspace.js' in content
+    assert content.index('/static/js/embedded-workspace.js') < content.index('/static/js/pages/architecture-view.js')
+    for token in ('ArrowLeft', 'ArrowRight', 'aria-selected', 'gmsPrivateSessionStorage'):
         assert token in script
+    for token in ('ArrowUp', 'ArrowDown', 'embedded-focus-active-tab', 'embedded-sidebar-arrow'):
+        assert token in shared
+        assert token not in script
+    assert 'GmsEmbeddedWorkspace.markReady()' in script
 
 
 def test_architecture_page_uses_shared_styles_and_full_width():

@@ -13,7 +13,6 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import pytest
@@ -22,6 +21,7 @@ from features.build.executor import (
     BuildExecutionError,
     build_command_from_template,
 )
+from foundation.command_result import CommandResult
 
 
 # ---------------------------------------------------------------------------
@@ -212,8 +212,8 @@ class TestArchivePostExtractionSafety(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch(
-                "features.reports.archive.subprocess.run",
-                return_value=CompletedProcess([], 0, stdout=listing, stderr=""),
+                "foundation.archives.run_checked_command",
+                return_value=CommandResult(code=0, stdout=listing),
             ) as run,
             pytest.raises(ValueError, match="不安全路径"),
         ):
@@ -228,8 +228,8 @@ class TestArchivePostExtractionSafety(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch("foundation.archives.MAX_ARCHIVE_EXPANDED_BYTES", 5),
             patch(
-                "features.reports.archive.subprocess.run",
-                return_value=CompletedProcess([], 0, stdout=listing, stderr=""),
+                "foundation.archives.run_checked_command",
+                return_value=CommandResult(code=0, stdout=listing),
             ),
             pytest.raises(ValueError, match="展开大小"),
         ):

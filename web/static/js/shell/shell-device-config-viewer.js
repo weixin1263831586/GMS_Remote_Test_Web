@@ -45,11 +45,7 @@
                 showToast('设备序列号无效', 'error');
                 return;
             }
-            dcfgRequestGeneration += 1;
-            if (dcfgOvrPollTimer) {
-                clearTimeout(dcfgOvrPollTimer);
-                dcfgOvrPollTimer = null;
-            }
+            resetDeviceConfigExplorer();
             dcfgDeviceSerial = serialNo;
             const managed = allDevices.find(item =>
                 item.device_id === serialNo || item.serial_no === serialNo);
@@ -115,9 +111,9 @@
             const overridePreview = document.getElementById('dcfg-ovr-preview-xml');
             if (overridePreview) overridePreview.textContent = '（未加载）';
             dcfgSwitchTab('configs');
-            const minimized = document.getElementById('device-config-minimized');
-            if (minimized) minimized.style.display = 'none';
+            ModalManager.onClose('device-config-modal', resetDeviceConfigExplorer);
             ModalManager.open('device-config-modal');
+            if (!ModalManager.isOpen('device-config-modal')) return;
             // 加载该设备可用的包列表（configs tab 的 datalist）
             loadDeviceConfigPackages(context);
             // 默认只查询 APK 默认值；overlay 生效值由用户按需开启。
@@ -135,10 +131,7 @@
             }, () => dcfgContextIsCurrent(context));
         }
 
-        function closeDeviceConfigExplorer() {
-            ModalManager.close('device-config-modal');
-            const minimized = document.getElementById('device-config-minimized');
-            if (minimized) minimized.style.display = 'none';
+        function resetDeviceConfigExplorer() {
             dcfgRequestGeneration += 1;
             dcfgDeviceSerial = null;
             if (dcfgOvrPollTimer) {
@@ -147,19 +140,17 @@
             }
         }
 
+        function closeDeviceConfigExplorer() {
+            ModalManager.close('device-config-modal');
+        }
+
         function minimizeDeviceConfigExplorer() {
             if (!dcfgDeviceSerial) return;
-            ModalManager.close('device-config-modal');
-            const minimized = document.getElementById('device-config-minimized');
-            const title = document.getElementById('device-config-minimized-title');
-            if (title) title.textContent = `${dcfgContextLabel()} · ${dcfgCurrentTab}`;
-            if (minimized) minimized.style.display = 'flex';
+            ModalManager.minimize('device-config-modal', `${dcfgContextLabel()} · ${dcfgCurrentTab}`);
         }
 
         function restoreDeviceConfigExplorer() {
-            const minimized = document.getElementById('device-config-minimized');
-            if (minimized) minimized.style.display = 'none';
-            if (dcfgDeviceSerial) ModalManager.open('device-config-modal');
+            if (dcfgDeviceSerial) ModalManager.restore('device-config-modal');
         }
 
         // ===== Tab 切换 =====
@@ -177,8 +168,7 @@
                 btn.classList.toggle('active', selected);
                 btn.setAttribute('aria-pressed', String(selected));
             });
-            const title = document.getElementById('device-config-minimized-title');
-            if (title && dcfgDeviceSerial) title.textContent = `${dcfgContextLabel()} · ${tab}`;
+            if (dcfgDeviceSerial) ModalManager.setMinimizedTitle('device-config-modal', `${dcfgContextLabel()} · ${tab}`);
             // 懒加载：先完成 tab 切换，再在下一帧拉取/渲染大表，避免切换点击卡顿
             const context = dcfgCaptureContext();
             if (tab === 'packages' && !dcfgPkgLoaded) { dcfgPkgLoaded = true; setTimeout(() => loadDevicePackagesF(context), 0); }

@@ -577,36 +577,24 @@
 
 /* ==================== Test Suite Browser ==================== */
 .suite-browser-layout {
-    grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 1fr);
     overflow: hidden;
 }
-.suite-browser-toolbar,
 .suite-browser-header { justify-content: space-between; }
-.suite-browser-count,
 .suite-browser-path {
     color: var(--text-secondary);
 
 }
-.suite-browser-filter { padding: 8px 10px; flex-shrink: 0; }
-.suite-browser-list,
 .suite-file-list {
     flex: 1 1 auto;
     overflow-y: auto;
     min-height: 0;
 }
-.suite-suite-item,
 .suite-file-row {
     display: flex;
     align-items: center;
     gap: 8px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.04);
 }
-.suite-suite-item {
-    padding: 8px 10px;
-    cursor: pointer;
-}
-.suite-suite-item:hover,
-.suite-suite-item.active,
 .suite-file-row:hover {
     background: var(--lighter-bg);
 }
@@ -614,7 +602,6 @@
     background: color-mix(in srgb, var(--primary-color) 14%, transparent);
     box-shadow: inset 3px 0 0 var(--primary-color);
 }
-.suite-suite-main,
 .suite-file-main {
     min-width: 0;
     flex: 1;
@@ -638,13 +625,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.suite-suite-path,
-.suite-file-path {
-    color: var(--text-secondary);
-
-    margin-top: 2px;
-    word-break: break-all;
-}
+.suite-suite-path { color: var(--text-secondary); }
 .suite-browser-breadcrumb {
     padding: 8px 10px;
     border-bottom: 1px solid var(--border-color);
@@ -652,7 +633,6 @@
 
     word-break: break-all;
 }
-.suite-file-search { padding: 7px 9px; }
 .suite-search-results {
     display: none;
     max-height: 160px;
@@ -701,13 +681,6 @@
     top: 0;
     z-index: 1;
     background: var(--light-bg);
-}
-
-.report-diagnosis-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
 }
 
 .report-diagnosis-body {
@@ -1301,8 +1274,13 @@
 .suite-type-badge {
     flex-shrink: 0;
     min-width: 42px;
-    padding: 3px 6px;
-    border-radius: 4px;
+    box-sizing: border-box;
+    min-height: var(--ui-status-height);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--ui-status-padding-block) var(--ui-status-padding-inline);
+    border-radius: var(--ui-radius-control);
     text-align: center;
 }
 

@@ -204,6 +204,8 @@ def test_workspace_window_controls_share_geometry_and_restore_hooks():
         ("test-results.html", "minimizeTestResultsModal"),
         ("device-config.html", "minimizeDeviceConfigExplorer"),
         ("ui-control.html", "minimizeUiControl"),
+        ("kb-upload.html", "kbMinimizeUpload"),
+        ("report-diagnosis.html", "minimizeReportDiagnosisWorkbench"),
     ):
         source = (DIALOGS / filename).read_text(encoding="utf-8")
         assert "modal-window-header-actions" in source
@@ -212,6 +214,24 @@ def test_workspace_window_controls_share_geometry_and_restore_hooks():
     shell = read_shell_template()
     assert 'class="modal-minimized-dock"' in shell
     assert 'data-click="restoreUiControl"' in shell
+    assert 'data-click="kbRestoreUpload"' in shell
+    for modal_id in ("test-results-modal", "device-config-modal", "ui-control-modal",
+                     "kb-upload-modal", "report-diagnosis-modal"):
+        assert shell.count(f'data-modal-for="{modal_id}"') == 1
+    for filename, modal_id in (
+        ("shell-device-config-viewer.js", "device-config-modal"),
+        ("shell-device-uiaction.js", "ui-control-modal"),
+    ):
+        controller = (ROOT / "web/static/js/shell" / filename).read_text(encoding="utf-8")
+        for operation in ("minimize", "restore", "close", "onClose"):
+            assert f"ModalManager.{operation}('{modal_id}'" in controller
+        assert modal_id.replace("-modal", "-minimized") not in controller
+        assert "uiControlMinimizing" not in controller
+        assert "setUiControlDock" not in controller
+    diagnosis = (DIALOGS / "report-diagnosis.html").read_text(encoding="utf-8")
+    assert diagnosis.count('data-click="minimizeReportDiagnosisWorkbench"') == 1
+    assert diagnosis.count('data-click="closeReportDiagnosisWorkbench"') == 1
+    assert "report-diagnosis-actions" not in diagnosis
 
 
 def test_async_dialogs_declare_stable_height_before_open():
@@ -315,6 +335,10 @@ def test_modal_form_and_minimized_dock_have_shared_css_owner():
                      ".modal-hint-text", ".modal-fieldset"):
         assert selector + " {" in base, selector
         assert selector + " {" not in common, selector
-    assert shell.count('class="modal-minimized-chip"') == 4
-    assert shell.count('class="modal-minimized-title"') == 4
+    assert re.search(
+        r"\.modal-minimized-chip > \.btn-xxs\s*\{\s*width: var\(--ui-action-width-short\);"
+        r"\s*min-width: var\(--ui-action-width-short\);", base
+    )
+    assert shell.count('class="modal-minimized-chip"') == 5
+    assert shell.count('class="modal-minimized-title"') == 5
     assert 'class="dcfg-minimized"' not in shell

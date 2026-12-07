@@ -15,16 +15,19 @@ import subprocess
 import threading
 import time
 import uuid
+from contextvars import copy_context
+from functools import wraps
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from foundation.log_setup import resolve_log_level
+from foundation.log_setup import configure_stderr_logging, correlated_logs
 from foundation.networking import parse_vpn_connection_names, probe_tcp_quality
 from foundation.novnc import novnc_http_ready
 from foundation.process_inventory import (
     discover_tradefed_processes,
     process_inventory_capability_status,
 )
+from foundation.processes import run_checked_command
 from foundation.tradefed_progress import parse_progress_line
 from foundation.transport_contract import TransportOperationError
 
@@ -41,7 +44,7 @@ from .adb_proxy import (
 from .android_inspection import _aapt2_path, prepare_device_export
 from .client import ControllerClient
 from .command_events import CommandEventUploader
-from .config import WorkerConfig
+from .config import WorkerConfig, read_runtime_config, update_runtime_config, worker_config_path
 from .device_actions import (
     aoa_capabilities,
     browse_directory,
@@ -63,11 +66,18 @@ from .suite_actions import (
 )
 
 
-_log_level = resolve_log_level(os.environ.get("GMS_LOG_LEVEL"))
-logging.basicConfig(level=_log_level, format="%(asctime)s %(levelname)s %(message)s")
-logging.getLogger().setLevel(_log_level)
+configure_stderr_logging()
 logger = logging.getLogger("gms-worker")
 AGENT_VERSION = "0.5.2"
+
+
+def _trace_worker_command(handler):
+    @wraps(handler)
+    def traced(self, command):
+        with correlated_logs(str(command["id"]), str(command.get("trace_id") or "")):
+            return handler(self, command)
+
+    return traced
 
 
 VNC_PORT = 5900
@@ -187,10 +197,7 @@ def manage_local_vnc(*, force_restart: bool = False) -> dict:
         return _rfb_handshake_ok(), _managed_novnc_healthy(unit_root / units[2])
 
     def run(action: str, targets: tuple[str, ...], timeout: int = 10):
-        return subprocess.run(
-            ["systemctl", "--user", action, *targets],
-            capture_output=True, text=True, timeout=timeout,
-        )
+        return run_checked_command(["systemctl", "--user", action, *targets], timeout=timeout)
 
     def wait_health(attempts: int = 4) -> tuple[bool, bool]:
         for attempt in range(attempts):
@@ -248,19 +255,13 @@ def stop_local_worker_services() -> None:
         "gms-worker-x11vnc.service",
         "gms-worker-novnc.service",
     ]
-    subprocess.run(
-        ["systemctl", "--user", "disable", "--now", *units],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
+    run_checked_command(
+        ["systemctl", "--user", "disable", "--now", *units], timeout=30, check=False,
     )
 
 
 def _port_listening(port: int) -> bool:
-    result = subprocess.run(
-        ["ss", "-ltn"], capture_output=True, text=True, timeout=5, check=False,
-    )
+    result = run_checked_command(["ss", "-ltn"], timeout=5, check=False)
     return f":{port} " in result.stdout
 
 
@@ -446,6 +447,7 @@ class WorkerAgent:
         )
         return roots
 
+    @_trace_worker_command
     def handle(self, command):
         previous = self.runtime.previous_command(command["id"])
         if previous:
@@ -574,8 +576,8 @@ class WorkerAgent:
                 self.runtime.save_command(command["id"], "running", result)
                 self._ack_command(command["id"], "running", result)
                 threading.Thread(
-                    target=self.monitor_job,
-                    args=(command["id"], result["worker_job_id"]),
+                    target=copy_context().run,
+                    args=(self.monitor_job, command["id"], result["worker_job_id"]),
                     name=f"JobMonitor-{result['worker_job_id']}", daemon=True,
                 ).start()
                 return
@@ -601,11 +603,10 @@ class WorkerAgent:
                                                  revision=payload.get("revision"))
             elif kind == "check_vpn":
                 try:
-                    proc = subprocess.run(
-                        ['nmcli', '-t', '-f', 'NAME,TYPE,STATE', 'connection', 'show', '--active'],
-                        capture_output=True, text=True, timeout=3,
+                    proc = run_checked_command(
+                        ['nmcli', '-t', '-f', 'NAME,TYPE,STATE', 'connection', 'show', '--active'], timeout=3,
                     )
-                    if proc.returncode != 0:
+                    if proc.code != 0:
                         raise RuntimeError(
                             (proc.stderr or proc.stdout or "nmcli status check failed").strip()
                         )
@@ -616,11 +617,10 @@ class WorkerAgent:
                 # 列出本机 NetworkManager 中预配置的全部 VPN 连接（含未激活），
                 # 供控制台"连接VPN"弹框按所选 Worker 主机展示账号。
                 try:
-                    proc = subprocess.run(
-                        ['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show'],
-                        capture_output=True, text=True, timeout=5,
+                    proc = run_checked_command(
+                        ['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show'], timeout=5,
                     )
-                    if proc.returncode != 0:
+                    if proc.code != 0:
                         raise RuntimeError(
                             (proc.stderr or proc.stdout or "nmcli connection listing failed").strip()
                         )
@@ -662,6 +662,7 @@ class WorkerAgent:
                 self.runtime.release_fencing(command)
             self._ack_command(command["id"], "failed", error=str(exc))
 
+    @_trace_worker_command
     def run_slow_command(self, command: dict):
         """后台执行设备操作、VPN 和 VNC 命令。
 
@@ -739,6 +740,7 @@ class WorkerAgent:
                 self.runtime.release_fencing(command)
             self._ack_command(command["id"], status, result, error=str(exc))
 
+    @_trace_worker_command
     def run_adb_proxy_command(self, command: dict):
         """后台执行 adb_proxy 命令（target_connect 最长 120s）。
 
@@ -789,11 +791,8 @@ class WorkerAgent:
         if not vpn_name:
             raise ValueError("vpn_name is required")
         try:
-            proc = subprocess.run(
-                ['nmcli', 'connection', 'up', vpn_name],
-                capture_output=True, text=True, timeout=60,
-            )
-            if proc.returncode != 0:
+            proc = run_checked_command(['nmcli', 'connection', 'up', vpn_name], timeout=60)
+            if proc.code != 0:
                 raise RuntimeError(
                     (proc.stderr or proc.stdout or "nmcli connect failed").strip()
                 )
@@ -805,56 +804,19 @@ class WorkerAgent:
 
     # ---- 可配置参数读写（通过 Controller 远程下发） ----
 
-    _CONFIG_FIELDS = {"max_jobs": int}
-
     def _config_path(self) -> Path:
-        return Path(os.getenv("GMS_WORKER_CONFIG",
-                              Path.home() / ".config/gms-worker/config.json"))
+        return worker_config_path()
 
     def read_worker_config(self) -> dict:
         """Return the configurable fields exposed to the cluster UI."""
-        import json
-        path = self._config_path()
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            raw = {}
-        return {key: raw.get(key) for key in self._CONFIG_FIELDS}
+        return read_runtime_config(self._config_path())
 
     def update_worker_config(self, updates: dict) -> dict:
         """Persist and apply whitelisted fields without restarting the Agent."""
-        import json
-        path = self._config_path()
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            raw = {}
-        changed = {}
-        for key, caster in self._CONFIG_FIELDS.items():
-            if key in updates:
-                try:
-                    raw[key] = caster(updates[key])
-                    changed[key] = raw[key]
-                except (TypeError, ValueError):
-                    raise ValueError(f"invalid value for {key}") from None
+        changed = update_runtime_config(updates, self._config_path())
+        if "max_jobs" in changed:
+            self.config.max_jobs = changed["max_jobs"]
         if changed:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # 原子替换：写临时文件后 os.replace，进程中途崩溃不会留下
-            # 截断的 config.json（读侧虽容忍坏 JSON，启动路径未必）。
-            tmp_path = path.with_suffix(path.suffix + f".tmp-{os.getpid()}")
-            try:
-                tmp_path.write_text(
-                    json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
-                # 临时文件与正式配置同为 0600：config.json 可能含部署
-                # 级敏感字段，umask 宽松时不经世界可读窗口直接落盘。
-                os.chmod(tmp_path, 0o600)
-                os.replace(tmp_path, path)
-            finally:
-                # write/replace 抛异常（磁盘满/权限）时不残留 .tmp-pid 垃圾
-                # 文件；成功路径 replace 后文件已不存在，unlink 为 no-op。
-                tmp_path.unlink(missing_ok=True)
-            if "max_jobs" in changed:
-                self.config.max_jobs = changed["max_jobs"]
             logger.info("worker config updated and applied: %s", changed)
         return {"updated": changed, "applied": bool(changed), "restarted": False}
 
@@ -951,6 +913,7 @@ class WorkerAgent:
             if row:
                 self.runtime.release_attempt_fencing(str(row["attempt_id"] or ""))
 
+    @_trace_worker_command
     def run_suite_action(self, command: dict):
         try:
             def report_progress(progress: dict):
@@ -971,6 +934,7 @@ class WorkerAgent:
             self.runtime.save_command(command["id"], "failed", error=error)
             self._ack_command(command["id"], "failed", error=error)
 
+    @_trace_worker_command
     def run_usbip_action(self, command: dict):
         try:
             payload = command.get("payload", {})
@@ -1113,6 +1077,7 @@ class WorkerAgent:
             self.usbip_operation_lock.release()
         return {"recovered": recovered, "errors": errors}
 
+    @_trace_worker_command
     def run_suite_export(self, command: dict):
         path = None
         temporary = False
@@ -1135,6 +1100,7 @@ class WorkerAgent:
             if temporary and path is not None:
                 path.unlink(missing_ok=True)
 
+    @_trace_worker_command
     def run_file_transfer(self, command: dict):
         """Upload one Worker-local file to a Controller transfer (cross-Worker GSI pull)."""
         try:
@@ -1179,6 +1145,7 @@ class WorkerAgent:
             except Exception:
                 logger.exception("failed to acknowledge file transfer failure")
 
+    @_trace_worker_command
     def run_report_import(self, command: dict):
         directory = None
         owns_directory = False
@@ -1230,6 +1197,7 @@ class WorkerAgent:
             if directory is not None and owns_directory:
                 shutil.rmtree(directory, ignore_errors=True)
 
+    @_trace_worker_command
     def run_device_export(self, command: dict):
         path = None
         try:
@@ -1258,6 +1226,7 @@ class WorkerAgent:
             if path is not None:
                 path.unlink(missing_ok=True)
 
+    @_trace_worker_command
     def run_firmware_flash(self, command: dict):
         directory = None
         uploader = None
@@ -1647,6 +1616,10 @@ class WorkerAgent:
                 time.sleep(5)
 
     def monitor_recovered_job(self, job: dict):
+        with correlated_logs(str(job.get("command_id") or ""), str(job.get("trace_id") or "")):
+            self._monitor_recovered_job(job)
+
+    def _monitor_recovered_job(self, job: dict):
         row = {"job_id": job["job_id"], "attempt_id": job["attempt_id"],
                "work_dir": job["work_dir"], "trace_id": job.get("trace_id", ""),
                "operation_id": job.get("operation_id", "")}

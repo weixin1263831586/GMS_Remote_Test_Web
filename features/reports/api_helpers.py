@@ -43,6 +43,7 @@ class ReportDiagnosisRequest(BaseModel):
     error_message: str = ""
     stack_trace: str = ""
     report_name: str = ""
+    report_id: str = Field(default="", max_length=512)
     failure_index: int = 0
     source_path: str = ""
     source_code: str = ""
@@ -422,7 +423,7 @@ def _rule_based_analysis(test_name, error_message, stack_trace, module):
     }
 
 
-def analyze_with_ai(test_name, error_message, stack_trace='', module='', class_names=None, *, retrieval_context=None):
+def analyze_with_ai(test_name, error_message, stack_trace='', module='', class_names=None, *, retrieval_context=None, source_candidates=None, evidence_signals=None):
     """调用已配置模型分析测试失败并补充源码信息。"""
     return analyze_failure_with_ai(
         test_name, error_message, stack_trace, module, class_names,
@@ -433,6 +434,8 @@ def analyze_with_ai(test_name, error_message, stack_trace='', module='', class_n
         stack_trace_utils=StackTraceUtils,
         logger=logger,
         retrieval_context=retrieval_context,
+        source_candidates=source_candidates,
+        evidence_signals=evidence_signals,
     )
 
 

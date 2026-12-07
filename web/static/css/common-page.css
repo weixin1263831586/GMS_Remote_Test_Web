@@ -13,8 +13,6 @@
     min-width: 180px;
     min-height: var(--ui-control-height-dense);
     height: var(--ui-control-height-dense);
-    padding: 3px 8px;
-
 }
 
 #apk-analysis-status .section-title {
@@ -553,7 +551,7 @@ body.apk-resizing {
 
 .agent-actions .btn-xs {
     min-height: var(--ui-control-height-icon);
-    padding: 3px 9px;
+    padding: 0 var(--ui-button-inset);
 }
 
 .agent-typing {
@@ -624,7 +622,7 @@ body.apk-resizing {
 #agent-model-check.btn-xxs {
     flex: 0 0 auto;
     white-space: nowrap;
-    padding-inline: 7px;
+    padding-inline: var(--ui-button-inset-compact);
 
 }
 
@@ -646,7 +644,6 @@ body.apk-resizing {
 }
 
 .users-table th {
-    border-bottom: 1px solid var(--border-color);
 
 
 
@@ -700,12 +697,6 @@ body.apk-resizing {
     overflow-y: auto;
     background: rgba(0, 0, 0, 0.08);
 }
-.agent-send-actions .is-execute { background: var(--success-color); }
-#kb-space-list { padding: 6px; overflow-y: auto; }
-#kb-tree { flex: 1; padding: 4px 6px; overflow-y: auto; }
-#kb-doc-list { flex: 1; padding: 4px 6px; overflow-y: auto; overflow-x: hidden; }
-#kb-tree { overflow-x: hidden; }
-#page-notes :is(#kb-tree, #kb-doc-list)[hidden] { display: none; }
 #kb-editor {
     display: flex;
     flex: 1;
@@ -734,9 +725,17 @@ body.apk-resizing {
     background: var(--card-bg);
     color: var(--text-primary);
 }
+.kb-editor-toolbar {
+    flex-wrap: wrap;
+    gap: var(--ui-spacing-xs);
+}
+.kb-editor-toolbar > :is(button, a, [data-kb-doc-status]) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
 .kb-editor-toolbar [data-kb-title-text] {
-    flex: 1 1 0;
-    min-width: 0;
+    flex: 1 1 160px;
+    min-width: min(160px, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -759,6 +758,15 @@ body.apk-resizing {
     border-bottom: 1px solid var(--border-color);
 }
 .kb-document > h2 { color: var(--primary-light); }
+/* Keep source-page anchors addressable without rendering artificial headings. */
+.kb-document > .kb-pdf-page-marker {
+    height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
 .kb-document > h3 {
     padding-inline-start: var(--ui-spacing-sm);
     border-inline-start: 3px solid var(--primary-color);
@@ -799,6 +807,18 @@ body.apk-resizing {
     white-space: normal;
     overflow-wrap: anywhere;
 }
+.kb-pdf-document .markdown-table-wrap {
+    max-inline-size: 100%;
+    overflow-x: auto;
+}
+.kb-pdf-document .agent-answer-table .list-table {
+    width: 100%;
+    max-width: none;
+}
+.kb-pdf-document .agent-answer-table .list-table :is(th,td) {
+    overflow-wrap: normal;
+    word-break: normal;
+}
 #kb-editor [hidden] { display: none; }
 #kb-side-info {
     flex: 0 1 auto;
@@ -806,7 +826,7 @@ body.apk-resizing {
     max-height: 28%;
     padding: var(--ui-spacing-sm);
     overflow: auto;
-    border-top: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
     color: var(--text-secondary);
 }
 #kb-side-info[hidden],
@@ -951,7 +971,7 @@ body.apk-resizing {
     }
 
 
-    .kb-layout {
+    .kb-layout.ui-workspace-grid--navigation {
         grid-template-columns: 1fr;
         grid-template-rows: minmax(220px, auto) minmax(420px, 1fr);
         overflow: visible;

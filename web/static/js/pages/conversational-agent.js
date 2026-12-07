@@ -198,9 +198,7 @@ async function fetchAgentModelStatus(probe, quiet) {
         label.dataset.state = 'loading';
     }
     try {
-        const response = await fetch(`/api/config/ai${probe ? '?probe=true' : ''}`);
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok || !result.success) throw new Error(result.error || result.message || `HTTP ${response.status}`);
+        const result = await window.GmsApi.requestJson(`/api/config/ai${probe ? '?probe=true' : ''}`, {requireSuccess: true});
         const view = agentModelStatusText(result.data?.status);
         label.textContent = view.text;
         label.dataset.state = view.state;
@@ -927,12 +925,9 @@ async function refreshAgentSessionDirectory() {
     if (agentDirectoryFlight) return agentDirectoryFlight;
     agentDirectoryFlight = (async () => {
         try {
-            const response = await fetch('/api/agent/sessions', {cache: 'no-store'});
-            const result = await response.json().catch(() => ({}));
-            if (response.ok && result.success) {
-                agentSessionDirectory = result.data?.sessions || [];
-                renderAgentSessionDirectory();
-            }
+            const result = await window.GmsApi.requestJson('/api/agent/sessions', {cache: 'no-store', requireSuccess: true});
+            agentSessionDirectory = result.data?.sessions || [];
+            renderAgentSessionDirectory();
         } catch (error) {
             debugLog('[Agent] session directory fetch failed:', error);
         } finally {
@@ -949,23 +944,23 @@ function renderAgentSessionDirectory() {
     const items = agentSessionDirectory.filter(item =>
         !keyword || String(item.title || '').toLowerCase().includes(keyword));
     if (!items.length) {
-        listEl.innerHTML = `<div class="agent-session-empty ui-empty-state">${keyword ? '没有匹配的会话' : '暂无历史会话'}</div>`;
+        listEl.innerHTML = `<div class="agent-session-empty ui-empty-state ui-sidebar-empty">${keyword ? '没有匹配的会话' : '暂无历史会话'}</div>`;
         return;
     }
     listEl.innerHTML = items.map(item => {
         const active = item.session_id === agentSessionId;
         const time = formatAgentTime(item.updated_at) || formatAgentTime(item.created_at);
         return `
-            <div class="agent-session-item${active ? ' active' : ''}${item.active ? ' live' : ''}">
-                <button type="button" class="agent-session-main" data-click="switchAgentSession"
+            <div class="agent-session-item ui-compact-list-item${active ? ' active' : ''}${item.active ? ' live' : ''}">
+                <button type="button" class="agent-session-main ui-compact-list-copy" data-click="switchAgentSession"
                     data-a0="${escapeJsAttr(item.session_id)}" title="${escapeHtml(item.title)}">
                     <span class="agent-session-title">${escapeHtml(item.title || '未命名会话')}</span>
-                    <span class="agent-session-meta">
+                    <span class="agent-session-meta ui-compact-list-meta">
                         <span class="agent-session-status">${escapeHtml(item.active ? '运行中' : getAgentStatusLabel(item.status))}</span>
                         <span class="agent-session-time">${escapeHtml(time)}</span>
                     </span>
                 </button>
-                <button type="button" class="agent-session-delete" data-click="deleteAgentSessionItem"
+                <button type="button" class="agent-session-delete ui-compact-list-action" data-click="deleteAgentSessionItem"
                     data-a0="${escapeJsAttr(item.session_id)}" title="删除会话" aria-label="删除会话">${GmsUi.icon('trash')}</button>
             </div>
         `;
@@ -996,12 +991,7 @@ async function deleteAgentSessionItem(sessionId) {
         return;
     }
     try {
-        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(target)}`, {method: 'DELETE'});
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok || result.success === false) {
-            showToast(result.error || result.message || `删除失败 (HTTP ${response.status})`, 'error');
-            return;
-        }
+        await window.GmsApi.requestJson(`/api/agent/sessions/${encodeURIComponent(target)}`, {method: 'DELETE'});
         if (target === agentSessionId) newAgentSession();
         showToast('会话已删除', 'success');
         refreshAgentSessionDirectory();
@@ -1044,24 +1034,15 @@ function exportAgentSessionTranscript() {
     showToast('会话记录已导出', 'success');
 }
 
-async function fetchAgentSession() {
+async function fetchAgentSession(pageSignal = window.GmsPageLifecycle?.signalFor('agent')) {
     if (!agentSessionId || agentMutationPending || agentPollFlight) return;
     const token = {epoch: agentRequestEpoch, sessionId: agentSessionId, controller: new AbortController()};
     agentPollFlight = token;
-    const requestedSession = token.sessionId;
-    const timeout = setTimeout(() => token.controller.abort(), 15000);
+    const signal = pageSignal ? AbortSignal.any([pageSignal, token.controller.signal]) : token.controller.signal;
     try {
-        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(requestedSession)}`, {
-            signal: token.controller.signal
+        const result = await window.GmsApi.requestJson(`/api/agent/sessions/${encodeURIComponent(token.sessionId)}`, {
+            signal, timeoutMs: 15000
         });
-        if (!isCurrentAgentRequest(token)) return;
-        if (!response.ok) {
-            // 会话真的不存在才丢掉本地 id。502/503/504 是轮询抖动，
-            // 清掉会话会把仍在服务端运行的分析变成空白对话。
-            if (response.status === 404) newAgentSession();
-            return;
-        }
-        const result = await response.json();
         if (!isCurrentAgentRequest(token)) return;
         if (result.data?.expired) {
             newAgentSession();
@@ -1074,9 +1055,10 @@ async function fetchAgentSession() {
             if (planningFinished) readLatestAgentPolicy(session);
         }
     } catch (error) {
-        if (error.name !== 'AbortError') debugLog('[Agent] session fetch failed:', error);
+        if (signal.aborted || !isCurrentAgentRequest(token)) return;
+        if (error.status === 404) newAgentSession();
+        else debugLog('[Agent] session fetch failed:', error);
     } finally {
-        clearTimeout(timeout);
         if (agentPollFlight === token) agentPollFlight = null;
     }
 }
@@ -1088,15 +1070,17 @@ function readLatestAgentPolicy(session) {
 }
 
 function startAgentPolling() {
-    if (agentPollTimer) return;
-    agentPollTimer = setInterval(fetchAgentSession, 3000);
+    if (agentPollTimer || currentPage !== 'agent') return;
+    agentPollTimer = window.gmsStartPolling(fetchAgentSession, {
+        interval: 3000, signal: window.GmsPageLifecycle?.signalFor('agent')
+    });
 }
 
 function stopAgentPolling() {
-    if (agentPollTimer) {
-        clearInterval(agentPollTimer);
-        agentPollTimer = null;
-    }
+    agentPollTimer?.stop();
+    agentPollTimer = null;
+    agentPollFlight?.controller.abort();
+    agentPollFlight = null;
 }
 
 async function sendAgentMessage(execute = false, overrideMessage = '') {
@@ -1139,7 +1123,8 @@ async function sendAgentMessage(execute = false, overrideMessage = '') {
         typingEl.textContent = '思考中...';
         if (container) { container.appendChild(typingEl); container.scrollTop = container.scrollHeight; }
 
-        const response = await fetch('/api/agent/chat', {
+        const result = await window.GmsApi.requestJson('/api/agent/chat', {
+            requireSuccess: true,
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1150,17 +1135,6 @@ async function sendAgentMessage(execute = false, overrideMessage = '') {
                 workspace_context: getAgentWorkspaceContext()
             })
         });
-        if (!response.ok) {
-            let errorText = `HTTP ${response.status}`;
-            try {
-                const errorResult = await response.json();
-                errorText = errorResult.error || errorResult.message || errorText;
-            } catch (_) {
-                // Keep the HTTP status when the server did not return JSON.
-            }
-            throw new Error(errorText);
-        }
-        const result = await response.json();
         if (!isCurrentAgentRequest(token)) return;
 
         const indicator = document.getElementById('agent-typing');
@@ -1233,7 +1207,8 @@ async function sendAgentAction(action, paramsJson = '{}', label = '') {
         typingEl.textContent = '执行中...';
         if (container) { container.appendChild(typingEl); container.scrollTop = container.scrollHeight; }
 
-        const response = await fetch('/api/agent/chat', {
+        const result = await window.GmsApi.requestJson('/api/agent/chat', {
+            requireSuccess: true,
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1248,9 +1223,6 @@ async function sendAgentAction(action, paramsJson = '{}', label = '') {
         if (!isCurrentAgentRequest(token)) return;
         const indicator = document.getElementById('agent-typing');
         if (indicator) indicator.remove();
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const result = await response.json();
-        if (!isCurrentAgentRequest(token)) return;
         if (!result.success) {
             showToast(result.error || 'Agent 操作失败', 'error');
             return;
@@ -1404,10 +1376,9 @@ async function cancelAgentSession() {
 
     const token = beginAgentMutation();
     try {
-        const response = await fetch(`/api/agent/sessions/${encodeURIComponent(token.sessionId)}/cancel`, {
-            method: 'POST'
+        const result = await window.GmsApi.requestJson(`/api/agent/sessions/${encodeURIComponent(token.sessionId)}/cancel`, {
+            method: 'POST', requireSuccess: true,
         });
-        const result = await response.json();
         if (!isCurrentAgentRequest(token)) return;
         if (result.success && result.data?.session) {
             renderAgentSession(result.data.session);
@@ -1508,12 +1479,12 @@ function initAgentPage() {
         }
     }
 
-    if (!agentModelStatusLoaded) loadAgentModelStatus(true, true);
-    refreshAgentSessionDirectory();
-
+    const tasks = [refreshAgentSessionDirectory()];
+    if (!agentModelStatusLoaded) tasks.push(loadAgentModelStatus(true, true));
     if (agentSessionId) {
-        fetchAgentSession();
+        tasks.push(fetchAgentSession());
     } else {
         renderAgentSession({ status: 'idle', messages: [], steps: [] });
     }
+    return Promise.all(tasks);
 }

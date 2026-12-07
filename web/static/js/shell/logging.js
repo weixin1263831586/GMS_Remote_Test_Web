@@ -42,18 +42,16 @@ function normalizeLogEntry(log) {
         // 日志条目携带 worker/job scope，切主机按过滤条件
         // 显示，而不是共享一锅日志造成串台。
         worker_id: isObject ? String(log.worker_id || '') : '',
-        job_id: isObject ? String(log.job_id || '') : ''
+        job_id: isObject ? String(log.job_id || '') : '',
+        timestamp: isObject ? log.created_at : undefined
     };
 }
 
 function addNormalizedLogEntry(log) {
     const entry = normalizeLogEntry(log);
-    addLogEntry(entry.message, entry.type, true, entry.source, entry.worker_id, entry.job_id);
+    addLogEntry(entry.message, entry.type, true, entry.source, entry.worker_id, entry.job_id, entry.timestamp);
 }
 
-function getLogDisplayLimit() {
-    return parseInt(localStorage.getItem('gms-log-history-limit')) || 100;
-}
 function getLogMaxEntries() {
     return parseInt(localStorage.getItem('gms-log-max-entries')) || 1000;
 }
@@ -65,7 +63,7 @@ function resetClusterEventCursor() {
     if (state.clusterEventSequenceByJob) delete state.clusterEventSequenceByJob[state.clusterJobId];
 }
 
-function addLogEntry(message, type = 'info', showTimestamp = true, source = 'system', workerId = '', jobId = '') {
+function addLogEntry(message, type = 'info', showTimestamp = true, source = 'system', workerId = '', jobId = '', observedAt) {
     // Queue the log entry
     _logQueue.push({
         message,
@@ -74,7 +72,7 @@ function addLogEntry(message, type = 'info', showTimestamp = true, source = 'sys
         source: source === 'module' ? 'module' : 'system',
         workerId: String(workerId || ''),
         jobId: String(jobId || ''),
-        timestamp: formatLocalTimestamp(new Date(), {precision: 'time'})
+        timestamp: formatLocalTimestamp(observedAt || new Date(), {precision: 'time'})
     });
 
     // 限制队列大小，避免 WebSocket 突发日志占满内存。
@@ -199,13 +197,6 @@ function clearWorkerLogs(workerId = '') {
             }
         }
     }
-
-    // 本机 clean API 已同步清空服务端 user_state 日志，游标从 0 重建；
-    // 远端 Worker 没有调用该接口，保留游标以免状态轮询重放旧日志。
-    if (!scope || !window.isLocalWorkspaceWorker || isLocalWorkspaceWorker(scope)) {
-        state.lastLogCount = 0;
-    }
-    state.wsLogStallTicks = 0;
 }
 
 function isLogScrolledNearBottom(logOutput) {

@@ -35,6 +35,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from foundation.processes import run_checked_command
+
 
 logger = logging.getLogger(__name__)
 
@@ -67,19 +69,14 @@ class SourceProviderError(Exception):
 def _git(repo_root: str, *args: str, timeout: int = GIT_TIMEOUT_SECONDS) -> str:
     """以参数数组调用 git；任何输出异常都转成 SourceProviderError。"""
     try:
-        completed = subprocess.run(
-            ["git", "-C", repo_root, *args],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        completed = run_checked_command(["git", "-C", repo_root, *args], timeout=timeout)
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
         raise SourceProviderError(
             f"git 调用失败: {type(exc).__name__}", status_code=502
         ) from exc
-    if completed.returncode != 0:
+    if completed.code != 0:
         stderr = (completed.stderr or "").strip().splitlines()
-        detail = stderr[0][:200] if stderr else f"git exit {completed.returncode}"
+        detail = stderr[0][:200] if stderr else f"git exit {completed.code}"
         raise SourceProviderError(f"git: {detail}", status_code=422)
     return completed.stdout
 

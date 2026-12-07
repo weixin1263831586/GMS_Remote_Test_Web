@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import timedelta
 
+from foundation.database import open_sqlite, open_write_sqlite
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.timestamps import utc_iso, utc_now
 
@@ -74,11 +75,10 @@ class PassageInsightIndex:
             # Scope files may contain private derived facts.
             self.path.touch(mode=0o600, exist_ok=True)
             self.path.chmod(0o600)
-            conn = sqlite3.connect(self.path, timeout=5)
+            conn = open_write_sqlite(self.path, timeout=5)
         else:
-            conn = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+            conn = open_sqlite(self.path, timeout=5, readonly=True)
         with closing(conn), conn:
-            conn.row_factory = sqlite3.Row
             if write:
                 conn.executescript(_SCHEMA)
             yield conn

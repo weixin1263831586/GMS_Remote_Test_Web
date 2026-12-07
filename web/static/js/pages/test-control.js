@@ -257,18 +257,10 @@ function updateTestToggleButton(isTesting) {
     // 浏览按钮随统一契约一并禁用（上面 data-test-config-control 已覆盖）。
 }
 
-async function cleanTest() {
-    try {
-        const workerId = workspaceWorkerId();
-        if (isLocalWorkspaceWorker(workerId)) {
-            await apiCall('/api/test/clean', 'POST');
-        }
-        // 只清当前 Worker scope 的日志，保留其他 Worker 的隐藏历史。
-        clearWorkerLogs(workerId);
-        addWorkerLog(workerId, '测试日志已清除', 'info');
-    } catch (error) {
-        addLogEntry('清除日志失败: ' + error.message, 'error');
-    }
+function cleanTest() {
+    const workerId = workspaceWorkerId();
+    clearWorkerLogs(workerId);
+    addWorkerLog(workerId, '测试日志已清除', 'info');
 }
 
 async function downloadTestLog() {

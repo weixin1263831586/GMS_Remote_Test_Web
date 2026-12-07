@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
@@ -16,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from foundation.processes import run_checked_command
+from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_transport, transport_result
 
 
@@ -90,16 +93,10 @@ def capability_status() -> dict[str, Any]:
     try:
         proxy = _binary("adb-proxy")
         hub = _binary("adb-hub")
-        completed = subprocess.run(
-            [proxy, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        completed = run_checked_command([proxy, "--version"], timeout=5, check=False)
         version = (completed.stdout or completed.stderr).strip()
         return {
-            "installed": completed.returncode == 0,
+            "installed": completed.code == 0,
             "version": version,
             "proxy_path": proxy,
             "hub_path": hub,
@@ -300,14 +297,8 @@ def _execute_adb_proxy_builtin(
 
 
 def _adb_devices() -> list[dict[str, str]]:
-    completed = subprocess.run(
-        ["adb", "devices", "-l"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    if completed.returncode != 0:
+    completed = run_checked_command(["adb", "devices", "-l"], timeout=10, check=False)
+    if completed.code != 0:
         raise RuntimeError((completed.stderr or "adb devices failed").strip())
     devices: list[dict[str, str]] = []
     for line in completed.stdout.splitlines()[1:]:
@@ -626,13 +617,7 @@ def _target_disconnect(payload: dict[str, Any]) -> dict[str, Any]:
         (root / "target.json").unlink(missing_ok=True)
         config_path.unlink(missing_ok=True)
         _stop_side_adb()
-        subprocess.run(
-            ["adb", "start-server"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
+        run_checked_command(["adb", "start-server"], timeout=15, check=False)
     # Wait until the removed serials have actually left the (re)started
     # server's inventory before returning; the controller publishes this
     # Worker's inventory to the UI right after the command ACK.
@@ -924,18 +909,20 @@ def _ensure_log_monitor(path: Path) -> None:
             return
         _LOG_MONITORS.add(key)
 
-    def monitor() -> None:
-        while True:
-            try:
-                _rotate_log_if_needed(path)
-            except (OSError, ValueError):
-                # 非法 log 轮转环境变量（非数字）或文件系统错误不能让
-                # 监控线程静默退出，否则日志永久停止轮转。
-                pass
-            time.sleep(5)
+    def tick() -> None:
+        try:
+            _rotate_log_if_needed(path)
+        except (OSError, ValueError):
+            # 非法 log 轮转环境变量（非数字）或文件系统错误不能让
+            # 监控线程静默退出，否则日志永久停止轮转。
+            pass
 
     threading.Thread(
-        target=monitor,
+        target=run_periodic_sync,
+        kwargs={
+            'tick': tick, 'interval': 5, 'stop_event': threading.Event(),
+            'logger': logging.getLogger(__name__), 'name': f'ADB proxy log rotation {path.name}',
+        },
         name=f"ADBProxyLog-{path.stem}",
         daemon=True,
     ).start()
@@ -1029,12 +1016,8 @@ def _force_kill_adb_port(port: int, timeout: float = 6.0) -> None:
                 return
             continue
         for pid in listeners:
-            subprocess.run(
-                ["kill", "-KILL" if escalated else "-TERM", str(pid)],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
+            run_checked_command(
+                ["kill", "-KILL" if escalated else "-TERM", str(pid)], timeout=5, check=False,
             )
         escalated = True
         time.sleep(0.25)
@@ -1249,14 +1232,7 @@ def _kill_adb_server(socket_addr: str = "127.0.0.1:5037") -> None:
     """
     env = dict(os.environ)
     env["ADB_SERVER_SOCKET"] = f"tcp:{socket_addr}"
-    subprocess.run(
-        ["adb", "kill-server"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-        env=env,
-    )
+    run_checked_command(["adb", "kill-server"], timeout=15, env=env, check=False)
 
 
 def _stop_side_adb() -> None:
@@ -1322,15 +1298,8 @@ def _adb_devices_safe() -> list[dict[str, str]]:
     """
     env = dict(os.environ)
     env["ADB_SERVER_SOCKET"] = "tcp:127.0.0.1:5037"
-    completed = subprocess.run(
-        ["adb", "devices", "-l"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-        env=env,
-    )
-    if completed.returncode != 0:
+    completed = run_checked_command(["adb", "devices", "-l"], timeout=10, env=env, check=False)
+    if completed.code != 0:
         raise RuntimeError((completed.stderr or "adb devices failed").strip())
     devices: list[dict[str, str]] = []
     for line in completed.stdout.splitlines()[1:]:

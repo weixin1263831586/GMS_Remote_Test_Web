@@ -1,7 +1,12 @@
 // Automation page build-jobs chunk; loaded by page.html in dependency order.
 
-async function loadBuildJobs() {
-    const data = await api('/api/build/jobs?limit=20');
+async function loadBuildJobs({signal} = {}) {
+    return withAtsRead('build-jobs', signal, readBuildJobs);
+}
+
+async function readBuildJobs(signal) {
+    const data = await api('/api/build/jobs?limit=20', {signal});
+    if (signal.aborted) return;
     buildJobs = data.items || [];
     qs('build-jobs').innerHTML = buildJobs.length
         ? buildJobs.map(job => {
@@ -60,14 +65,20 @@ async function compileAndJump() {
     } catch (err) { toast(err.message); }
 }
 
-async function loadBuildLog(jobId, {silent = false} = {}) {
+async function loadBuildLog(jobId, {silent = false, signal} = {}) {
+    return withAtsRead('build-log', signal, currentSignal =>
+        readBuildLog(jobId, silent, currentSignal));
+}
+
+async function readBuildLog(jobId, silent, signal) {
     try {
         selectedBuildJobId = jobId;
-        const job = await api(`/api/build/jobs/${encodeURIComponent(jobId)}`);
-        if (selectedBuildJobId !== jobId) return;
+        const job = await api(`/api/build/jobs/${encodeURIComponent(jobId)}`, {signal});
+        if (selectedBuildJobId !== jobId || signal.aborted) return;
         if (!silent && job.can_execute && job.server_id && !buildPasswordCache[job.server_id]
             && ['queued', 'running'].includes(job.status)) {
             const password = await getBuildPassword(job.server_id);
+            if (selectedBuildJobId !== jobId || signal.aborted) return;
             if (password) {
                 await api(`/api/build/jobs/${encodeURIComponent(jobId)}/password`, {
                     method: 'POST',
@@ -76,14 +87,15 @@ async function loadBuildLog(jobId, {silent = false} = {}) {
                 });
             }
         }
-        const log = await api(`/api/build/jobs/${encodeURIComponent(jobId)}/log?lines=5000`);
-        if (selectedBuildJobId !== jobId) return;
+        if (signal.aborted) return;
+        const log = await api(`/api/build/jobs/${encodeURIComponent(jobId)}/log?lines=5000`, {signal});
+        if (selectedBuildJobId !== jobId || signal.aborted) return;
         buildLogRaw = log.text || '';
         renderBuildLog();
         qs('build-log-title').textContent = `${job.id} / ${statusLabel(job.status)}`;
         if (!silent) toast(`构建任务 ${job.id}：${statusLabel(job.status)}`);
-        await loadBuildJobs();
-    } catch (err) { if (!silent) toast(err.message); }
+        if (!silent) await loadBuildJobs();
+    } catch (err) { if (!silent && !signal.aborted) toast(err.message); }
 }
 
 function filteredBuildLog() {

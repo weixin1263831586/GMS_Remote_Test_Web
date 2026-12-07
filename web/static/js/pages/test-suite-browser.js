@@ -166,7 +166,7 @@ async function initTestSuiteBrowserPage(signal = window.GmsPageLifecycle?.signal
 async function initTestSuiteBrowserPageOnce(signal) {
     const listEl = $('suite-browser-list');
     if (listEl && !suiteBrowserInitialized) {
-        listEl.innerHTML = '<div class="suite-empty">正在加载...</div>';
+        listEl.innerHTML = '<div class="suite-empty ui-sidebar-empty">正在加载...</div>';
     }
 
     await loadSuiteWorkerSelector(signal);
@@ -234,9 +234,8 @@ async function loadSuiteWorkerSelector(signal = window.GmsPageLifecycle?.signalF
     _suiteWorkerSelectorSignal = signal;
     select.disabled = true;
     _suiteWorkerSelectorPromise = (async () => { try {
-        const response = await fetch('/api/cluster/workers', {cache: 'no-store', signal});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = await response.json();
+        const payload = await apiCall('/api/cluster/workers', 'GET', null,
+            {cache: 'no-store', signal, silentToast: true});
         await (window.GmsWorkspace?.ready || Promise.resolve());
         signal?.throwIfAborted();
         const workspace = window.GmsWorkspace?.get?.() || {};
@@ -324,9 +323,8 @@ async function loadSuitesForBrowserWorker(force = false, signal = window.GmsPage
         }
     }
     const generation = ++_browserSuitesRequestGeneration;
-    const response = await fetch(`/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`, {cache: 'no-store', signal});
-    if (!response.ok) throw new Error('加载 Worker 套件失败');
-    const payload = await response.json();
+    const payload = await apiCall(`/api/cluster/suites?worker_id=${encodeURIComponent(workerId)}`, 'GET', null,
+        {cache: 'no-store', signal, silentToast: true});
     signal?.throwIfAborted();
     if (generation !== _browserSuitesRequestGeneration) {
         // Stale response for a previous worker target.
@@ -491,14 +489,14 @@ function renderTestSuiteBrowserList() {
     }
 
     if (suites.length === 0) {
-        listEl.innerHTML = '<div class="suite-empty">没有匹配的测试套件</div>';
+        listEl.innerHTML = '<div class="suite-empty ui-sidebar-empty">没有匹配的测试套件</div>';
         return;
     }
 
     listEl.innerHTML = '';
     suites.forEach(suite => {
         const row = document.createElement('div');
-        row.className = `suite-suite-item ${suite.tools_path === state.suiteBrowser.selectedSuitePath ? 'active' : ''}`;
+        row.className = `suite-suite-item ui-compact-list-item ${suite.tools_path === state.suiteBrowser.selectedSuitePath ? 'active' : ''}`;
         row.dataset.suitePath = suite.tools_path;
 
         const badge = document.createElement('span');
@@ -510,7 +508,7 @@ function renderTestSuiteBrowserList() {
         badge.dataset.type = suiteTypeColorKey(displayType);
 
         const main = document.createElement('div');
-        main.className = 'suite-suite-main';
+        main.className = 'suite-suite-main ui-compact-list-copy';
         main.innerHTML = `
             <div class="suite-suite-name">${escapeHtml(getSuiteDisplayName(suite))}</div>
             <div class="suite-suite-path">${escapeHtml(getSuiteReleasePath(suite))}</div>
@@ -570,9 +568,10 @@ async function selectTestSuiteForBrowser(suitePath, path = '', options = {}) {
 }
 
 function handleSuiteFileSearchKeydown(event) {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
         event.preventDefault();
-        searchSuiteFiles();
+        return searchSuiteFiles();
     }
     if (event.key === 'Escape') {
         clearSuiteFileSearch();

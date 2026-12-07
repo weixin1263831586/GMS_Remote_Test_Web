@@ -22,8 +22,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from foundation.failure_identity import failure_identity
+
 from ..cases.case_extractor import RedmineCaseExtractor
-from ..failure_identity import failure_identity
 from .models import DailyBriefIssue, DailyBriefRun
 
 

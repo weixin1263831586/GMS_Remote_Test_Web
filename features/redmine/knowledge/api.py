@@ -178,16 +178,10 @@ async def issue_workbench(issue_id: int, request: Request, similar_limit: int = 
     try:
         return {"success": True, "data": _knowledge(request).issue_workbench(issue_id, similar_limit=similar_limit)}
     except Exception:
-        # 返回非 2xx 状态，便于前端区分失败和空数据。
+        # 返回非 2xx 状态，便于前端区分失败和空数据。未预期异常是编程错误：
+        # 500 只保留给这类故障，不被伪装成上游失败。
         message = record_internal_error(logger, "加载知识依据", "issue workbench failed")
-        return JSONResponse(
-            status_code=502,
-            content={
-                "success": False,
-                "error": message,
-                "issue_id": int(issue_id),
-            },
-        )
+        return ApiError.internal(message, details={"issue_id": int(issue_id)}).to_response()
 
 
 # Mature cases
@@ -252,7 +246,7 @@ async def agent_reply(issue_id: int, request: Request):
         issue_id, force=force, mature_case_id=mature_case_id,
     )
     if data.get("source") == "not_found":
-        return JSONResponse(status_code=502, content={"success": False, "error": data.get("error", "not found")})
+        return ApiError.not_found(data.get("error", "not found")).to_response()
     return {"success": True, "data": data}
 
 

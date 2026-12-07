@@ -31,6 +31,7 @@ from features.redmine.utils import (
     to_iso8601,
 )
 from foundation.cache import TTLCache
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.timestamps import as_utc, instant_order_key, local_calendar_date, try_parse_utc, utc_iso
 
 
@@ -97,7 +98,7 @@ class RedmineClient:
     def _get_session(self) -> aiohttp.ClientSession:
         """Return a reusable aiohttp session (created on first use)."""
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(
+            self._session = create_async_http_session(
                 timeout=aiohttp.ClientTimeout(total=300),
             )
         return self._session

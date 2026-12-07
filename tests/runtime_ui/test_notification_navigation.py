@@ -5,6 +5,28 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class NotificationNavigationTests(RuntimeUiHarness):
+    def test_clear_keeps_notifications_when_request_fails_then_can_retry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("state.authReady")
+            page.evaluate("""() => {
+                state.notifications = [normalizeNotification({id: 'test', title: '待查看'})];
+                renderNotificationList();
+            }""")
+            url = "**/api/notifications/clear"
+            page.route(url, lambda route: route.abort("timedout"))
+            page.evaluate("clearNotifications()")
+            expect(page.locator("#toast")).to_contain_text("清空通知失败")
+            self.assertEqual(page.evaluate("state.notifications.map(item => item.id)"), ["test"])
+
+            page.unroute(url)
+            page.route(url, lambda route: route.fulfill(json={"success": True}))
+            page.evaluate("clearNotifications()")
+            self.assertEqual(page.evaluate("state.notifications"), [])
+        finally:
+            page.close()
+
     def test_completed_cts_notice_opens_matching_report_and_can_return(self):
         page = self.new_page()
         try:

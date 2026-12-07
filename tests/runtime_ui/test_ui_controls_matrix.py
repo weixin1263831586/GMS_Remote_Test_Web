@@ -53,9 +53,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         if item["whiteSpace"] != "nowrap":
                             failures.append(f"{width}px {name}: wraps {item}")
                         if name == "apk-analysis":
-                            expected = 38 if width <= 850 else 42
-                            if abs(item["height"] - expected) > 1:
-                                failures.append(f"{width}px APK tab height {item} != {expected}")
+                            # The workspace tab strip shares the 36px top row.
+                            if item["height"] != 36:
+                                failures.append(f"{width}px APK tab height {item} != 36")
                         elif item["height"] > 44:
                             failures.append(f"{width}px {name}: unexpectedly tall {item}")
                     # Inputs and their adjacent submit actions must stay aligned;
@@ -63,7 +63,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     pair = page.evaluate("""name => {
                       const selectors = {
                         'security-audit': ['#audit-search-input', '.audit-log-filters .audit-toolbar-button'],
-                        'test-suites': ['#suite-file-search', '.suite-search-submit'],
+                        'test-suites': ['#suite-file-search', '[data-click="clearSuiteFileSearch"]'],
                         'apk-analysis': ['#apk-file-search', '.apk-search-container > button']
                       }[name];
                       const root = document.getElementById('page-' + name);
@@ -77,7 +77,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     }""", name)
                     # Responsive audit filters intentionally occupy separate rows.
                     # Only compare centers for controls actually sharing a row.
-                    if pair and (pair["heightDelta"] > 2 or (width >= 768 and pair["centerDelta"] > 2)):
+                    if pair and (pair["heightDelta"] != 0 or (width >= 768 and pair["centerDelta"] != 0)):
                         failures.append(f"{width}px {name}: search input / button misaligned {pair}")
                     target = os.getenv("GMS_UI_PREVIEW_DIR")
                     if target and width in (1440, 390):
@@ -136,8 +136,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             self.assertTrue(result["busy"]["disabled"])
             self.assertEqual(result["after"]["label"], "刷新")
             self.assertFalse(result["after"]["disabled"])
-            self.assertAlmostEqual(result["before"], result["busy"]["width"], delta=1)
-            self.assertAlmostEqual(result["before"], result["after"]["width"], delta=1)
+            self.assertEqual(result["before"], result["busy"]["width"])
+            self.assertEqual(result["before"], result["after"]["width"])
         finally:
             page.close()
 
@@ -204,6 +204,74 @@ class UiControlsMatrixTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_embedded_control_content_coverage(self):
+        """Measure live standalone documents; retain unclassified/hidden controls as gaps."""
+        page = self.new_page()
+        evidence = {}
+        routes = ("/cluster", "/redmine-agent", "/gerrit-dashboard", "/devices-console",
+                  "/gms-update-center", "/gms-update-radar")
+        try:
+            for width, height in ((1792, 900), (1440, 900), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                evidence[str(width)] = {}
+                for route in routes:
+                    page.goto(self.base_url + route, wait_until="domcontentloaded")
+                    page.locator("body").wait_for(state="visible")
+                    page.evaluate("document.fonts.ready")
+                    sample = page.evaluate("""() => {
+                        const roles = '.entry-field,.combo-box,.ui-control,.ui-workspace-control,.btn-xxs,.btn-xs,.btn-small,.btn-primary,.btn-danger,.ui-icon-button,.ui-status,.device-status,.suite-type-badge';
+                        const scopes = '.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.tech-dialog,.modal-form-row,.ui-pagination-footer';
+                        const nodes = [...document.querySelectorAll('button,input:not([type=hidden]),select,textarea,.ui-status,.suite-type-badge')];
+                        const records = nodes.map(node => {
+                            const rect = node.getBoundingClientRect(), css = getComputedStyle(node);
+                            const visible = rect.width > 0 && rect.height > 0 && css.visibility !== 'hidden';
+                            const explicitRole = node.matches(roles);
+                            const scopeRole = !!node.closest(scopes);
+                            const publicRole = explicitRole || scopeRole;
+                            const pager = node.matches('button,select') && !!node.closest('.ui-pagination,.ui-pagination-footer');
+                            const dense = parseFloat(css.getPropertyValue('--ui-control-height-dense'));
+                            const touch = parseFloat(css.getPropertyValue('--ui-touch-target-height'));
+                            const pagerHeight = innerWidth <= 560 ? touch : dense;
+                            const pagerMatches = pager ? Math.abs(rect.height - pagerHeight) <= 1 &&
+                                parseFloat(css.paddingTop) === 0 && parseFloat(css.paddingBottom) === 0 : null;
+                            return {id: node.id, tag: node.tagName, type: node.type || '',
+                                classes: typeof node.className === 'string' ? node.className : '',
+                                visible, publicRole, explicitRole, scopeRole, pager, pagerMatches, width: rect.width, height: rect.height,
+                                start: css.paddingInlineStart, end: css.paddingInlineEnd,
+                                top: css.paddingTop, bottom: css.paddingBottom,
+                                lineHeight: css.lineHeight, gap: css.gap, radius: css.borderTopLeftRadius,
+                                inlineGeometry: /(?:padding|line-height|margin-right|gap)\\s*:/i.test(node.getAttribute('style') || ''),
+                                clipped: node.scrollWidth > node.clientWidth + 1};
+                        });
+                        const visible = records.filter(x => x.visible);
+                        return {total: records.length, visible: visible.length,
+                            publicRoleVisible: visible.filter(x => x.publicRole).length,
+                            explicitRoleVisible: visible.filter(x => x.explicitRole).length,
+                            scopeOnlyVisible: visible.filter(x => x.scopeRole && !x.explicitRole).length,
+                            checkedPager: visible.filter(x => x.pager).length,
+                            failedPager: visible.filter(x => x.pager && !x.pagerMatches),
+                            unclassifiedVisible: visible.filter(x => !x.publicRole).length,
+                            hidden: records.length - visible.length,
+                            styles: [...document.styleSheets].map(x => x.href || 'inline'),
+                            records};
+                    }""")
+                    self.assertGreater(sample["visible"], 0, route)
+                    self.assertGreater(sample["publicRoleVisible"], 0, route)
+                    evidence[str(width)][route] = sample
+                    directory = os.getenv("GMS_UI_PREVIEW_DIR")
+                    if directory:
+                        Path(directory).mkdir(parents=True, exist_ok=True)
+                        page.screenshot(path=str(Path(directory) / f"control-insets-{route.strip('/')}-{width}.png"))
+            directory = os.getenv("GMS_UI_PREVIEW_DIR")
+            if directory:
+                (Path(directory) / "embedded-control-inset-coverage.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+            for width, routes_data in evidence.items():
+                for route, sample in routes_data.items():
+                    self.assertEqual(sample["failedPager"], [], (width, route, sample["failedPager"]))
+        finally:
+            page.close()
+
     def test_delegated_refresh_keeps_geometry_until_request_finishes(self):
         """Real mouse click, network request, list update, error and recovery."""
         from playwright.sync_api import expect
@@ -239,7 +307,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 expect(button).to_have_attribute("aria-busy", "true")
                 self.assertEqual(len(pending), 1, requests)
                 during = button.bounding_box()
-                self.assertAlmostEqual(before["width"], during["width"], delta=1)
+                self.assertEqual(before["width"], during["width"])
                 directory = os.getenv("GMS_UI_PREVIEW_DIR")
                 if directory:
                     page.screenshot(path=str(Path(directory) / f"suite-click-{index}-busy.png"))
@@ -255,7 +323,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 expect(page.locator("#suite-browser-list")).to_contain_text("17_r1")
                 expect(page.locator("#toast")).to_contain_text(
                     "测试套件已刷新" if status == 200 else "测试套件刷新失败")
-                self.assertAlmostEqual(before["width"], button.bounding_box()["width"], delta=1)
+                self.assertEqual(before["width"], button.bounding_box()["width"])
                 evidence.append({"status": status, "request": requests[-1], "width": during["width"],
                                  "toast": page.locator("#toast").inner_text()})
                 if directory:
@@ -292,7 +360,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
             expect(page.locator("#total-apis-count")).to_have_text("1")
             expect(page.locator("#api-docs-table-body")).to_contain_text("/api/fixture/refresh")
             expect(page.locator("#toast")).to_contain_text("系统接口已刷新")
-            self.assertAlmostEqual(before["width"], button.bounding_box()["width"], delta=1)
+            self.assertEqual(before["width"], button.bounding_box()["width"])
             directory = os.getenv("GMS_UI_PREVIEW_DIR")
             if directory:
                 page.screenshot(path=str(Path(directory) / "api-refresh-real-click.png"))
@@ -345,8 +413,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         self.assertTrue(record["filled"], record)
                         self.assertTrue(record["fits"], record)
                         if record["role"] == "short":
-                            self.assertAlmostEqual(record["width"], 56, delta=1, msg=record)
-                            self.assertIn(round(record["height"]), (28, 32), record)
+                            self.assertEqual(record["width"], 56, msg=record)
+                            self.assertIn(record["height"], (28, 32), record)
         finally:
             page.close()
 
@@ -420,8 +488,8 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                 for item in result:
                     with self.subTest(route=route, width=item["expected"]):
                         for state in item["states"]:
-                            self.assertAlmostEqual(state["width"], item["expected"], delta=1)
-                            self.assertAlmostEqual(state["height"], item["states"][0]["height"], delta=1)
+                            self.assertEqual(state["width"], item["expected"])
+                            self.assertEqual(state["height"], item["states"][0]["height"])
                             self.assertTrue(state["fits"], item)
         finally:
             page.close()
@@ -517,6 +585,9 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                     bar.wait_for(state="visible")
                     result = bar.evaluate("""bar => {
                         const box = bar.getBoundingClientRect();
+                        const frame = bar.parentElement.matches('.ui-workspace-toolbar-panel')
+                            ? bar.parentElement : bar;
+                        const outer = frame.getBoundingClientRect();
                         const controls = [...bar.querySelectorAll('input:not([type=checkbox]), select, button')]
                             .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
                         const rects = controls.map(el => el.getBoundingClientRect());
@@ -528,24 +599,29 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                         const contentBox = next?.getBoundingClientRect();
                         const spacing = statsBox && contentBox ? {before:box.top-statsBox.bottom, after:contentBox.top-box.bottom, statTop:statsBox.top, toolbarTop:box.top, toolbarBottom:box.bottom, left:box.left, right:box.right} : null;
                         return {spacing,shared:bar.classList.contains('ui-workspace-toolbar--filter'),
-                            height:box.height,padding:getComputedStyle(bar).padding,
+                            height:box.height, outerHeight:outer.height, padding:getComputedStyle(bar).padding,
                             controls:rects.map(r=>r.height),
-                            oneRow: Math.max(...centers)-Math.min(...centers)<=1,
-                            contained:rects.every(r=>r.left>=box.left-1 && r.right<=box.right+1)};
+                            insets:rects.map(r=>({top:r.top-outer.top,bottom:outer.bottom-r.bottom})),
+                            oneRow: Math.max(...centers)===Math.min(...centers),
+                            contained:rects.every(r=>r.left>=box.left && r.right<=box.right)};
                     }""")
                     samples[f"{width}/{selector}"] = result
                     with self.subTest(width=width, selector=selector):
                         self.assertTrue(result["shared"], result)
                         self.assertTrue(result["controls"], result)
                         self.assertTrue(result["contained"], result)
-                        control_height = 40 if width <= 560 else 32
-                        self.assertTrue(all(abs(h - control_height) <= 1 for h in result["controls"]), result)
+                        control_height = 40 if width <= 560 else 28
+                        self.assertTrue(all(h == control_height for h in result["controls"]), result)
                         if width >= 1440:
                             self.assertTrue(result["oneRow"], result)
+                            self.assertEqual(result["outerHeight"], 36, result)
+                            self.assertEqual(result["height"], 34 if name in ("notes", "test-suites") else 36, result)
+                            for inset in result["insets"]:
+                                self.assertEqual(inset, {"top": 4, "bottom": 4}, result)
                             if name in {"users", "devices", "security-audit", "api-docs"}:
                                 self.assertIsNotNone(result["spacing"], result)
-                                self.assertAlmostEqual(result["spacing"]["before"], 8, delta=1)
-                                self.assertAlmostEqual(result["spacing"]["after"], 8, delta=1)
+                                self.assertEqual(result["spacing"]["before"], 8)
+                                self.assertEqual(result["spacing"]["after"], 8)
                     if os.getenv("GMS_UI_PREVIEW_DIR") and width == 1792:
                         target=Path(os.environ["GMS_UI_PREVIEW_DIR"])
                         target.mkdir(parents=True,exist_ok=True)
@@ -556,7 +632,7 @@ class UiControlsMatrixTests(RuntimeUiHarness):
                            if name in {"users", "devices", "security-audit", "api-docs"}]
                 for key in ("statTop", "toolbarTop", "toolbarBottom", "left", "right"):
                     values = [record[key] for record in aligned]
-                    self.assertLessEqual(max(values) - min(values), 1, (width, key, values))
+                    self.assertEqual(max(values) - min(values), 0, (width, key, values))
             if os.getenv("GMS_UI_PREVIEW_DIR"):
                 (Path(os.environ["GMS_UI_PREVIEW_DIR"]) / "filter-toolbar-geometry.json").write_text(
                     json.dumps(samples, ensure_ascii=False, indent=2), encoding="utf-8")

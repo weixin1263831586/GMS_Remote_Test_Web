@@ -12,7 +12,7 @@
     width: 100%;
     box-sizing: border-box;
     /* Reserve the inline action area even when a dialog sets input padding. */
-    padding-inline-end: calc(var(--ui-control-height) + var(--ui-spacing-sm)) !important;
+    padding-inline-end: calc(var(--ui-control-height) + var(--ui-field-inset)) !important;
 }
 
 /* Edge supplies its own reveal icon on focused password inputs. The shared
@@ -98,7 +98,7 @@
     border-radius: var(--ui-radius-control);
 }
 .btn-xxs, .btn-xs, .btn-small {
-    padding: 5px 10px;
+    padding: 0 var(--ui-button-inset);
     border: 1px solid var(--border-light);
     background: var(--light-bg);
     color: var(--text-primary);
@@ -107,22 +107,35 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    line-height: 1.4;
+    line-height: var(--ui-control-line-height);
     white-space: nowrap;
     flex-shrink: 0;
 }
 /* Neutral controls for standalone workspaces. */
-:where(.ui-standalone-controls) :where(button:not(.workspace-tab,.modal-close,.password-visibility-toggle)) {
+:where(.ui-standalone-controls) button:not(:where(.workspace-tab,.modal-close,.password-visibility-toggle)) {
     height: var(--ui-control-height); white-space: nowrap;
     border: 1px solid var(--border-color);
-    background: var(--ui-button-bg, var(--lighter-bg)); color: var(--text-primary); padding: 5px 10px;
+    background: var(--ui-button-bg, var(--lighter-bg)); color: var(--text-primary); padding: 0 var(--ui-button-inset);
 }
-:where(.ui-standalone-controls) :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select,textarea),
+:where(.modal-form-row,.ui-standalone-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),
 .entry-field, .combo-box {
-    box-sizing: border-box; min-width: 0; padding: 6px 10px; border: 1px solid var(--border-color);
+    box-sizing: border-box; min-width: 0; padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset))); border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control); background: var(--ui-field-bg, var(--darker-bg)); color: var(--text-primary);
 }
-:where(.ui-standalone-controls) :where(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select) { height: var(--ui-control-height); }
+:where(.ui-standalone-controls,.modal-form-row) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height: var(--ui-control-height); }
+/* Visible single selects use the test workspace's leading inset, regardless
+   of the surrounding form density. Legacy native pickers keep their intrinsic
+   label offset. Multiple/listbox and invisible icon triggers stay unchanged. */
+select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) {
+    --ui-field-leading-inset: max(0px, calc(var(--ui-select-leading-inset) - var(--ui-native-select-inset)));
+    padding-inline-start: var(--ui-field-leading-inset);
+}
+:where(.ui-standalone-controls,.modal-form-row) textarea, textarea.entry-field,
+select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
+:where(.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls,.modal-form-row) select:is([multiple],[size]:not([size="1"])) {
+    height: auto;
+    padding-block: var(--ui-field-multiline-padding-block);
+}
 :where(.ui-standalone-controls) :where(button:not(.workspace-tab,.modal-close):hover:not(:disabled)) { border-color: var(--primary-light); }
 :where(.ui-standalone-controls) :where(input,select,textarea):focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
 :where(.ui-standalone-controls) button.primary { background: var(--primary-strong); color: var(--text-on-accent); }
@@ -132,7 +145,7 @@
 :where(.ui-dashboard,.ui-data-table-controls) button {
     height: var(--ui-control-height);
     border: 1px solid var(--primary-color);
-    padding: 0 var(--ui-dashboard-button-padding, 10px);
+    padding: 0 var(--ui-button-inset);
     color: var(--text-on-accent, #fff);
     background: var(--primary-strong);
 }
@@ -142,22 +155,20 @@
 :where(.ui-dashboard) button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-color) 22%, var(--card-bg)); }
 :where(.ui-dashboard) button.ka-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-strong) 80%, var(--primary-color)); }
 :where(.ui-dashboard) button:disabled { opacity: .55; cursor: not-allowed; }
-:where(.ui-dashboard,.ui-data-table-controls) :is(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]), select) {
+:where(.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])), select) {
     box-sizing: border-box;
     height: var(--ui-control-height);
     background: var(--ui-dashboard-field-bg, var(--light-bg));
     color: var(--text-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-control);
-    padding: 0 var(--ui-dashboard-field-padding, 8px);
+    padding: 0 var(--ui-field-content-inset, var(--ui-field-inset)); padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-content-inset, var(--ui-field-inset)));
 }
 .ui-data-table-controls {
-    --ui-dashboard-button-padding: 11px;
     --ui-dashboard-field-bg: var(--card-bg);
-    --ui-dashboard-field-padding: var(--ui-spacing-sm);
 }
-:where(.ui-dashboard) .filter-bar :is(input, select) { height: var(--ui-control-height-dense); }
-:where(.ui-dashboard) .header-toolbar :is(input, select, .btn-group > button) {
+:where(.ui-dashboard) .filter-bar :is(input, select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height: var(--ui-control-height-dense); }
+:where(.ui-dashboard) .header-toolbar :is(input, select:where(:not([multiple]):is(:not([size]),[size="1"])), .btn-group > button) {
     height: var(--ui-control-height-dense);
     white-space: nowrap;
 }
@@ -169,7 +180,7 @@
 @media (max-width: 560px) {
     :where(.ui-dashboard) button { min-height: var(--ui-touch-target-height); }
     :where(.ui-dashboard) button.danger { min-height: var(--ui-touch-target-danger-height); }
-    :where(.ui-dashboard) :is(.filter-bar,.header-toolbar) :is(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select) {
+    :where(.ui-dashboard) :is(.filter-bar,.header-toolbar) :is(input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select:where(:not([multiple]):is(:not([size]),[size="1"]))) {
         height: var(--ui-touch-target-height);
     }
 }
@@ -177,11 +188,11 @@
 
 /* Shared department selector with an inline add action. */
 .ui-dashboard .select-with-add { position: relative; display: inline-flex; align-items: center; }
-.ui-dashboard .select-with-add select { padding-inline-end: 28px; min-width: var(--ui-select-add-min-width, 0); }
+.ui-dashboard .select-with-add select { padding-inline-end: var(--ui-control-height-dense); min-width: var(--ui-select-add-min-width, 0); }
 .ui-dashboard .select-add-btn {
     position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%);
     background: none; border: 0; color: var(--text-secondary);
-    padding: 0 6px; line-height: 1; cursor: pointer;
+    padding: 0 var(--ui-button-inset-compact); line-height: 1; cursor: pointer;
     height: var(--ui-control-height-icon); min-width: 22px;
 }
 .ui-dashboard .select-add-btn:hover { color: var(--text-primary); background: transparent; }
@@ -268,3 +279,53 @@
 .ui-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ui-spacing-sm); }
 @media (max-width: 560px) { .ui-form-grid { grid-template-columns:minmax(0,1fr); } }
 @media (max-width: 980px) { .ui-form-grid--wide { grid-template-columns:minmax(0,1fr); } }
+
+
+/* Keep the real HTML select, its form value, keyboard and change events.
+   Chromium's customizable picker removes the UA label offset and exposes
+   option geometry. Icon-only selects retain their native invisible trigger. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) {
+        appearance: base-select;
+        --ui-native-select-inset: 0px;
+        /* Center the UA selected-label and picker icon together, not only the outer box. */
+        align-items: center;
+        gap: var(--ui-control-icon-gap-compact);
+    }
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select)::picker(select) {
+        appearance: base-select;
+        box-sizing: border-box;
+        padding: 0;
+        border: 1px solid var(--border-color);
+        border-radius: var(--ui-radius-control);
+        background: var(--darker-bg);
+        color: var(--text-primary);
+        /* Match the trigger width even at the right viewport edge; the UA's
+           max-content minimum otherwise shifts the entire menu to the left. */
+        inline-size: anchor-size(width);
+        min-inline-size: 0;
+        max-block-size: min(320px, 60dvh);
+        overflow: auto;
+    }
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option {
+        box-sizing: border-box;
+        min-block-size: var(--ui-select-option-height);
+        padding-block: 0;
+        padding-inline-start: var(--ui-select-leading-inset);
+        padding-inline-end: var(--ui-field-content-inset, var(--ui-field-inset));
+        align-items: center;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        background: var(--darker-bg);
+        color: var(--text-primary);
+    }
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option::checkmark {
+        order: 1;
+        margin-inline-start: auto;
+        color: var(--primary-light);
+    }
+    select:not([multiple]):is(:not([size]),[size="1"]):not(.ui-icon-select > select) option:is(:checked,:hover,:focus-visible) {
+        background: color-mix(in srgb, var(--primary-color) 20%, var(--darker-bg));
+        color: var(--text-primary);
+    }
+}

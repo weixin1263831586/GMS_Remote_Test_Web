@@ -15,7 +15,7 @@ from fastapi.responses import (
     Response,
 )
 
-from features.auth import browser_actor_key, get_authenticated_user, is_elevated
+from features.auth import browser_actor_key, browser_session_page, get_authenticated_user, is_elevated
 from features.system import gms_assistant_proxy, jq_binary
 from features.system.agent_package import registry as agent_package_registry
 from features.system.agent_package.signing import (
@@ -44,6 +44,7 @@ from foundation.device_locks import device_lock_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.files import FileUtils
 from foundation.responses import error_response
+from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
 
 
@@ -285,7 +286,7 @@ ARCHITECTURE_TOPOLOGIES = {
 
 
 @router.get("/templates/architecture.html")
-async def get_architecture():
+async def get_architecture(request: Request):
     """获取系统架构页，提供八个本地架构视图及规范拓扑占位符渲染。"""
     architecture_file = os.path.join(PROJECT_ROOT, 'web', 'templates', 'architecture.html')
     if os.path.exists(architecture_file):
@@ -303,7 +304,7 @@ async def get_architecture():
             topology_file = os.path.join(PROJECT_ROOT, 'docs', 'architecture', source_name)
             with open(topology_file, encoding='utf-8') as source:
                 content = content.replace(marker, render_topology(source.read(), source_name=source_name))
-        return HTMLResponse(content=content)
+        return browser_session_page(request, content)
     return JSONResponse(status_code=404, content={"error": "Architecture diagram not found"})
 
 
@@ -420,7 +421,7 @@ async def handle_tradefed_list_results(
             resolve_tradefed_target, config, str(data.get("suite_path") or ""),
             str(data.get("tradefed_bin") or ""),
         )
-        ssh = await asyncio.to_thread(ssh_manager.get_connection, config)
+        ssh = await acquire_ssh_async(ssh_manager.get_connection, config)
         if not ssh:
             await websocket.send_json(
                 {"type": "tradefed_list_results_error", "error": "SSH 连接失败"}
@@ -486,6 +487,7 @@ async def handle_tradefed_list_results(
 @router.websocket("/api/system/websocket/{client_id}")
 async def websocket_endpoint(websocket: WebSocket, client_id: str):
     """WebSocket连接端点"""
+    is_notification_socket = not client_id.startswith('terminal_')
     identity = await authorize_websocket_identity(websocket, client_id)
     if identity is None:
         return
@@ -509,15 +511,9 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
             state["client_username"] = username
             state["client_ip"] = client_ip
             state["display_client_id"] = display_client_id
-    with global_state.websocket_connections_lock:
-        # A user may open several tabs; store ALL connections per
-        # client so the second tab no longer silently steals pushes from
-        # the first.  {client_id: set[websocket]}.
-        connections = global_state.websocket_connections.get(client_id)
-        if isinstance(connections, set):
-            connections.add(websocket)
-        else:
-            global_state.websocket_connections[client_id] = {websocket}
+    # PTY traffic is private to its dedicated socket.
+    if is_notification_socket:
+        global_state.websocket_registry.subscribe(client_id, websocket)
     logger.info(f"WebSocket client connected: {client_id} ({display_client_id})")
 
     admin_handlers = {
@@ -554,7 +550,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 await refresh_devices_websocket(client_id, websocket)
 
             elif isinstance(message_type, str) and message_type in admin_handlers:
-                if is_elevated(websocket, revalidate_session=True):
+                if await asyncio.to_thread(is_elevated, websocket, revalidate_session=True):
                     await admin_handlers[message_type](client_id, websocket, data)
                     continue
                 error = '需要管理员权限'
@@ -572,14 +568,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
     except Exception as e:
         logger.error(f"WebSocket error for {client_id}: {e}")
     finally:
-        # 清理WebSocket连接（按 set 成员移除，不影响同账号其他标签页）
-        with global_state.websocket_connections_lock:
-            connections = global_state.websocket_connections.get(client_id)
-            if isinstance(connections, set):
-                connections.discard(websocket)
-                if not connections:
-                    global_state.websocket_connections.pop(client_id, None)
-            elif connections is websocket:
-                global_state.websocket_connections.pop(client_id, None)
+        if is_notification_socket:
+            global_state.websocket_registry.unsubscribe(client_id, websocket)
 
         close_websocket_terminal(websocket)

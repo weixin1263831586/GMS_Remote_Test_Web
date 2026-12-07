@@ -1,8 +1,9 @@
 // ==================== APK Analysis ====================
 
 window.apkCurrentTaskId = null;
-window.apkPollInterval = null;
-window.apkStatusPollInFlight = false;
+let apkPolling = null;
+let apkStatusRequest = null;
+const apkReads = window.gmsCreateRequestScope();
 window.apkPollGeneration = 0;
 window.apkNotifiedTaskId = null;
 window.apkPendingOpenTarget = null;
@@ -14,21 +15,24 @@ const APK_ANALYSIS_TAB_STORAGE_KEY = 'gms_apk_analysis_tab';
 const APK_ANALYSIS_TABS = new Set(['manifest', 'permissions', 'source']);
 
 function storedApkAnalysisTab() {
-    try {
-        const saved = window.sessionStorage.getItem(APK_ANALYSIS_TAB_STORAGE_KEY) || '';
-        return APK_ANALYSIS_TABS.has(saved) ? saved : 'manifest';
-    } catch (_error) {
-        return 'manifest';
-    }
+    const saved = window.gmsReadPrivateStorage(APK_ANALYSIS_TAB_STORAGE_KEY, true);
+    return APK_ANALYSIS_TABS.has(saved) ? saved : 'manifest';
 }
 
 function stopApkPolling() {
-    clearInterval(window.apkPollInterval);
-    window.apkPollInterval = null;
-    window.apkStatusPollInFlight = false;
+    apkPolling?.stop();
+    apkPolling = null;
+    apkStatusRequest?.abort();
+    apkStatusRequest = null;
     // Responses started for the old task are no longer allowed to change the
     // current task's UI, timers, notifications, or selected source files.
     window.apkPollGeneration += 1;
+}
+
+function startApkPolling() {
+    if (apkPolling && !apkPolling.signal.aborted) return;
+    // Completion notifications remain available while the user visits other Shell pages.
+    apkPolling = window.gmsStartPolling(pollApkStatus, {interval: STATUS_POLL_INTERVAL});
 }
 
 function setApkUploadEmpty(empty) {
@@ -47,9 +51,9 @@ function initApkAnalysisPage() {
     setApkUploadEmpty(!window.apkCurrentTaskId);
     initApkSourceResizer();
     switchApkTab(storedApkAnalysisTab(), {persist: false});
-    void loadApkTaskHistory(false);
+    const history = loadApkTaskHistory(false);
 
-    if (uploadZone.dataset.initialized === 'true') return;
+    if (uploadZone.dataset.initialized === 'true') return history;
     uploadZone.dataset.initialized = 'true';
     const tabBar = document.querySelector('#page-apk-analysis [role="tablist"]');
     tabBar?.addEventListener('keydown', (event) => {
@@ -87,6 +91,7 @@ function initApkAnalysisPage() {
         e.target.value = '';
         if (file) handleApkFile(file);
     });
+    return history;
 }
 
 const APK_TASK_STATUS_LABELS = {
@@ -143,6 +148,8 @@ async function loadApkTaskHistory(force = false) {
 }
 
 function resetApkTaskPanels(tabName = 'manifest') {
+    apkReads.cancelAll();
+    clearApkSearch();
     const sourceTree = $('apk-source-tree');
     if (sourceTree) {
         sourceTree.dataset.loaded = '';
@@ -182,9 +189,7 @@ async function restoreApkTask(taskId, options = {}) {
 
     const status = await pollApkStatus();
     if (window.apkCurrentTaskId !== taskId || window.apkPollGeneration !== generation) return;
-    if (status?.status === 'analyzing' && !window.apkPollInterval) {
-        window.apkPollInterval = setInterval(pollApkStatus, STATUS_POLL_INTERVAL);
-    }
+    if (status?.status === 'analyzing') startApkPolling();
     if (!options.fromHistoryLoad) {
         showToast(`已恢复 APK 任务: ${status?.filename || task.filename || taskId}`, 'info');
     }
@@ -314,10 +319,8 @@ async function startApkAnalysis() {
         const data = await apiCall(`/api/apk/analyze/${window.apkCurrentTaskId}`, 'POST');
 
         if (data.success) {
-            // 先清理旧轮询器再启动:重复点击"开始分析"时直接覆盖
-            // window.apkPollInterval 会泄漏旧 interval(每个都在 poll)。
             stopApkPolling();
-            window.apkPollInterval = setInterval(pollApkStatus, STATUS_POLL_INTERVAL);
+            startApkPolling();
             void loadApkTaskHistory(true);
             await pollApkStatus();
         } else {
@@ -336,19 +339,22 @@ async function startApkAnalysis() {
     }
 }
 
-async function pollApkStatus() {
+async function pollApkStatus(pollSignal) {
     if (!window.apkCurrentTaskId) return;
-    if (window.apkStatusPollInFlight) return;
+    if (apkStatusRequest) return;
     const taskId = window.apkCurrentTaskId;
     const generation = window.apkPollGeneration;
-    window.apkStatusPollInFlight = true;
+    const request = new AbortController();
+    apkStatusRequest = request;
+    const signal = pollSignal ? AbortSignal.any([request.signal, pollSignal]) : request.signal;
+    const currentTask = () => window.apkCurrentTaskId === taskId && window.apkPollGeneration === generation;
 
     try {
-        const data = await apiCall(`/api/apk/status/${taskId}`);
+        const data = await apiCall(`/api/apk/status/${taskId}`, 'GET', null, {
+            signal, background: Boolean(pollSignal), silentToast: true
+        });
 
-        if (window.apkCurrentTaskId !== taskId || window.apkPollGeneration !== generation) {
-            return;
-        }
+        if (!currentTask() || signal.aborted) return;
 
         if (!data.success) {
             stopApkPolling();
@@ -408,8 +414,12 @@ async function pollApkStatus() {
                 const target = window.apkPendingOpenTarget;
                 window.apkPendingOpenTarget = null;
                 setTimeout(() => {
+                    if (window.apkCurrentTaskId !== taskId) return;
                     openApkPendingSourceTarget(target)
-                        .then(file => enhanceReportDiagnosisWithSource(file?.path || target.filePath, file?.content || ''))
+                        .then(file => {
+                            if (window.apkCurrentTaskId !== taskId || !target.diagnosisContext) return;
+                            return enhanceReportDiagnosisWithSource(file?.path || target.filePath, file?.content || '', target.diagnosisContext);
+                        })
                         .catch(() => {});
                 }, 200);
             }
@@ -444,6 +454,7 @@ async function pollApkStatus() {
         }
         return status;
     } catch (e) {
+        if (!currentTask() || isApiRequestCancelled(e, signal)) return;
         stopApkPolling();
         $('apk-analysis-state').textContent = `状态查询失败: ${e.message}`;
         const btn = $('apk-btn-analyze');
@@ -452,21 +463,24 @@ async function pollApkStatus() {
             btn.textContent = '重新分析';
         }
     } finally {
-        if (window.apkCurrentTaskId === taskId && window.apkPollGeneration === generation) {
-            window.apkStatusPollInFlight = false;
-        }
+        if (apkStatusRequest === request) apkStatusRequest = null;
     }
 }
 
 async function loadApkManifest() {
-    if (!window.apkCurrentTaskId) return;
+    if (!window.apkCurrentTaskId) return false;
+    const taskId = window.apkCurrentTaskId;
+    const key = 'manifest';
+    const signal = apkReads.begin(key, window.GmsPageLifecycle?.signalFor('apk-analysis'));
+    const stale = () => signal?.aborted || taskId !== window.apkCurrentTaskId;
 
     try {
-        const data = await apiCall(`/api/apk/manifest/${window.apkCurrentTaskId}`);
+        const data = await apiCall(`/api/apk/manifest/${window.apkCurrentTaskId}`, 'GET', null, {signal, silentToast: true});
+        if (stale()) return false;
 
         if (!data.success) {
             $('apk-manifest-info').innerHTML = `<div style="color: var(--danger-color);">加载失败: ${escapeHtml(data.error)}</div>`;
-            return;
+            return false;
         }
 
         const manifest = data.data.manifest;
@@ -500,20 +514,30 @@ async function loadApkManifest() {
         </div>`;
 
         $('apk-raw-xml').textContent = rawXml;
+        return true;
     } catch (e) {
+        if (stale() || isApiRequestCancelled(e, signal)) return false;
         $('apk-manifest-info').innerHTML = `<div style="color: var(--danger-color);">加载失败: ${escapeHtml(e.message)}</div>`;
+        return false;
+    } finally {
+        apkReads.finish(key, signal);
     }
 }
 
 async function loadApkPermissions() {
-    if (!window.apkCurrentTaskId) return;
+    if (!window.apkCurrentTaskId) return false;
+    const taskId = window.apkCurrentTaskId;
+    const key = 'permissions';
+    const signal = apkReads.begin(key, window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'permissions'));
+    const stale = () => signal?.aborted || taskId !== window.apkCurrentTaskId;
 
     try {
-        const data = await apiCall(`/api/apk/permissions/${window.apkCurrentTaskId}`);
+        const data = await apiCall(`/api/apk/permissions/${window.apkCurrentTaskId}`, 'GET', null, {signal, silentToast: true});
+        if (stale()) return false;
 
         if (!data.success) {
             $('apk-permissions-list').innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(data.error)}</div>`;
-            return;
+            return false;
         }
 
         const permissions = data.data.permissions;
@@ -521,7 +545,7 @@ async function loadApkPermissions() {
 
         if (permissions.length === 0) {
             $('apk-permissions-list').innerHTML = '<div class="ui-empty-state">未发现权限声明</div>';
-            return;
+            return true;
         }
 
         $('apk-permissions-list').innerHTML = permissions.map((p, i) =>
@@ -533,27 +557,37 @@ async function loadApkPermissions() {
                 <span class="apk-perm-short">${escapeHtml(p.short_name)}</span>
             </div>`
         ).join('');
+        return true;
     } catch (e) {
+        if (stale() || isApiRequestCancelled(e, signal)) return false;
         $('apk-permissions-list').innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(e.message)}</div>`;
+        return false;
+    } finally {
+        apkReads.finish(key, signal);
     }
 }
 
 async function loadApkSourceTree(path = '') {
-    if (!window.apkCurrentTaskId) return;
+    if (!window.apkCurrentTaskId) return false;
+    const taskId = window.apkCurrentTaskId;
+    const key = 'tree:' + path;
+    const signal = apkReads.begin(key, window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'source'));
+    const stale = () => signal?.aborted || taskId !== window.apkCurrentTaskId;
 
     try {
-        const data = await apiCall(`/api/apk/source/${window.apkCurrentTaskId}?path=${encodeURIComponent(path)}`);
+        const data = await apiCall(`/api/apk/source/${window.apkCurrentTaskId}?path=${encodeURIComponent(path)}`, 'GET', null, {signal, silentToast: true});
+        if (stale()) return false;
 
         if (!data.success) {
             $('apk-source-tree').innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(data.error)}</div>`;
-            return;
+            return false;
         }
 
         const items = data.data.items;
 
         if (items.length === 0) {
             $('apk-source-tree').innerHTML = '<div class="ui-empty-state">目录为空</div>';
-            return;
+            return true;
         }
 
         if (!path) {
@@ -569,8 +603,13 @@ async function loadApkSourceTree(path = '') {
                 }
             }
         }
+        return true;
     } catch (e) {
+        if (stale() || isApiRequestCancelled(e, signal)) return false;
         $('apk-source-tree').innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(e.message)}</div>`;
+        return false;
+    } finally {
+        apkReads.finish(key, signal);
     }
 }
 
@@ -689,6 +728,7 @@ function activateApkFileTab(filePath, targetLine = null) {
 function closeApkFileTab(filePath) {
     if (!window.apkOpenFiles.has(filePath)) return;
 
+    apkReads.cancel('file:' + filePath);
     const paths = Array.from(window.apkOpenFiles.keys());
     const closedIndex = paths.indexOf(filePath);
     window.apkOpenFiles.delete(filePath);
@@ -763,13 +803,17 @@ async function jumpToApkDefinition(symbol, currentPath, currentLine) {
     if (!window.apkCurrentTaskId) return;
 
     if (!symbol) return;
+    const taskId = window.apkCurrentTaskId;
+    const key = 'definition';
+    const signal = apkReads.begin(key, window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'source'));
     try {
         const params = new URLSearchParams({
             symbol,
             path: currentPath || '',
             line: String(currentLine || 0)
         });
-        const data = await apiCall(`/api/apk/definition/${window.apkCurrentTaskId}?${params.toString()}`);
+        const data = await apiCall(`/api/apk/definition/${taskId}?${params.toString()}`, 'GET', null, {signal, silentToast: true});
+        if (signal.aborted || taskId !== window.apkCurrentTaskId) return;
 
         if (!data.success || !data.data?.definition) {
             showToast(data.error || `未找到定义: ${symbol}`, 'warning');
@@ -779,7 +823,9 @@ async function jumpToApkDefinition(symbol, currentPath, currentLine) {
         const definition = data.data.definition;
         await viewApkFileAt(definition.path, definition.line);
     } catch (e) {
-        showToast(`跳转失败: ${e.message}`, 'error');
+        if (!isApiRequestCancelled(e, signal) && taskId === window.apkCurrentTaskId) showToast(`跳转失败: ${e.message}`, 'error');
+    } finally {
+        apkReads.finish(key, signal);
     }
 }
 
@@ -792,11 +838,17 @@ async function viewApkFileAt(filePath, targetLine = null) {
         return existingFile;
     }
 
-    window.apkOpenFiles.set(filePath, { loading: true });
+    const taskId = window.apkCurrentTaskId;
+    const key = 'file:' + filePath;
+    const signal = apkReads.begin(key, window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'source'));
+    const pending = { loading: true };
+    window.apkOpenFiles.set(filePath, pending);
+    const stale = () => signal?.aborted || taskId !== window.apkCurrentTaskId || window.apkOpenFiles.get(filePath) !== pending;
     activateApkFileTab(filePath);
 
     try {
-        const data = await apiCall(`/api/apk/source/${window.apkCurrentTaskId}?path=${encodeURIComponent(filePath)}&view=true`);
+        const data = await apiCall(`/api/apk/source/${taskId}?path=${encodeURIComponent(filePath)}&view=true`, 'GET', null, {signal, silentToast: true});
+        if (stale()) { if (window.apkOpenFiles.get(filePath) === pending) window.apkOpenFiles.delete(filePath); return; }
 
         if (data.success) {
             window.apkOpenFiles.set(filePath, {
@@ -811,13 +863,17 @@ async function viewApkFileAt(filePath, targetLine = null) {
             });
         }
     } catch (e) {
+        if (stale() || isApiRequestCancelled(e, signal)) { if (window.apkOpenFiles.get(filePath) === pending) window.apkOpenFiles.delete(filePath); return; }
         window.apkOpenFiles.set(filePath, {
             loading: false,
             error: `加载失败: ${e.message}`
         });
+    } finally {
+        apkReads.finish(key, signal);
     }
 
-    activateApkFileTab(filePath, targetLine);
+    if (window.apkActiveFilePath === filePath) activateApkFileTab(filePath, targetLine);
+    else renderApkFileTabs();
     return window.apkOpenFiles.get(filePath);
 }
 
@@ -875,6 +931,7 @@ function scrollApkCodeToLine(line) {
 }
 
 function closeApkFileViewer() {
+    for (const path of window.apkOpenFiles?.keys() || []) apkReads.cancel('file:' + path);
     if (!window.apkOpenFiles || typeof window.apkOpenFiles.clear !== 'function') {
         window.apkOpenFiles = new Map();
     } else {
@@ -890,8 +947,9 @@ function closeApkFileViewer() {
 
 function switchApkTab(tabName, {persist = true} = {}) {
     const target = APK_ANALYSIS_TABS.has(tabName) ? tabName : 'manifest';
+    window.GmsPageLifecycle?.activateView('apk-analysis', target);
     if (persist) {
-        try { window.sessionStorage.setItem(APK_ANALYSIS_TAB_STORAGE_KEY, target); } catch (_error) {}
+        window.gmsWritePrivateStorage(APK_ANALYSIS_TAB_STORAGE_KEY, target, true);
     }
     document.querySelectorAll('[data-apk-tab]').forEach(btn => {
         const active = btn.dataset.apkTab === target;
@@ -905,13 +963,19 @@ function switchApkTab(tabName, {persist = true} = {}) {
     $('apk-tab-source').style.display = target === 'source' ? 'block' : 'none';
 
     if (target === 'permissions' && !$('apk-permissions-list').dataset.loaded) {
-        $('apk-permissions-list').dataset.loaded = 'true';
-        loadApkPermissions();
+        const panel = $('apk-permissions-list');
+        const taskId = window.apkCurrentTaskId;
+        loadApkPermissions().then(ok => {
+            if (ok && taskId === window.apkCurrentTaskId) panel.dataset.loaded = 'true';
+        });
     }
     if (target === 'source' && !$('apk-source-tree').dataset.loaded) {
         initApkSourceResizer();
-        $('apk-source-tree').dataset.loaded = 'true';
-        loadApkSourceTree('');
+        const panel = $('apk-source-tree');
+        const taskId = window.apkCurrentTaskId;
+        loadApkSourceTree('').then(ok => {
+            if (ok && taskId === window.apkCurrentTaskId) panel.dataset.loaded = 'true';
+        });
     } else if (target === 'source') {
         initApkSourceResizer();
     }
@@ -955,20 +1019,29 @@ async function filterApkFiles() {
     const query = $('apk-file-search')?.value?.toLowerCase() || '';
     const resultsEl = $('apk-search-results');
 
+    apkReads.cancel('search');
     if (!query || query.length < 2) {
+        window.apkLastSearchMatches = [];
         if (resultsEl) resultsEl.style.display = 'none';
         return;
     }
 
+    const taskId = window.apkCurrentTaskId;
+    const signal = apkReads.begin('search', window.GmsPageLifecycle?.viewSignalFor('apk-analysis', 'source'));
+    const stale = () => signal.aborted || taskId !== window.apkCurrentTaskId
+        || query !== ($('apk-file-search')?.value?.toLowerCase() || '');
     let matches = [];
-    if (window.apkCurrentTaskId) {
-        try {
-            const data = await apiCall(`/api/apk/search/${window.apkCurrentTaskId}?q=${encodeURIComponent(query)}&limit=20`);
+    try {
+        if (taskId) {
+            const data = await apiCall(`/api/apk/search/${taskId}?q=${encodeURIComponent(query)}&limit=20`, 'GET', null, {signal, silentToast: true});
             matches = data.success ? (data.data.items || []) : [];
-        } catch (e) {
-            debugLog('[APK Search] backend search failed:', e.message);
         }
+    } catch (e) {
+        if (!isApiRequestCancelled(e, signal)) debugLog('[APK Search] backend search failed:', e.message);
+    } finally {
+        apkReads.finish('search', signal);
     }
+    if (stale()) return;
     window.apkLastSearchMatches = matches;
 
     if (!resultsEl || matches.length === 0) {
@@ -1015,6 +1088,8 @@ function jumpToApkFile(selectedPath) {
 }
 
 function clearApkSearch() {
+    apkReads.cancel('search');
+    window.apkLastSearchMatches = [];
     const searchEl = $('apk-file-search');
     const resultsEl = $('apk-search-results');
     if (searchEl) searchEl.value = '';

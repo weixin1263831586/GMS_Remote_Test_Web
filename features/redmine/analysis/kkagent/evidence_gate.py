@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from foundation.diagnosis_gate import bind_claims, confirmed_source_errors
+
 from .trace import KkAgentTrace, expected_module, module_matches
 
 
@@ -43,71 +45,23 @@ EVIDENCE_GATE_JSON_KEY = "evidence_gate"
 
 
 def result_analysis_mode(result: Any) -> str:
-    """历史结果 → "triage" / "diagnostic"。
+    """持久化门禁声明的分析模式。
 
-    优先读取持久化的 evidence_gate.analysis_mode；无 gate 的历史结果按
-    triage 的特征标记（root_cause 为空/占位且 root_cause_type 为 unknown）
-    判定，其余视为 diagnostic。
+    只有存档了 ``analysis_mode=diagnostic`` 证据门禁的结果才是深度诊断；
+    没有门禁存档的历史结果一律按 triage 处理，不从报告文本特征推断。
     """
     if not isinstance(result, dict):
         return "triage"
     gate = result.get(EVIDENCE_GATE_JSON_KEY)
-    if isinstance(gate, dict) and gate.get("analysis_mode"):
-        return "triage" if gate.get("analysis_mode") == "triage" else "diagnostic"
-    root_cause = str(result.get("root_cause") or "").strip()
-    if root_cause in {"", "未进行深度诊断"} and result.get("root_cause_type", "unknown") == "unknown":
-        return "triage"
-    return "diagnostic"
+    if isinstance(gate, dict) and gate.get("analysis_mode") == "diagnostic":
+        return "diagnostic"
+    return "triage"
 
 
 def is_test_failure_subject(entry: dict[str, Any]) -> bool:
     """快照 subject 是否命中测试套件类失败（决定源码取证门禁是否生效）。"""
     subject = str(entry.get("subject") or "")
     return bool(_TEST_SUITE_TOKEN_RE.search(subject) or _TEST_SUITE_CLASS_RE.search(subject))
-
-
-def bind_claims(
-    result: dict[str, Any], ledger: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """把模型声称的 evidence 条目绑定回真实证据 ID。
-
-    每条声称的 evidence 用 source/reference/fact 拼接成可匹配文本，与 ledger
-    每条证据的引用 token（issue/artifact/snapshot id、路径、查询词）做包含
-    匹配，返回每条 claim 绑定的 evidence_id 列表。空 refs 的 ledger 条目
-    不参与匹配，避免"匹配一切"。
-    """
-    bindings: list[dict[str, Any]] = []
-    for item in result.get("evidence") or []:
-        if not isinstance(item, dict):
-            continue
-        haystack = " ".join(
-            str(item.get(key) or "") for key in ("source", "reference", "fact")
-        ).lower()
-        bound: list[str] = []
-        for entry in ledger:
-            tokens = [str(ref).lower() for ref in entry.get("refs") or [] if str(ref)]
-            matched = False
-            for token in tokens:
-                if not token:
-                    continue
-                if token.isdigit() or token.lstrip("#").isdigit():
-                    # 数字引用按数字边界匹配：#1000 不得被子串匹配误绑到
-                    # #100 的证据（伪造/笔误引用不应算「已证实」）；不带
-                    # # 的裸数字引用也按同样边界匹配，防止反向漏绑。
-                    digits = token.lstrip("#")
-                    if re.search(rf"(?<!\d){digits}(?!\d)", haystack):
-                        matched = True
-                        break
-                elif token in haystack:
-                    matched = True
-                    break
-            if matched:
-                bound.append(str(entry["evidence_id"]))
-        bindings.append({
-            "reference": str(item.get("reference") or "")[:120],
-            "evidence_ids": bound,
-        })
-    return bindings
 
 
 def evaluate_evidence_gate(
@@ -121,7 +75,6 @@ def evaluate_evidence_gate(
     的 snapshot_id/artifact_id 关联（见 ``_targets_current``）。
     """
     target_issue_id = _positive_int(entry.get("issue_id"))
-    successful = trace.successful_tool_names()
     history_count = trace.history_search_count
     distinct_history_count = trace.distinct_history_search_count
     attachment_count = 0
@@ -138,9 +91,11 @@ def evaluate_evidence_gate(
         2. 输入/输出携带当前 issue 的 snapshot_id（issue_fetch 返回过）；
         3. artifact_read 的 artifact_id 由针对当前 issue 的 attachments
            调用列出过。
+
+        没有目标工单时任何调用都无法归属，按未取证处理。
         """
         if not target_issue_id:
-            return True  # 无目标 issue 时保持旧行为
+            return False
         for raw in (call.tool_input.get("issue_id"), call.tool_input.get("issue")):
             if _positive_int(raw) == target_issue_id:
                 return True
@@ -235,6 +190,7 @@ def evaluate_evidence_gate(
     )
     return {
         "analysis_mode": "triage" if triage else "diagnostic",
+        "target_issue_id": target_issue_id,
         "official_reference_required": bool(entry.get("_reference_lookup_required")) or bool(
             re.search(r"CVE-\d{4}-\d{4,7}", str(entry.get("subject") or ""), re.I)
         ),
@@ -242,36 +198,25 @@ def evaluate_evidence_gate(
         "official_reference_checks": reference_checks,
         "official_reference_refs": reference_refs,
         "history_search_required": not triage,
-        "issue_fetched": any(
-            ("redmine_issue_fetch" in name or "redmine_issue" in name)
-            for name in successful
-        ) and (
-            not target_issue_id
-            # issue_fetch 必须针对当前 issue（相似单的 fetch 不算数）：
-            # 命中输入 issue_id，或返回结构里出现当前 issue_id。
-            or any(
-                call.succeeded
-                and "redmine_issue_fetch" in call.tool_name
-                and (
-                    any(
-                        _positive_int(call.tool_input.get(key)) == target_issue_id
-                        for key in ("issue_id", "issue")
-                    )
-                    or target_issue_id in set(call.evidence_issue_ids)
+        # issue_fetch 必须针对当前 issue（相似单的 fetch 不算数）：
+        # 命中输入 issue_id，或返回结构里出现当前 issue_id。
+        "issue_fetched": bool(target_issue_id) and any(
+            call.succeeded
+            and "redmine_issue_fetch" in call.tool_name
+            and (
+                any(
+                    _positive_int(call.tool_input.get(key)) == target_issue_id
+                    for key in ("issue_id", "issue")
                 )
-                for call in trace.tool_calls
+                or target_issue_id in set(call.evidence_issue_ids)
             )
+            for call in trace.tool_calls
         ),
         "journals_checked": any(
-            "redmine_journals" in name for name in successful
-        ) and (
-            not target_issue_id
-            or any(
-                call.succeeded
-                and "redmine_journals" in call.tool_name
-                and _targets_current(call)
-                for call in trace.tool_calls
-            )
+            call.succeeded
+            and "redmine_journals" in call.tool_name
+            and _targets_current(call)
+            for call in trace.tool_calls
         ),
         "test_failure_subject": test_failure_subject,
         "source_evidence_required": source_evidence_required,
@@ -305,6 +250,7 @@ def evaluate_evidence_gate(
                 "evidence_id": item["evidence_id"],
                 "kind": item["kind"],
                 "reproducible": item["reproducible"],
+                "source_operation": item["source_operation"],
             }
             for item in trace.evidence_ledger()
         ],
@@ -367,6 +313,8 @@ def gate_errors(
         if report and not cited(check, source["references"]):
             citation = check.get("evidence_id") or "an observed reference token or source URL"
             errors.append(f"official {name} references were omitted; discuss applicability and cite {citation}")
+    if not gate.get("target_issue_id"):
+        errors.append("analysis target issue_id is missing; evidence cannot be attributed to an issue")
     if not gate.get("issue_fetched"):
         errors.append("issue was not fetched (gms_rt_redmine_issue_fetch missing)")
     if not gate.get("journals_checked"):
@@ -421,39 +369,7 @@ def gate_errors(
         )
         if gate.get("mismatched_source_tool_ids"):
             errors.append("source calls resolved a different module; inspect the exact failing module, not a nearby APK/JAR")
-    if isinstance(result, dict):
-        if (
-            result.get("root_cause_type") == "confirmed"
-            and not gate.get("reproducible_source_evidence_count")
-        ):
-            errors.append(
-                "root_cause_type=confirmed requires at least one reproducible "
-                "source-level evidence call (local-git provider, "
-                "reproducible=true); dynamic code-search index evidence "
-                "(reproducible=false) cannot alone confirm a root cause — "
-                "downgrade to 'likely' or obtain pinned-commit evidence"
-            )
-        elif result.get("root_cause_type") == "confirmed":
-            # Claim 级绑定：轨迹里存在可复现源码证据还不够，
-            # 模型声称的 evidence 必须真的引用了其中一条——否则"源码证据 A
-            # + 无关根因 B"仍会被全局计数误判为已证实。
-            reproducible_ids = {
-                str(item.get("evidence_id"))
-                for item in gate.get("evidence_ledger") or []
-                if item.get("reproducible") is True
-            }
-            bindings = gate.get("claim_bindings") or []
-            bound_to_reproducible = any(
-                set(binding.get("evidence_ids") or []) & reproducible_ids
-                for binding in bindings
-            )
-            if reproducible_ids and bindings and not bound_to_reproducible:
-                errors.append(
-                    "root_cause_type=confirmed claims evidence but none of the "
-                    "cited evidence references the reproducible source call; "
-                    "cite the source path/query of the reproducible evidence "
-                    "in evidence[].reference, or downgrade to 'likely'"
-                )
+    errors.extend(confirmed_source_errors(gate, result))
     if isinstance(result, dict):
         if gate.get("analysis_mode") == "triage":
             if result.get("root_cause_type") != "unknown":

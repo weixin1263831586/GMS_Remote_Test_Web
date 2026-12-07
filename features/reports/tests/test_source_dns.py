@@ -7,6 +7,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import aiohttp
+
 from features.auth import CurrentUser
 from features.reports import source_api
 from foundation.outbound import ResolvedOutboundTarget, UnsafeOutboundURL
@@ -53,7 +55,7 @@ class ReportDownloadDnsTests(unittest.IsolatedAsyncioTestCase):
                 ],
             ) as dns, patch.object(
                 source_api, "_redmine_config_manager_for_request", return_value=config,
-            ), patch.object(source_api.aiohttp.TCPConnector, "_wrap_create_connection", stop_before_connect):
+            ), patch.object(aiohttp.TCPConnector, "_wrap_create_connection", stop_before_connect):
                 response = await source_api.analyze_report_from_url(Request())
                 self.assertFalse(json.loads(response.body)["success"])
                 self.assertEqual(dns.call_count, 1)

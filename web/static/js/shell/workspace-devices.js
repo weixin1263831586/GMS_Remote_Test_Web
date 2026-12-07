@@ -81,11 +81,7 @@ async function resolveClusterHost(workerId) {
     if (typeof window.loadClusterHostDirectory === 'function') {
         hosts = await window.loadClusterHostDirectory();
     } else {
-        const response = await fetch('/api/cluster/hosts', {cache: 'no-store'});
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload.success === false) {
-            throw new Error(payload.error || `Worker ${workerId} 主机信息加载失败`);
-        }
+        const payload = await window.GmsApi.requestJson('/api/cluster/hosts', {cache: 'no-store'});
         hosts = payload.hosts || [];
     }
     const host = hosts.find(item => item.worker_id === workerId);
@@ -615,9 +611,9 @@ function fetchDevicesForWorker(workerId, forceRefresh, source) {
             const url = `/api/devices/list${query ? '?' + query : ''}`;
             return apiCall(url);
         }
-        const response = await fetch(`/api/cluster/devices?worker_id=${encodeURIComponent(workerId)}`, {cache: 'no-store'});
-        if (!response.ok) throw new Error(`Worker ${workerId} 设备加载失败 (HTTP ${response.status})`);
-        const payload = await response.json();
+        const payload = await window.GmsApi.requestJson(
+            `/api/cluster/devices?worker_id=${encodeURIComponent(workerId)}`, {cache: 'no-store'}
+        );
         return (payload.devices || [])
             .filter(device => !['offline', 'unknown'].includes(device.state))
             .map(device => {
@@ -660,6 +656,8 @@ function fetchDevicesForWorker(workerId, forceRefresh, source) {
 
 async function loadDevices(forceRefresh = false, options = {}) {
     await (window.GmsWorkspace?.ready || Promise.resolve());
+    const signal = options?.signal;
+    if (signal?.aborted) return state.devices;
     const workerId = workspaceWorkerId();
     const generation = ++deviceRefreshGeneration;
     const silent = Boolean(options && options.silent);
@@ -670,7 +668,7 @@ async function loadDevices(forceRefresh = false, options = {}) {
     try {
         const devices = await state.deviceRefreshPromise;
         // 丢弃非当前 Worker 的延迟响应。
-        if (generation !== deviceRefreshGeneration || workspaceWorkerId() !== workerId) {
+        if (signal?.aborted || generation !== deviceRefreshGeneration || workspaceWorkerId() !== workerId) {
             return state.devices;
         }
         state.devices = devices;
@@ -718,7 +716,7 @@ async function loadDevices(forceRefresh = false, options = {}) {
         // （USB/IP 状态只在连接/断开操作时更新）。
         return devices;
     } catch (error) {
-        if (generation !== deviceRefreshGeneration || workspaceWorkerId() !== workerId) {
+        if (signal?.aborted || generation !== deviceRefreshGeneration || workspaceWorkerId() !== workerId) {
             return state.devices;
         }
         if (silent) {
@@ -748,25 +746,16 @@ function startBurnDeviceProtocolRefresh(deviceIds, options = {}) {
     const requestedTimeout = Number(options.timeoutMs);
     const refreshDevices = typeof options.refreshDevices === 'function'
         ? options.refreshDevices
-        : () => loadDevices(true, {silent: true});
+        : signal => loadDevices(true, {silent: true, signal});
     const intervalMs = Number.isFinite(requestedInterval) && requestedInterval > 0
         ? Math.max(10, requestedInterval)
         : 1500;
     const timeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
         ? Math.max(intervalMs, requestedTimeout)
         : 45000;
-    const deadline = Date.now() + timeoutMs;
-    let stopped = false;
-    let timer = null;
-    let inFlight = false;
-
-    const stop = () => {
-        stopped = true;
-        if (timer) {
-            clearInterval(timer);
-            timer = null;
-        }
-    };
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const pageSignal = window.GmsPageLifecycle?.signalFor(currentPage);
+    const lifetime = pageSignal ? AbortSignal.any([pageSignal, timeout]) : timeout;
     const hasTargetFastbootDevice = devices => (devices || []).some(device => {
         const deviceId = typeof device === 'string'
             ? device
@@ -777,30 +766,22 @@ function startBurnDeviceProtocolRefresh(deviceIds, options = {}) {
         return targets.has(String(deviceId || ''))
             && String(protocol || '').toLowerCase() === 'fastboot';
     });
-    const poll = async () => {
-        if (stopped || inFlight) return;
-        if (Date.now() >= deadline || workspaceWorkerId() !== workerId) {
-            stop();
+    const polling = window.gmsStartPolling(async signal => {
+        if (workspaceWorkerId() !== workerId) {
+            polling.stop();
             return;
         }
-        inFlight = true;
         try {
-            const devices = await refreshDevices();
-            if (hasTargetFastbootDevice(devices)) {
+            const devices = await refreshDevices(signal);
+            if (!signal.aborted && hasTargetFastbootDevice(devices)) {
                 debugLog('[Burn] Fastboot device became visible; stopping transition refresh');
-                stop();
-                return;
+                polling.stop();
             }
         } catch (error) {
-            debugLog('[Burn] Device transition refresh failed:', error.message);
-        } finally {
-            inFlight = false;
+            if (!signal.aborted) debugLog('[Burn] Device transition refresh failed:', error.message);
         }
-    };
-
-    timer = setInterval(() => void poll(), intervalMs);
-    void poll();
-    return stop;
+    }, {interval: intervalMs, signal: lifetime, immediate: true});
+    return polling.stop;
 }
 
 // 测试套件管理
@@ -808,14 +789,15 @@ let testSuitesCache = [];
 let _loadSuitesPromise = null;
 let testSuitesWorkerId = '';
 
-async function loadTestSuites(forceRefresh = false) {
+async function loadTestSuites(forceRefresh = false, {signal} = {}) {
     await (window.GmsWorkspace?.ready || Promise.resolve());
+    signal?.throwIfAborted();
     const requestedWorker = workspaceWorkerId();
     // 如果有正在进行的请求，等待它完成
     if (_loadSuitesPromise) {
         await _loadSuitesPromise;
-        if (testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh);
-        if (forceRefresh) return loadTestSuites(true);
+        signal?.throwIfAborted();
+        if (forceRefresh || testSuitesWorkerId !== requestedWorker) return loadTestSuites(forceRefresh, {signal});
         return testSuitesCache;
     }
 
@@ -828,7 +810,7 @@ async function loadTestSuites(forceRefresh = false) {
             let response;
             if (isLocalWorkspaceWorker(requestedWorker)) {
                 const url = forceRefresh ? '/api/test/suites?force_refresh=1' : '/api/test/suites';
-                response = await apiCall(url);
+                response = await apiCall(url, 'GET', null, {signal});
             } else {
                 // forceRefresh 时触发真正的 Worker 端套件扫描（refresh
                 // 命令回写 Controller），随后读取回写后的清单——否则
@@ -846,12 +828,9 @@ async function loadTestSuites(forceRefresh = false) {
                         debugLog(`[loadTestSuites] worker refresh failed: ${refreshError.message}`);
                     }
                 }
-                const remoteResponse = await fetch(`/api/cluster/suites?worker_id=${encodeURIComponent(requestedWorker)}`,
-                    {cache: 'no-store'});
-                if (!remoteResponse.ok) {
-                    throw new Error(`Worker ${requestedWorker} 套件加载失败 (HTTP ${remoteResponse.status})`);
-                }
-                const payload = await remoteResponse.json();
+                const payload = await window.GmsApi.requestJson(
+                    `/api/cluster/suites?worker_id=${encodeURIComponent(requestedWorker)}`, {cache: 'no-store', signal}
+                );
                 response = {
                     success: true,
                     count: (payload.suites || []).length,
@@ -865,6 +844,7 @@ async function loadTestSuites(forceRefresh = false) {
                 };
             }
 
+            signal?.throwIfAborted();
             if (response.suites) {
                 if (workspaceWorkerId() !== requestedWorker) return testSuitesCache;
                 testSuitesCache = response.suites || [];
@@ -883,6 +863,7 @@ async function loadTestSuites(forceRefresh = false) {
                 showToast('加载测试套件失败', 'error');
             }
         } catch (error) {
+            if (isApiRequestCancelled(error, signal)) return testSuitesCache;
             console.error('[loadTestSuites] 错误:', error);
             showToast('加载测试套件失败: ' + error.message, 'error');
         } finally {
@@ -909,7 +890,7 @@ async function refreshTestSuites() {
     }
 }
 
-function renderTestSuitesDropdown() {
+function renderTestSuitesDropdown({persistSelection = false} = {}) {
     const selectElement = document.getElementById('test-suite');
 
     // Capture the user's current selection BEFORE clearing the DOM.
@@ -970,7 +951,7 @@ function renderTestSuitesDropdown() {
         return;
     }
     if (currentTestType) {
-        autoSelectTestSuite(currentTestType);
+        autoSelectTestSuite(currentTestType, {persist: persistSelection});
     }
 }
 

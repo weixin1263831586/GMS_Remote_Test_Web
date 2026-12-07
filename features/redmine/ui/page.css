@@ -11,7 +11,7 @@
     button.warn { background:#b45309; }
     /* 工具栏与 Tabs 同行，整体靠右；控件略微缩小，筛选区与按钮区以细分隔线区分。 */
     header .filter-bar input#searchInput { width:clamp(140px, 12vw, 200px); min-width:140px; }
-    header .filter-bar select { width:86px; min-width:86px; }
+    header .filter-bar select { width:var(--ui-short-filter-select-width); min-width:var(--ui-short-filter-select-width); }
 
 
 
@@ -22,7 +22,7 @@
     .redmine-reply-drop.drag-over { border-color:#60a5fa; background:color-mix(in srgb, var(--primary-color) 12%, var(--card-bg)); color:var(--primary-light); }
     .redmine-reply-file-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
     .redmine-reply-file { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border:1px solid var(--border); border-radius:5px; background:var(--panel2);  }
-    .redmine-reply-file button { padding:2px 8px;  }
+    .redmine-reply-file button { padding:0 var(--ui-button-inset-compact);  }
 
     html.embedded-system-settings, html.embedded-system-settings body {
         height:auto;
@@ -51,7 +51,19 @@
     .tab-content { display:none; }
     .tab-content.active { display:block; }
     #tab-cases.tab-content.active, #tab-runs.tab-content.active { display:flex; flex:1 1 auto; flex-direction:column; min-height:0; }
-    #tab-cases .two-col, #tab-runs .two-col { flex:1 1 auto; min-height:0; }
+    /* 首帧页签由 tab-boot.js 决定：page.js 执行前面板与头部页签一致，
+       避免 HTML 默认的个人看板先闪一下；page.js 切换后删除该属性。 */
+    html[data-redmine-initial-tab] .tab-content { display:none !important; }
+    html[data-redmine-initial-tab="stats"] #tab-stats,
+    html[data-redmine-initial-tab="department"] #tab-department,
+    html[data-redmine-initial-tab="project"] #tab-project,
+    html[data-redmine-initial-tab="daily-brief"] #tab-daily-brief,
+    html[data-redmine-initial-tab="issues"] #tab-issues { display:block !important; }
+    html[data-redmine-initial-tab="cases"] #tab-cases,
+    html[data-redmine-initial-tab="runs"] #tab-runs { display:flex !important; flex-direction:column; min-height:0; }
+    /* These two split views own their scroll areas; other tabs keep document scrolling. */
+    body:has(> :is(#tab-cases, #tab-runs).active),
+    html:is([data-redmine-initial-tab="cases"], [data-redmine-initial-tab="runs"]) body { height:100vh; overflow:hidden; }
 
     /* Filter bar */
     .filter-bar input { width:240px; }
@@ -60,7 +72,6 @@
     .redmine-advanced-sync summary { padding:8px 10px; color:var(--muted); cursor:pointer;   }
     .redmine-advanced-sync summary:hover { color:var(--text); }
     .redmine-advanced-sync-body { flex-wrap:wrap; padding:0 var(--ui-spacing-sm) var(--ui-spacing-sm); }
-    .case-filter-bar { margin:var(--ui-spacing-xs) 0 var(--ui-spacing-sm); }
     .dashboard-detail-content { padding:var(--ui-spacing-md); }
     .redmine-advanced-sync-body input { height:var(--ui-control-height-dense); width:180px; min-width:150px; }
     .redmine-advanced-sync-body button { height:var(--ui-control-height-dense);  }
@@ -130,11 +141,7 @@
     .ref-title { color:var(--text);  line-height:1.4; }
 
     /* Run list */
-    .run-item { padding:10px 12px; border-bottom:1px solid var(--border); cursor:pointer; }
-    .run-item:hover { background:var(--light-bg); }
-    .run-item.active { background:color-mix(in srgb, var(--primary-color) 16%, var(--card-bg)); }
-    .run-item-title {   margin-bottom:4px; }
-    .run-item-meta {  color:var(--muted); }
+    .run-item { cursor:pointer; }
 
     /* Pagination */
     .pagination { margin:16px 0; }
@@ -144,7 +151,7 @@
     .clickable-stat { cursor:pointer; transition:transform .15s,box-shadow .15s; }
     .clickable-stat:hover { transform:translateY(-2px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
     .stats-section { margin-bottom:var(--ui-spacing-lg); }
-    .stats-section[id], .dept-user-block[id], .project-user-block[id] { scroll-margin-top:56px; }
+    .stats-section[id], .dept-user-block[id] { scroll-margin-top:56px; }
     .stats-section h2 {  margin:0 0 10px; }
     .dashboard-summary-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:12px; flex-wrap:wrap; min-height:30px; }
     .dashboard-summary-title { margin:0 0 10px; line-height:30px; }
@@ -175,10 +182,7 @@
     .dept-user-title h2 { margin:0;  }
 
     /* Layout */
-    .two-col { display:grid; grid-template-columns:340px minmax(0,1fr); gap:12px; min-height:calc(100vh - 88px); }
     .panel { background:var(--panel); border:1px solid var(--border); border-radius:var(--ui-radius-card); overflow:hidden; }
-    .panel h2 { margin:0; padding:10px 12px;  background:var(--panel2); border-bottom:1px solid var(--border); }
-    .panel .scroll { overflow:auto; max-height:calc(100vh - 220px); }
 
     details { margin-top:6px; }
     details summary { cursor:pointer;  color:var(--muted);  }
@@ -187,7 +191,6 @@
     @media (max-width:900px) {
         header .filter-bar, header .btn-group { flex-wrap:nowrap; }
         header .filter-bar input#searchInput { width:150px; min-width:150px; }
-        .two-col { grid-template-columns:1fr; }
         .issue-mini { grid-template-columns:1fr; gap:6px; align-items:start; }
         .issue-mini-right { justify-content:flex-start; flex-wrap:wrap; }
         .issue-mini-right-meta { text-align:left; }
@@ -299,7 +302,7 @@
     .daily-brief-analysis-overlay .daily-brief-modal .modal-header { padding:8px 14px; }
     .daily-brief-analysis-overlay .daily-brief-modal-body { padding:12px 16px 14px; }
     .daily-brief-analysis-overlay .daily-brief-modal-footer { padding:4px 14px; }
-    .daily-brief-analysis-overlay .daily-brief-modal .daily-brief-modal-footer button:not(.modal-close) { height:var(--ui-control-height-dense); min-height:var(--ui-control-height-dense); padding:0 8px;  }
+    .daily-brief-analysis-overlay .daily-brief-modal .daily-brief-modal-footer button:not(.modal-close) { height:var(--ui-control-height-dense); min-height:var(--ui-control-height-dense); padding:0 var(--ui-button-inset);  }
     .daily-brief-modal-title { display:flex; min-width:0; align-items:center; gap:6px; line-height:1.35; white-space:nowrap; }
     .daily-brief-modal-subject { min-width:0; flex:1 1 auto; color:var(--text-primary);   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .daily-brief-modal-body { display:flex; flex-direction:column; gap:var(--ui-spacing-sm); scrollbar-gutter:stable; }
@@ -328,7 +331,6 @@
     /* 关键结论 claim 行:徽章 + EV 引用 chip + 正文。 */
     .analysis-doc .claim-badge { margin-right:var(--ui-spacing-xs); vertical-align:middle; }
     .analysis-doc .claim-ref { display:inline-block; margin-right:4px; padding:0 6px; border-radius:8px;  color:#7dd3fc; background:#0c4a6e59; }
-    .analysis-doc .claim-text { color:var(--text-secondary); }
     .daily-brief-meta-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:8px 14px !important;  color:var(--text-secondary); }
     .daily-brief-meta-row b { color:#c9d4e0; }
     .daily-brief-quality-chip { margin-left:auto; padding:1px 9px; border-radius:10px;   white-space:nowrap; }

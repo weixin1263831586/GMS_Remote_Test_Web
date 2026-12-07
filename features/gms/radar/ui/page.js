@@ -7,13 +7,9 @@ const label = key => labels[key] || key;
 const date = value => formatLocalTimestamp(value, {fallback: '—'});
 function message(text, error = false) { $('message').textContent = text; $('message').dataset.error = String(error); }
 async function request(path, options = {}) {
-    const response = await fetch('/api/gms-update-radar' + path, options);
-    const body = await response.json();
-    if (!response.ok || !body.success) {
-        const error = new Error(body.error || (Array.isArray(body.detail) ? body.detail.map(item => item.msg).join('；') : body.detail) || '请求失败');
-        error.status = response.status;
-        throw error;
-    }
+    const body = await window.GmsApi.requestJson('/api/gms-update-radar' + path, {
+        ...options, requireSuccess: true
+    });
     return body.data;
 }
 function element(tag, text, className) {

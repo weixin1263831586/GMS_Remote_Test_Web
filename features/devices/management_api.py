@@ -13,6 +13,7 @@ from features.auth import CurrentUser, require_authenticated_user_when_auth_requ
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.networking import is_local_host
+from foundation.ssh_connection import acquire_ssh_async
 
 from . import runtime
 from .inventory.management import local_management_inventory
@@ -358,19 +359,29 @@ def _build_devices_management_payload(
 def _cached_management_payload(client_id: str) -> dict[str, Any] | None:
     from foundation.cluster_port import get_local_worker_id
 
+    from .reconnect import filter_suppressed_usbip_devices
+
+    cache = runtime.global_state.device_cache
+    cached_devices = cache.get(None, allow_expired=True)
+    if not cached_devices:
+        return None
+    expired = cache.get(None) is not cached_devices
     local_worker_id = get_local_worker_id()
-    with runtime.global_state.device_cache_lock:
-        cached_devices = runtime.global_state.device_cache.get("devices") or []
+    sources = known_usbip_sources()
+    visible = set(filter_suppressed_usbip_devices(device.get('device_id', '') for device in cached_devices))
     devices_info = []
     for device in cached_devices:
         if not isinstance(device, dict):
             continue
         device_id = device.get("device_id") or device.get("serial_no") or device.get("serial")
-        if not device_id:
+        if device_id not in visible:
             continue
         lock = device_lock_manager.get_lock_status(device_id) or {}
         is_adb_proxy = device.get("transport") == "adb_proxy"
-        is_usbip = bool(device.get("is_usbip"))
+        usbip_source = sources.get(device_id, {}).get('source') or ''
+        is_usbip = bool(usbip_source)
+        status = device.get('status') or 'online'
+        stale = expired or bool(device.get('stale'))
         proxy_source_worker = str(
             device.get("adb_proxy_source_worker_id") or ""
         )
@@ -390,18 +401,19 @@ def _cached_management_payload(client_id: str) -> dict[str, Any] | None:
                 "source_host": (
                     f"{proxy_source_worker} → {local_worker_id}"
                     if is_adb_proxy and proxy_source_worker
-                    else device.get("source")
+                    else usbip_source
                     or device.get("source_host")
                     or "-"
                 ),
                 "transport": device.get("transport") or "local_usb",
                 "is_usbip": is_usbip,
-                "usbip_source_host": device.get("source") or "",
+                "usbip_source_host": usbip_source,
                 "adb_proxy_source_worker_id": proxy_source_worker,
                 "adb_proxy_source_serial": (
                     device.get("adb_proxy_source_serial") or ""
                 ),
-                "status": device.get("status") or "online",
+                "status": 'unknown' if stale and status == 'online' else status,
+                "stale": stale,
                 "protocol": device.get("protocol") or (
                     "fastboot" if device.get("status") == "fastboot" else "adb"
                 ),
@@ -545,7 +557,7 @@ async def devices_management(request: Request):
             payload.update({"success": True, "source": "local"})
             return response(payload)
 
-        ssh = await asyncio.to_thread(runtime.ssh_manager.get_connection, config)
+        ssh = await acquire_ssh_async(runtime.ssh_manager.get_connection, config)
         if not ssh:
             cached = _cached_management_payload(client_id)
             if cached:

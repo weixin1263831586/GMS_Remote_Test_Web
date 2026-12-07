@@ -154,6 +154,37 @@ def _css_leaf_rules(css):
             cursor = token.end()
 
 
+# Literal adjacent search field/button markup, including HTML emitted in JS/Python.
+# Complex queries without an existing input/Enter trigger are not redundant.
+_SEARCH_PAIR = re.compile(
+    r"<input\b(?P<field>[^<>]*?)>\s*(?:<!--.*?-->\s*)?"
+    r"<button\b(?P<button>[^<>]*?)>(?P<label>.*?)</button\s*>",
+    re.I | re.S,
+)
+_SEARCH_INTENT = re.compile(r"\btype\s*=\s*['\"]search['\"]|搜索|筛选|检索|search|query", re.I)
+_SEARCH_TRIGGER = re.compile(
+    r"\b(?:data-input|oninput)\s*=\s*['\"]"
+    r"|\bdata-key\s*=\s*['\"][^'\"]*(?:Enter|13)[^'\"]*['\"]"
+    r"|\bdata-keydown\s*=\s*['\"][^'\"]*SearchKeydown['\"]"
+    r"|\bonkeydown\s*=\s*['\"][^'\"]*(?:Enter|keyCode\s*===?\s*13)",
+    re.I,
+)
+
+
+def _redundant_search_buttons(source):
+    """Reject literal duplicate submit controls, not independent clear/refresh actions."""
+    for match in _SEARCH_PAIR.finditer(source):
+        field = match["field"]
+        label = re.sub(r"<[^>]*>", "", match["label"]).strip()
+        if label not in {"搜索", "查询", "检索", "Search"}:
+            continue
+        if not _SEARCH_INTENT.search(field) or not _SEARCH_TRIGGER.search(field):
+            continue
+        if re.search(r"\brole\s*=\s*['\"]tab['\"]", match["button"], re.I):
+            continue
+        yield source.count("\n", 0, match.start()) + 1
+
+
 class UiSizingContractTests(unittest.TestCase):
     def test_entrypoint_loaded_exactly_once_everywhere(self):
         for path in ENTRYPOINTS:
@@ -177,7 +208,12 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertEqual(len(set(versions.values())), 1, versions)
 
     def test_shared_runtime_cache_generation(self):
-        """Shared browser helpers must not serve stale behavior in iframes."""
+        """Shared browser helpers must not serve stale behavior in iframes.
+
+        Cache tags are content digests, so one helper carries one tag in every
+        root (``tools/scripts/maintenance/asset_revisions.py`` keeps the tree in
+        step); roots may not pin an older generation of the same helper.
+        """
         roots = (*ENTRYPOINTS, "features/redmine/ui/settings.html")
         names = {
             "shell/ui-primitives.js", "utils.js", "password-controls.js",
@@ -185,8 +221,7 @@ class UiSizingContractTests(unittest.TestCase):
             "update-radar-settings.js", "workspace-tabs.js",
             "embedded-workspace.js", "embedded-ui/modal-controller.js", "modal-lifecycle.js",
         }
-        versions = set()
-        seen = set()
+        versions: dict[str, set[str]] = {}
         for path in roots:
             source = (ROOT / path).read_text(encoding="utf-8")
             for name, version in re.findall(
@@ -195,10 +230,9 @@ class UiSizingContractTests(unittest.TestCase):
             ):
                 if name in names:
                     self.assertTrue(version, (path, name))
-                    seen.add(name)
-                    versions.add(version)
-        self.assertEqual(seen, names)
-        self.assertEqual(len(versions), 1, versions)
+                    versions.setdefault(name, set()).add(version)
+        self.assertEqual(set(versions), names)
+        self.assertEqual({name: tags for name, tags in versions.items() if len(tags) != 1}, {})
 
     def test_consolidated_controls_do_not_restore_old_owners(self):
         common = (CSS / "common-components.css").read_text(encoding="utf-8")
@@ -230,6 +264,115 @@ class UiSizingContractTests(unittest.TestCase):
             self.assertIn(f"--ui-aoa-{role}-height", sizing)
         self.assertNotIn("--ui-aoa-config-control-height", sizing)
         self.assertIn(".ui-control.ui-control--dense", sizing)
+
+    def test_shared_field_insets_are_not_overridden_by_shell_base_roles(self):
+        common = (CSS / "common-components.css").read_text(encoding="utf-8")
+        for selector in (".entry-field", ".combo-box", ".input-with-btn .entry-field"):
+            rule = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", common)
+            self.assertIsNotNone(rule, selector)
+            self.assertNotRegex(rule[1], r"\bpadding(?:-[\w-]+)?\s*:")
+        self.assertIn("--ui-field-content-inset: var(--ui-field-inset-compact)", common)
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        self.assertIn("var(--ui-native-select-inset)", controls)
+        self.assertNotIn("--ui-dashboard-field-padding", controls)
+        self.assertNotIn("--ui-dashboard-button-padding", controls)
+
+
+    def test_select_picker_and_terminal_content_have_shared_owners(self):
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        foundations = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        common = (CSS / "common.css").read_text(encoding="utf-8")
+        page = (CSS / "common-page.css").read_text(encoding="utf-8")
+        components = (CSS / "common-components.css").read_text(encoding="utf-8")
+        self.assertIn("appearance: base-select", controls)
+        picker_trigger = controls.split("appearance: base-select;", 1)[1].split("}", 1)[0]
+        self.assertIn("align-items: center;", picker_trigger)
+        redmine = (ROOT / "features/redmine/ui/page.css").read_text(encoding="utf-8")
+        self.assertIn("header .filter-bar select { width:var(--ui-short-filter-select-width);", redmine)
+        self.assertIn("::picker(select)", controls)
+        self.assertIn("inline-size: anchor-size(width)", controls)
+        self.assertIn("calc(var(--ui-select-leading-inset) - var(--ui-native-select-inset))", controls)
+        self.assertIn("padding-inline-start: var(--ui-select-leading-inset);", controls)
+        self.assertNotIn("padding-inline: var(--ui-field-content-inset, var(--ui-field-inset));", controls.split("::picker(select) {", 1)[1])
+        self.assertIn("padding: var(--ui-content-inset)", foundations)
+        host_rule = common.split(".page-header-actions .header-host-select {", 1)[1].split("}", 1)[0]
+        self.assertIn("width: var(--ui-header-host-select-width);", host_rule)
+        self.assertNotRegex(host_rule, r"width:\s*\d+px")
+        for source, selector in ((common, ".page-header-actions .header-host-select"),
+                                 (common, ".log-text"), (page, "#apk-task-history")):
+            rule = source.split(selector + " {", 1)[1].split("}", 1)[0]
+            self.assertNotRegex(rule, r"\bpadding(?:-[\w-]+)?\s*:")
+        self.assertNotIn(".combo-box option {", components)
+        ats = (ROOT / "features/automation/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(ats, r"\.log-view\s*\{[^}]*padding\s*:")
+        serial_css = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(serial_css, r"\.terminal\s*\{[^}]*padding\s*:")
+        self.assertNotRegex(serial_css, r"\.history-output\s*\{[^}]*padding\s*:")
+        for path in ("features/devices/ui/page.js", "web/static/js/shell/shell-terminal-workspace.js"):
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertIn("ui-terminal-content", source)
+            self.assertIn("ui-terminal-mount", source)
+            self.assertIn(".open(mount)", source)
+        mount_rule = foundations.split(".ui-terminal-mount {", 1)[1].split("}", 1)[0]
+        for declaration in ("width: 100%", "height: 100%", "padding: 0", "border: 0"):
+            self.assertIn(declaration, mount_rule)
+        self.assertNotIn(".terminal .xterm", serial_css)
+
+    def test_compound_and_device_action_insets_have_shared_owners(self):
+        common = (CSS / "common-components.css").read_text(encoding="utf-8")
+        self.assertIn("--ui-compound-height: var(--ui-control-height-dense)", common)
+        self.assertIn(".tech-dialog .input-with-btn { --ui-compound-height: var(--ui-control-height); }", common)
+        self.assertEqual(len(re.findall(r"(?m)^\s*height: var\(--ui-compound-height\);", common)), 2)
+        cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
+        self.assertIn("#firmware-modal .input-with-btn > button { flex: none; }", cases)
+        device = (CSS / "device-inventory.css").read_text(encoding="utf-8")
+        self.assertNotRegex(device, r"#devices-main-view \.device-row-actions \.btn-xxs\s*\{[^}]*padding")
+        self.assertNotIn("#devices-main-view .device-row-actions .btn-xxs > .ui-icon", device)
+
+    def test_suite_status_and_radar_controls_do_not_restore_local_insets(self):
+        other = (CSS / "other-workspaces.css").read_text(encoding="utf-8")
+        rule = re.search(r"#page-test-suites \.suite-type-badge\s*\{([^}]*)\}", other)
+        self.assertIsNotNone(rule)
+        self.assertNotRegex(rule[1], r"\b(?:padding|border-radius)\s*:")
+        radar = (CSS / "update-radar-settings.css").read_text(encoding="utf-8")
+        for _, selector, body, line in _css_leaf_rules(radar):
+            if "#radar-settings-form input:not([type=checkbox])" in selector:
+                self.assertNotRegex(body, r"\bpadding(?:-[\w-]+)?\s*:", (line, selector))
+        cases = (CSS / "modal-tech-cases.css").read_text(encoding="utf-8")
+        self.assertNotRegex(cases, r"\.tech-dialog--firmware \.btn-small\s*\{[^}]*min-height")
+
+    def test_legacy_modal_and_host_fields_use_shared_content_geometry(self):
+        modal = (CSS / "modal.css").read_text(encoding="utf-8")
+        for _, selector, body, line in _css_leaf_rules(modal):
+            if ".modal-form-row textarea" in selector:
+                self.assertNotRegex(body, r"\bpadding(?:-[\w-]+)?\s*:", (line, selector))
+        host = (CSS / "host-workspace.css").read_text(encoding="utf-8")
+        self.assertIn("padding-inline-start: var(--ui-field-leading-inset, var(--ui-field-inset));", host)
+        terminal = (CSS / "host-terminal-workspace.css").read_text(encoding="utf-8")
+        self.assertIn("margin-inline-end: 0;", terminal)
+
+    def test_no_literal_insets_on_migrated_standard_control_roles(self):
+        # The gate checks actual declarations, not the presence of a token elsewhere.
+        selectors = {
+            "api-docs-workbench.css": (".api-method-buttons button",),
+            "device-inventory.css": (".device-row-actions .btn-xxs",),
+            "update-radar-settings.css": ("#radar-settings-form input:not([type=checkbox])",),
+            "vpn-proxy-panel.css": (".vpn-proxy-install-row input",),
+            "host-workspace.css": (".host-pane-select", ".host-pane-connect-button"),
+            "host-terminal-workspace.css": (".host-terminal-return-button",),
+        }
+        for name, roles in selectors.items():
+            for _, selector, body, line in _css_leaf_rules((CSS / name).read_text(encoding="utf-8")):
+                if not any(role in selector for role in roles):
+                    continue
+                for declaration in re.finditer(r"(?:^|;)\s*(padding(?:-[\w-]+)?|gap)\s*:\s*([^;]+)", body):
+                    self.assertNotRegex(declaration[2], r"(?<![\w-])(?:[1-9]\d*|0\.\d+)px", (name, line, selector, declaration[0]))
+
+    def test_standalone_single_select_does_not_outrank_pagination_role(self):
+        controls = (CSS / "form-controls.css").read_text(encoding="utf-8")
+        self.assertIn('select:where(:not([multiple]):is(:not([size]),[size="1"]))) { height:', controls)
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        self.assertRegex(foundation, r"\.ui-pagination-footer select\s*\{[^}]*height: var\(--ui-control-height-dense\)")
 
     def test_card_and_control_radius_share_one_value(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
@@ -292,6 +435,20 @@ class UiSizingContractTests(unittest.TestCase):
             source = (CSS / name).read_text(encoding="utf-8")
             self.assertNotRegex(source, r"\.suite-download-section\s*\{")
             self.assertNotIn(".kb-external-layout", source)
+
+    def test_filter_toolbar_has_one_desktop_geometry(self):
+        source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        rule = source.split(".ui-workspace-toolbar.ui-workspace-toolbar--filter {", 1)[1].split("}", 1)[0]
+        self.assertIn("--ui-filter-control-height: var(--ui-control-height-dense);", rule)
+        self.assertNotIn("--ui-filter-control-height: var(--ui-control-height);", source)
+        self.assertIn("calc((var(--ui-workspace-toolbar-height) - var(--ui-control-height-dense)) / 2 - 1px)", source)
+        self.assertIn(".ui-workspace-toolbar.ui-workspace-toolbar--filter.ui-panel-frame", source)
+        self.assertIn(".ui-workspace-toolbar-panel > .ui-workspace-toolbar.ui-workspace-toolbar--filter", source)
+        self.assertNotIn("ui-workspace-toolbar--compact", source)
+        for path in (ROOT / "web/shell/pages").glob("*.html"):
+            self.assertNotIn("ui-workspace-toolbar--compact", path.read_text(encoding="utf-8"), path)
+        self.assertNotIn("#page-test-suites", source)
+        self.assertNotIn(".suite-download-row", source)
 
     def test_filter_toolbar_has_no_superseded_page_rules(self):
         removed = {
@@ -375,16 +532,121 @@ class UiSizingContractTests(unittest.TestCase):
                          "typography/shell-workspaces.css"):
             self.assertNotIn(".log-tab-btn", (CSS / filename).read_text(encoding="utf-8"))
 
-    def test_workspace_sidebar_roles(self):
-        for filename, selector in (
-            ("workspace-panels.css", ".agent-layout.agent-layout-with-sessions"),
-            ("common.css", ".kb-layout"),
-            ("common-layout.css", ".suite-browser-layout"),
-        ):
-            css = (CSS / filename).read_text(encoding="utf-8")
-            rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
+
+    def test_compact_list_geometry_is_shared_by_suite_and_agent(self):
+        shared = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in ("ui-compact-list", "ui-compact-list-item", "ui-compact-list-copy"):
+            self.assertIn("." + role + " {", shared)
+        self.assertIn("min-height: var(--ui-compact-list-item-height);", shared)
+        for selector in (".ui-compact-list-item", ".ui-sidebar-body .ui-sidebar-entry"):
+            rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", shared)
             self.assertIsNotNone(rule, selector)
-            self.assertIn("grid-template-columns: var(--ui-workspace-navigation-width)", rule[1])
+            self.assertIn("padding-inline: var(--ui-compact-list-item-inline-inset);", rule[1])
+        compact = re.search(r"\.ui-compact-list-item\s*\{([^}]*)\}", shared)
+        self.assertIn("padding-block: var(--ui-compact-list-inset);", compact[1])
+        for html, js in (("test-suites.html", "test-suite-browser.js"),
+                         ("agent.html", "conversational-agent.js")):
+            self.assertIn("ui-compact-list", (ROOT / "web/shell/pages" / html).read_text(encoding="utf-8"))
+            source = (ROOT / "web/static/js/pages" / js).read_text(encoding="utf-8")
+            for role in ("ui-compact-list-item", "ui-compact-list-copy"):
+                self.assertIn(role, source)
+        for filename, selectors in (("other-workspaces.css", ("suite-suite-item", "suite-browser-list", "suite-suite-path")),
+                                    ("common-layout.css", ("suite-suite-item",)),
+                                    ("workspace-panels.css", ("agent-session-item", "agent-session-main", "agent-session-list"))):
+            for _, selector, body, _ in _css_leaf_rules((CSS / filename).read_text(encoding="utf-8")):
+                if any(name in selector for name in selectors):
+                    self.assertNotRegex(body, r"(?:^|;)\s*(?:min-height|height|padding(?:-[\w-]+)?|margin(?:-[\w-]+)?|gap)\s*:", selector)
+
+
+    def test_reports_and_suite_header_host_fields_use_shared_role(self):
+        common = (CSS / "common.css").read_text(encoding="utf-8")
+        self.assertIn(".page-header-actions > .ui-header-host-field {", common)
+        self.assertNotIn("#page-test-suites .page-header-actions label[data-multi-host-control]", common)
+        reports = (ROOT / "web/shell/pages/reports.html").read_text(encoding="utf-8")
+        suites = (ROOT / "web/shell/pages/test-suites.html").read_text(encoding="utf-8")
+        self.assertLess(reports.index('id="filter-user-checkbox"'), reports.index('id="reports-worker-filter"'))
+        for page in (reports, suites):
+            self.assertIn('class="ui-header-host-field', page)
+            self.assertIn('class="header-host-select entry-field"', page)
+
+
+    def test_sidebar_list_roles_cover_suite_agent_and_knowledge(self):
+        shared = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in ("ui-sidebar-list", "ui-sidebar-heading", "ui-sidebar-search",
+                     "ui-sidebar-body", "ui-sidebar-entry", "ui-sidebar-row",
+                     "ui-sidebar-empty", "ui-sidebar-footer"):
+            self.assertIn("." + role, shared)
+        for page in ("test-suites.html", "agent.html", "notes.html"):
+            source = (ROOT / "web/shell/pages" / page).read_text(encoding="utf-8")
+            for role in ("ui-sidebar-list", "ui-sidebar-heading", "ui-sidebar-title",
+                         "ui-sidebar-search", "ui-sidebar-body"):
+                self.assertIn(role, source, page)
+        notes = (ROOT / "web/shell/pages/notes.html").read_text(encoding="utf-8")
+        self.assertLess(notes.index('id="kb-search-input"'), notes.index('id="kb-space-list"'))
+        self.assertLess(notes.index('id="kb-space-list"'), notes.index('id="kb-tree"'))
+        self.assertNotIn('data-click="kbSearch"', notes)
+        self.assertIn('data-input="kbScheduleSearch"', notes)
+        knowledge = (ROOT / "web/static/js/shell/shell-personal-knowledge.js").read_text(encoding="utf-8")
+        for role in ("ui-sidebar-row", "ui-sidebar-entry", "ui-sidebar-label"):
+            self.assertIn(role, knowledge)
+        workspace = (CSS / "workspace-panels.css").read_text(encoding="utf-8")
+        other = (CSS / "other-workspaces.css").read_text(encoding="utf-8")
+        self.assertNotIn(".agent-session-item.active {", workspace)
+        self.assertNotIn(".suite-suite-item.active {", other)
+        self.assertNotIn(".kb-nav-button.is-selected {", other)
+        self.assertNotIn("#kb-space-list {", (CSS / "common-page.css").read_text(encoding="utf-8"))
+
+    def test_enter_search_has_no_redundant_submit_buttons(self):
+        suites = (ROOT / "web/shell/pages/test-suites.html").read_text(encoding="utf-8")
+        redmine = (ROOT / "features/redmine/ui/page.html").read_text(encoding="utf-8")
+        self.assertIn('data-keydown="handleSuiteFileSearchKeydown"', suites)
+        self.assertNotIn('data-click="searchSuiteFiles"', suites)
+        self.assertIn('data-click="clearSuiteFileSearch"', suites)
+        self.assertIn('data-keydown="submitCaseSearch" data-key="Enter"', redmine)
+        self.assertNotIn('data-click="loadCases">搜索', redmine)
+        self.assertNotIn(".suite-search-submit", (CSS / "other-workspaces.css").read_text(encoding="utf-8"))
+
+    def test_tracked_sources_have_no_redundant_ordinary_search_buttons(self):
+        failures = []
+        for path in _tracked_ui_sources():
+            if path.suffix == ".css":
+                continue
+            source = (ROOT / path).read_text(encoding="utf-8")
+            failures.extend(f"{path}:{line}: redundant search submit button"
+                            for line in _redundant_search_buttons(source))
+        self.assertFalse(failures, "\n" + "\n".join(failures))
+
+    def test_search_button_scanner_distinguishes_search_and_other_operations(self):
+        rejected = (
+            '<input type="search" data-input="filterList"><button>搜索</button>',
+            '<input placeholder="搜索文件" data-keydown="searchFiles" data-key="Enter">\n<button>查询</button>',
+            '<input id="file-search" data-keydown="handleSuiteFileSearchKeydown"><button><svg></svg> 搜索</button>',
+            '<input placeholder="检索" data-input="runSearch"><!-- shared --><button>检索</button>',
+        )
+        accepted = (
+            '<input placeholder="搜索" data-keydown="search" data-key="Enter"><button>清除</button>',
+            '<input type="search" data-input="filter"><button>刷新</button>',
+            '<input placeholder="Gerrit query"><button>查询</button>',
+            '<input placeholder="搜索" data-input="filter"><button role="tab">查询</button>',
+            '<input placeholder="搜索" data-input="filter">',
+        )
+        for source in rejected:
+            self.assertTrue(list(_redundant_search_buttons(source)), source)
+        for source in accepted:
+            self.assertFalse(list(_redundant_search_buttons(source)), source)
+
+    def test_workspace_sidebar_roles(self):
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.ui-workspace-grid--navigation\s*\{([^}]*)\}", foundation)
+        self.assertIsNotNone(rule)
+        self.assertIn("grid-template-columns: var(--ui-workspace-navigation-width)", rule[1])
+        for path in ("web/shell/pages/agent.html", "web/shell/pages/notes.html",
+                     "web/shell/pages/test-suites.html", "features/redmine/ui/page.html"):
+            markup = (ROOT / path).read_text(encoding="utf-8")
+            self.assertIn("ui-workspace-grid--navigation", markup, path)
+        for filename in ("workspace-panels.css", "common.css", "common-layout.css"):
+            css = (CSS / filename).read_text(encoding="utf-8")
+            self.assertNotIn("grid-template-columns: var(--ui-workspace-navigation-width)", css)
         for name, selector in (("api-docs.html", "api-body-grid"), ("security-audit.html", "audit-content-grid")):
             markup = (ROOT / "web/shell/pages" / name).read_text(encoding="utf-8")
             self.assertRegex(markup, rf'class="{selector} ui-workspace-grid ui-workspace-grid--aside"')
@@ -411,16 +673,52 @@ class UiSizingContractTests(unittest.TestCase):
         source = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
         self.assertNotRegex(source, r"\.console-layout\s*\{[^}]*grid-template-columns")
 
+    def test_auxiliary_cards_use_shared_stack_and_heading(self):
+        foundation = (CSS / "ui-foundations.css").read_text(encoding="utf-8")
+        for role in (".ui-aside-stack", ".ui-aside-card", ".ui-aside-body"):
+            self.assertIn(role, foundation)
+        for path in ("web/shell/pages/api-docs.html", "web/shell/pages/security-audit.html",
+                     "features/devices/ui/page.js"):
+            markup = (ROOT / path).read_text(encoding="utf-8")
+            for role in ("ui-aside-stack", "ui-panel-frame ui-aside-card",
+                         "ui-panel-heading ui-panel-heading--table"):
+                self.assertIn(role, markup, path)
+        serial = (ROOT / "features/devices/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotIn(".console-sidebar>section", serial)
+        self.assertNotIn(".console-sidebar h3", serial)
+        self.assertNotRegex(serial, r"\.console-sidebar\s*\{")
+        for filename, selector in (("api-docs-workbench.css", ".api-side-panels"),
+                                   ("other-workspaces.css", ".audit-side-panels")):
+            self.assertNotIn(selector, (CSS / filename).read_text(encoding="utf-8"))
+
     def test_global_size_roles(self):
         data = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
         for key, px in {
             "page-edge": 8,
             "control-height": 32,
             "control-height-dense": 28,
+            "field-inset": 8,
+            "field-inset-compact": 4,
+            "select-leading-inset": 4,
+            "header-host-select-width": 200,
+            "short-filter-select-width": 112,
+            "content-inset": 8,
+            "native-select-inset": 4,
+            "field-multiline-padding-block": 6,
+            "button-inset": 10,
+            "button-inset-compact": 6,
+            "control-icon-gap-compact": 3,
+            "control-icon-gap": 6,
+            "control-icon-size": 16,
+            "status-height": 24,
+            "status-padding-block": 2,
+            "status-padding-inline": 6,
             "workspace-toolbar-height": 36,
-            "tab-height": 42,
-            "tab-height-narrow": 38,
             "workspace-navigation-width": 250,
+            "compact-list-item-height": 44,
+            "compact-list-item-inline-inset": 6,
+            "compact-list-content-gap": 6,
+            "compact-list-line-gap": 2,
             "workspace-aside-min": 305,
             "workspace-aside-max": 350,
             "segmented-inner-height": 26,
@@ -435,6 +733,8 @@ class UiSizingContractTests(unittest.TestCase):
         }.items():
             with self.subTest(key=key):
                 self.assertRegex(data, rf"--ui-{key}:\s*{px}px\s*;")
+        self.assertRegex(data, r"--ui-tab-height:\s*var\(--ui-workspace-toolbar-height\)\s*;")
+        self.assertNotIn("--ui-tab-height-narrow", data)
         self.assertNotIn("--ui-control-height-small", data)
         self.assertNotRegex(data, r"(?<![\w-])font(?:-size|-family|-weight)?\s*:")
 
@@ -458,6 +758,20 @@ class UiSizingContractTests(unittest.TestCase):
                 (CSS / name).read_text(encoding="utf-8"),
             )
 
+    def test_embedded_navigation_perimeter_has_one_owner(self):
+        sizing = (CSS / "ui-sizing.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.ui-embedded-workspace \.ui-page-edge\s*\{([^}]*)\}", sizing)
+        self.assertIsNotNone(rule)
+        self.assertIn("padding-inline: 0;", rule[1])
+        self.assertIn("padding-block-end: 0;", rule[1])
+        self.assertNotIn("ui-page-edge--embedded-navigation", sizing)
+        runtime = (ROOT / "web/static/js/embedded-workspace.js").read_text(encoding="utf-8")
+        self.assertIn("window.frameElement?.closest('.embedded-frame-shell')", runtime)
+        redmine = (ROOT / "features/redmine/ui/page.html").read_text(encoding="utf-8")
+        self.assertNotIn("ui-page-edge--embedded-navigation", redmine)
+        cluster = (ROOT / "features/cluster/ui/page.css").read_text(encoding="utf-8")
+        self.assertNotRegex(cluster, r"\.dash-tab-pane\s*\{[^}]*\bmargin\s*:")
+
     def test_page_roots_opt_in_to_same_shared_perimeter(self):
         roots = {
             "web/shell/pages/desktop.html": 0,
@@ -480,7 +794,7 @@ class UiSizingContractTests(unittest.TestCase):
         for path, expected in roots.items():
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                self.assertEqual(source.count("ui-page-edge"), expected)
+                self.assertEqual(len(re.findall(r"(?<![\w-])ui-page-edge(?![\w-])", source)), expected)
         # Standalone page headers use the same horizontal perimeter token.
         tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
         self.assertIn("padding: 0 var(--ui-page-edge);", tabs)
@@ -554,8 +868,8 @@ class UiSizingContractTests(unittest.TestCase):
             (".form-row", "min-height", "control-height"),
             (".entry-field", "height", "control-height"),
             (".combo-box", "height", "control-height"),
-            (".input-with-btn .entry-field", "height", "control-height-dense"),
-            (".input-with-btn .btn-small", "height", "control-height-dense"),
+            (".input-with-btn .entry-field", "height", "compound-height"),
+            (".input-with-btn .btn-small", "height", "compound-height"),
         ):
             with self.subTest(selector=selector):
                 rule = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", controls)
@@ -708,7 +1022,7 @@ class UiSizingContractTests(unittest.TestCase):
         for role in (".ui-card", ".ui-file-preview", ".ui-empty-state--compact"):
             self.assertIn(role, foundation)
         for path, roles in {
-            "features/redmine/ui/knowledge.js": ("case-card ui-card", "case-status ui-status", "ref-badge ui-status"),
+            "features/redmine/ui/knowledge.js": ("case-card ui-compact-list-item", "case-status ui-status", "ref-badge ui-status"),
             "features/redmine/ui/core.js": ("claim-badge ui-status",),
             "features/gms/ui/page.js": ("gerritStatusTone", "gerrit-badge ui-status"),
             "web/static/js/shell/tools-render.js": ("tool-card ui-card", "ui-action-group"),
@@ -897,6 +1211,17 @@ class UiSizingContractTests(unittest.TestCase):
         self.assertIsNotNone(toolbar)
         self.assertNotRegex(toolbar[1], r"(?:^|[;\s])(?:min-height|height|max-height)\s*:")
         self.assertNotIn("--ui-control-height-dialog-field", toolbar[1])
+
+    def test_shell_list_header_divider_has_one_owner(self):
+        common = (CSS / "common.css").read_text(encoding="utf-8")
+        role = ":is(.list-table, .users-table, .audit-table, .agent-access-table) > thead > tr > :is(th, td)"
+        rule = common.split(role, 1)[1].split("}", 1)[0]
+        self.assertIn("border-bottom: 0;", rule)
+        self.assertIn("box-shadow: inset 0 -1px var(--border-color);", rule)
+        for filename in ("other-workspaces.css", "common-page.css", "agent-access.css", "audit-disk.css"):
+            for _, selector, body, line in _css_leaf_rules((CSS / filename).read_text(encoding="utf-8")):
+                if re.search(r"(?:list-table|users-table|agent-access-table|audit-(?:log|mail|disk)-table).*\\bth\\b", selector) and not re.search(r"\\btd\\b", selector):
+                    self.assertNotRegex(body, r"border-bottom\\s*:\\s*1px", (filename, line, selector))
 
     def test_data_table_geometry_has_one_shared_template(self):
         source = (CSS / "ui-sizing.css").read_text(encoding="utf-8")

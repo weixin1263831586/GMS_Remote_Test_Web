@@ -11,6 +11,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from foundation.command_result import CommandResult
+from foundation.log_setup import request_correlation
 from worker.app import WorkerAgent, manage_local_vnc, restart_local_vnc
 from worker.client import ControllerClient
 from worker.config import WorkerConfig
@@ -206,7 +208,7 @@ def test_slow_commands_run_in_background_so_heartbeats_are_not_blocked(tmp_path)
 
     with patch("worker.app.threading.Thread", return_value=thread) as thread_cls, \
             patch("worker.app.execute_device_action") as execute, \
-            patch("worker.app.subprocess.run") as run:
+            patch("worker.app.run_checked_command") as run:
         agent.handle(vpn_command)
         agent.handle(action_command)
 
@@ -222,14 +224,20 @@ def test_background_slow_command_reports_completion(tmp_path):
     agent.client = MagicMock()
     command = {
         "id": "cmd-dev",
+        "trace_id": "web-trace",
         "command_type": "device_action",
         "payload": {"action": "reboot", "devices": []},
     }
     result = {"rebooted": ["serial-1"]}
 
-    with patch("worker.app.execute_device_action", return_value=result):
+    def execute(*args, **kwargs):
+        assert request_correlation.get() == ("cmd-dev", "web-trace")
+        return result
+
+    with patch("worker.app.execute_device_action", side_effect=execute):
         agent.run_slow_command(command)
 
+    assert request_correlation.get() is None
     saved = agent.runtime.previous_command("cmd-dev")
     assert saved["status"] == "completed"
     agent.client.ack.assert_called_once_with("cmd-dev", "completed", result, "")
@@ -244,7 +252,7 @@ def test_background_slow_command_reports_failure(tmp_path):
         "payload": {"vpn_name": "missing"},
     }
 
-    with patch("worker.app.subprocess.run",
+    with patch("worker.app.run_checked_command",
                side_effect=OSError("nmcli missing")):
         agent.run_slow_command(command)
 
@@ -471,9 +479,9 @@ def test_restart_vnc_uses_managed_headless_units_when_installed(tmp_path):
     ):
         (unit_root / name).write_text("[Unit]\n", encoding="utf-8")
 
-    completed = MagicMock(returncode=0, stderr="")
+    completed = CommandResult(code=0)
     with patch("worker.app.Path.home", return_value=tmp_path), patch(
-        "worker.app.subprocess.run", return_value=completed
+        "worker.app.run_checked_command", return_value=completed
     ) as runner, patch("worker.app.time.sleep"), patch(
         "worker.app._rfb_handshake_ok", return_value=True
     ), patch("worker.app._managed_novnc_healthy", return_value=True):
@@ -500,9 +508,9 @@ def test_ensure_vnc_preserves_healthy_components(tmp_path, rfb, web, expected):
     units = ("gms-worker-xvfb.service", "gms-worker-x11vnc.service", "gms-worker-novnc.service")
     for unit in units:
         (unit_root / unit).touch()
-    completed = MagicMock(returncode=0, stderr="")
+    completed = CommandResult(code=0)
     with patch("worker.app.Path.home", return_value=tmp_path), patch(
-        "worker.app.subprocess.run", return_value=completed
+        "worker.app.run_checked_command", return_value=completed
     ) as run, patch("worker.app.time.sleep"), patch(
         "worker.app._rfb_handshake_ok", side_effect=rfb
     ), patch("worker.app._managed_novnc_healthy", side_effect=web):
@@ -1354,6 +1362,33 @@ def test_update_worker_config_persists_private_permissions(tmp_path):
     assert stat_module.S_IMODE(config_path.stat().st_mode) == 0o600
     assert config_path.read_text(encoding="utf-8") == '{\n  "max_jobs": 4\n}'
     assert not list(tmp_path.glob("*.tmp-*"))
+
+
+def test_runtime_config_update_preserves_other_fields_and_rejects_bad_values(tmp_path):
+    """Controller 与 Worker 共用同一读写实现：保留无关字段，非法值不落盘。"""
+    import json
+    import stat as stat_module
+
+    from worker.config import read_runtime_config, update_runtime_config
+
+    config_path = tmp_path / "gms-worker" / "config.json"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(
+        '{"worker_id": "w1", "controller_url": "https://c", "max_jobs": 2}',
+        encoding="utf-8",
+    )
+    assert read_runtime_config(config_path) == {"max_jobs": 2}
+    with pytest.raises(ValueError, match="invalid value for max_jobs"):
+        update_runtime_config({"max_jobs": "many"}, config_path)
+    assert json.loads(config_path.read_text(encoding="utf-8"))["max_jobs"] == 2
+    assert update_runtime_config({"max_jobs": 3, "unknown": 1}, config_path) == {"max_jobs": 3}
+    stored = json.loads(config_path.read_text(encoding="utf-8"))
+    assert stored == {"worker_id": "w1", "controller_url": "https://c", "max_jobs": 3}
+    assert stat_module.S_IMODE(config_path.stat().st_mode) == 0o600
+    # A missing file reads as empty and is created only when a field changes.
+    assert read_runtime_config(tmp_path / "absent.json") == {"max_jobs": None}
+    assert update_runtime_config({"other": 1}, tmp_path / "absent.json") == {}
+    assert not (tmp_path / "absent.json").exists()
 
 
 def _getaddrinfo_response(address):

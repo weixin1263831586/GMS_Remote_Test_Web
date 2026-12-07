@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 
 import aiohttp
 
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.private_config import write_atomic_bytes
 from foundation.timestamps import utc_iso
 
@@ -41,7 +42,7 @@ from .service import (
     _same_origin,
     owner_evidence_store,
 )
-from .store import EvidenceStore
+from .store import EVIDENCE_SNAPSHOT, EvidenceStore
 from .text import derive_text_file
 
 
@@ -199,7 +200,7 @@ class EvidenceFetcher:
         policy = str(snapshot.get("download_policy") or "none")
         if policy != "none" and attachments:
             credentials_headers = credentials.headers()
-            async with aiohttp.ClientSession(
+            async with create_async_http_session(
                 timeout=aiohttp.ClientTimeout(
                     total=None,
                     connect=ATTACHMENT_CONNECT_TIMEOUT_SECONDS,
@@ -280,7 +281,7 @@ class EvidenceFetcher:
         headers.setdefault("User-Agent", "GMS Remote Test/1.0")
         timeout = aiohttp.ClientTimeout(total=SNAPSHOT_ISSUE_TIMEOUT_SECONDS)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session, session.get(
+            async with create_async_http_session(timeout=timeout) as session, session.get(
                 url, headers=headers, allow_redirects=False
             ) as response:
                 return await self._read_issue_response(response)
@@ -777,8 +778,8 @@ _ACTIVE_FETCH_SNAPSHOTS: set[tuple[str, str]] = set()
 
 # 抓取过程的中间态：进程意外退出后，处于这些状态的快照不会再有执行者。
 # queued 也纳入对账：快照创建与后台任务启动之间存在窗口，进程在该窗口
-# 退出会留下永远无人认领的 queued 记录。
-INTERMEDIATE_FETCH_STATUSES = ("queued", "fetching", "downloading")
+# 退出会留下永远无人认领的 queued 记录。集合从共享生命周期契约派生。
+INTERMEDIATE_FETCH_STATUSES = tuple(sorted(EVIDENCE_SNAPSHOT.resumable))
 
 
 def reconcile_interrupted_fetches(root: Path | None = None) -> list[dict[str, str]]:

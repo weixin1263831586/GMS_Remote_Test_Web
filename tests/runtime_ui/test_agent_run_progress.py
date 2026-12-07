@@ -154,7 +154,7 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
             page.evaluate("switchPage('agent', null)")
             page.locator("#agent-steps").wait_for(state="visible")
             result = page.evaluate("""async () => {
-                const originalFetch = window.fetch;
+                const originalFetch = window.GmsApi.requestRaw;
                 const running = {session_id: 'step-race', status: 'thinking', messages: [],
                     steps: [{id: 'plan', title: 'Agent 规划', status: 'running', detail: '等待模型'}]};
                 const cancelled = {...running, status: 'cancelled',
@@ -162,7 +162,7 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
                 let release;
                 let pollCalls = 0;
                 const response = session => ({ok: true, json: async () => ({success: true, data: {session}})});
-                window.fetch = (url, options) => {
+                window.GmsApi.requestRaw = (url, options) => {
                     if (String(url).endsWith('/api/agent/sessions/step-race/cancel')) {
                         return Promise.resolve(response(cancelled));
                     }
@@ -186,7 +186,7 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
                         terminal: card.dataset.status === 'warning' && card.textContent.includes('已取消本轮规划'),
                         noPolling: agentPollTimer === null};
                 } finally {
-                    window.fetch = originalFetch;
+                    window.GmsApi.requestRaw = originalFetch;
                     stopAgentPolling();
                     invalidateAgentRequests();
                 }
@@ -357,7 +357,7 @@ class RuntimeAgentRunProgressTests(RuntimeUiHarness):
         try:
             for _ in range(2):
                 page.goto(self.base_url + '/automation?tab=runs', wait_until='domcontentloaded')
-                page.wait_for_function("document.body.dataset.automationReady === 'true'")
+                page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
                 result = page.evaluate("""() => {
                     const download = {total_bytes: 4 * 1024**3, downloaded_bytes: 2 * 1024**3,
                         bytes_per_second: 20 * 1024**2};

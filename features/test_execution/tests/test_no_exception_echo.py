@@ -12,6 +12,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from features.auth import CurrentUser
 from features.test_execution import status_api
 
 
@@ -22,13 +23,13 @@ class NoInternalExceptionEchoTests(unittest.IsolatedAsyncioTestCase):
     async def test_status_error_returns_generic_message(self):
         request = SimpleNamespace(
             query_params={"logs": "false"},
-            app=SimpleNamespace(state=SimpleNamespace()),
+            state=SimpleNamespace(current_user=CurrentUser(id="alice", username="alice", role="user")),
         )
         with (
             patch.object(status_api.runtime.get_runtime(), "generate_help_or_continue", return_value=None),
             patch.object(status_api.runtime.get_runtime(), "get_client_id_from_request", return_value="alice"),
             patch.object(
-                status_api, "get_or_create_user_state",
+                status_api, "read_test_status",
                 side_effect=RuntimeError(f"db locked at {_MARKER}"),
             ),
         ):

@@ -344,23 +344,51 @@ body.modal-open {
     z-index: 10001;
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
+    align-items: stretch;
+    width: min(350px, calc(100vw - 36px));
     gap: var(--ui-spacing-sm);
     pointer-events: none;
 }
 .modal-minimized-chip {
+    box-sizing: border-box;
     pointer-events: auto;
     align-items: center;
-    gap: 10px;
-    max-width: min(520px, calc(100vw - 36px));
-    padding: 10px 12px;
+    gap: var(--ui-spacing-sm);
+    width: 100%;
+    height: calc(var(--ui-control-height-dense) + 14px);
+    padding: 6px;
     background: var(--bg-color, var(--light-bg));
     border: 1px solid var(--border-color);
     border-radius: var(--ui-radius-card);
     box-shadow: 0 8px 24px rgba(0,0,0,0.32);
 }
 
+.modal-minimized-chip > button {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    height: var(--ui-control-height-dense);
+    min-height: var(--ui-control-height-dense);
+    padding: 0 var(--ui-button-inset-compact);
+    white-space: nowrap;
+}
+.modal-minimized-chip > .btn-primary {
+    width: 100px;
+    min-width: 100px;
+    padding-inline: var(--ui-spacing-xs);
+    gap: var(--ui-spacing-xs);
+}
+.modal-minimized-chip > .btn-primary > .ui-icon {
+    margin: 0;
+}
+.modal-minimized-chip > .btn-xxs {
+    width: var(--ui-action-width-short);
+    min-width: var(--ui-action-width-short);
+}
 .modal-minimized-title {
+    flex: 1 1 0;
     min-width: 0;
 
     color: var(--text-secondary);
@@ -395,10 +423,9 @@ body.modal-open {
     flex: 1;
     min-width: 0;
     max-width: 100%;
-    padding: 8px 10px;
     background: var(--darker-bg);
     border: 1px solid var(--border-color);
-    border-radius: 4px;
+    border-radius: var(--ui-radius-control);
     color: var(--text-primary);
 
 }

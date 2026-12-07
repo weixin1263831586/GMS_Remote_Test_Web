@@ -21,24 +21,24 @@ async function applyClusterWorkspace(next,navigate=false) {
   }
  } finally {applyingClusterWorkspace=false}
 }
-async function checkLocalVpn(){try{const d=await api('/api/vpn/status');localVpnConnected=Boolean(d.connected)}catch(e){localVpnConnected=null}}
+async function checkLocalVpn(signal){try{const d=await api('/api/vpn/status',{signal,background:Boolean(signal)});localVpnConnected=Boolean(d.connected)}catch(e){if(!signal?.aborted)localVpnConnected=null}}
 let vpnElevationPromptAt=0;
-async function checkWorkerVpn(){
- const localId=localWorkerId();
+async function checkWorkerVpn(signal){
  const promises=state.workers.filter(w=>w.status!=='offline').map(async w=>{
-  try{const d=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`);workerVpnCache[w.id]=d.connected}catch(e){
+  try{const d=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`,{signal,background:Boolean(signal)});workerVpnCache[w.id]=d.connected}catch(e){
+   if(signal?.aborted)return;
    // 403 elevation 需弹提权框，但自动刷新周期会反复命中：
    // 节流为 3 分钟一次，窗口内的后续失败保持 VPN 状态未知。
-   if(e?.elevationRequired&&Date.now()-vpnElevationPromptAt>180000){
+   if(!signal&&e?.elevationRequired&&Date.now()-vpnElevationPromptAt>180000){
     vpnElevationPromptAt=Date.now();
     if(typeof window.parent?.requestElevatedAccess==='function'){
      try{
       const granted=await window.parent.requestElevatedAccess('查看 Worker VPN 状态');
-      if(granted){workerVpnCache[w.id]=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`).then(d=>d.connected).catch(()=>null);return}
+      if(granted){const d=await api(`/api/cluster/workers/${encodeURIComponent(w.id)}/vpn-status`,{signal});workerVpnCache[w.id]=d.connected;return}
      }catch(_){/* 弹框失败保持静默降级 */}
     }
    }
-   workerVpnCache[w.id]=null
+   if(!signal?.aborted)workerVpnCache[w.id]=null
   }
  });
  await Promise.all(promises);
@@ -49,13 +49,14 @@ function setClusterRefreshBusy(busy){
  button.disabled=busy;
  button.setAttribute('aria-busy',busy?'true':'false');
 }
-async function refresh(showBusy=false){
+async function refresh(showBusy=false,signal){
  if(showBusy)setClusterRefreshBusy(true);
  try{
   if(refreshPromise)return await refreshPromise;
   refreshPromise=(async()=>{
    const requests=[['workers','/api/cluster/workers','workers'],['devices','/api/cluster/devices','devices'],['suites','/api/cluster/suites','suites'],['jobs','/api/cluster/jobs?include_active=true','jobs'],['tests','/api/cluster/worker-tests','tests'],['library','/api/cluster/suite-library','archives'],['status','/api/cluster/status',null]];
-   const results=await Promise.allSettled(requests.map(([,path])=>api(path))),errors=[];
+   const results=await Promise.allSettled(requests.map(([,path])=>api(path,{signal,background:Boolean(signal)}))),errors=[];
+   if(signal?.aborted)return;
    results.forEach((result,index)=>{
     const [stateKey,,payloadKey]=requests[index];
     if(result.status==='fulfilled'){
@@ -68,9 +69,13 @@ async function refresh(showBusy=false){
     }
    });
    clusterInitialRefreshSettled=true;
-   checkLocalVpn().catch(()=>{});checkWorkerVpn().then(render).catch(()=>{});render();
+   render();
    await applyClusterWorkspace(clusterWorkspace);
    if(errors.length)toast(`部分数据刷新失败：${errors.join('；')}`);
+   const vpnRefresh=Promise.all([checkLocalVpn(signal),checkWorkerVpn(signal)]).then(()=>{
+    if(!signal?.aborted)render();
+   }).catch(()=>{});
+   if(signal)await vpnRefresh;
   })().finally(()=>{refreshPromise=null});
   return await refreshPromise;
  }finally{
@@ -181,5 +186,5 @@ async function cancelJob(id){try{await api(`/api/cluster/jobs/${id}/cancel`,{met
 async function deleteJob(id){if(!await confirmAction('删除任务历史','确定删除该任务历史及事件记录？'))return;try{await api(`/api/cluster/jobs/${id}`,{method:'DELETE'});toast('任务历史已删除');await refresh()}catch(e){toast(e.message)}}
 async function deleteWorker(id){if(!await confirmAction('删除集群主机',`确定停止 ${id} 上的 Worker Agent 并从集群删除？设备和套件记录会移除，但不会删除主机上的测试报告和测试数据。`))return;try{toast(`正在停止 ${id} 的 Worker Agent…`);await api(`/api/cluster/workers/${encodeURIComponent(id)}`,{method:'DELETE'});toast(`${id} 的 Worker Agent 已停止并从集群删除`);await refresh()}catch(e){toast(e.message)}}
 async function restartWorkerVnc(id){if(!await confirmAction('重启桌面服务',`重启 ${id} 的桌面 VNC 服务？这会中断当前桌面连接。`))return;try{toast(`正在重启 ${id} 的 VNC…`);const d=await api(`/api/cluster/workers/${encodeURIComponent(id)}/restart-vnc`,{method:'POST'});if(d.success)toast(`${id} 桌面 VNC 已恢复`);else toast(`${id} VNC 重启后 RFB 握手仍失败，请检查远端日志`);await refresh()}catch(e){toast(e.message)}}
-async function waitLocalSoftwareTask(taskId,button){for(let i=0;i<900;i++){const d=await api(`/api/cluster/workers/local/software/reconfigure/${encodeURIComponent(taskId)}`),task=d.task||{};if(task.status==='completed')return task;if(task.status==='failed')throw new Error(task.error||'Software 重配置失败');if(button)button.textContent=`配置中 ${i}s`;await new Promise(resolve=>setTimeout(resolve,1000))}throw new Error('Software 重配置超时')}
-async function reconfigureLocalSoftware(button){if(!await confirmAction('重新配置本机软件','重新配置 Controller / Local Worker 的 JDK、ADB、Fastboot、AAPT 和 scrcpy？请先停止本机测试。'))return;const original=button?.textContent||'重新配置 Software';if(button)button.disabled=true;try{if(typeof window.parent?.requestElevatedAccess==='function'){const granted=await window.parent.requestElevatedAccess('重新配置 Controller / Local Worker Software',{allowAnonymousDev:true});if(!granted)throw new Error('已取消管理员提权')}toast('已提交本机 Software 重配置任务');const accepted=await api('/api/cluster/workers/local/software/reconfigure',{method:'POST'});await waitLocalSoftwareTask(accepted.task.id,button);toast('本机 Software 已重新配置');await refresh()}catch(e){toast(e.message)}finally{if(button){button.disabled=false;button.textContent=original}}}
+async function waitLocalSoftwareTask(taskId,button){for(let i=0;i<900;i++){const d=await api(`/api/cluster/workers/local/software/reconfigure/${encodeURIComponent(taskId)}`),task=d.task||{};if(task.status==='completed')return task;if(task.status==='failed')throw new Error(task.error||'Software 重配置失败');setActionButtonBusy(button,true,`配置中 ${i}s`);await new Promise(resolve=>setTimeout(resolve,1000))}throw new Error('Software 重配置超时')}
+async function reconfigureLocalSoftware(button){if(!await confirmAction('重新配置本机软件','重新配置 Controller / Local Worker 的 JDK、ADB、Fastboot、AAPT 和 scrcpy？请先停止本机测试。'))return;setActionButtonBusy(button,true,'配置中');try{if(typeof window.parent?.requestElevatedAccess==='function'){const granted=await window.parent.requestElevatedAccess('重新配置 Controller / Local Worker Software',{allowAnonymousDev:true});if(!granted)throw new Error('已取消管理员提权')}toast('已提交本机 Software 重配置任务');const accepted=await api('/api/cluster/workers/local/software/reconfigure',{method:'POST'});await waitLocalSoftwareTask(accepted.task.id,button);toast('本机 Software 已重新配置');await refresh()}catch(e){toast(e.message)}finally{setActionButtonBusy(button,false)}}

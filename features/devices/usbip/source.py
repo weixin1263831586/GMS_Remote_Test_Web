@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from foundation.networking import parse_host_address, split_host_port
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_connection import open_ssh_connection
 
 from ..physical_identity import resolve_physical_device_identity
 from ..usb import (
@@ -46,10 +46,7 @@ def is_windows_host(ssh_manager, ssh) -> bool:
 def create_source_ssh(hostname: str, username: str, password: str, port: int = 22):
     """Open an SSH connection to a source host with strict host-key policy."""
     try:
-        import paramiko
-        ssh = paramiko.SSHClient()
-        configure_strict_host_keys(ssh)
-        ssh.connect(
+        ssh = open_ssh_connection(
             hostname=hostname,
             port=port,
             username=username,

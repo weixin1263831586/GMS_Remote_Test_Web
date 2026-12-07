@@ -1,15 +1,15 @@
 """Durable schedule, scan claims, and before/after change records."""
 
 import json
-import sqlite3
 from contextlib import ExitStack, closing, contextmanager
 from datetime import timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from foundation.database import ensure_schema
+from foundation.database import ensure_schema, open_sqlite, open_write_sqlite
 from foundation.error_model import ApiError
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
 from foundation.timestamps import as_utc, parse_utc, utc_iso
 
 from .models import RadarConfig, next_scan, utc_now
@@ -24,6 +24,24 @@ MAX_CHANGES_PER_RUN = 2000
 RETAINED_RUNS = 200
 RETAINED_DAYS = 62
 MAX_PERIOD_CHANGES = 20000
+
+_SCAN_TRANSITION_TABLE = {'running': {'completed', 'partial', 'failed', 'interrupted'}}
+# Radar scans report page counts, not a percent, so the contract declares no
+# progress field; partial results are their own phase rather than a success.
+RADAR_SCAN = register_task_kind(TaskKindContract(
+    kind='radar_scan',
+    transitions=_SCAN_TRANSITION_TABLE,
+    phases={
+        'running': TaskPhase.RUNNING,
+        'completed': TaskPhase.SUCCEEDED,
+        'partial': TaskPhase.PARTIAL,
+        'failed': TaskPhase.FAILED,
+        'interrupted': TaskPhase.FAILED,
+    },
+    terminal=frozenset({'completed', 'partial', 'failed', 'interrupted'}),
+    resumable=frozenset({'running'}),
+    cancellable=frozenset({'running'}),
+))
 
 SCHEMA = '''
     BEGIN IMMEDIATE;
@@ -64,8 +82,7 @@ class RadarStore:
     @contextmanager
     def connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path, timeout=30)
-        conn.row_factory = sqlite3.Row
+        conn = open_write_sqlite(self.path)
         try:
             ensure_schema(conn, self.path, self._initialize)
             yield conn
@@ -73,7 +90,7 @@ class RadarStore:
             conn.close()
 
     def _initialize_for_reader(self, _reader):
-        with closing(sqlite3.connect(self.path, timeout=30)) as writer:
+        with closing(open_write_sqlite(self.path)) as writer:
             self._initialize(writer)
 
     @contextmanager
@@ -81,9 +98,7 @@ class RadarStore:
         if not self.path.exists():
             with self.connect():
                 pass
-        uri = self.path.resolve().as_uri() + '?mode=ro'
-        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as reader:
-            reader.row_factory = sqlite3.Row
+        with closing(open_sqlite(self.path, readonly=True)) as reader:
             ensure_schema(reader, self.path, self._initialize_for_reader)
             yield reader
 
@@ -143,6 +158,8 @@ class RadarStore:
                 raise ApiError.not_found('扫描记录不存在')
             if row['status'] != 'running':
                 return
+            if not validate_transition("radar_scan", row['status'], status):
+                raise ValueError(f'Invalid radar scan status: {status}')
             if len(changes) > MAX_CHANGES_PER_RUN:
                 # 真实总量保留在 summary（邮件与统计以此为准），明细只落前 N 条。
                 summary = {**summary, 'changes_truncated': len(changes) - MAX_CHANGES_PER_RUN}

@@ -52,7 +52,9 @@ def test_callback_throttles_intermediate_writes_but_flushes_completion(download_
     store, orchestrator = download_run
     store.claim_run("ats_download", orchestrator.claim_owner)
     clock = iter([0, 0.1, 2.1, 2.2])
-    monkeypatch.setattr("features.automation.artifacts.time.monotonic", lambda: next(clock))
+    # Replace only this module’s clock; patching time.monotonic itself also
+    # changes the shared SQLite deadline and every other clock in the process.
+    monkeypatch.setattr("features.automation.artifacts.time", SimpleNamespace(monotonic=lambda: next(clock)))
     report = artifact_progress_callback(store, "ats_download", orchestrator.claim_owner)
     report(counters(0))
     report(counters(10))
@@ -64,8 +66,10 @@ def test_callback_throttles_intermediate_writes_but_flushes_completion(download_
 
 
 @pytest.mark.parametrize("lose_claim", [False, True])
-def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(download_run, lose_claim):
+@pytest.mark.parametrize("done", [10, 100])
+def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(download_run, lose_claim, done, monkeypatch):
     store, orchestrator = download_run
+    monkeypatch.setattr("features.automation.artifacts.time", SimpleNamespace(monotonic=lambda: 0.0))
 
     def resolve(run, *, on_progress):
         on_progress(counters(0))
@@ -75,7 +79,7 @@ def test_cancel_or_claim_loss_stops_progress_without_overwriting_new_state(downl
         else:
             store.update_run_if_status(run["id"], "artifact_fetching", status="cancelled")
         with pytest.raises(RuntimeError, match="cancelled or claim lost"):
-            on_progress(counters(100))
+            on_progress(counters(done))
         return {"success": False, "error": "cancelled or claim lost"}
 
     orchestrator.executor.resolve_firmware_share = resolve

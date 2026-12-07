@@ -4,7 +4,6 @@ SSH管理器 - 同步SSH操作
 import asyncio
 import logging
 import os
-import queue
 import time
 from contextlib import asynccontextmanager, contextmanager
 from contextlib import suppress as contextlib_suppress
@@ -16,8 +15,9 @@ from foundation.command_result import CommandResult
 from foundation.config import get_ubuntu_user
 from foundation.networking import split_host_port
 from foundation.ssh import SSHD_INSTALL_GUIDE
+from foundation.ssh_connection import acquire_ssh_async, open_ssh_connection
 from foundation.ssh_executor import ssh_executor
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_pool import SSHConnectionPool, close_ssh, connection_pool_key
 
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ class SSHManager:
 
     def __init__(self, pool_size: int = 5):
         """初始化指定容量的连接池。"""
-        self.pool: queue.Queue = queue.Queue(maxsize=pool_size)
+        self.pool = SSHConnectionPool(capacity=max(64, pool_size), per_target=pool_size)
 
     def _load_ssh_key(self, key_path: str) -> paramiko.PKey | None:
         """尝试按多种密钥类型加载 SSH 私钥。"""
@@ -91,57 +91,63 @@ class SSHManager:
         ssh = None
         try:
             host, port, username = _connection_identity(config)
-            ssh = paramiko.SSHClient()
-            configure_strict_host_keys(ssh)
             password = config.get('password') or config.get('ubuntu_pswd', '')
+            timeout = int(config.get('connect_timeout') or config.get('timeout') or 10)
 
+            pool_key = connection_pool_key(host, port, username, config)
             if config.get('use_key_auth', False):
-                key = self._load_ssh_key(config.get('private_key_path', '~/.ssh/id_rsa'))
+                key_path = config.get('private_key_path', '~/.ssh/id_rsa')
+                key = self._load_ssh_key(key_path)
                 if key:
-                    ssh.connect(
+                    ssh = open_ssh_connection(
                         host,
                         port=port,
                         username=username,
                         pkey=key,
-                        timeout=10
+                        allow_agent=False,
+                        look_for_keys=False,
+                        timeout=timeout
                     )
                 else:
-                    # 安装目录可能从另一台机器恢复，导致 runtime 配置仍指向
-                    # 已不存在的专用密钥。use_key_auth 表示使用密钥认证，不应
-                    # 因单个显式路径失效而禁止 Paramiko 的标准 Agent/default-key
-                    # 发现；否则本机已有可用 ~/.ssh/id_rsa 也会被误报为 SSH 失败。
+                    try:
+                        os.lstat(os.path.expanduser(key_path))
+                    except FileNotFoundError:
+                        if pool_key is not None:
+                            raise paramiko.SSHException("Configured SSH private key changed while loading") from None
+                    else:
+                        raise paramiko.SSHException("Configured SSH private key could not be loaded")
+                    pool_key = None
                     logger.warning(
                         "[SSH] Configured private key is unavailable; "
                         "trying SSH agent and default key files"
                     )
-                    ssh.connect(
+                    ssh = open_ssh_connection(
                         host,
                         port=port,
                         username=username,
-                        timeout=10,
-                        banner_timeout=10,
-                        auth_timeout=10,
+                        timeout=timeout,
+                        banner_timeout=timeout,
+                        auth_timeout=timeout,
                         allow_agent=True,
                         look_for_keys=True,
                     )
             else:
                 if not password:
                     logger.error("[SSH] No SSH password configured")
-                    ssh.close()
                     return None
-                ssh.connect(
+                ssh = open_ssh_connection(
                     host,
                     port=port,
                     username=username,
                     password=password,
-                    timeout=10,
-                    banner_timeout=10,
-                    auth_timeout=10
+                    timeout=timeout,
+                    banner_timeout=timeout,
+                    auth_timeout=timeout
                 )
 
             logger.info(f"[SSH] Connected to {host}")
             # 保存目标身份，防止跨主机复用连接。
-            ssh._gms_pool_identity = (str(host), str(port), str(username))
+            ssh._gms_pool_key = pool_key if pool_key == connection_pool_key(host, port, username, config) else None
             return ssh
 
         except Exception as e:
@@ -153,79 +159,61 @@ class SSHManager:
                 raise
             return None
 
-    def get_connection(self, config: dict) -> paramiko.SSHClient | None:
-        """从连接池获取健康连接，必要时新建。"""
+    @staticmethod
+    def _healthy(ssh, probe_command):
+        if not probe_command:
+            transport = ssh.get_transport()
+            return bool(transport and transport.is_active() and transport.is_authenticated())
+        channel = None
         try:
-            requested_host, requested_port, username = _connection_identity(config)
+            _stdin, stdout, _stderr = ssh.exec_command(probe_command, timeout=2)
+            channel = stdout.channel
+            channel.settimeout(2.0)
+            deadline = time.monotonic() + 3.0
+            while not channel.exit_status_ready():
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.05)
+            return channel.recv_exit_status() == 0
+        except Exception:
+            return False
+        finally:
+            if channel is not None:
+                with contextlib_suppress(Exception):
+                    channel.close()
+
+    def get_connection(self, config: dict) -> paramiko.SSHClient | None:
+        """Check out one authorized, credential-versioned SSH lease."""
+        try:
+            config = dict(config)
+            host, port, username = _connection_identity(config)
+            key = connection_pool_key(host, port, username, config)
         except (TypeError, ValueError):
             logger.warning("[SSH] Invalid connection identity")
             return None
-        requested_identity = (requested_host, str(requested_port), username)
+        probe = config.get("health_probe", "true")
+        return self.pool.checkout(key, lambda: self.create_connection(config),
+                                  lambda client: (self._healthy(client, probe)
+                                                  and key == connection_pool_key(host, port, username, config)),
+                                  target=(host, port, username))
 
-        # 尝试从池中获取有效连接，最多尝试 pool_size 次防止无限循环
-        max_attempts = self.pool.maxsize
-        for attempt in range(max_attempts):
-            try:
-                ssh = self.pool.get_nowait()
-                if getattr(ssh, '_gms_pool_identity', None) != requested_identity:
-                    logger.debug("[SSH] Discarding pooled connection for a different destination")
-                    try:
-                        ssh.close()
-                    except Exception:
-                        pass
-                    continue
-                # 测试连接是否仍然有效（轻量级检查，登记的 connection-health
-                # 原语：手工管理 channel 超时，不走 SSHExecutor，因为
-                # paramiko 的 recv_exit_status() 是不带超时的
-                # status_event.wait()，channel settimeout 约束不到它——
-                # 远端不回传 exit status 时会无限阻塞整个事件循环。
-                # 按 deadline 轮询 exit_status_ready，超时
-                # 主动关闭 channel 并判定连接已死。
-                # See docs/architecture/adr/0004-ssh-execution-boundary.md.
-                try:
-                    _stdin, stdout, _stderr = ssh.exec_command('true', timeout=2)
-                    channel = stdout.channel
-                    channel.settimeout(2.0)
-                    deadline = time.monotonic() + 3.0
-                    while not channel.exit_status_ready():
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError(
-                                "ssh health check: no exit status within 3s"
-                            )
-                        time.sleep(0.05)
-                    if channel.recv_exit_status() == 0:
-                        # 健康检查占用一条 session。不关闭 channel 时，
-                        # OpenSSH MaxSessions（默认 10）会在几次复用后把
-                        # 这条连接判死，后续命令全部健康检查失败。
-                        with contextlib_suppress(Exception):
-                            channel.close()
-                        logger.debug("[SSH] Reused connection from pool")
-                        return ssh
-                    logger.debug(
-                        f"[SSH] Pool health check exit_code={channel.recv_exit_status()}"
-                    )
-                    with contextlib_suppress(Exception):
-                        channel.close()
-                    with contextlib_suppress(Exception):
-                        ssh.close()
-                except Exception as e:
-                    logger.debug(f"[SSH] Connection {attempt+1}/{max_attempts} is dead: {e}")
-                    try:
-                        ssh.close()
-                    except Exception:
-                        pass
-            except queue.Empty:
-                break
+    def connection_cache_key(self, config: dict) -> tuple | None:
+        """Key cacheable SSH observations by the current credential and trust policy."""
+        try:
+            host, port, username = _connection_identity(config)
+            return connection_pool_key(host, port, username, config)
+        except (TypeError, ValueError):
+            return None
 
-        logger.debug("[SSH] Creating new connection")
-        return self.create_connection(config)
+    def start_pool(self):
+        if self.pool.closed:
+            self.pool = SSHConnectionPool(
+                capacity=self.pool.capacity, per_target=self.pool.per_target, idle_seconds=self.pool.idle_seconds,
+            )
 
     def return_connection(self, ssh: paramiko.SSHClient):
-        """将连接归还连接池，池满时关闭连接。"""
-        try:
-            self.pool.put_nowait(ssh)
-        except queue.Full:
-            ssh.close()
+        origin = getattr(ssh, "_gms_lease_pool", None)
+        (origin if isinstance(origin, SSHConnectionPool) else self.pool).release(ssh)
 
     def execute_command(
         self,
@@ -313,7 +301,10 @@ class SSHManager:
 
         try:
             yield ssh
-        finally:
+        except BaseException:
+            close_ssh(ssh)
+            raise
+        else:
             self.return_connection(ssh)
 
     @contextmanager
@@ -322,17 +313,24 @@ class SSHManager:
         ssh = self.get_connection(config)
         try:
             yield ssh
-        finally:
+        except BaseException:
+            close_ssh(ssh)
+            raise
+        else:
             if ssh is not None:
                 self.return_connection(ssh)
 
     @asynccontextmanager
     async def async_optional_connection(self, config: dict):
         """None-safe connection context without blocking the event loop."""
-        ssh = await asyncio.to_thread(self.get_connection, config)
+        ssh = await acquire_ssh_async(self.get_connection, config)
         try:
             yield ssh
-        finally:
+        except BaseException:
+            if ssh is not None:
+                await asyncio.to_thread(close_ssh, ssh)
+            raise
+        else:
             if ssh is not None:
                 await asyncio.to_thread(self.return_connection, ssh)
 
@@ -348,109 +346,25 @@ ssh_manager = SSHManager()
 
 
 class SSHAsyncManager:
-    """
-    SSH 异步管理器
+    """Async facade over the same exclusive connection leases."""
 
-    特性：
-    - 异步执行 SSH 命令（SSHExecutor.run_async 线程池实现）
-    - 实时流式输出日志（stderr 走 recv_stderr API）
-    - 支持超时控制
-    - 按目标身份缓存的连接管理
-    """
-
-    def __init__(self):
-        """初始化 SSH 异步管理器"""
-        # SSH connections are identity-scoped; a host-only key could reuse an
-        # authenticated session for the wrong user.
-        self.connections: dict[tuple[str, int, str], paramiko.SSHClient] = {}
-        self._lock = asyncio.Lock()
-
-    async def connect(
-        self,
-        host: str,
-        username: str,
-        password: str,
-        port: int | None = None,
-        timeout: int = 10
-    ) -> paramiko.SSHClient:
-        """在线程中建立 SSH 连接并按目标身份缓存。"""
-        host, port = _connection_target(host, port)
-        connection_key = (host, port, username)
-        async with self._lock:
-            if connection_key in self.connections:
-                try:
-                    transport = self.connections[connection_key].get_transport()
-                    if transport and transport.is_active():
-                        logger.debug(f"[SSH] Reusing existing connection to {host}")
-                        return self.connections[connection_key]
-                except Exception:
-                    pass
-                stale = self.connections.pop(connection_key)
-                with contextlib_suppress(Exception):
-                    stale.close()
-
-            logger.info(f"[SSH] Connecting to {host}...")
-
-            def _connect():
-                ssh = paramiko.SSHClient()
-                try:
-                    configure_strict_host_keys(ssh)
-                    ssh.connect(
-                        hostname=host,
-                        username=username,
-                        password=password,
-                        port=port,
-                        timeout=timeout,
-                        look_for_keys=False,
-                        allow_agent=False,
-                    )
-                except Exception:
-                    with contextlib_suppress(Exception):
-                        ssh.close()
-                    raise
-                return ssh
-
-            try:
-                ssh = await asyncio.to_thread(_connect)
-                self.connections[connection_key] = ssh
-                logger.info(f"[SSH] Connected to {host}")
-                return ssh
-            except Exception as e:
-                logger.error(f"[SSH] Failed to connect to {host}: {e}")
-                raise
+    def __init__(self, manager=None):
+        self.manager = manager if manager is not None else ssh_manager
 
     async def execute_command_simple(
-        self,
-        host: str,
-        username: str,
-        password: str,
-        command: str,
-        timeout: int = 30
+        self, host: str, username: str, password: str, command: str,
+        timeout: int = 30,
     ) -> CommandResult:
-        """执行非流式 SSH 命令，统一返回 :class:`CommandResult`。"""
-        ssh = await self.connect(host, username, password, timeout=timeout)
-        return await ssh_executor.run_async(ssh, command, timeout=timeout)
-
-    def close(self, host: str):
-        """
-        关闭指定主机的连接
-
-        Args:
-            host: 主机地址
-        """
-        hostname, port = split_host_port(host)
-        keys = [key for key in self.connections
-                if key[0] == hostname and (hostname == host or key[1] == port)]
-        for key in keys:
-            client = self.connections.pop(key, None)
-            if client is None:
-                continue
-            try:
-                client.close()
-            except Exception as e:
-                logger.error(f"[SSH] Error closing connection to {host}: {e}")
-        if keys:
-            logger.info(f"[SSH] Closed {len(keys)} connection(s) to {host}")
+        config = {
+            "host": host, "username": username, "password": password,
+            "connect_timeout": timeout,
+            "authorization_scope": "machine:windows-source",
+            "health_probe": None,
+        }
+        async with self.manager.async_optional_connection(config) as ssh:
+            if ssh is None:
+                return CommandResult(code=-1, stderr="SSH connection failed")
+            return await ssh_executor.run_async(ssh, command, timeout=timeout)
 
 
 ssh_async_manager = SSHAsyncManager()

@@ -2,6 +2,7 @@
         const kbState = {
             initialized: false,
             initPromise: null,
+            initSignal: null,
             policyImport: false,
             uploadDropBound: false,
             spaces: [],
@@ -32,33 +33,37 @@
             docsRequestGeneration: 0,
         };
 
-        function kbApiData(result) {
-            if (result && result.success === false) throw new Error(result.error || '请求失败');
-            return result && result.data !== undefined ? result.data : result;
-        }
-
-        async function kbFetch(url, options, retried = false) {
-            const response = await fetch(url, {credentials: 'same-origin', ...(options || {})});
-            const result = await response.json().catch(() => ({}));
-            if (!retried && (url.startsWith('/api/knowledge/external/') || ((url === '/api/knowledge/upload' || url.endsWith('/versions/upload')) && kbState.policyImport)) && response.status === 403 && result.detail?.elevation_required && typeof window.requestElevatedAccess === 'function') {
-                if (await window.requestElevatedAccess('管理外部知识源')) return kbFetch(url, options, true);
-                throw new Error('已取消管理员验证');
-            }
-            if (!response.ok || result.success === false) {
-                if (response.status === 403 && url.startsWith('/api/knowledge/external/')) {
-                    throw new Error('外部知识源管理需要管理员授权');
+        async function kbFetch(url, {promptElevation = true, ...options} = {}, transport) {
+            const needsElevation = url.startsWith('/api/knowledge/external/')
+                || ((url === '/api/knowledge/upload' || url.endsWith('/versions/upload')) && kbState.policyImport);
+            try {
+                const result = await window.GmsApi.requestJson(url, {
+                    credentials: 'same-origin', ...options, transport,
+                    elevation: needsElevation && promptElevation ? '管理外部知识源' : undefined,
+                });
+                return result?.data !== undefined ? result.data : result;
+            } catch (error) {
+                if (error.elevationDeclined) error.message = '已取消管理员验证';
+                else if (error.status === 403 && url.startsWith('/api/knowledge/external/')) {
+                    error.message = '外部知识源管理需要管理员授权';
                 }
-                throw new Error(result.error || result.message || result.detail?.message || `HTTP ${response.status}`);
+                throw error;
             }
-            return kbApiData(result);
         }
 
-        function kbEsc(text) {
-            return String(text == null ? '' : text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        let kbSearchTimer = null;
+        const kbDocsScope = window.gmsCreateRequestScope();
+
+        function kbCancelSearch() {
+            clearTimeout(kbSearchTimer);
+            kbSearchTimer = null;
+            kbDocsScope.cancel('search');
         }
 
         async function initNotesPage() {
-            if (kbState.initialized) return kbState.initPromise;
+            window.GmsPageLifecycle.onDispose('notes', kbCancelPendingDocument);
+            window.GmsPageLifecycle.onDispose('notes', kbCancelSearch);
+            if (kbState.initialized) return kbInitializeData();
             kbState.initialized = true;
             const content = document.getElementById('kb-doc-content');
             const title = document.getElementById('kb-doc-title');
@@ -68,14 +73,40 @@
             window.addEventListener('beforeunload', event => {
                 if (kbState.editing && kbState.dirty) { event.preventDefault(); event.returnValue = ''; }
             });
+            const more = document.querySelector('[data-kb-more-menu]');
             document.querySelector('[data-kb-info-toggle]')?.addEventListener('click', () => {
                 const info = document.getElementById('kb-side-info');
                 if (info) kbSetDetailsExpanded(info.hidden);
             });
+            more?.addEventListener('click', event => {
+                if (event.target.closest('button, a')) more.open = false;
+            });
+            document.addEventListener('click', event => {
+                if (more?.open && !more.contains(event.target)) more.open = false;
+            });
+            more?.addEventListener('keydown', event => {
+                if (event.key === 'Escape' && more.open) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    more.open = false;
+                    more.querySelector('summary')?.focus();
+                }
+            });
             kbBindTreeActions();
             kbInitExternalSources();
-            kbState.initPromise = kbRefreshAll();
-            return kbState.initPromise;
+            return kbInitializeData();
+        }
+
+        function kbInitializeData() {
+            const signal = window.GmsPageLifecycle.signalFor('notes');
+            if (kbState.initPromise && !kbState.initSignal?.aborted) return kbState.initPromise;
+            kbState.initSignal = signal;
+            const pending = kbRefreshAll(signal);
+            kbState.initPromise = pending;
+            pending.catch(() => {
+                if (kbState.initPromise === pending) kbState.initPromise = null;
+            });
+            return pending;
         }
 
 
@@ -269,12 +300,14 @@
                     + (known ? '；已解析 ' + done + '/' + total + ' 个文档事件' : '');
                 return {scan, source, locked, scanning, label, title};
             }
-            async function load() {
-                const [data, partnerIndex, partnerScan] = await Promise.all([
-                    kbFetch(api),
-                    kbFetch(partnerApi + '/requirements/coverage', {cache: 'no-store'}).catch(() => null),
-                    kbFetch(partnerApi + '/scan/status', {cache: 'no-store'}).catch(() => null)
+            async function load({signal, promptElevation = true} = {}) {
+                const options = {cache: 'no-store', signal, promptElevation};
+                const data = await kbFetch(api, options);
+                const [partnerIndex, partnerScan] = await Promise.all([
+                    kbFetch(partnerApi + '/requirements/coverage', options).catch(() => null),
+                    kbFetch(partnerApi + '/scan/status', options).catch(() => null)
                 ]);
+                window.GmsApi.requireActiveRequest(signal);
                 const table = document.createElement('table');
                 table.className = 'list-table kb-source-table';
                 const columns = ['知识源名称', '网址', '版本', '索引条目', '状态', '操作'];
@@ -362,7 +395,7 @@
                 const panelCoverage = partnerIndex?.selector_coverage;
                 const latest = partnerIndex?.latest_scan;
                 const indexed = partnerIndex?.index_consistent === true;
-                partnerNeedsPoll = Boolean(partnerLocked) || !scanStatus;
+                partnerNeedsPoll = Boolean(partnerLocked) || (partnerIndex !== null && !scanStatus);
                 const failed = ['failed', 'interrupted', 'partial'].includes(latest?.state)
                     || ['failed', 'interrupted', 'partial'].includes(sourceProgress?.state)
                     || (!scan?.running && !sourceProgress && ['failed', 'interrupted', 'partial'].includes(scan?.state));
@@ -413,9 +446,12 @@
                 partnerPoll = setTimeout(async () => {
                     if (!panel.hidden && page.getClientRects().length && !busy) {
                         busy = true;
+                        const signal = AbortSignal.any([
+                            window.GmsPageLifecycle.signalFor('notes'), AbortSignal.timeout(10000)
+                        ]);
                         try {
                             const response = await kbFetch(partnerApi + '/scan/status',
-                                {cache: 'no-store', signal: AbortSignal.timeout(10000)});
+                                {cache: 'no-store', signal, promptElevation: false});
                             const current = partnerScanState(response?.status);
                             const row = list.querySelector('[data-kb-source="gms_requirements"]');
                             if (current.scanning && row) {
@@ -426,11 +462,14 @@
                             } else {
                                 // Refresh the published coverage and unlock the row
                                 // only after the status endpoint confirms completion.
-                                await load();
+                                await load({signal, promptElevation: false});
                             }
-                        } catch (_) {
+                        } catch (error) {
+                            if (error.status === 401 || error.status === 403) partnerNeedsPoll = false;
                             const cell = list.querySelector('[data-kb-source="gms_requirements"]')?.cells[4];
-                            if (cell) cell.title = cell.textContent + '；状态获取失败，正在重试';
+                            if (cell && !isApiRequestCancelled(error, signal)) {
+                                cell.title = cell.textContent + (partnerNeedsPoll ? '；状态获取失败，正在重试' : '；请重新授权后刷新');
+                            }
                         } finally { busy = false; }
                     }
                     schedulePartnerPoll();
@@ -443,11 +482,18 @@
                 refreshButton.disabled = true;
                 submitButton.disabled = true;
                 panel.setAttribute('aria-busy', 'true');
+                const signal = window.GmsPageLifecycle.signalFor('notes');
                 try {
+                    if (state.authRequired && !state.elevated && state.currentUser?.role !== 'admin') {
+                        if (!await window.requestElevatedAccess('管理外部知识源')) {
+                            throw new Error('已取消管理员验证');
+                        }
+                    }
+                    window.GmsApi.requireActiveRequest(signal);
                     await action();
-                    await load();
+                    await load({signal});
                 } catch (error) {
-                    showToast(error.message, 'warning');
+                    if (!isApiRequestCancelled(error, signal)) showToast(error.message, 'warning');
                 } finally {
                     busy = false;
                     setActionButtonBusy(trigger, false);
@@ -506,20 +552,22 @@
                     tab.classList.toggle('active', active);
                     tab.setAttribute('aria-selected', String(active));
                 }
-                try { sessionStorage.setItem('gms_knowledge_view', selected); } catch (_error) {}
+                try { window.gmsPrivateSessionStorage.setItem('gms_knowledge_view', selected); } catch (_error) {}
                 if (external) run(async () => {});
             }
             for (const tab of tabs) {
                 tab.addEventListener('click', () => switchView(tab.dataset.kbView));
             }
             let saved = 'personal';
-            try { saved = sessionStorage.getItem('gms_knowledge_view'); } catch (_error) {}
+            try { saved = window.gmsPrivateSessionStorage.getItem('gms_knowledge_view'); } catch (_error) {}
             switchView(saved === 'external' && state.elevated ? 'external' : 'personal');
         }
 
-        async function kbRefreshAll() {
-            await kbLoadSpaces();
-            await Promise.all([kbLoadTree(), kbLoadDocs()]);
+        async function kbRefreshAll(signal = window.GmsPageLifecycle.signalFor('notes')) {
+            await kbLoadSpaces(signal);
+            signal?.throwIfAborted();
+            await Promise.all([kbLoadTree(signal), kbLoadDocs(signal)]);
+            signal?.throwIfAborted();
         }
 
         function kbCanManageSpace() {
@@ -580,30 +628,48 @@
             kbSyncNavSelection();
         }
 
-        async function kbLoadSpaces() {
+        async function kbLoadSpaces(signal = window.GmsPageLifecycle.signalFor('notes')) {
             const generation = ++kbState.spacesRequestGeneration;
-            const data = await kbFetch('/api/knowledge/spaces');
+            const data = await kbFetch('/api/knowledge/spaces', {signal});
+            signal?.throwIfAborted();
             if (generation !== kbState.spacesRequestGeneration) return;
             kbState.spaces = data.spaces || [];
             if (!kbState.spaces.find(s => s.space_id === kbState.currentSpace)) kbState.currentSpace = kbState.spaces[0]?.space_id || '';
             const box = document.getElementById('kb-space-list');
             if (!box) return;
             box.innerHTML = kbState.spaces.map(sp => `
-                <button class="btn-xs kb-nav-button${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${kbEsc(sp.space_id)}">
-                    <span class="kb-nav-label" title="${kbEsc(sp.name)}">${kbEsc(sp.name)}</span><span class="kb-nav-count">(${sp.doc_count || 0})</span>
-                </button>
+                <div class="kb-space-row ui-sidebar-row">
+                    <button class="btn-xs kb-nav-button ui-sidebar-entry${sp.space_id === kbState.currentSpace ? ' is-selected' : ''}" data-click="kbSelectSpace" data-a0="${escapeHtml(sp.space_id)}">
+                        <span class="kb-nav-label ui-sidebar-label" title="${escapeHtml(sp.name)}">${escapeHtml(sp.name)}</span><span class="kb-nav-count">(${Number(sp.doc_count) || 0})</span>
+                    </button>
+                    <button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-click="kbDeleteSpace" data-a0="${escapeHtml(sp.space_id)}" aria-label="${kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库：' + escapeHtml(sp.name)}" title="${kbCanDeleteSpace(sp) ? (kbIsPublicSpace(sp) ? '清空公共知识库' : '删除知识库') : '无删除权限：公共知识库仅管理员可修改'}"${kbCanDeleteSpace(sp) ? '' : ' disabled'}><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>
+                </div>
             `).join('');
             kbSyncNavSelection();
         }
 
-        async function kbLoadTree() {
+        async function kbLoadTree(signal = window.GmsPageLifecycle.signalFor('notes')) {
             const space = kbState.currentSpace;
             const requestGeneration = ++kbState.treeRequestGeneration;
-            const data = space ? await kbFetch('/api/knowledge/tree?space_id=' + encodeURIComponent(space)) : {nodes: []};
+            const data = space ? await kbFetch('/api/knowledge/tree?space_id=' + encodeURIComponent(space), {signal}) : {nodes: []};
+            signal?.throwIfAborted();
             if (requestGeneration !== kbState.treeRequestGeneration || space !== kbState.currentSpace) return;
             kbState.treeSpace = space;
             kbState.nodes = data.nodes || [];
             kbRenderTree();
+        }
+
+        function kbDocumentName(doc) {
+            return doc.source_file || doc.title || '无标题';
+        }
+
+        function kbDocumentNameMarkup(doc) {
+            const name = kbDocumentName(doc);
+            const suffix = doc.source_file && name.match(/\.[^./\\\s]+$/u);
+            if (!suffix || suffix.index === 0) return escapeHtml(name);
+            return '<span class="kb-file-name"><span class="kb-file-stem">'
+                + escapeHtml(name.slice(0, suffix.index)) + '</span><span class="kb-file-suffix">'
+                + escapeHtml(suffix[0]) + '</span></span>';
         }
 
         function kbRenderTree() {
@@ -631,9 +697,10 @@
             const collator = new Intl.Collator('zh-CN', {numeric:true, sensitivity:'base'});
             const compare = (a, b) => {
                 if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
-                const delta = field === 'name' ? collator.compare(a.title, b.title)
+                const nameOrder = collator.compare(kbDocumentName(a), kbDocumentName(b));
+                const delta = field === 'name' ? nameOrder
                     : (Date.parse(a[field + '_at']) || 0) - (Date.parse(b[field + '_at']) || 0);
-                return (direction === 'desc' ? -delta : delta) || collator.compare(a.title, b.title) || a.node_id.localeCompare(b.node_id);
+                return (direction === 'desc' ? -delta : delta) || nameOrder || a.node_id.localeCompare(b.node_id);
             };
             function render(pid, depth) {
                 const siblings = children[pid] || [];
@@ -642,25 +709,25 @@
                     const isDoc = n.type === 'doc';
                     const active = (isDoc && n.doc_id === kbState.currentDocId) || (!isDoc && n.node_id === kbState.currentParent);
                     const click = isDoc ? 'kbOpenDoc' : 'kbSelectFolder';
-                    const clickArg = isDoc ? kbEsc(n.doc_id) : kbEsc(n.node_id);
-                    const id = kbEsc(n.node_id);
+                    const clickArg = isDoc ? escapeHtml(n.doc_id) : escapeHtml(n.node_id);
+                    const id = escapeHtml(n.node_id);
                     const expanded = !kbState.collapsedFolders.has(n.node_id);
                     return `
                         <div class="kb-tree-node">
-                            <div class="kb-tree-row" data-kb-node="${id}" style="--kb-indent:${Math.min(depth * 14, 56)}px">
-                                ${isDoc ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense kb-folder-toggle" data-kb-toggle="${id}" aria-expanded="${expanded}" aria-controls="kb-children-${id}" aria-label="${expanded ? '折叠' : '展开'}目录：${kbEsc(n.title)}"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg></button>`}
-                                <button type="button" class="btn-xs kb-nav-button kb-nav-node${active ? ' is-selected' : ''}" draggable="${canManage && field === 'manual'}" data-click="${click}" data-a0="${clickArg}">
-                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label" title="${kbEsc(n.title)}">${kbEsc(n.title)}</span>
+                            <div class="kb-tree-row ui-sidebar-row" data-kb-node="${id}" style="--kb-indent:${Math.min(depth * 14, 56)}px">
+                                ${isDoc ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense kb-folder-toggle" data-kb-toggle="${id}" aria-expanded="${expanded}" aria-controls="kb-children-${id}" aria-label="${expanded ? '折叠' : '展开'}目录：${escapeHtml(n.title)}"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#play"></use></svg></button>`}
+                                <button type="button" class="btn-xs kb-nav-button ui-sidebar-entry kb-nav-node${active ? ' is-selected' : ''}" draggable="${canManage && field === 'manual'}" data-click="${click}" data-a0="${clickArg}">
+                                    <span aria-hidden="true">${isDoc ? '📄' : '📁'}</span><span class="kb-nav-label ui-sidebar-label" title="${escapeHtml(kbDocumentName(n))}">${kbDocumentNameMarkup(n)}</span>
                                     ${isDoc ? '' : `<span class="kb-nav-count" title="含子目录的文档总数">(${countDocs(n.node_id)})</span>`}
                                 </button>
-                                ${isDoc || !canManage ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-kb-delete="${id}" aria-label="删除目录：${kbEsc(n.title)}" title="删除目录"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>`}
+                                ${isDoc || !canManage ? '' : `<button type="button" class="btn-xs ui-icon-button ui-icon-button--dense btn-danger-quiet kb-folder-delete" data-kb-delete="${id}" aria-label="删除目录：${escapeHtml(n.title)}" title="删除目录"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#trash"></use></svg></button>`}
                             </div>
                             ${isDoc ? '' : `<div id="kb-children-${id}" class="kb-tree-children"${expanded ? '' : ' hidden'}>${render(n.node_id, depth + 1)}</div>`}
                         </div>
                     `;
                 }).join('');
             }
-            tree.innerHTML = `<button class="btn-xs kb-nav-button${kbState.currentParent ? '' : ' is-selected'}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="ui-empty-state ui-empty-state--compact" data-ui-type-size="body">暂无目录</div>');
+            tree.innerHTML = `<button class="btn-xs kb-nav-button ui-sidebar-entry${kbState.currentParent ? '' : ' is-selected'}" data-click="kbSelectFolder" data-a0="">全部文档</button>` + (render('', 0) || '<div class="ui-empty-state ui-sidebar-empty" data-ui-type-size="body">暂无目录</div>');
             tree.scrollTop = scroll;
             kbSyncNavSelection();
         }
@@ -783,7 +850,16 @@
             });
         }
 
-        async function kbLoadDocs() {
+        async function kbLoadDocs(parentSignal = window.GmsPageLifecycle.signalFor('notes')) {
+            clearTimeout(kbSearchTimer);
+            kbSearchTimer = null;
+            const signal = kbDocsScope.begin('search', parentSignal);
+            try { return await kbLoadDocsRequest(signal); }
+            finally { kbDocsScope.finish('search', signal); }
+        }
+
+        async function kbLoadDocsRequest(signal) {
+            signal.throwIfAborted();
             const box = document.getElementById('kb-doc-list');
             const requestGeneration = ++kbState.docsRequestGeneration;
             const tree = document.getElementById('kb-tree');
@@ -794,12 +870,9 @@
                 kbState.docsLoaded = false;
                 box?.replaceChildren();
                 box?.removeAttribute('aria-busy');
-                setActionButtonBusy(document.querySelector('#page-notes [data-click="kbSearch"]'), false);
                 return;
             }
             const hadRenderedDocs = kbState.docsLoaded;
-            const searchButton = document.querySelector('#page-notes [data-click="kbSearch"]');
-            setActionButtonBusy(searchButton, true, '搜索中');
             if (box) {
                 box.setAttribute('aria-busy', 'true');
                 if (!hadRenderedDocs) {
@@ -809,31 +882,82 @@
             const params = new URLSearchParams({q});
             const url = '/api/knowledge/search?' + params.toString();
             try {
-                const data = await kbFetch(url);
+                const data = await kbFetch(url, {signal});
+                signal?.throwIfAborted();
                 if (requestGeneration !== kbState.docsRequestGeneration) return;
                 const docs = data.docs || data.items || [];
                 if (!box) return;
                 if (!docs.length) {
-                    box.innerHTML = '<div class="ui-empty-state">暂无文档</div>';
+                    box.innerHTML = '<div class="ui-empty-state ui-sidebar-empty">暂无文档</div>';
                     kbState.docsLoaded = true;
                     return;
                 }
                 box.innerHTML = docs.map(doc => `
-                    <button type="button" class="btn-xs kb-nav-button kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${kbEsc(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${kbEsc(doc.doc_id)}">
-                        <span aria-hidden="true">📄</span><span class="kb-nav-label" title="${kbEsc(doc.title || '无标题')}">${kbEsc(doc.title || '无标题')}</span>
+                    <button type="button" class="btn-xs kb-nav-button ui-sidebar-entry kb-nav-node${doc.doc_id === kbState.currentDocId ? ' is-selected' : ''}" data-doc-id="${escapeHtml(doc.doc_id)}" data-click="kbOpenDoc" data-a0="${escapeHtml(doc.doc_id)}">
+                        <span aria-hidden="true">📄</span><span class="kb-nav-label ui-sidebar-label" title="${escapeHtml(kbDocumentName(doc))}">${kbDocumentNameMarkup(doc)}</span>
                     </button>
                 `).join('');
                 kbState.docsLoaded = true;
                 kbSyncNavSelection();
             } catch (error) {
+                if (isApiRequestCancelled(error, signal)) throw error;
                 if (requestGeneration !== kbState.docsRequestGeneration) return;
                 if (hadRenderedDocs) showToast('文档列表刷新失败: ' + error.message, 'error');
-                else if (box) box.innerHTML = `<div class="ui-empty-state is-error">加载失败: ${kbEsc(error.message)}</div>`;
+                else if (box) box.innerHTML = `<div class="ui-empty-state is-error">加载失败: ${escapeHtml(error.message)}</div>`;
             } finally {
                 if (requestGeneration === kbState.docsRequestGeneration) {
                     box?.setAttribute('aria-busy', 'false');
-                    setActionButtonBusy(searchButton, false);
                 }
+            }
+        }
+
+        function kbIsPublicSpace(space) {
+            return space?.space_id === 'public_knowledge' || space?.visibility === 'public';
+        }
+
+        function kbCanDeleteSpace(space) {
+            return Boolean(space && (kbIsPublicSpace(space)
+                ? space.can_manage === true : space.can_manage !== false));
+        }
+
+        async function kbDeleteSpace(spaceId) {
+            const space = kbState.spaces.find(item => item.space_id === spaceId);
+            if (!kbCanDeleteSpace(space) || kbState.treeBusy || kbState.saving || kbState.uploadBusy || kbState.pendingDoc) return;
+            const selected = kbState.currentSpace === spaceId;
+            const shared = kbIsPublicSpace(space);
+            kbState.treeBusy = true;
+            try {
+                if (selected && !await kbConfirmDiscard()) return;
+                const action = shared ? '清空公共知识库' : '删除知识库';
+                const warning = shared
+                    ? '确定清空公共知识库？所有用户将无法再访问其中的内容，系统公共知识库入口会保留。'
+                    : '确定删除知识库「' + space.name + '」？';
+                if (!await showConfirmDialog(action, warning + '\n将同时删除其中的所有目录、文档（当前 ' + (Number(space.doc_count) || 0) + ' 篇）、附件和历史版本。\n此操作不可恢复。')) return;
+                if (!kbCanDeleteSpace(kbState.spaces.find(item => item.space_id === spaceId)) ||
+                    kbState.saving || kbState.uploadBusy || kbState.pendingDoc) return;
+                await kbFetch('/api/knowledge/spaces/' + encodeURIComponent(spaceId), {method:'DELETE'});
+                if (shared) space.doc_count = 0;
+                else kbState.spaces = kbState.spaces.filter(item => item.space_id !== spaceId);
+                kbState.renderedDocuments.clear();
+                if (selected) {
+                    kbState.currentSpace = shared ? spaceId : '';
+                    kbState.currentParent = '';
+                    kbState.treeSpace = '';
+                    kbState.treeRequestGeneration++;
+                    kbState.docsRequestGeneration++;
+                    kbState.collapsedFolders.clear();
+                    kbState.nodes = [];
+                    document.getElementById('kb-tree')?.replaceChildren();
+                    document.getElementById('kb-doc-list')?.replaceChildren();
+                    document.getElementById('kb-search-input').value = '';
+                    kbClearEditor();
+                }
+                await kbRefreshAll();
+                showToast(shared ? '公共知识库已清空' : '知识库已删除', 'success');
+            } catch (error) {
+                showToast('删除或刷新知识库失败：' + error.message, 'error');
+            } finally {
+                kbState.treeBusy = false;
             }
         }
 
@@ -859,7 +983,7 @@
             if (nodeId) kbToggleFolder(nodeId, true);
             kbSyncNavSelection();
             if (kbState.treeSpace !== kbState.currentSpace) kbLoadTree();
-            if (document.getElementById('kb-search-input')?.value.trim()) kbLoadDocs();
+            if (document.getElementById('kb-search-input')?.value.trim()) kbSearch();
         }
 
         const KB_IMAGE_TYPES = {'image/png':'png', 'image/jpeg':'jpg', 'image/gif':'gif', 'image/webp':'webp'};
@@ -929,8 +1053,8 @@
             title.hidden = !editing;
             const titleText = root.querySelector('[data-kb-title-text]');
             titleText.hidden = editing;
-            titleText.textContent = shown.title || '';
-            titleText.title = shown.title || '';
+            titleText.innerHTML = doc ? kbDocumentNameMarkup(shown) : '';
+            titleText.title = doc ? kbDocumentName(shown) : '';
             tags.readOnly = !editing;
             tags.value = (doc?.tags || []).join(', ');
             editor.readOnly = !editing;
@@ -948,8 +1072,7 @@
                 empty.textContent = '选择或新建一篇文档。';
                 preview.append(empty);
             }
-            kbRenderOutline(preview, reading, shown.title);
-            root.querySelector('[data-kb-readonly]').hidden = !readonly;
+            kbRenderOutline(preview, reading, shown.title, shown.pdf_bookmarks);
             root.querySelector('[data-click="kbSaveDoc"]').hidden = !editing;
             root.querySelector('[data-click="kbStartEdit"]').hidden = !reading || readonly;
             root.querySelector('[data-click="kbCancelEdit"]').hidden = !editing;
@@ -976,18 +1099,31 @@
                     originalPreview.hidden = false;
                 }
             }
-            const label = root.querySelector('[data-kb-readonly]');
-            label.textContent = version ? '历史版本 v' + version.version_no : doc?.visibility === 'public' ? '公共 · 只读' : '只读';
-            kbUpdateDocumentFooter();
+            kbUpdateDocumentStatus();
         }
 
-        function kbUpdateDocumentFooter() {
-            const footer = document.querySelector('[data-kb-doc-footer]');
-            if (!footer || !kbState.currentDoc) return;
+        function kbUpdateDocumentStatus() {
+            const status = document.querySelector('[data-kb-doc-status]');
+            if (!status) return;
             const doc = kbState.currentDoc;
-            footer.textContent = !kbCanManageDocument(doc) ? '公共知识库 · 只读' : kbState.historyVersion ? '历史版本 · 正文只读'
+            status.hidden = !doc;
+            if (!doc) {
+                status.textContent = '';
+                status.removeAttribute('title');
+                return;
+            }
+            const version = kbState.historyVersion;
+            const publicDoc = doc.visibility === 'public' || doc.space_id === 'public_knowledge';
+            const readOnly = !kbCanManageDocument(doc) || doc.read_only;
+            const detail = version ? '历史版本 v' + version.version_no + ' · 正文只读'
+                : !kbCanManageDocument(doc) ? (publicDoc ? '公共知识库 · 只读' : '文档 · 只读')
                 : doc.read_only ? (doc.original_sha256 ? '导入文档 · 正文只读' : '导入文档 · 正文只读 · 原件版本待核验')
                 : '自建文档 · ' + (kbState.editing ? (kbState.draftPreview ? '编辑预览' : '编辑模式') : '阅读模式');
+            status.textContent = version ? 'v' + version.version_no + ' · 只读'
+                : readOnly ? (publicDoc ? '公共 · 只读' : '只读')
+                : kbState.editing ? (kbState.draftPreview ? '预览' : '编辑中') : '阅读';
+            status.title = detail;
+            status.setAttribute('aria-label', detail);
         }
 
         function kbConfirmDiscard() {
@@ -1029,20 +1165,35 @@
                 editor.focus();
             }
             document.querySelector('#kb-editor [data-click="kbToggleDraftPreview"]').textContent = kbState.draftPreview ? '继续编辑' : '预览';
-            kbUpdateDocumentFooter();
+            kbUpdateDocumentStatus();
+        }
+
+        function kbReadableMarkdown(shown) {
+            const text = String(shown.content_md || shown.raw_content || '');
+            if (!/\.pdf$/i.test(shown.source_file || '')) return text;
+            let fence = null;
+            return text.split('\n').filter(line => {
+                const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+                if (marker) {
+                    if (!fence) fence = marker[1];
+                    else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+                    return true;
+                }
+                return fence || !/^## PDF 第 \d+ 页\s*$/.test(line);
+            }).join('\n').trim();
         }
 
         async function kbCopyMarkdown() {
             const shown = kbState.historyVersion || kbState.currentDoc;
             if (!shown || kbState.editing) return;
-            await copyTextToClipboard(String(shown.content_md || shown.raw_content || ''));
+            await copyTextToClipboard(kbReadableMarkdown(shown));
             showToast('Markdown 已复制', 'success');
         }
 
         function kbDownloadMarkdown() {
             const shown = kbState.historyVersion || kbState.currentDoc;
             if (!shown || kbState.editing) return;
-            const blob = new Blob([String(shown.content_md || shown.raw_content || '')], {type: 'text/markdown;charset=utf-8'});
+            const blob = new Blob([kbReadableMarkdown(shown)], {type: 'text/markdown;charset=utf-8'});
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -1061,7 +1212,7 @@
             const signature = key ? JSON.stringify([
                 doc.current_revision, doc.title, doc.original_attachment_id,
                 (doc.attachments || []).map(a => [a.attachment_id, a.original_name]),
-                (doc.bundle_assets || []).map(a => [a.path, a.image])
+                (doc.bundle_assets || []).map(a => [a.path, a.image, a.pdf])
             ]) : '';
             const cache = kbState.renderedDocuments;
             const cached = key ? cache.get(key) : null;
@@ -1074,6 +1225,17 @@
             GmsMarkdown.mount(preview, text, 'document', {
                 resolveResource: kbDocumentResourceResolver(doc, version)
             });
+            if (/\.pdf$/i.test((version || doc)?.source_file || '')) {
+                preview.firstElementChild?.classList.add('kb-pdf-document');
+                // Physical page boundaries remain in stored Markdown and evidence
+                // offsets, but must not interrupt reading or become outline chapters.
+                for (const node of preview.querySelectorAll('h2')) {
+                    if (/^PDF 第 \d+ 页$/.test(node.textContent.trim())) {
+                        node.classList.add('kb-pdf-page-marker');
+                        node.setAttribute('aria-hidden', 'true');
+                    }
+                }
+            }
             if (!key) return;
             cache.delete(key);
             const limit = 350000;
@@ -1110,7 +1272,8 @@
                 const asset = bundleAssets.get(name);
                 if (asset && shown.original_attachment_id && doc?.doc_id) {
                     const href = kbOriginalUrl(doc.doc_id, shown.original_attachment_id)
-                        + '?resource=' + encodeURIComponent(name);
+                        + '?resource=' + encodeURIComponent(name)
+                        + (asset.pdf && shown.version_id ? '&pdf_version=' + encodeURIComponent(shown.version_id) : '');
                     return {href, image: asset.image ? href + '&preview=true' : ''};
                 }
                 const attachment = names.get(name);
@@ -1118,126 +1281,6 @@
                 const href = kbOriginalUrl(doc.doc_id, attachment.attachment_id);
                 return {href, image: /\.(?:png|jpe?g|gif|webp)$/i.test(name) ? href + '?preview=true' : ''};
             };
-        }
-
-        function kbHeadingSlug(text) {
-            return text.trim().normalize('NFC').toLowerCase()
-                .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s+/g, '-');
-        }
-
-        function kbNumberHeadings(headings, documentTitle) {
-            // Presentation-only numbers: never rewrite imported text or citation paths.
-            const normalize = value => String(value || '').normalize('NFKC').replace(/\s+/g, '');
-            const title = normalize(documentTitle).replace(/\.(?:md|markdown|docx|pdf)$/i, '');
-            let sections = headings;
-            const hasDocumentTitle = title && headings[0]?.tagName === 'H1'
-                && normalize(headings[0].textContent) === title;
-            if (hasDocumentTitle) sections = headings.slice(1);
-            const appendix = sections.findIndex(node => /^(?:附录|Appendix\b)/i.test(node.textContent.trim()));
-            if (appendix >= 0) sections = sections.slice(0, appendix);
-            const explicit = /^(?:\d+(?:[.．]\d+)*(?:\s|[.．、)）])|第[一二三四五六七八九十百零〇\d]+[章节篇部分]|[（(][一二三四五六七八九十\d]+[)）]|[一二三四五六七八九十]+[、.．])/;
-            if (sections.length < 2 || sections.some(node => explicit.test(node.textContent.trim()))) return;
-            const root = {level: 0, count: 0, path: ''};
-            const stack = [root];
-            // A guide with a separate title and H1 chapter labels numbers sections
-            // within each chapter (e.g. 3.1), not the chapter label itself.
-            const chapterGroups = hasDocumentTitle && sections.some(node => node.tagName === 'H1');
-            for (const node of sections) {
-                const level = Number(node.tagName[1]);
-                if (chapterGroups && level === 1) {
-                    stack.length = 1;
-                    root.count = 0;
-                    continue;
-                }
-                while (stack.at(-1).level >= level) stack.pop();
-                const parent = stack.at(-1);
-                const path = parent.path ? parent.path + '.' + ++parent.count : String(++parent.count);
-                node.dataset.kbSectionNumber = path;
-                stack.push({level, count: 0, path});
-            }
-        }
-
-        function kbRenderOutline(preview, readonly, documentTitle) {
-            const outline = document.getElementById('kb-doc-outline');
-            const headings = readonly ? Array.from(preview.querySelectorAll('h1,h2,h3,h4,h5,h6')) : [];
-            outline.replaceChildren(new Option('文档大纲', ''));
-            outline.hidden = !headings.length;
-            kbNumberHeadings(headings, documentTitle);
-            const base = headings.reduce((level, node) => Math.min(level, Number(node.tagName[1])), 6);
-            const anchors = new Map();
-            const explicit = new Map();
-            for (const node of preview.querySelectorAll('[data-markdown-anchor-target]')) {
-                const key = node.dataset.markdownAnchorTarget.normalize('NFC').toLowerCase();
-                if (key) explicit.set(key, explicit.has(key) ? null : node);
-            }
-            const counts = new Map();
-            const options = document.createDocumentFragment();
-            headings.forEach((node, index) => {
-                const slug = kbHeadingSlug(node.textContent);
-                if (slug) {
-                    let occurrence = counts.get(slug) || 0;
-                    let key = occurrence ? slug + '-' + occurrence : slug;
-                    while (anchors.has(key)) key = slug + '-' + ++occurrence;
-                    counts.set(slug, occurrence + 1);
-                    anchors.set(key, index);
-                }
-                const indent = '　'.repeat(Number(node.tagName[1]) - base);
-                const title = node.textContent.trim().replace(/\s+/g, ' ');
-                const number = node.dataset.kbSectionNumber;
-                options.append(new Option(indent + (number ? number + '  ' : '') + title, String(index)));
-            });
-            outline.append(options);
-            function navigate(index) {
-                const target = headings[index];
-                if (!target || !preview.contains(target)) return;
-                kbScrollPreviewHeading(preview, target);
-                outline.value = String(index);
-            }
-            outline.onchange = () => {
-                if (outline.value !== '') navigate(Number(outline.value));
-            };
-            preview.onclick = event => {
-                const link = event.target.closest?.('a[data-markdown-anchor]');
-                if (!link || !preview.contains(link)) return;
-                event.preventDefault();
-                let anchor;
-                try { anchor = decodeURIComponent(link.dataset.markdownAnchor).normalize('NFC').toLowerCase(); }
-                catch (_) { return; }
-                if (explicit.has(anchor)) {
-                    const target = explicit.get(anchor);
-                    if (target && preview.contains(target)) kbScrollPreviewHeading(preview, target);
-                    else showToast('文档锚点重复，无法准确定位。', 'warning');
-                } else if (anchors.has(anchor)) navigate(anchors.get(anchor));
-                else showToast('当前文档中未找到该章节。', 'warning');
-            };
-            // Read at most log2(N) heading rectangles per frame, even for long documents.
-            let frame = 0;
-            if (preview._kbOutlineFrame) cancelAnimationFrame(preview._kbOutlineFrame);
-            preview._kbOutlineFrame = 0;
-            preview.onscroll = () => {
-                if (!headings.length || frame) return;
-                frame = requestAnimationFrame(() => {
-                    frame = 0;
-                    preview._kbOutlineFrame = 0;
-                    if (preview.hidden || !preview.contains(headings[0])) return;
-                    const top = preview.getBoundingClientRect().top
-                        + (parseFloat(getComputedStyle(preview).paddingTop) || 0) + 2;
-                    let low = 0, high = headings.length;
-                    while (low < high) {
-                        const middle = (low + high) >>> 1;
-                        if (headings[middle].getBoundingClientRect().top <= top) low = middle + 1;
-                        else high = middle;
-                    }
-                    const value = low ? String(low - 1) : '';
-                    if (outline.value !== value) outline.value = value;
-                });
-                preview._kbOutlineFrame = frame;
-            };
-        }
-
-        function kbScrollPreviewHeading(preview, heading) {
-            const inset = parseFloat(getComputedStyle(preview).paddingTop) || 0;
-            preview.scrollTop += heading.getBoundingClientRect().top - preview.getBoundingClientRect().top - inset;
         }
 
         function kbOriginalUrl(docId, attachmentId) {
@@ -1258,7 +1301,7 @@
             kbState.currentNodeId = '';
             kbState.dirty = false;
             kbSyncNavSelection();
-            kbSetInfoStatus('选择或新建一篇文档。', false);
+            kbSetInfoAvailable(false);
             document.querySelector('[data-kb-doc-info]')?.replaceChildren();
             const history = document.querySelector('[data-kb-doc-history]');
             if (history) {
@@ -1382,8 +1425,10 @@
                 try {
                     const url = '/api/knowledge/docs/' + encodeURIComponent(docId)
                         + (revision ? '?revision=' + encodeURIComponent(revision) : '');
-                    const doc = await kbFetch(url, {signal: pending.controller.signal});
-                    if (generation !== kbState.docGeneration) return;
+                    const pageSignal = window.GmsPageLifecycle.signalFor('notes');
+                    const signal = pageSignal ? AbortSignal.any([pageSignal, pending.controller.signal]) : pending.controller.signal;
+                    const doc = await kbFetch(url, {signal});
+                    if (signal.aborted || generation !== kbState.docGeneration) return;
                     kbState.currentDocId = doc.doc_id;
                     kbState.currentSpace = doc.space_id || kbState.currentSpace;
                     kbState.currentNodeId = doc.node_id;
@@ -1398,7 +1443,7 @@
                         kbLoadTree().catch(error => showToast('目录加载失败: ' + error.message, 'error'));
                     }
                 } catch (error) {
-                    if (generation === kbState.docGeneration && !pending.controller.signal.aborted) throw error;
+                    if (generation === kbState.docGeneration && !pending.controller.signal.aborted && !isApiRequestCancelled(error)) throw error;
                 } finally {
                     if (kbState.pendingDoc === pending) {
                         kbState.pendingDoc = null;
@@ -1422,13 +1467,17 @@
             if (info) info.hidden = !expanded;
             if (toggle) {
                 toggle.setAttribute('aria-expanded', String(expanded));
-                toggle.textContent = expanded ? '收起' : '展开';
+                toggle.textContent = expanded ? '收起详情' : '文档详情';
             }
         }
 
-        function kbSetInfoStatus(message, available = true) {
-            const footer = document.querySelector('[data-kb-doc-footer]');
-            if (footer) footer.textContent = message;
+        function kbSetInfoAvailable(available = true) {
+            kbUpdateDocumentStatus();
+            const more = document.querySelector('[data-kb-more-menu]');
+            if (more) {
+                more.open = false;
+                more.hidden = !available;
+            }
             for (const control of document.querySelectorAll('#page-notes [data-kb-info-toggle], #page-notes [data-click="kbShowHistory"]')) {
                 control.hidden = !available;
             }
@@ -1438,10 +1487,7 @@
         function kbRenderInfo(doc) {
             const version = kbState.historyVersion;
             const shown = version || doc;
-            kbSetInfoStatus(version ? '历史版本 · 正文只读' : doc.read_only
-                ? (doc.original_sha256 ? '导入文档 · 正文只读' : '导入文档 · 正文只读 · 原件版本待核验')
-                : '自建文档 · 阅读模式');
-            kbUpdateDocumentFooter();
+            kbSetInfoAvailable();
             const info = document.querySelector('[data-kb-doc-info]');
             const history = document.querySelector('[data-kb-doc-history]');
             if (history && !version) {
@@ -1452,13 +1498,13 @@
             const links = version ? [] : (doc.links || []);
             const attachments = shown.attachments || [];
             info.innerHTML = `
-                <div><b>更新：</b>${kbEsc(formatLocalTimestamp(version?.created_at || doc.updated_at))}</div>
-                <div><b>来源：</b>${kbEsc(doc.source || 'manual')}</div>
-                ${shown.source_file ? `<div><b>原始文件：</b>${kbEsc(shown.source_file)}</div>` : ''}
-                ${shown.original_sha256 ? `<div><b>SHA-256：</b><code>${kbEsc(shown.original_sha256)}</code></div>` : ''}
-                ${shown.summary ? `<div style="margin-top:6px;"><b>摘要：</b>${kbEsc(shown.summary)}</div>` : ''}
-                ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${kbEsc(l.target_type)}" data-link-id="${kbEsc(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${kbEsc(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
-                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" style="display:inline-block;margin:0 4px 4px 0;text-decoration:none;" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${kbEsc(a.original_name)}</a>`).join('')}</div></div>` : ''}
+                <div><b>更新：</b>${escapeHtml(formatLocalTimestamp(version?.created_at || doc.updated_at))}</div>
+                <div><b>来源：</b>${escapeHtml(doc.source || 'manual')}</div>
+                ${shown.source_file ? `<div><b>原始文件：</b>${escapeHtml(shown.source_file)}</div>` : ''}
+                ${shown.original_sha256 ? `<div><b>SHA-256：</b><code>${escapeHtml(shown.original_sha256)}</code></div>` : ''}
+                ${shown.summary ? `<div style="margin-top:6px;"><b>摘要：</b>${escapeHtml(shown.summary)}</div>` : ''}
+                ${links.length ? `<div style="margin-top:6px;"><b>关联：</b><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${links.map(l => `<button type="button" class="btn-xs" data-link-type="${escapeHtml(l.target_type)}" data-link-id="${escapeHtml(l.target_id)}" data-click="kbOpenKnowledgeLink" data-r0="dataset.linkType" data-r1="dataset.linkId">${escapeHtml(kbKnowledgeLinkLabel(l))}</button>`).join('')}</div></div>` : ''}
+                ${attachments.length ? `<div style="margin-top:6px;"><b>附件：</b><div style="margin-top:4px;">${attachments.map(a => `<a class="btn-xs" style="display:inline-block;margin:0 4px 4px 0;text-decoration:none;" href="/api/knowledge/docs/${encodeURIComponent(doc.doc_id)}/attachments/${encodeURIComponent(a.attachment_id)}/download">${escapeHtml(a.original_name)}</a>`).join('')}</div></div>` : ''}
             `;
         }
 
@@ -1489,7 +1535,7 @@
         }
 
         async function kbNewSpace() {
-            if (kbState.saving || !await kbConfirmDiscard()) return;
+            if (kbState.saving || kbState.treeBusy || !await kbConfirmDiscard()) return;
             const result = await GmsDialogs.form('知识库名称', [{name: 'value', label: '知识库名称', required: true}]);
             const name = result?.value;
             if (!name || !name.trim()) return;
@@ -1535,7 +1581,7 @@
         }
 
         async function kbSaveDoc() {
-            if (!kbState.editing || kbState.saving || !kbCanManageDocument() || kbState.currentDoc?.read_only || kbState.historyVersion) return;
+            if (!kbState.editing || kbState.saving || kbState.treeBusy || !kbCanManageDocument() || kbState.currentDoc?.read_only || kbState.historyVersion) return;
             const title = (document.getElementById('kb-doc-title') || {}).value || '';
             const tags = (document.getElementById('kb-doc-tags') || {}).value || '';
             const content = (document.getElementById('kb-doc-content') || {}).value || '';
@@ -1589,10 +1635,10 @@
             kbSetDetailsExpanded(true);
             info.innerHTML = `<div data-ui-type-weight="semibold" class="kb-history-heading">版本历史</div>` + (versions.length
                 ? versions.map(version => `<div class="kb-history-row">
-                    <span style="flex:1;">v${version.version_no} · ${kbEsc(formatLocalTimestamp(version.created_at))}<br>${kbEsc(version.title)}</span>
-                    <button class="btn-xs" data-version-id="${kbEsc(version.version_id)}" data-click="kbViewVersion" data-r0="dataset.versionId">查看</button>
-                    ${version.original_attachment_id ? `<a class="btn-xs" download href="${kbEsc(kbOriginalUrl(docId, version.original_attachment_id))}">原文</a>` : ''}
-                    ${kbState.currentDoc?.read_only || !kbCanManageDocument() ? '' : `<button class="btn-xs" data-version-id="${kbEsc(version.version_id)}" data-click="kbRestoreVersion" data-r0="dataset.versionId">恢复</button>`}
+                    <span style="flex:1;">v${version.version_no} · ${escapeHtml(formatLocalTimestamp(version.created_at))}<br>${escapeHtml(version.title)}</span>
+                    <button class="btn-xs" data-version-id="${escapeHtml(version.version_id)}" data-click="kbViewVersion" data-r0="dataset.versionId">查看</button>
+                    ${version.original_attachment_id ? `<a class="btn-xs" download href="${escapeHtml(kbOriginalUrl(docId, version.original_attachment_id))}">原文</a>` : ''}
+                    ${kbState.currentDoc?.read_only || !kbCanManageDocument() ? '' : `<button class="btn-xs" data-version-id="${escapeHtml(version.version_id)}" data-click="kbRestoreVersion" data-r0="dataset.versionId">恢复</button>`}
                   </div>`).join('')
                 : '<div>暂无历史版本</div>');
         }
@@ -1638,7 +1684,43 @@
             await kbRefreshAll();
         }
 
-        function kbSearch() { kbLoadDocs(); }
+        function kbSearch(event) {
+            if (event?.isComposing) return;
+            return kbLoadDocs().catch(error => {
+                if (!isApiRequestCancelled(error)) throw error;
+            });
+        }
+
+        function kbScheduleSearch(event) {
+            kbCancelSearch();
+            if (event?.isComposing) return;
+            if (!document.getElementById('kb-search-input')?.value.trim()) return kbSearch();
+            kbSearchTimer = setTimeout(() => {
+                kbSearch().catch(error => showToast('搜索失败: ' + error.message, 'error'));
+            }, 300);
+        }
+
+        function kbSetUploadStatus(message = '', percent = null) {
+            const status = document.getElementById('kb-upload-status');
+            if (!status) return;
+            ModalManager.setMinimizedTitle('kb-upload-modal', [message, percent === null ? '' : typeof percent === 'number' ? percent + '%' : percent].filter(Boolean).join(' · '));
+            if (percent === null) {
+                status.textContent = message;
+                return;
+            }
+            let label = status.querySelector('.kb-upload-label');
+            let value = status.querySelector('.kb-upload-percent');
+            if (!label || !value) {
+                label = document.createElement('span');
+                label.className = 'kb-upload-label';
+                value = document.createElement('span');
+                value.className = 'kb-upload-percent';
+                status.replaceChildren(label, value);
+            }
+            label.textContent = message;
+            label.title = message;
+            value.textContent = typeof percent === 'number' ? `${percent}%` : percent;
+        }
 
         function kbBindUploadDropZone() {
             if (kbState.uploadDropBound) return;
@@ -1655,7 +1737,7 @@
                 const files = Array.from(event.dataTransfer?.files || []);
                 if (!files.length) return;
                 if (kbState.policyImport && files.some(file => !/\.(pdf|html?)$/i.test(file.name))) {
-                    document.getElementById('kb-upload-status').textContent = '外部规范仅支持 PDF / HTML 文件。';
+                    kbSetUploadStatus('外部规范仅支持 PDF / HTML 文件。');
                     return;
                 }
                 void kbHandleFileSelect({files});
@@ -1670,7 +1752,8 @@
         }
 
         function kbOpenUpload(policy = false, versionDocId = '') {
-            if (kbState.uploadBusy || kbState.treeBusy) return;
+            if (kbState.uploadBusy || ModalManager.isMinimized('kb-upload-modal')) { kbRestoreUpload(); return; }
+            if (kbState.treeBusy) return;
             if (versionDocId ? !kbCanManageDocument() || kbState.currentDocId !== versionDocId
                 : policy ? state.currentUser?.role !== 'admin' || !state.elevated : !kbCanManageSpace()) return;
             kbBindUploadDropZone();
@@ -1687,56 +1770,143 @@
                 document.querySelector('#kb-upload-modal .tech-intro').textContent += ' 当前为公共知识库，文件及历史版本将向所有登录用户开放，请确认有共享授权且不含私人凭据。';
             }
             input.value = '';
-            document.getElementById('kb-upload-status').textContent = '';
+            kbSetUploadStatus();
             ModalManager.open('kb-upload-modal');
         }
-        function kbCloseUpload() { ModalManager.close('kb-upload-modal'); }
+        function kbMinimizeUpload() {
+            const status = document.getElementById('kb-upload-status');
+            const parts = [...status.children].map(node => node.textContent);
+            ModalManager.minimize('kb-upload-modal', parts.join(' · ') || status.textContent || '等待选择文件');
+        }
+        function kbRestoreUpload() { ModalManager.restore('kb-upload-modal'); }
+        function kbCloseUpload() {
+            if (kbState.uploadBusy && ModalManager.isOpen('kb-upload-modal')) { kbMinimizeUpload(); return; }
+            if (!kbState.uploadBusy) ModalManager.close('kb-upload-modal');
+        }
+
+        function kbUploadTransport(uploadId, onProgress) {
+            return async (url, options) => {
+                const xhr = window.gmsCreateXhr();
+                await window.gmsSendXhr(xhr, options.method, url, options.body, {
+                    headers: {'X-GMS-Upload-ID': uploadId},
+                    signal: options.signal,
+                    onUploadProgress: event => {
+                        if (!event.lengthComputable || event.total <= 0) return;
+                        const stagePercent = Math.floor(100 * event.loaded / event.total);
+                        onProgress('uploading', Math.floor(20 * event.loaded / event.total), {stagePercent});
+                        if (event.loaded >= event.total) onProgress('received', 20);
+                    },
+                });
+                return {status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
+                    headers: {get: name => xhr.getResponseHeader(name)},
+                    json: async () => JSON.parse(xhr.responseText)};
+            };
+        }
+
+        async function kbUploadWithProgress(url, form, onProgress) {
+            const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                byte => byte.toString(16).padStart(2, '0')).join('');
+            let milestone = 0;
+            let latest = {phase: 'uploading', percent: 0};
+            const started = performance.now();
+            const render = () => {
+                const elapsed = Math.max(0, Math.floor((performance.now() - started) / 1000));
+                onProgress(latest, elapsed);
+            };
+            const update = (phase, value, details = {}) => {
+                if (Number.isFinite(value) && value >= milestone) {
+                    milestone = Math.min(100, value);
+                    latest = {...details, phase, percent: milestone};
+                    render();
+                }
+            };
+            update('uploading', 0);
+            const polling = window.gmsStartPolling(async signal => {
+                try {
+                    const progress = await kbFetch('/api/knowledge/upload/progress/' + uploadId, {signal});
+                    if (progress?.phase !== 'inactive') update(progress.phase, progress.percent, progress);
+                } finally {
+                    if (!signal.aborted) render();
+                }
+            }, {interval: 1000, immediate: true});
+            try {
+                const doc = await kbFetch(url, {method:'POST', body:form}, kbUploadTransport(uploadId, update));
+                update('complete', 100);
+                return doc;
+            } finally {
+                polling.stop();
+            }
+        }
 
         async function kbHandleFileSelect(input) {
             const files = Array.from(input.files || []);
-            const status = document.getElementById('kb-upload-status');
             if (!files.length || kbState.uploadBusy || kbState.treeBusy) return;
             const target = kbState.versionUploadId;
             if (target ? !kbCanManageDocument() || kbState.currentDocId !== target
                 : kbState.policyImport ? state.currentUser?.role !== 'admin' || !state.elevated : !kbCanManageSpace()) {
-                if (status) status.textContent = '当前知识库只读，无法上传文件。';
+                kbSetUploadStatus('当前知识库只读，无法上传文件。');
                 return;
             }
-            if (target && files.length !== 1) { status.textContent = '更新版本时仅可上传一个文件。'; return; }
+            if (target && files.length !== 1) { kbSetUploadStatus('更新版本时仅可上传一个文件。'); return; }
             const space = kbState.policyImport ? 'gms' : kbState.currentSpace;
             const parent = kbState.policyImport ? '' : kbState.currentParent;
             const generation = kbState.docGeneration;
             kbState.uploadBusy = true;
+            const closeChip = document.querySelector('#kb-upload-minimized [data-click="kbCloseUpload"]');
+            if (closeChip) closeChip.disabled = true;
             let lastDocId = '';
             let duplicates = 0, historical = 0;
             try {
                 for (let i = 0; i < files.length; i++) {
-                    if (status) status.textContent = `上传解析中 ${i + 1}/${files.length}: ${files[i].name}`;
+
                     const form = new FormData();
                     form.append('file', files[i]);
                     form.append('space_id', space);
                     form.append('parent_id', parent);
                     if (kbState.policyImport) form.append('tags', 'external-policy-ai-approved');
                     const url = target ? '/api/knowledge/docs/' + encodeURIComponent(target) + '/versions/upload' : '/api/knowledge/upload';
-                    const doc = await kbFetch(url, {method:'POST', body:form});
+                    const labels = {uploading: '上传中', received: '等待解析', parsing: '准备解析',
+                        preflight: '检查 PDF', waiting_decoder: '等待解析资源', converting: 'Docling / OCR 解析',
+                        reconciling: '校对原文', exporting: '导出图文', ocr_retry: '补充 OCR',
+                        serializing: '整理解析产物', extracting: '提取文档正文',
+                        saving: '保存及索引', finalizing: '正在完成', complete: '已完成'};
+                    const doc = await kbUploadWithProgress(url, form, (progress, elapsed) => {
+                        const {phase, percent, completed, total} = progress;
+                        const measured = Number.isInteger(completed) && Number.isInteger(total)
+                            && total > 0 && completed >= 0 && completed <= total;
+                        const pages = measured ? (phase === 'ocr_retry'
+                            ? ` · 第 ${completed + 1}/${total} 页` : ` · ${completed}/${total} 页`)
+                            : Number.isInteger(total) && total > 0 ? ` · 共 ${total} 页` : '';
+                        const time = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
+                        const value = phase === 'uploading' ? (progress.stagePercent ?? 0) + '%'
+                            : phase === 'complete' ? '100%'
+                            : measured && phase !== 'ocr_retry' ? '阶段 ' + Math.floor(completed * 100 / total) + '%' : '耗时 ' + time;
+                        kbSetUploadStatus(`${labels[phase] || '处理中'}${pages} · ${i + 1}/${files.length}: ${files[i].name}`, value);
+                    });
                     lastDocId = doc.doc_id;
                     if (doc.import_status === 'duplicate') duplicates++;
                     if (doc.import_status === 'existing_version') historical++;
                 }
-                kbCloseUpload();
+                const background = !ModalManager.isOpen('kb-upload-modal');
+                ModalManager.close('kb-upload-modal');
+                if (background && !duplicates && !historical) showToast('知识库上传已完成', 'success');
                 if (!target && (duplicates || historical)) {
                     showToast(`新增 ${files.length - duplicates - historical} 份，已存在 ${duplicates} 份，历史版本 ${historical} 份，未重复导入`, 'info');
                 }
                 await kbRefreshAll();
-                if (lastDocId && generation === kbState.docGeneration) await kbOpenDoc(lastDocId);
+                if (!background && lastDocId && generation === kbState.docGeneration) await kbOpenDoc(lastDocId);
             } catch (e) {
-                if (status) status.textContent = e.message;
+                if (!window.GmsDocumentAbort.signal.aborted) {
+                    kbSetUploadStatus(e.message || '上传失败');
+                    if (!ModalManager.isOpen('kb-upload-modal')) showToast(e.message || '上传失败', 'error');
+                }
             } finally {
                 kbState.uploadBusy = false;
+                if (closeChip) closeChip.disabled = false;
             }
         }
 
-        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbOpenUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
+        Object.assign(window, {initNotesPage, kbStartEdit, kbCancelEdit, kbToggleDraftPreview, kbCopyMarkdown, kbDownloadMarkdown, kbOpenCitedDocument, kbNewSpace, kbDeleteSpace, kbSelectSpace, kbSelectFolder, kbNewFolder, kbNewDoc, kbOpenDoc, kbSaveDoc, kbEditMetadata, kbShowHistory, kbViewVersion, kbReturnCurrent, kbRestoreVersion, kbOpenVersionUpload, kbDeleteCurrent, kbSearch, kbScheduleSearch, kbOpenUpload, kbMinimizeUpload, kbRestoreUpload, kbCloseUpload, kbHandleFileSelect, kbOpenKnowledgeLink});
 
         async function saveToWiki(payload) {
             const notebookSpaces = {
@@ -1753,9 +1923,6 @@
                 source: payload.source || 'diagnosis',
                 links: Array.isArray(payload.links) ? payload.links : [],
             };
-            const resp = await fetch('/api/knowledge/docs', {method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body:JSON.stringify(body)});
-            const result = await resp.json().catch(() => ({}));
-            if (!resp.ok || result.success === false) throw new Error(result.error || result.message || '存入知识库失败');
-            return result.data !== undefined ? result.data : result;
+            return kbFetch('/api/knowledge/docs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
         }
         Object.assign(window, {saveToWiki});

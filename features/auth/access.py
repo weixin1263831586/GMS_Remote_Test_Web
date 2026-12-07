@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
@@ -275,20 +275,23 @@ def require_resource_owner_when_auth_required(
     raise HTTPException(status_code=401, detail="Authentication required")
 
 
+def has_role(request: HTTPConnection, user: CurrentUser, roles: Collection[str]) -> bool:
+    """Apply the role and temporary administrator rules to a resolved principal."""
+    return user.role in roles or ("admin" in roles and is_elevated(request))
+
+
 def require_role(*roles: str):
     allowed = set(roles)
 
     def dependency(request: Request) -> CurrentUser:
         user = require_authenticated_user(request)
-        if user.role in allowed:
+        if has_role(request, user, allowed):
             return user
         # Temporary administrator verification intentionally does not mutate
         # the client's account role. Legacy admin-only dependencies must honor
         # that elevated session, otherwise the UI receives a plain
         # "Permission denied" after successful administrator verification.
         if "admin" in allowed:
-            if is_elevated(request):
-                return user
             raise HTTPException(
                 status_code=403,
                 detail={

@@ -186,7 +186,7 @@ window.ArchitectureSceneData = Object.freeze({
   boundary:['User ID 是人类登录账号；机器身份只有 Actor 与明确绑定的 Owner，不冒充浏览器用户。','Host ID 仅按需用于客户端主机路由，不是私有资源归属或管理员凭据。','账号切换重建页面会话并取消旧请求；后台任务继续按原任务归属和授权处理。','公共知识库使用独立属主，登录用户可读，仅管理员可写；各业务模块按实际服务端门禁校验。'],
   cards:[
    ['身份字段','access',[['User ID','登录账号；机器请求可为空'],['Actor ID','实际操作主体'],['Owner ID','资源所属账号'],['Host ID','按需解析客户端主机'],['Auth Method','Session / Token / 能力凭据']]],
-   ['代码入口','worker',[['认证解析','get_identity_context / require_identity_context'],['资源归属','request_identity_context / owner_id_from_request'],['工作区','workspace_context.py · Owner 存储'],['账号切换','browser-session.js · 文档 Actor 校验']]],
+   ['代码入口','worker',[['认证解析','get_identity_context / require_identity_context'],['资源归属','request_identity_context / owner_id_from_request'],['工作区','workspace_context.py · Owner 存储'],['浏览器会话','browser-session.js · Actor 校验、请求取消和轮询清理']]],
    ['资源与安全边界','risk',[['私人数据','当前 Owner 范围'],['公共知识','独立公共属主；管理员维护'],['Worker','任务授权、租约与回执'],['验收','全模块归属及跨账号隔离仍以实际回归为准']]]
   ]
  },
@@ -198,7 +198,7 @@ window.ArchitectureSceneData = Object.freeze({
    ['build','文档与知识构建','Knowledge · 存储及结构','package','control',35,245,250,145,['文件解析 / Markdown','目录 / 章节分片','内容版本 / 附件','结构化知识']],
    ['retrieve','统一检索与召回','Retrieval · 可读范围','search','control',435,245,250,145,['BM25 / 向量','RRF / Reranker','Owner / 公共范围','覆盖与版本过滤']],
    ['assistant','私人助理','Assistant · 知识问答','message','access',835,245,250,145,['用户查询','知识路由','工具调用','模型服务 / kkagent']],
-   ['index','索引与持久化','按来源 / Owner 维护','server','channel',35,510,250,130,['结构索引','全文检索','向量索引','增量 / 失效']],
+   ['index','索引与持久化','按来源 / Owner 维护','server','channel',35,510,250,130,['结构索引','全文检索','片段向量复用','引用版本校验']],
    ['evidence','原文证据与核对','引用 / 版本 / 原文','shield','external',435,510,250,130,['原文片段','证据定位','版本复核','结论门禁']],
    ['answer','回答与引用输出','可核对结论 / 缺口','chart','resource',835,510,250,130,['Markdown 回答','引用 / 来源','不确定性 / 缺口','返回原始文档']]
   ],

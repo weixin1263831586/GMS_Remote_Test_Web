@@ -34,12 +34,7 @@ h1,h2,h3,p{margin:0}
 .terminal-column{min-width:0}
 .terminal,.history-output{margin:0;background:var(--darker-bg);border:1px solid var(--border-color);border-radius:var(--ui-radius-card);color:var(--text-primary);}
 .terminal{overflow:hidden}
-/* xterm 两条字体链必须一致：CharSizeService/WidthCache 测量 span 在
-   .xterm-helpers（继承本规则），行 span 靠 xterm 注入样式表。若注入样式
-   因任何原因失效，行 span 会退回继承 .terminal 的 12px 栈，与测量链
-   解析出不同字体，DOM 渲染器的 letter-spacing 补偿把日志撑成散字。
-   这里把两条链的 family/size/weight 显式钉成同一组值兜底。 */
-.terminal .xterm{height:100%}.terminal .xterm-viewport{overscroll-behavior:contain}
+/* Keep terminal geometry here; xterm owns its character measurement and rendering. */
 .input-row{margin-top:0}.input-row input{flex:1;min-width:80px}
 input,textarea,select{width:100%}
 input:focus,textarea:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb, var(--primary-color) 15%, transparent)}
@@ -59,9 +54,10 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .console-panel{display:flex;min-height:0;flex-direction:column;overflow:hidden}
 .terminal-column{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0}
 .terminal{height:100%}
-.history-column{display:flex;flex-direction:column;min-height:0;gap:var(--ui-spacing-sm);padding:8px;border:0;border-left:1px solid var(--border);border-radius:0;background:var(--card-bg)}
-.history-output{height:auto;min-height:120px;flex:1;padding:8px}
-@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-column{border-left:0;border-top:1px solid var(--border)}.history-output{height:220px;flex:none}.terminal{height:55vh}}
+.history-column{display:flex;flex-direction:column;min-height:230px;flex-basis:230px}
+.history-body{display:flex;flex-direction:column;flex:1;min-height:0;gap:var(--ui-spacing-sm)}
+.history-output{height:auto;min-height:120px;flex:1}
+@media(max-width:850px){html,body{overflow:auto}.page-shell{height:auto;min-height:100%}.history-output{height:220px;flex:none}.terminal{height:55vh}}
 
 /* Console sessions use the shared fixed-width workspace tab template. */
 
@@ -77,26 +73,21 @@ html,body{height:100%;min-height:0;overflow:hidden}
 .toolbar-actions,#console-toolbar{overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
 #console-toolbar[hidden]{display:none}
 #console-toolbar .btn-group{display:flex;flex:0 0 auto;align-items:center;gap:var(--ui-spacing-xs);padding-left:9px;margin-left:1px;border-left:1px solid var(--border)}
-#console-toolbar button{min-height:var(--ui-control-height);padding:5px 10px;white-space:nowrap}
+#console-toolbar button{min-height:var(--ui-control-height);padding:0 var(--ui-button-inset);white-space:nowrap}
 
 .terminal-column{border:1px solid var(--border);border-radius:8px;background:var(--darker-bg);overflow:hidden}
-.terminal{border:0;border-radius:0;padding:10px;min-height:260px}
+.terminal{border:0;border-radius:0;min-height:260px}
 .input-dock{position:relative;z-index:5;background:var(--panel);border-top:1px solid var(--border);padding:10px}
 .input-row input{min-height:var(--ui-control-height);}.input-row button{min-height:var(--ui-control-height)}
-.console-sidebar{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-right:2px}
-.console-sidebar>section{flex-shrink:0;padding:var(--ui-spacing-md);border:1px solid var(--border);border-radius:var(--ui-radius-card);background:var(--panel)}
-.console-sidebar h3{display:flex;align-items:center;gap:var(--ui-spacing-sm);padding-bottom:9px;margin-bottom:9px;border-bottom:1px solid var(--border);}
 .console-info-grid{display:grid;grid-template-columns:82px minmax(0,1fr);gap:var(--ui-spacing-sm) 10px;margin:0;}
 .console-info-grid dt{color:var(--muted)}.console-info-grid dd{margin:0;overflow-wrap:anywhere;color:var(--text)}
-.console-activity{list-style:none;margin:0;padding:0;display:grid;gap:8px;}
+.console-activity{list-style:none;margin:0;display:grid;gap:var(--ui-spacing-sm);}
 .console-activity li{display:flex;align-items:baseline;gap:var(--ui-spacing-sm)}.console-activity time{flex:none;color:var(--muted)}
-.console-sidebar .history-column{flex:1 0 230px;min-height:230px;gap:var(--ui-spacing-sm)}
-.history-column .history-head h3{flex:1;margin-bottom:0;padding-bottom:0;border:0}
-.console-sidebar .history-output{min-height:100px;height:120px;color:var(--muted)}
+.history-output{min-height:100px;height:120px;color:var(--muted)}
 .console-other-list{display:grid;gap:8px}.console-other-port{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .console-other-port>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.console-other-port button{flex-shrink:0;}
 @media(max-width:1000px){#console-toolbar .btn-group{gap:4px}}
-@media(max-width:850px){.console-sidebar{overflow:visible}.console-sidebar .history-column{flex:none}.input-dock{position:static}}
+@media(max-width:850px){.history-column{flex:none}.input-dock{position:static}}
 
 button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
 
@@ -136,10 +127,10 @@ button.primary:hover:not(:disabled){background:var(--primary-gradient-hover)}
 :where(td) { border-color: var(--border); }
 ::selection { background: rgba(139,116,232,.25); color: var(--text); }
 
-/* 设备串口（独立 iframe）：只对齐主题，保留 xterm 字宽兜底等专用规则。 */
+/* 设备串口（独立 iframe）：只对齐主题，终端字符网格由 xterm 自主管理。 */
 .page-shell, .view-panel { color: var(--text); }
 
-:where(.panel, .port-card, .history-column) {
+:where(.panel, .port-card) {
     border-color: var(--border); border-radius: var(--ui-radius-card);
     background: var(--panel);
 }

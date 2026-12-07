@@ -41,7 +41,6 @@ class DeviceRuntime:
     client_manager: ClientIdManager | None = None
     run_local_shell_command: LocalShellRunner | None = None
     project_root: Path | None = None
-    device_cache_ttl: float = 15
 
 
 _runtime = DeviceRuntime()
@@ -73,7 +72,6 @@ def configure_runtime(
     selected_client_manager: ClientIdManager | None = None,
     selected_run_local_shell_command: LocalShellRunner | None = None,
     selected_project_root: Path | None = None,
-    selected_device_cache_ttl: float = 15,
 ) -> None:
     for name in _RUNTIME_FIELDS:
         globals().pop(name, None)
@@ -90,7 +88,6 @@ def configure_runtime(
     _runtime.client_manager = selected_client_manager
     _runtime.run_local_shell_command = selected_run_local_shell_command
     _runtime.project_root = selected_project_root
-    _runtime.device_cache_ttl = float(selected_device_cache_ttl)
 
 
 def configure_device_dependencies(
@@ -108,7 +105,6 @@ def configure_device_dependencies(
     client_manager: ClientIdManager,
     run_local_shell_command: LocalShellRunner,
     project_root: Path,
-    device_cache_ttl: float,
 ) -> None:
     """Wire device managers and runtime bindings from the application bootstrap."""
     from .adb.forwarding import adb_forward_manager
@@ -137,5 +133,4 @@ def configure_device_dependencies(
         selected_client_manager=client_manager,
         selected_run_local_shell_command=run_local_shell_command,
         selected_project_root=project_root,
-        selected_device_cache_ttl=device_cache_ttl,
     )

@@ -1,7 +1,6 @@
 """A cached connection and unknown properties must not imply device readiness."""
 import json
 import threading
-import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -12,6 +11,7 @@ from starlette.requests import Request
 from features.devices import api, bootloader_api, support
 from features.devices.manager import DeviceManager
 from features.devices.models import DeviceActionRequest
+from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 from foundation.error_model import ApiError
 
@@ -71,8 +71,8 @@ def info_endpoint(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_info_endpoint_preserves_failure_envelope(reader, info_endpoint, monkeypatch):
-    state = SimpleNamespace(device_cache_lock=threading.RLock(), device_cache={
-        'devices': [{'device_id': 'SERIAL', 'status': 'online'}], 'timestamp': time.time()})
+    state = SimpleNamespace(device_cache=TTLCache(3, max_entries=1, retain_expired=True))
+    state.device_cache.set(None, [{'device_id': 'SERIAL', 'status': 'online'}])
     monkeypatch.setattr(api.runtime.get_runtime(), 'global_state', state)
     reader[1].execute_command.return_value = CommandResult(stderr='error: device unauthorized', code=1)
     response = await bootloader_api.get_device_info(DeviceActionRequest(devices=['SERIAL']), info_endpoint)
@@ -81,8 +81,8 @@ async def test_info_endpoint_preserves_failure_envelope(reader, info_endpoint, m
     assert body['code'] == 'STATE_CONFLICT'
     assert body['details'] == {'device': 'SERIAL', 'adb_state': 'unauthorized'}
     assert body['next_actions']
-    assert state.device_cache['timestamp'] == 0
-    assert state.device_cache['devices'][0]['status'] == 'unauthorized'
+    assert None not in state.device_cache
+    assert state.device_cache.get(None, allow_expired=True)[0]['status'] == 'unauthorized'
 
 
 @pytest.mark.asyncio
@@ -102,9 +102,12 @@ async def test_partial_information_is_explicit_and_keeps_valid_properties(reader
 @pytest.mark.parametrize('usb_observed', [False, True])
 async def test_empty_scan_does_not_refresh_cached_online_state(monkeypatch, usb_observed):
     globals_ = SimpleNamespace(
-        device_cache={'devices': [{'device_id': 'SERIAL', 'status': 'online', 'protocol': 'adb'}],
-                      'timestamp': time.time() if usb_observed else time.time() - 1000},
-        device_cache_lock=threading.RLock(), user_states={}, user_states_lock=threading.RLock(),
+        device_cache=TTLCache(3, max_entries=1, retain_expired=True),
+        user_states={}, user_states_lock=threading.RLock(),
+    )
+    globals_.device_cache.set(
+        None, [{'device_id': 'SERIAL', 'status': 'online', 'protocol': 'adb'}],
+        ttl_seconds=None if usb_observed else 0,
     )
     runtime = api.runtime.get_runtime()
     monkeypatch.setattr(runtime, 'global_state', globals_)
@@ -132,11 +135,11 @@ async def test_empty_scan_does_not_refresh_cached_online_state(monkeypatch, usb_
             assert device['status'] == device['protocol'] == 'usb_only'
         else:
             assert device['status'] == 'unknown' and device['stale'] is True
-        assert globals_.device_cache['timestamp'] == 0
+        assert None not in globals_.device_cache
     assert scan.call_count == (1 if usb_observed else 2)
     usb_scan.return_value = {}
     scan.return_value = ['SERIAL']
     response = await api.get_connected_devices(request, force_refresh=True)
     device = json.loads(response.body)[0]
     assert device['status'] == 'online' and not device.get('stale')
-    assert globals_.device_cache['timestamp'] > 0
+    assert None in globals_.device_cache

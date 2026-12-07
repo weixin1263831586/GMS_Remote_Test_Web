@@ -2,7 +2,8 @@
 
 function recordSecurityPageView(pageName) {
     if (!pageName || !state.authReady) return;
-    fetch('/api/security-audit/page-view', {
+    window.GmsApi.requestJson('/api/security-audit/page-view', {
+        requireSuccess: true,
         method: 'POST',
         headers: {
             'Content-Type': 'application/json'
@@ -128,10 +129,12 @@ async function loadSecurityAudit(reset = false) {
         `;
     }
 
+    const signal = window.GmsPageLifecycle.signalFor('security-audit');
     try {
         const params = getSecurityAuditFilterParams();
         const requestedFilterKey = getSecurityAuditFilterKey();
-        const result = await apiCall(`/api/security-audit/logs?${params.toString()}`);
+        const result = await apiCall(`/api/security-audit/logs?${params.toString()}`, 'GET', null, {signal});
+        signal?.throwIfAborted();
         if (requestGeneration !== securityAuditState.requestGeneration) return false;
         if (state.authRequired && !state.elevated) return loadSecurityAudit(true);
         const payload = result.data || {};
@@ -151,6 +154,7 @@ async function loadSecurityAudit(reset = false) {
         updateAuditVisualSummary(payload.stats || {});
         return true;
     } catch (error) {
+        if (isApiRequestCancelled(error, signal)) return false;
         if (requestGeneration !== securityAuditState.requestGeneration) return false;
         if (reset && hadRenderedRecords) securityAuditState.offset = previousOffset;
         const needElevation = error.status === 403 && !state.elevated;
@@ -565,7 +569,7 @@ async function switchSecurityAuditView(view) {
         tab?.classList.toggle('active', name === selected);
         tab?.setAttribute('aria-selected', String(name === selected));
     }
-    try { sessionStorage.setItem('gms_audit_view', selected); } catch (_error) {}
+    try { window.gmsPrivateSessionStorage.setItem('gms_audit_view', selected); } catch (_error) {}
     const allUsersLabel = document.getElementById('email-outbox-all-users-label');
     if (allUsersLabel) {
         allUsersLabel.style.display = state.currentUser?.role === 'admin' ? 'inline-flex' : 'none';
@@ -577,10 +581,6 @@ async function switchSecurityAuditView(view) {
     if (selected === 'logs' && !securityAuditState.loaded) await loadSecurityAudit(true);
 }
 
-// Backward-compatible entry for code that used the earlier two-tab page.
-async function auditOutboxToggle(show) {
-    return switchSecurityAuditView(show ? 'outbox' : 'logs');
-}
 
 function getAuditOutboxFilterParams(reset = false) {
     const params = new URLSearchParams();
@@ -848,10 +848,12 @@ async function loadAuditOutbox(reset = false, append = false) {
     if (reset && !append && !auditOutboxState.loaded) {
         tbody.innerHTML = '<tr><td colspan="5" class="table-placeholder">加载中...</td></tr>';
     }
+    const signal = window.GmsPageLifecycle.signalFor('security-audit');
     try {
         const params = getAuditOutboxFilterParams(reset);
         params.set('offset', String(offset));
-        const response = await apiCall('/api/email/outbox?' + params.toString());
+        const response = await apiCall('/api/email/outbox?' + params.toString(), 'GET', null, {signal});
+        signal?.throwIfAborted();
         if (generation !== auditOutboxState.requestGeneration) return;
         const data = response?.data || {};
         const items = Array.isArray(data.items) ? data.items : [];
@@ -873,6 +875,7 @@ async function loadAuditOutbox(reset = false, append = false) {
         }
         return true;
     } catch (error) {
+        if (isApiRequestCancelled(error, signal)) return;
         if (generation !== auditOutboxState.requestGeneration) return;
         if (!append) {
             const mailCount = document.querySelector('#audit-outbox-panel .audit-mail-count');
@@ -909,7 +912,7 @@ function auditViewTabsEnsureVisible() {
 runAfterAuthReady(auditViewTabsEnsureVisible);
 window.addEventListener('gms:auth-ready', auditViewTabsEnsureVisible);
 
-window.auditOutboxToggle = auditOutboxToggle;
+
 window.loadAuditOutbox = loadAuditOutbox;
 window.loadAuditOutboxMore = loadAuditOutboxMore;
 

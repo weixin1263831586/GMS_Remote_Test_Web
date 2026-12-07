@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -15,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from features.auth import browser_session_page, require_elevated_admin
 from features.gerrit.config import (
+    MAX_CACHE_TTL_SECONDS,
     add_gerrit_department_profile,
     add_gerrit_personal_profile,
     assign_owner_to_gerrit_department,
@@ -37,6 +37,7 @@ from features.gerrit.service import (
 )
 from features.redmine import load_redmine_user_map_for_owner
 from features.users import owner_id_from_request
+from foundation.cache import TTLCache
 from foundation.error_model import ApiError
 from foundation.outbound import UnsafeOutboundURL
 from foundation.timestamps import utc_iso
@@ -45,7 +46,13 @@ from foundation.timestamps import utc_iso
 router = APIRouter(prefix="/api/gerrit-dashboard")
 page_router = APIRouter()
 logger = logging.getLogger(__name__)
-_STATS_CACHE: dict[str, Any] = {}
+# Keys carry the requesting user id and the query parameters. Each reader
+# applies its own ``cache_ttl`` on read (_get_cache), so one instance whose
+# upper bound is the largest configurable TTL serves every dashboard config.
+_STATS_CACHE_MAX_ENTRIES = 256
+_STATS_CACHE: TTLCache[tuple, dict[str, Any]] = TTLCache(
+    MAX_CACHE_TTL_SECONDS, max_entries=_STATS_CACHE_MAX_ENTRIES,
+)
 
 
 def _request_user_id(request: Request) -> str:
@@ -290,32 +297,32 @@ async def get_review_queue(
     owner_text = str(owner or cfg.get("default_owner") or "").strip()
     if not owner_text:
         return {"success": False, "error": "owner is required"}
-    cache_key = f"{_request_user_id(request)}:review:{owner_text}"
-    cached = _get_cache(cache_key, cfg["cache_ttl"], refresh)
-    if cached is not None:
-        return {"success": True, "data": {**cached, "cache_hit": True}}
-    query = f"reviewer:{owner_text} status:open"
-    if not cfg.get("base_url") and not cfg.get("ssh_host"):
-        return {"success": True, "data": {"count": 0, "items": [], "configured": False, "query": query}}
-    result = await query_gerrit_dual_mode(cfg, query, max_changes=cfg["query_limit"])
-    raw_items = result.get("items") or []
-    items = sorted(
-        (normalize_gerrit_change(raw) for raw in raw_items),
-        key=lambda c: c.get("updated") or c.get("created") or "",
-        reverse=True,
-    )
-    data = {
-        "count": len(items),
-        "items": items,
-        "owner": owner_text,
-        "query": query,
-        "source": result.get("source") or "",
-        "error": result.get("error") or "",
-        "configured": True,
-    }
-    if not data.get("error"):
-        _set_cache(cache_key, data)
-    return {"success": True, "data": {**data, "cache_hit": False}}
+    cache_key = (_request_user_id(request), "review", owner_text)
+
+    async def load():
+        query = f"reviewer:{owner_text} status:open"
+        if not cfg.get("base_url") and not cfg.get("ssh_host"):
+            return {"success": True, "data": {"count": 0, "items": [], "configured": False, "query": query}}
+        result = await query_gerrit_dual_mode(cfg, query, max_changes=cfg["query_limit"])
+        raw_items = result.get("items") or []
+        items = sorted(
+            (normalize_gerrit_change(raw) for raw in raw_items),
+            key=lambda c: c.get("updated") or c.get("created") or "",
+            reverse=True,
+        )
+        data = {
+            "count": len(items),
+            "items": items,
+            "owner": owner_text,
+            "query": query,
+            "source": result.get("source") or "",
+            "error": result.get("error") or "",
+            "configured": True,
+        }
+        return {"success": True, "data": {**data, "cache_hit": False}}
+
+    return await _load_stats(cache_key, cfg["cache_ttl"], refresh, load,
+                             cache_if=lambda result: not result["data"].get("error") and result["data"]["configured"])
 
 
 @router.get("/review-queue/count")
@@ -562,29 +569,30 @@ async def get_gerrit_personal_statistics(
     list_limit = int(profile.get("list_limit") or cfg["defaults"]["list_limit"])
     query_limit = _effective_history_limit(profile, cfg["defaults"])
     page_size = int(profile.get("query_page_size") or cfg["defaults"].get("query_page_size") or 500)
-    cache_key = f"{_request_user_id(request)}:personal:{owner_text}:{list_limit}:{query_limit}:{page_size}"
-    cached = _get_cache(cache_key, cfg["cache_ttl"], refresh)
-    if cached is not None:
-        return {"success": True, "data": {**cached, "cache_hit": True}}
+    cache_key = (
+        _request_user_id(request), "personal", profile.get("id"), owner_text, list_limit, query_limit, page_size,
+    )
 
-    query = _gerrit_history_query(owner_text)
-    result = await query_gerrit_dual_mode(cfg, query, max_changes=query_limit, page_size=page_size)
-    stats = summarize_gerrit_changes(result.get("items") or [], list_limit=list_limit)
-    data = {
-        **stats,
-        "owner": owner_text,
-        "profile": profile,
-        "available_profiles": cfg.get("personal_profiles") or [],
-        "query": query,
-        "source": result.get("source") or "",
-        "error": result.get("error") or "",
-        "rest_error": result.get("rest_error") or "",
-        "generated_at": utc_iso(),
-        "cache_hit": False,
-    }
-    if not data.get("error"):
-        _set_cache(cache_key, data)
-    return {"success": True, "data": data}
+    async def load():
+        query = _gerrit_history_query(owner_text)
+        result = await query_gerrit_dual_mode(cfg, query, max_changes=query_limit, page_size=page_size)
+        stats = summarize_gerrit_changes(result.get("items") or [], list_limit=list_limit)
+        data = {
+            **stats,
+            "owner": owner_text,
+            "profile": profile,
+            "available_profiles": cfg.get("personal_profiles") or [],
+            "query": query,
+            "source": result.get("source") or "",
+            "error": result.get("error") or "",
+            "rest_error": result.get("rest_error") or "",
+            "generated_at": utc_iso(),
+            "cache_hit": False,
+        }
+        return {"success": True, "data": data}
+
+    return await _load_stats(cache_key, cfg["cache_ttl"], refresh, load,
+                             cache_if=lambda result: not result["data"].get("error"))
 
 
 @router.get("/statistics/department")
@@ -609,53 +617,54 @@ async def get_gerrit_department_statistics(
     list_limit = int(profile.get("list_limit") or cfg["defaults"]["list_limit"])
     query_limit = _effective_history_limit(profile, cfg["defaults"])
     page_size = int(profile.get("query_page_size") or cfg["defaults"].get("query_page_size") or 500)
-    cache_key = f"{_request_user_id(request)}:department:{profile.get('id')}:{','.join(owners)}:{list_limit}:{query_limit}:{page_size}"
-    cached = _get_cache(cache_key, cfg["cache_ttl"], refresh)
-    if cached is not None:
-        return {"success": True, "data": {**cached, "cache_hit": True}}
+    cache_key = (
+        _request_user_id(request), "department", profile.get("id"), tuple(owners), list_limit, query_limit, page_size,
+    )
 
-    semaphore = asyncio.Semaphore(4)
+    async def load():
+        semaphore = asyncio.Semaphore(4)
 
-    # owner 邮箱 → 中文姓名映射，复用统一解析（与部门成员列表/周报一致）。
-    name_by_email = _name_by_email(request)
+        # owner 邮箱 → 中文姓名映射，复用统一解析（与部门成员列表/周报一致）。
+        name_by_email = _name_by_email(request)
 
-    async def _owner_stats(owner_text: str) -> dict[str, Any]:
-        async with semaphore:
-            query = _gerrit_history_query(owner_text)
-            result = await query_gerrit_dual_mode(cfg, query, max_changes=query_limit, page_size=page_size)
-            stats = summarize_gerrit_changes(result.get("items") or [], list_limit=list_limit)
-            # 「待成员评审」：该成员作为 reviewer 仍待处理的开放变更计数。
-            review_query = f"reviewer:{owner_text} status:open"
-            review_result = await query_gerrit_dual_mode(cfg, review_query, max_changes=cfg["query_limit"])
-            review_error = str(review_result.get("error") or "")
-            if not review_error and (review_result.get("stats") or {}).get("moreChanges"):
-                review_error = "reviewer query truncated"
-            pending_review_of_me = None if review_error else len(review_result.get("items") or [])
-            return {
-                "owner": owner_text,
-                "name": _display_name(owner_text, name_by_email),
-                "summary": stats["summary"],
-                "summary_extra": {"pending_review_of_me_count": pending_review_of_me},
-                "trends": stats["trends"],
-                "lists": stats["lists"],
-                "query": query,
-                "source": result.get("source") or "",
-                "error": result.get("error") or review_error,
-                "rest_error": result.get("rest_error") or "",
-            }
+        async def _owner_stats(owner_text: str) -> dict[str, Any]:
+            async with semaphore:
+                query = _gerrit_history_query(owner_text)
+                result = await query_gerrit_dual_mode(cfg, query, max_changes=query_limit, page_size=page_size)
+                stats = summarize_gerrit_changes(result.get("items") or [], list_limit=list_limit)
+                # 「待成员评审」：该成员作为 reviewer 仍待处理的开放变更计数。
+                review_query = f"reviewer:{owner_text} status:open"
+                review_result = await query_gerrit_dual_mode(cfg, review_query, max_changes=cfg["query_limit"])
+                review_error = str(review_result.get("error") or "")
+                if not review_error and (review_result.get("stats") or {}).get("moreChanges"):
+                    review_error = "reviewer query truncated"
+                pending_review_of_me = None if review_error else len(review_result.get("items") or [])
+                return {
+                    "owner": owner_text,
+                    "name": _display_name(owner_text, name_by_email),
+                    "summary": stats["summary"],
+                    "summary_extra": {"pending_review_of_me_count": pending_review_of_me},
+                    "trends": stats["trends"],
+                    "lists": stats["lists"],
+                    "query": query,
+                    "source": result.get("source") or "",
+                    "error": result.get("error") or review_error,
+                    "rest_error": result.get("rest_error") or "",
+                }
 
-    users = await asyncio.gather(*[_owner_stats(owner_text) for owner_text in owners])
-    merged = summarize_gerrit_department_results(users)
-    data = {
-        **merged,
-        "profile": profile,
-        "available_profiles": cfg.get("department_profiles") or [],
-        "generated_at": utc_iso(),
-        "cache_hit": False,
-    }
-    if not any(user.get("error") for user in users):
-        _set_cache(cache_key, data)
-    return {"success": True, "data": data}
+        users = await asyncio.gather(*[_owner_stats(owner_text) for owner_text in owners])
+        merged = summarize_gerrit_department_results(users)
+        data = {
+            **merged,
+            "profile": profile,
+            "available_profiles": cfg.get("department_profiles") or [],
+            "generated_at": utc_iso(),
+            "cache_hit": False,
+        }
+        return {"success": True, "data": data}
+
+    return await _load_stats(cache_key, cfg["cache_ttl"], refresh, load,
+                             cache_if=lambda result: not any(user.get("error") for user in result["data"]["users"]))
 
 
 def _public_config(cfg: dict[str, Any], manager=None) -> dict[str, Any]:
@@ -693,19 +702,12 @@ def _ensure_gerrit_department_profile(cfg: dict[str, Any], department_id: str, d
     return add_gerrit_department_profile(cfg, department_name or clean_id, profile_id=clean_id)
 
 
-def _get_cache(cache_key: str, ttl: int, refresh: bool) -> dict[str, Any] | None:
-    if refresh or ttl <= 0:
-        return None
-    cached = _STATS_CACHE.get(cache_key)
-    now = time.monotonic()
-    if cached and now - cached.get("cached_at_ts", 0) < ttl:
-        return cached.get("data")
-    return None
-
-
-def _set_cache(cache_key: str, data: dict[str, Any]) -> None:
-    # 仅更新当前键，避免清除其他用户缓存。
-    _STATS_CACHE[cache_key] = {"cached_at_ts": time.monotonic(), "data": data}
+async def _load_stats(cache_key, ttl, refresh, load, *, cache_if):
+    return await _STATS_CACHE.get_or_load_async(
+        cache_key, load, refresh=refresh, max_age_seconds=ttl, ttl_seconds=0 if ttl <= 0 else None,
+        cache_if=cache_if,
+        on_hit=lambda result: {**result, "data": {**result["data"], "cache_hit": True}},
+    )
 
 
 @page_router.get("/gerrit-dashboard", response_class=HTMLResponse)
@@ -720,6 +722,8 @@ async def gerrit_dashboard_page(request: Request):
 # 不暴露目录、不读白名单外的任何路径。具体路径（/page.js）必须在
 # 参数路由之前注册，否则会被 {asset_name} 吞掉。
 _PAGE_ASSET_TYPES = {
+    # 头部 boot 脚本：在 embedded-workspace.js 揭示 frame 之前选中首帧页签。
+    "tab-boot.js": "application/javascript",
     "page.js": "application/javascript",
     "render.js": "application/javascript",
 }

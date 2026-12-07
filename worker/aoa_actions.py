@@ -26,6 +26,7 @@ from typing import Any
 
 from foundation import aoa_profile
 from foundation.aoa_calibration import TouchMapping
+from foundation.processes import run_checked_command
 
 from .adb_suppression import begin_suppression as _begin_adb_suppression
 from .aoa_calibration import resolve_frame_input
@@ -160,16 +161,10 @@ def _adb_io_alive(serial: str) -> bool:
     ADB 已恢复。
     """
     try:
-        completed = subprocess.run(
-            ["adb", "-s", serial, "shell", "true"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
-        )
+        completed = run_checked_command(["adb", "-s", serial, "shell", "true"], timeout=2, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return completed.returncode == 0
+    return completed.code == 0
 
 
 def _wait_adb_state(serial: str, timeout_seconds: int) -> dict[str, Any]:
@@ -178,8 +173,7 @@ def _wait_adb_state(serial: str, timeout_seconds: int) -> dict[str, Any]:
     last_state = "absent"
     while True:
         try:
-            completed = subprocess.run(
-                ["adb", "devices", "-l"], capture_output=True, text=True, timeout=15, check=False)
+            completed = run_checked_command(["adb", "devices", "-l"], timeout=15, check=False)
         except (OSError, subprocess.TimeoutExpired):
             completed = None
         last_state = "absent"
@@ -293,9 +287,9 @@ def _configure_accessory(usb_core, serial: str, timeout_seconds: int = 20):
 
 def _adb_run(serial: str, *args: str, timeout: int = 15) -> subprocess.CompletedProcess:
     validate_binding()
-    return subprocess.run(
-        ["adb", "-s", serial, *args], capture_output=True, text=True,
-        timeout=timeout, check=False)
+    argv = ["adb", "-s", serial, *args]
+    completed = run_checked_command(argv, timeout=timeout)
+    return subprocess.CompletedProcess(argv, completed.code, completed.stdout, completed.stderr)
 
 
 def _display_size(serial: str) -> tuple[int, int]:

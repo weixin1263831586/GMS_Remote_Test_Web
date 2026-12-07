@@ -22,13 +22,9 @@ BLOCKING = {"ERROR", "HIGH", "CRITICAL"}
 # Exact file identity, line and rule bind each exception to its reviewed implementation.
 # Any source edit requires renewed review; findings remain visible in the raw report.
 APPROVED_EXECUTION = {
-    ("features/cluster/deployment/api.py", 146,
-     "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args"):
-        ("fca5dda46f2d10de71603fafd60a562891e7c5b3",
-         "Elevated-admin software setup selects a fixed executable and validated deployment unit."),
     ("features/system/host/terminal/output.py", 55,
      "python.lang.security.audit.dangerous-os-exec-tainted-env-args.dangerous-os-exec-tainted-env-args"):
-        ("67bc7e69bdd0084dfb6f4c493e249e7c3556dc34",
+        ("3cccd79da7cc340cc3c3fbc71bf4c3c5e70a2833",
          "Authorized interactive PTY uses an argv list and a local environment."),
     ("tools/scripts/agent/dev.py", 84,
      "python.lang.security.audit.dangerous-os-exec-tainted-env-args.dangerous-os-exec-tainted-env-args"):

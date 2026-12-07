@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
 import re
 import resource
 import threading
 from collections import defaultdict
 from typing import Any
 
+from foundation import runtime_env
 from foundation.automation_port import get_worker_status
 
 
@@ -61,18 +61,12 @@ def render_metrics() -> str:
 
     from features.system.state import global_state
 
-    with global_state.websocket_connections_lock:
-        # Values are sets of sockets; count each live socket, not
-        # just one per client.
-        websocket_count = sum(
-            len(v) if isinstance(v, set) else 1
-            for v in global_state.websocket_connections.values()
-        )
+    websocket_count = global_state.websocket_registry.transport_count
     with global_state.terminal_lock:
         terminal_count = len(global_state.terminal_ssh_sessions)
     usage = resource.getrusage(resource.RUSAGE_SELF)
     lines.extend([
-        "# HELP gms_websocket_connections Active authenticated WebSocket connections.",
+        "# HELP gms_websocket_connections Active controller WebSocket transports.",
         "# TYPE gms_websocket_connections gauge",
         f"gms_websocket_connections {websocket_count}",
         "# HELP gms_terminal_sessions Active privileged terminal sessions.",
@@ -95,4 +89,4 @@ def render_metrics() -> str:
 
 
 def metrics_token() -> str:
-    return os.getenv("GMS_METRICS_TOKEN", "").strip()
+    return runtime_env.metrics_token()

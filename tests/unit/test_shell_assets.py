@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from bootstrap.shell_assets import RUNTIME_PATH, STYLES_PATH, ShellAsset, ShellStaticFiles
 from bootstrap.shell_templates import create_shell_templates
+from foundation.browser_assets import StaticAssetVersioner
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,8 +64,8 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     start = next(index for index, src in enumerate(old_scripts) if "/shell-client-identity.js" in src)
     end = next(index for index, src in enumerate(old_scripts) if "/shell-main.js" in src) + 1
     asset = templates.runtime_bundle.asset
-    assert end - start == 13
-    # 非 bundle 资源保持原始路径，但 ?v= 统一被 ShellAssetVersioner 重写为
+    assert end - start == 14
+    # 非 bundle 资源保持原始路径，但 ?v= 统一被 StaticAssetVersioner 重写为
     # 内容摘要（旧手工日期标签不再参与），因此断言仅比较 path 部分。
     expected_paths = [src.split("?")[0] for src in old_scripts]
     expected_paths[start:end] = [f"/static/{RUNTIME_PATH}"]  # bundle 合并为一条
@@ -83,7 +84,7 @@ def test_real_shell_replaces_only_consecutive_runtime_scripts():
     bundled = ScriptSources(old_source).bundled_styles
     start = old_styles.index(bundled[0])
     assert old_styles[start:start + len(bundled)] == bundled
-    # 样式同样只比较路径（?v= 已由 ShellAssetVersioner 统一改为内容摘要）。
+    # 样式同样只比较路径（?v= 已由 StaticAssetVersioner 统一改为内容摘要）。
     expected_style_paths = [href.split("?")[0] for href in old_styles]
     expected_style_paths[start:start + len(bundled)] = [f"/static/{STYLES_PATH}"]
     assert [href.split("?")[0] for href in new_styles] == expected_style_paths
@@ -138,7 +139,7 @@ def test_runtime_scripts_cannot_move_across_another_dependency(tmp_path):
 
 
 def test_static_asset_urls_are_versioned_by_content_digest(tmp_path):
-    from bootstrap.shell_assets import ShellAssetVersioner
+    from foundation.browser_assets import StaticAssetVersioner
 
     static = tmp_path / "static"
     (static / "js").mkdir(parents=True)
@@ -148,7 +149,7 @@ def test_static_asset_urls_are_versioned_by_content_digest(tmp_path):
         '<script src="/static/js/widget.js?v=20260101-old" defer></script>\n'
         '<script src="/static/js/missing.js?v=old" defer></script>\n'
     )
-    versioner = ShellAssetVersioner(static)
+    versioner = StaticAssetVersioner(static)
     rewritten = versioner.rewrite(page.read_text())
 
     # 已存在的资源：手工日期标签被内容摘要替换。
@@ -166,6 +167,47 @@ def test_static_asset_urls_are_versioned_by_content_digest(tmp_path):
     assert versioner.is_current()
     (static / "js" / "widget.js").write_text("window.w = 333;")
     assert not versioner.is_current()
+
+
+def test_stylesheet_digest_covers_its_import_closure(tmp_path):
+    static = tmp_path / "static"
+    (static / "css" / "bundle").mkdir(parents=True)
+    entry = static / "css" / "typography.css"
+    entry.write_text('@import url("/static/css/bundle/roles.css?v=old");\n:root { --a: 1; }\n')
+    (static / "css" / "bundle" / "roles.css").write_text("button { font-size: 12px; }\n")
+    versioner = StaticAssetVersioner(static)
+
+    # The entry's digest follows a chunk edit: a cached entry URL can never pin
+    # stale rules from an @import target.
+    before = versioner.digest("/static/css/typography.css")
+    (static / "css" / "bundle" / "roles.css").write_text("button { font-size: 13px; }\n")
+    after = versioner.digest("/static/css/typography.css")
+    assert after != before
+
+    # Tokens inside @import lines are ignored, so re-versioning the entry (which
+    # rewrites the chunk tag inside the entry file) does not change its digest.
+    entry.write_text(versioner.rewrite(entry.read_text()))
+    assert versioner.digest("/static/css/typography.css") == after
+    assert versioner.is_current()
+
+    # url() references inside stylesheets are versioned too; a missing target
+    # keeps the original URL instead of failing the response.
+    sheet = 'a { background: url("/static/icons/ok.svg?v=20260101-old"); }\nb { mask: url(/static/icons/missing.svg) }'
+    (static / "icons").mkdir()
+    (static / "icons" / "ok.svg").write_text("<svg/>")
+    out = versioner.rewrite(sheet)
+    assert re.search(r'ok\.svg\?v=[0-9a-f]{12}', out), out
+    assert "url(/static/icons/missing.svg)" in out
+
+
+def test_missing_import_target_keeps_the_entry_unversioned(tmp_path):
+    static = tmp_path / "static"
+    (static / "css").mkdir(parents=True)
+    (static / "css" / "entry.css").write_text('@import url("/static/css/gone.css");\n')
+    versioner = StaticAssetVersioner(static)
+    assert versioner.digest("/static/css/entry.css") is None
+    page = '<link rel="stylesheet" href="/static/css/entry.css?v=keep">'
+    assert versioner.rewrite(page) == page
 
 
 def test_api_only_application_does_not_require_shell_files(tmp_path):
@@ -253,3 +295,14 @@ def test_scoped_external_or_commented_imports_keep_browser_semantics(tmp_path, i
     templates, _ = style_fixture(tmp_path, imports=imports)
     assert templates.style_bundle.asset is None
     assert STYLES_PATH not in templates.env.get_template("shell.html").render()
+
+
+def test_standalone_and_shell_use_same_content_version_for_shared_script():
+    from foundation.browser_assets import version_browser_assets
+
+    shared = '<script src="/static/js/browser-session.js?v=old-workspace"></script>'
+    expected = hashlib.sha256((ROOT / "web/static/js/browser-session.js").read_bytes()).hexdigest()[:12]
+    templates = create_shell_templates(ROOT / "web/shell", production=True)
+    shell = templates.env.loader.get_source(templates.env, "shell.html")[0]
+    assert f"/static/js/browser-session.js?v={expected}" in version_browser_assets(shared)
+    assert f"/static/js/browser-session.js?v={expected}" in shell

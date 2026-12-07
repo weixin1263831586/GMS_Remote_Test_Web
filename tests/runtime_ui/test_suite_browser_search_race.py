@@ -74,3 +74,26 @@ class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
             self.assertTrue(result["clearWins"], result)
         finally:
             page.close()
+
+    def test_file_search_enter_replaces_redundant_submit_button(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('test-suites', null)")
+            field = page.locator('#suite-file-search')
+            field.wait_for(state='visible')
+            self.assertEqual(page.locator('#page-test-suites [data-click="searchSuiteFiles"]').count(), 0)
+            self.assertEqual(page.locator('#page-test-suites [data-click="clearSuiteFileSearch"]').count(), 1)
+            page.evaluate("""() => {
+                window.__suiteSearchCalls = 0;
+                window.searchSuiteFiles = async () => { window.__suiteSearchCalls++; };
+            }""")
+            field.fill('CtsWifi')
+            field.dispatch_event('keydown', {'key': 'Enter', 'isComposing': True})
+            self.assertEqual(page.evaluate('window.__suiteSearchCalls'), 0)
+            field.press('Enter')
+            page.wait_for_function('window.__suiteSearchCalls === 1')
+            field.press('Escape')
+            self.assertEqual(field.input_value(), '')
+        finally:
+            page.close()

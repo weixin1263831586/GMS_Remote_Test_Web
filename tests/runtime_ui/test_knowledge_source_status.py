@@ -30,7 +30,17 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.assertEqual(second.json()["data"]["doc_id"], doc_id)
             self.assertEqual(second.json()["data"]["import_status"], "duplicate")
             page.evaluate("space => kbSelectSpace(space)", imported["space_id"])
-            expect(page.locator('#kb-tree [data-click="kbOpenDoc"]').filter(has_text="Duplicate browser guide")).to_have_count(1)
+            row = page.locator(f'#kb-tree [data-click="kbOpenDoc"][data-a0="{doc_id}"]')
+            expect(row).to_have_count(1)
+            expect(row.locator(".kb-nav-label")).to_have_text("duplicate.md")
+            expect(row.locator(".kb-file-suffix")).to_have_text(".md")
+            expect(row.locator(".kb-nav-label")).to_have_attribute("title", "duplicate.md")
+            row.click()
+            expect(page.locator("[data-kb-title-text]")).to_have_text("duplicate.md")
+            expect(page.locator("#kb-doc-preview h1")).to_have_text("Duplicate browser guide")
+            page.locator("#kb-search-input").fill("Duplicate browser guide")
+            page.locator('#page-notes [data-click="kbSearch"]').click()
+            expect(page.locator("#kb-doc-list .kb-nav-label").filter(has_text="duplicate.md")).to_have_count(1)
         finally:
             page.close()
 
@@ -59,8 +69,17 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             sort = page.locator("#kb-tree-sort")
             expect(sort).to_have_value("name-asc")
             heading = page.locator(".kb-directory-heading")
-            self.assertAlmostEqual(heading.bounding_box()["height"], 32, delta=1)
+            self.assertAlmostEqual(heading.bounding_box()["height"], 36, delta=1)
             self.assertLessEqual(sort.bounding_box()["width"], 32)
+            expect(page.locator("#page-notes .kb-layout .ui-workspace-footer")).to_have_count(0)
+            for action in ("kbNewFolder", "kbNewDoc", "kbOpenUpload"):
+                button = heading.locator(f'[data-click="{action}"]')
+                expect(button).to_be_visible()
+                box = button.bounding_box()
+                self.assertAlmostEqual(box["height"], 28, delta=1)
+                self.assertAlmostEqual(box["width"], 28 if action == "kbOpenUpload" else 56, delta=1)
+                self.assertAlmostEqual(box["y"] + box["height"] / 2,
+                                       sort.bounding_box()["y"] + sort.bounding_box()["height"] / 2, delta=1)
             self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 1", "File 2", "File 10"])
             sort.select_option("name-desc")
             self.assertEqual(children.locator(".kb-nav-label").all_text_contents(), ["File 10", "File 2", "File 1"])
@@ -136,6 +155,40 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_private_library_delete_confirmation_and_selection_reset(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            base = self.base_url + "/api/knowledge/"
+            space = page.request.post(base + "spaces", data={"name": "Delete browser library"})
+            self.assertTrue(space.ok, space.text())
+            space_id = space.json()["data"]["space_id"]
+            doc = page.request.post(base + "docs", data={
+                "space_id": space_id, "title": "Delete browser document", "content_md": "Delete browser content",
+            })
+            self.assertTrue(doc.ok, doc.text())
+            doc_id = doc.json()["data"]["doc_id"]
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); await kbRefreshAll(); }")
+            listing = page.locator("#kb-space-list")
+            expect(listing.locator('[data-click="kbDeleteSpace"][data-a0="public_knowledge"]')).to_be_visible()
+            listing.locator(f'[data-click="kbSelectSpace"][data-a0="{space_id}"]').click()
+            page.locator(f'#kb-tree [data-click="kbOpenDoc"][data-a0="{doc_id}"]').click()
+            expect(page.locator("#kb-doc-preview")).to_contain_text("Delete browser content")
+            remove = listing.get_by_role("button", name="删除知识库：Delete browser library")
+            expect(remove).to_be_visible()
+            page.evaluate("window.showConfirmDialog = async () => false")
+            remove.click()
+            expect(remove).to_be_visible()
+            self.assertTrue(page.request.get(base + "docs/" + doc_id).ok)
+            page.evaluate("window.showConfirmDialog = async () => true")
+            remove.click()
+            expect(remove).to_have_count(0)
+            expect(page.locator("#kb-doc-preview")).not_to_contain_text("Delete browser content")
+            expect(listing.locator('[data-click="kbSelectSpace"].is-selected')).to_have_count(1)
+            self.assertEqual(page.request.get(base + "docs/" + doc_id).status, 404)
+        finally:
+            page.close()
+
     def test_public_readonly_navigation_and_document_actions(self):
         page = self.new_page()
         try:
@@ -177,6 +230,25 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             notice = page.locator("[data-kb-space-readonly]")
             expect(notice).to_be_visible()
             expect(notice).to_have_text("公共知识库 · 仅管理员可修改")
+            listing = page.locator("#kb-space-list")
+            shared_delete = listing.locator('[data-click="kbDeleteSpace"][data-a0="public_knowledge"]')
+            private_delete = listing.locator(f'[data-click="kbDeleteSpace"][data-a0="{private_id}"]')
+            expect(shared_delete).to_be_visible()
+            expect(shared_delete).to_be_disabled()
+            expect(private_delete).to_be_enabled()
+            for width in (1792, 1440, 960):
+                page.set_viewport_size({"width": width, "height": 856})
+                shared_row = shared_delete.locator("..")
+                private_row = private_delete.locator("..")
+                for selector in ('.kb-nav-button', '.kb-nav-count', '[data-click="kbDeleteSpace"]'):
+                    first = shared_row.locator(selector).bounding_box()
+                    second = private_row.locator(selector).bounding_box()
+                    self.assertAlmostEqual(first["x"] + first["width"],
+                                           second["x"] + second["width"], delta=1)
+                    self.assertAlmostEqual(first["height"], second["height"], delta=1)
+            # Direct handler calls also respect the capability, not just disabled HTML.
+            page.evaluate("() => kbDeleteSpace('public_knowledge')")
+            expect(page.locator("#kb-tree")).to_contain_text("Shared read-only folder")
             for action in ("kbNewFolder", "kbNewDoc", "kbOpenUpload"):
                 expect(page.locator('#page-notes [data-click="' + action + '"]')).to_be_hidden()
             expect(page.locator("#kb-tree .kb-folder-delete")).to_have_count(0)
@@ -186,9 +258,17 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             expect(page.locator("#kb-doc-preview")).to_contain_text("Shared read-only document")
             for action in ("kbEditMetadata", "kbOpenVersionUpload", "kbStartEdit", "kbDeleteCurrent", "kbSaveDoc"):
                 expect(page.locator('#kb-editor [data-click="' + action + '"]')).to_be_hidden()
+            detail = page.locator("#kb-side-info")
+            expect(detail).to_be_hidden()
+            more = page.locator("[data-kb-more-menu]")
+            more.locator("summary").click()
             for action in ("kbCopyMarkdown", "kbDownloadMarkdown"):
-                expect(page.locator('#kb-editor [data-click="' + action + '"]')).to_be_visible()
-            expect(page.locator("[data-kb-original]")).to_be_visible()
+                expect(more.locator('[data-click="' + action + '"]')).to_be_visible()
+            expect(more.locator("[data-kb-original]")).to_be_visible()
+            for action in ("kbEditMetadata", "kbDeleteCurrent"):
+                expect(more.locator('[data-click="' + action + '"]')).to_have_count(0)
+                expect(page.locator('.kb-editor-toolbar > [data-click="' + action + '"]')).to_be_hidden()
+            expect(detail).to_be_hidden()
             page.evaluate("() => kbOpenUpload()")
             expect(page.locator("#kb-upload-modal")).to_be_hidden()
             page.evaluate("id => kbSelectSpace(id)", private_id)
@@ -292,17 +372,47 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
             self.assertEqual(page.locator('[data-click="kbAsk"], [data-click="kbToggleFavorite"]').count(), 0)
             info = page.locator("#kb-side-info")
             expect(info).to_be_hidden()
-            toggle = page.locator("[data-kb-info-toggle]")
+            more = toolbar.locator("[data-kb-more-menu]")
+            self.assertTrue(more.evaluate("el => el === el.parentElement.lastElementChild"))
+            for action in ("kbEditMetadata", "kbDeleteCurrent"):
+                expect(toolbar.locator(':scope > [data-click="' + action + '"]')).to_have_count(1)
+                expect(more.locator('[data-click="' + action + '"]')).to_have_count(0)
+            trigger = more.locator("summary")
+            toggle = more.locator("[data-kb-info-toggle]")
+            expect(trigger).to_have_text("更多")
+            expect(toggle).to_be_hidden()
+            expect(page.locator("#page-notes .kb-layout .ui-workspace-footer")).to_have_count(0)
+            trigger.click()
             expect(toggle).to_have_attribute("aria-expanded", "false")
+            expect(toggle).to_have_text("文档详情")
+            dropdown = more.locator(".ui-more-dropdown")
+            menu_box = dropdown.bounding_box()
+            trigger_box = trigger.bounding_box()
+            self.assertAlmostEqual(menu_box["width"], 82, delta=1)
+            self.assertAlmostEqual(menu_box["x"] + menu_box["width"],
+                                   trigger_box["x"] + trigger_box["width"], delta=1)
+            for item in dropdown.locator("button:visible, a:visible").all():
+                self.assertAlmostEqual(item.bounding_box()["height"], 28, delta=1)
+                self.assertAlmostEqual(item.bounding_box()["width"], 72, delta=1)
+                self.assertEqual(item.evaluate("el => getComputedStyle(el).textAlign"), "center")
+                self.assertTrue(item.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+            expect(more.locator('[data-click="kbShowHistory"]')).to_be_visible()
+            expect(info).to_be_hidden()
+            trigger.press("Escape")
+            expect(toggle).to_be_hidden()
+            trigger.click()
             toggle.click()
             expect(info).to_be_visible()
+            expect(toggle).to_be_hidden()
             tags = info.locator("#kb-doc-tags")
             expect(tags).to_have_value("GMS")
             tags.fill("GMS, Android")
-            page.locator('[data-click="kbShowHistory"]').click()
+            trigger.click()
+            more.locator('[data-click="kbShowHistory"]').click()
             expect(info.locator("[data-kb-doc-history]")).to_contain_text("旧版本")
             expect(tags).to_have_value("GMS, Android")
             expect(info.locator('[data-kb-doc-info]')).to_contain_text("md")
+            trigger.click()
             toggle.click()
             expect(info).to_be_hidden()
             await_save = page.evaluate("""async () => {
@@ -575,6 +685,60 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_pdf_outline_uses_author_bookmarks_not_parser_minor_headings(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const preview = document.createElement('div');
+                preview.innerHTML = '<h2 class="kb-pdf-page-marker">PDF 第 1 页</h2>'
+                    + '<h2>认证测试</h2><h2>5. 各测试套件说明</h2>'
+                    + '<h2>5.1 CTS</h2><h2>操作步骤：</h2>';
+                const matched = kbPdfBookmarkHeadings(preview, [
+                    {title:'认证测试',page:1,level:1},
+                    {title:'各测试套件说明',page:1,level:2},
+                    {title:'CTS',page:1,level:3}
+                ]);
+                return matched.headings.map(node => [node.textContent, matched.levels.get(node)]);
+            }""")
+            self.assertEqual(result, [["认证测试", 1], ["5. 各测试套件说明", 2], ["5.1 CTS", 3]])
+        finally:
+            page.close()
+
+    def test_pdf_outline_partial_matches_keep_author_tree_and_page_fallback(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("""() => {
+                switchPage('notes', null);
+                kbApplyDocumentMode({
+                    doc_id: 'pdf-bookmark-partial', title: 'Guide', read_only: true,
+                    source_file: 'guide.pdf', tags: [],
+                    content_md: '## PDF 第 1 页\\n\\n# Chapter\\n\\n## 操作步骤：\\n\\n'
+                        + '| Package | Command |\\n| --- | --- |\\n'
+                        + '| android-cts-xxx-arm_64.zip | run cts-on-gsi-soc -m module_name -t case_name |\\n\\n'
+                        + '## PDF 第 2 页\\n\\n## 说明：\\n\\n' + '正文\\n\\n'.repeat(60),
+                    pdf_bookmarks: [
+                        {title:'Chapter',page:1,level:1},
+                        {title:'Original subsection',page:2,level:2},
+                        {title:'Original nested entry',page:2,level:3},
+                    ],
+                });
+            }""")
+            outline = page.locator("#kb-doc-outline")
+            self.assertEqual(outline.locator("option").all_text_contents(), [
+                "文档大纲", "Chapter", "　Original subsection（第 2 页）",
+                "　　Original nested entry（第 2 页）",
+            ])
+            table = page.locator("#kb-doc-preview table")
+            expect(table.locator("tbody tr")).to_have_count(1)
+            expect(table.locator("tbody td").nth(1)).to_have_text("run cts-on-gsi-soc -m module_name -t case_name")
+            self.assertEqual(table.locator("tbody td").nth(1).evaluate("el => getComputedStyle(el).overflowWrap"), "normal")
+            outline.select_option("1")
+            self.assertGreater(page.locator("#kb-doc-preview").evaluate("el => el.scrollTop"), 0)
+        finally:
+            page.close()
+
     def test_readonly_document_outline_and_markdown_geometry(self):
         page = self.new_page()
         try:
@@ -723,6 +887,105 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_upload_shows_real_stage_progress_and_elapsed_without_fake_percentage(self):
+        page = self.new_page()
+        pending = []
+        progress = {"phase": "converting", "percent": 30, "total": 80}
+        try:
+            self.goto_shell(page)
+            response = page.request.post(self.base_url + "/api/knowledge/spaces",
+                                         data={"name": "Parser progress browser test"})
+            self.assertTrue(response.ok, response.text())
+            space = response.json()["data"]["space_id"]
+            page.evaluate("async () => { switchPage('notes', null); await initNotesPage(); await kbRefreshAll(); }")
+            page.evaluate("id => kbSelectSpace(id)", space)
+            page.route("**/api/knowledge/upload", lambda route: pending.append(route))
+            page.route("**/api/knowledge/upload/progress/*",
+                       lambda route: route.fulfill(json={"success": True, "data": progress}))
+            page.evaluate("() => kbOpenUpload()")
+            page.locator("#kb-upload-input").set_input_files({
+                "name": "guide.pdf", "mimeType": "application/pdf", "buffer": b"test PDF",
+            })
+            label = page.locator("#kb-upload-status .kb-upload-label")
+            value = page.locator("#kb-upload-status .kb-upload-percent")
+            expect(label).to_contain_text("Docling / OCR 解析")
+            expect(label).to_contain_text("共 80 页")
+            expect(value).to_have_text(re.compile(r"^耗时 \d+:\d{2}$"))
+            first = value.inner_text()
+            expect(value).not_to_have_text(first, timeout=5000)
+            modal = page.locator("#kb-upload-modal")
+            chip = page.locator("#kb-upload-minimized")
+            minimize = modal.get_by_role("button", name="缩小上传窗口")
+            self.assertAlmostEqual(minimize.bounding_box()["width"], 30, delta=1)
+            self.assertAlmostEqual(minimize.bounding_box()["height"], 30, delta=1)
+            minimize.click()
+            expect(modal).to_be_hidden()
+            expect(chip).to_be_visible()
+            expect(chip.get_by_role("button", name="关闭")).to_be_disabled()
+            progress.update(phase="exporting", completed=32, total=80)
+            expect(chip.locator(".modal-minimized-title")).to_contain_text("32/80 页", timeout=5000)
+            expect(chip.locator(".modal-minimized-title")).to_contain_text("阶段 40%")
+            chip.get_by_role("button", name="知识库上传").click()
+            expect(modal).to_be_visible()
+            expect(chip).to_be_hidden()
+            expect(label).to_contain_text("32/80 页", timeout=5000)
+            expect(value).to_have_text("阶段 40%")
+            progress.update(phase="ocr_retry", completed=32)
+            expect(label).to_contain_text("第 33/80 页", timeout=5000)
+            expect(value).to_have_text(re.compile(r"^耗时 \d+:\d{2}$"))
+            self.assertEqual(len(pending), 1)
+            minimize.click()
+            expect(chip).to_be_visible()
+            pending.pop().fulfill(status=400, json={"success": False, "error": "PDF 解析失败"})
+            expect(chip.locator(".modal-minimized-title")).to_have_text("PDF 解析失败")
+            expect(chip.get_by_role("button", name="关闭")).to_be_enabled()
+            chip.get_by_role("button", name="知识库上传").click()
+            expect(page.locator("#kb-upload-status")).to_have_text("PDF 解析失败")
+            expect(value).to_have_count(0)
+            modal.get_by_role("button", name="关闭", exact=True).click()
+            expect(modal).to_be_hidden()
+            expect(chip).to_be_hidden()
+        finally:
+            page.close()
+
+    def test_real_pdf_upload_and_markdown_reader(self):
+        if os.environ.get("GMS_PDF_LIVE_TEST") != "1":
+            self.skipTest("Actual local PDF decoder is supplied by its dedicated Runner")
+        from tempfile import TemporaryDirectory
+
+        from tools.scripts.testing.audit_pdf_decoder import write_native_pdf, write_scanned_pdf
+
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            with TemporaryDirectory() as scratch:
+                for name, create_pdf in (("native", write_native_pdf), ("scanned", write_scanned_pdf)):
+                    with self.subTest(pdf=name):
+                        source = Path(scratch) / f"{name}.pdf"
+                        create_pdf(source)
+                        response = page.request.post(self.base_url + "/api/knowledge/upload", multipart={
+                            "space_id": "gms",
+                            "file": {"name": source.name, "mimeType": "application/pdf", "buffer": source.read_bytes()},
+                        }, timeout=600000)
+                        self.assertTrue(response.ok, response.text())
+                        doc = response.json()["data"]
+                        self.assertTrue(doc["read_only"])
+                        page.evaluate("switchPage('notes', null)")
+                        expect(page.locator("#page-notes .kb-layout")).to_be_visible()
+                        page.evaluate("id => kbOpenDoc(id)", doc["doc_id"])
+                        expect(page.locator("[data-kb-title-text]")).to_have_text(source.name)
+                        expect(page.locator("[data-kb-title-text] .kb-file-suffix")).to_have_text(".pdf")
+                        expect(page.locator("#kb-doc-preview")).to_contain_text("Android API Level 33")
+                        marker = page.locator("#kb-doc-preview .kb-pdf-page-marker")
+                        expect(marker).to_have_text("PDF 第 1 页")
+                        self.assertEqual(marker.evaluate("el => el.getBoundingClientRect().height"), 0)
+                        expect(marker).to_be_hidden()
+                        self.assertNotIn("PDF 第 1 页", page.locator("#kb-doc-outline").inner_text())
+                        self.assertNotIn("## PDF 第 1 页", page.evaluate("() => kbReadableMarkdown(kbState.currentDoc)"))
+                        expect(page.locator("#kb-doc-content")).to_be_hidden()
+        finally:
+            page.close()
+
     def test_rockchip_original_long_document_reader(self):
         source = os.environ.get("GMS_ROCKCHIP_READER_FIXTURE")
         if not source:
@@ -759,8 +1022,10 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                     return {open_ms: performance.now() - start, render_ms: renderMs};
                 } finally { kbApplyDocumentMode = apply; }
             }""", doc["doc_id"])
-            expect(page.locator("#kb-tree")).to_contain_text("Rockchip Android GMS用户配置指南")
-            expect(page.locator("[data-kb-doc-footer]")).to_have_text("导入文档 · 正文只读")
+            expect(page.locator("#kb-tree")).to_contain_text("Android_GMS_Developer_Guide_CN.md")
+            expect(page.locator("[data-kb-title-text]")).to_have_text("Android_GMS_Developer_Guide_CN.md")
+            expect(page.locator("[data-kb-doc-status]")).to_have_text("只读")
+            expect(page.locator("[data-kb-doc-status]")).to_have_attribute("title", "导入文档 · 正文只读")
             preview = page.locator("#kb-doc-preview")
             outline = page.locator("#kb-doc-outline")
             expect(preview.locator("h1").first).to_have_text("Rockchip Android GMS用户配置指南")
@@ -916,7 +1181,7 @@ class RuntimeKnowledgeSourceStatusTests(RuntimeUiHarness):
                 self.assertAlmostEqual(metrics["panelGap"], 8, delta=0.5)
                 self.assertAlmostEqual(metrics["leftEdgeDelta"], 0, delta=0.5)
                 self.assertAlmostEqual(metrics["rightEdgeDelta"], 0, delta=0.5)
-                self.assertAlmostEqual(metrics["toolbarHeight"], 42, delta=0.5)
+                self.assertEqual(metrics["toolbarHeight"], 36)
                 self.assertEqual(metrics["toolbarBottomBorder"], "1px")
                 self.assertEqual(metrics["panelTopBorder"], "1px")
                 self.assertLessEqual(metrics["inputWidth"], 301)

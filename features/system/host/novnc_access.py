@@ -10,6 +10,7 @@ import threading
 from datetime import timedelta
 
 from features.auth import CurrentUser, auth_service
+from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -38,9 +39,7 @@ class NoVNCAccessService:
 
     def _connect(self) -> sqlite3.Connection:
         auth_service.initialize()
-        conn = sqlite3.connect(auth_service.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=30000")
+        conn = open_write_sqlite(auth_service.db_path)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS novnc_access_grants (
@@ -72,7 +71,7 @@ class NoVNCAccessService:
         token = secrets.token_urlsafe(32)
         now = utc_now()
         expires_at = now + timedelta(seconds=self._ttl_seconds())
-        with self._lock, self._connect() as conn:
+        with self._lock, sqlite_transaction(self._connect()) as conn:
             conn.execute(
                 """
                 DELETE FROM novnc_access_grants
@@ -111,7 +110,7 @@ class NoVNCAccessService:
         if not token or not session_token:
             return False
         now = utc_iso(timespec='auto', zulu=False)
-        with self._lock, self._connect() as conn:
+        with self._lock, sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 """
                 SELECT 1

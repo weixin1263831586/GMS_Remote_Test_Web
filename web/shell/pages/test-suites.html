@@ -1,7 +1,7 @@
 <div class="container page-content page-ui-rework" id="page-test-suites">
             {% include 'components/page-header.html' %}<span class="page-title-icon" aria-hidden="true">📚</span> 测试套件{% include 'components/page-header-actions.html' %}
-                <label data-multi-host-control>主机
-                    <select id="suite-worker-select" class="header-host-select" data-change="switchSuiteWorker" disabled><option value="">正在加载主机...</option></select>
+                <label class="ui-header-host-field" data-multi-host-control>主机
+                    <select id="suite-worker-select" class="header-host-select entry-field" data-change="switchSuiteWorker" disabled><option value="">正在加载主机...</option></select>
                 </label>
             {% include 'components/page-header-end.html' %}
 
@@ -35,20 +35,20 @@
                     </div>
                 </div>
 
-                <div class="suite-browser-layout ui-workspace-grid ui-workspace-content ui-workspace-resizable ui-workspace-resizable--stack-900">
-                    <div class="suite-browser-sidebar ui-workspace-panel">
-                        <div class="suite-browser-toolbar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider">
-                            <div class="suite-sidebar-heading">套件列表 <span id="suite-browser-count" class="suite-browser-count">0</span></div>
+                <div class="suite-browser-layout ui-workspace-grid ui-workspace-grid--navigation ui-workspace-content ui-workspace-resizable ui-workspace-resizable--stack-900">
+                    <div class="suite-browser-sidebar ui-workspace-panel ui-sidebar-list">
+                        <div class="suite-browser-toolbar ui-workspace-toolbar ui-workspace-heading ui-workspace-divider ui-sidebar-heading">
+                            <div class="suite-sidebar-heading ui-sidebar-title">套件列表 <span id="suite-browser-count" class="suite-browser-count ui-sidebar-count">0</span></div>
                             <button class="btn-xs ui-workspace-control" data-busy-size="short" data-click="refreshTestSuiteBrowser">刷新</button>
                         </div>
-                        <div class="suite-sidebar-filter ui-workspace-toolbar ui-workspace-divider">
-                            <input type="text" id="suite-browser-filter" class="suite-browser-filter ui-workspace-control" placeholder="按名称、类型或路径筛选..."
+                        <div class="suite-sidebar-filter ui-workspace-toolbar ui-workspace-divider ui-sidebar-search">
+                            <input type="text" id="suite-browser-filter" class="suite-browser-filter entry-field ui-workspace-control" placeholder="按名称、类型或路径筛选..."
                                    data-input="filterTestSuiteBrowserList" />
                         </div>
-                        <div id="suite-browser-list" class="suite-browser-list">
-                            <div class="suite-empty">正在加载...</div>
+                        <div id="suite-browser-list" class="suite-browser-list ui-workspace-scroll ui-sidebar-body ui-compact-list">
+                            <div class="suite-empty ui-sidebar-empty">正在加载...</div>
                         </div>
-                        <div class="suite-sidebar-footer ui-workspace-toolbar ui-workspace-footer"><span class="suite-online-dot"></span><span class="ui-workspace-footer-text">列表来自当前选择的 Worker</span></div>
+                        <div class="suite-sidebar-footer ui-workspace-toolbar ui-workspace-footer ui-sidebar-footer"><span class="ui-sidebar-status-dot"></span><span class="ui-workspace-footer-text">列表来自当前选择的 Worker</span></div>
                     </div>
 
                     <div class="suite-browser-main ui-workspace-panel">
@@ -73,10 +73,9 @@
                         <div class="suite-search-bar ui-workspace-toolbar ui-workspace-divider" role="toolbar" aria-label="文件浏览操作">
                             <nav id="suite-browser-breadcrumb" class="suite-browser-breadcrumb" aria-label="当前目录导航"></nav>
                             <div class="suite-search-field">
-                                <input type="text" id="suite-file-search" class="suite-file-search ui-workspace-control"
-                                       placeholder="搜索文件或目录..." aria-label="搜索套件文件或目录"
+                                <input type="text" id="suite-file-search" class="suite-file-search entry-field ui-workspace-control"
+                                       placeholder="搜索文件或目录（回车搜索）..." aria-label="搜索套件文件或目录"
                                        data-keydown="handleSuiteFileSearchKeydown" data-r0="event" autocomplete="off" />
-                                <button class="btn-xs suite-search-submit ui-workspace-control" data-click="searchSuiteFiles">搜索</button>
                                 <button class="btn-xs ui-workspace-control" data-click="clearSuiteFileSearch">清除</button>
                             </div>
                             <div class="suite-context-actions">

@@ -1,5 +1,4 @@
 import unittest
-from subprocess import CompletedProcess
 from unittest.mock import patch
 
 from features.system.network import (
@@ -8,6 +7,7 @@ from features.system.network import (
     has_active_vpn_connection,
     parse_vpn_connection_names,
 )
+from foundation.command_result import CommandResult
 
 
 class NetworkTests(unittest.TestCase):
@@ -41,10 +41,8 @@ class NetworkTests(unittest.TestCase):
     def test_local_vpn_status_does_not_report_disconnected_when_nmcli_fails(self):
         with (
             patch(
-                "features.system.network.subprocess.run",
-                return_value=CompletedProcess(
-                    [], 10, stdout="", stderr="permission denied"
-                ),
+                "features.system.network.run_checked_command",
+                return_value=CommandResult(stdout="", stderr="permission denied", code=10),
             ),
             self.assertRaisesRegex(RuntimeError, "permission denied"),
         ):

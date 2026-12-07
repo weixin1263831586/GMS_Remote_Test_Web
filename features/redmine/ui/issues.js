@@ -51,6 +51,7 @@ let renderedIssuesScope = '';
 async function loadIssues(page) {
   if (page) currentPage = page;
   const generation = ++issuesRequestGeneration;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('issues');
   const search = document.getElementById('searchInput').value.trim();
   const status = document.getElementById('statusFilter').value;
   const priority = document.getElementById('priorityFilter').value;
@@ -62,13 +63,13 @@ async function loadIssues(page) {
   const box = document.getElementById('issuesList');
   box.setAttribute('aria-busy', 'true');
   try {
-    const data = await api(url);
-    if (generation !== issuesRequestGeneration) return;
+    const data = await api(url, {signal});
+    if (signal.aborted || generation !== issuesRequestGeneration) return;
     renderIssuesList(data.items || []);
     renderedIssuesScope = url;
     renderPagination(data.total || 0, data.limit, data.offset);
   } catch (e) {
-    if (generation !== issuesRequestGeneration) return;
+    if (signal.aborted || generation !== issuesRequestGeneration) return;
     if (renderedIssuesScope === url && e.status !== 401 && e.status !== 403) {
       notifyUser('工单刷新失败', e.message, 'error');
     } else {
@@ -77,6 +78,7 @@ async function loadIssues(page) {
       document.getElementById('issuesPagination')?.replaceChildren();
     }
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('issues', signal);
     if (generation === issuesRequestGeneration) box.setAttribute('aria-busy', 'false');
   }
 }
@@ -434,13 +436,13 @@ async function loadRuns() {
     const items = data.items || [];
     const box = document.getElementById('runsList');
     box.innerHTML = items.map(run => `
-      <div class="run-item ${run.run_id === currentRunId ? 'active' : ''}" data-click="loadRun" data-a0="${esc(run.run_id)}">
-        <div class="run-item-title">${esc(run.started_at ? formatRedmineAnalysisTime(run.started_at) : run.run_id)}</div>
-        <div class="run-item-meta">${esc(run.status)} | mode=${esc(run.mode)} | issues ${run.issue_count || 0} | done ${run.processed_count || 0}</div>
-      </div>`).join('') || '<div class="muted" style="padding:12px">暂无扫描记录</div>';
+      <div class="run-item ui-compact-list-item ${run.run_id === currentRunId ? 'active' : ''}" data-click="loadRun" data-a0="${esc(run.run_id)}">
+        <div class="ui-compact-list-copy"><div class="run-item-title">${esc(run.started_at ? formatRedmineAnalysisTime(run.started_at) : run.run_id)}</div>
+        <div class="run-item-meta">${esc(run.status)} | mode=${esc(run.mode)} | issues ${run.issue_count || 0} | done ${run.processed_count || 0}</div></div>
+      </div>`).join('') || '<div class="ui-sidebar-empty">暂无扫描记录</div>';
     if (!currentRunId && items.length) loadRun(items[0].run_id);
   } catch (e) {
-    document.getElementById('runsList').innerHTML = `<div class="muted">加载失败: ${esc(e.message)}</div>`;
+    document.getElementById('runsList').innerHTML = `<div class="ui-sidebar-empty">加载失败: ${esc(e.message)}</div>`;
   }
 }
 

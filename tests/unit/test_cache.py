@@ -7,6 +7,67 @@ import pytest
 from foundation.cache import TTLCache
 
 
+def test_expired_observations_respect_per_entry_ttl_and_capacity(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    cache = TTLCache(30, max_entries=2, retain_expired=True)
+    cache.set('default', ['device-a'], ttl_seconds=5)
+    cache.set('backoff', [], ttl_seconds=60)
+    now[0] = 5
+    assert cache.get('default') is None
+    assert cache.get('default', allow_expired=True) == ['device-a']
+    observation = cache.get('backoff')
+    assert observation == []
+    assert cache.replace('backoff', observation, ['offline'], ttl_seconds=0)
+    assert not cache.replace('backoff', observation, ['old'])
+    assert cache.get('backoff') is None
+    cache.set('new', [])
+    assert cache.get('default', allow_expired=True) is None
+
+
+def test_per_entry_ttl_cannot_exceed_instance_ttl(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    cache = TTLCache(5)
+    cache.set('key', 'value', ttl_seconds=60)
+    now[0] = 5
+    assert cache.get('key') is None
+
+
+def test_shortened_instance_ttl_expires_existing_entries(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    cache = TTLCache(900)
+    cache.set('previous', 1)
+    now[0] = 2
+    cache.ttl_seconds = 1
+    cache.set('fresh', 2)
+    assert 'previous' not in cache
+    assert list(cache) == ['fresh']
+
+
+@pytest.mark.asyncio
+async def test_forced_refresh_bypasses_fresh_value_and_shares_one_load():
+    cache = TTLCache(10)
+    cache.set('inventory', 'previous')
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def load():
+        calls.append(True)
+        started.set()
+        await release.wait()
+        return 'new observation'
+
+    refreshes = asyncio.gather(*(cache.get_or_load_async('inventory', load, refresh=True) for _ in range(100)))
+    await started.wait()
+    assert cache.get('inventory') == 'previous'
+    release.set()
+    assert await refreshes == ['new observation'] * 100
+    assert cache.get('inventory') == 'new observation'
+    assert len(calls) == 1
+
+
 def test_lru_capacity_and_expired_entries_are_pruned(monkeypatch):
     now = [100.0]
     monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
@@ -37,6 +98,39 @@ def test_concurrent_cold_loads_are_coalesced():
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert list(pool.map(read, range(8))) == ['value'] * 8
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_one_hundred_waiters_share_a_cached_null_result():
+    cache = TTLCache(10)
+    calls = []
+
+    async def load():
+        calls.append(True)
+        await asyncio.sleep(0)
+        return None
+
+    assert await asyncio.gather(*(cache.get_or_load_async('key', load) for _ in range(100))) == [None] * 100
+    assert cache.get_or_load('key', lambda: 'fallback') is None
+    assert 'key' in cache and calls == [True]
+
+
+@pytest.mark.asyncio
+async def test_explicit_write_survives_an_earlier_async_load():
+    cache = TTLCache(10)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def load():
+        started.set()
+        await release.wait()
+        return 'old'
+
+    pending = asyncio.create_task(cache.get_or_load_async('key', load))
+    await started.wait()
+    cache.set('key', 'new')
+    release.set()
+    assert await pending == 'old'
+    assert cache.get('key') == 'new'
 
 
 def test_clear_prevents_slow_sync_load_from_repopulating_cache():
@@ -119,6 +213,24 @@ def test_disabled_cache_does_not_retain_values():
     cache = TTLCache(0)
     cache.set('key', 'value')
     assert not cache._items
+
+
+def test_reader_ttl_hides_entry_without_dropping_it_for_longer_ttl_readers(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    cache = TTLCache(600)
+    cache.set('stats', {'count': 1}, ttl_seconds=600)
+    now[0] = 20
+    assert cache.get('stats', max_age_seconds=600) == {'count': 1}
+    # A configuration shortened to 10 seconds no longer sees the 20 second old entry.
+    assert cache.get('stats', max_age_seconds=10) is None
+    # The stricter reader did not evict it, and it still expires by its own TTL.
+    assert cache.get('stats', max_age_seconds=600) == {'count': 1}
+    now[0] = 600
+    assert cache.get('stats', max_age_seconds=600) is None
+    assert 'stats' not in cache
+    with pytest.raises(ValueError):
+        cache.get('stats', max_age_seconds=-1)
 
 
 def test_invalidating_another_key_keeps_sync_load_cacheable():
@@ -240,3 +352,30 @@ def test_reverse_mixed_interleave_also_keeps_newest_started_load():
         assert cache.get('key') == 'new'
 
     asyncio.run(scenario())
+
+
+@pytest.mark.asyncio
+async def test_clearing_during_dynamic_load_detaches_shared_waiters_and_prevents_refill():
+    cache = TTLCache(100)
+    started, finish = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def old_load():
+        nonlocal calls
+        calls += 1
+        started.set()
+        await finish.wait()
+        return 'old config'
+
+    waiters = [asyncio.create_task(cache.get_or_load_async('stats', old_load, ttl_seconds=10)) for _ in range(2)]
+    await started.wait()
+    cache.clear()
+
+    async def new_load():
+        return 'new config'
+
+    assert await cache.get_or_load_async('stats', new_load, ttl_seconds=10, refresh=True) == 'new config'
+    finish.set()
+    assert await asyncio.gather(*waiters) == ['old config', 'old config']
+    assert cache.get('stats') == 'new config'
+    assert calls == 1

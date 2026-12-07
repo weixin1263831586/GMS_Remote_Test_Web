@@ -31,6 +31,8 @@ from foundation.config_paths import certificates_path
 from foundation.error_model import ApiError, record_internal_error
 from foundation.native_tools import compiled_worker_members
 from foundation.networking import split_host_port
+from foundation.processes import run_checked_command, run_local_command
+from foundation.ssh_connection import open_sftp_channel
 from foundation.ssh_security import (
     scan_ssh_host_keys,
     trust_scanned_ssh_host_keys,
@@ -101,15 +103,10 @@ def _host_tools_cache(project_root: Path) -> Path:
 def _prepare_gms_host_tools(project_root: Path) -> None:
     """Fetch missing deployment-only host tools with mandatory checksums."""
     script = project_root / "scripts/deployment/worker/prepare_gms_host_tools.sh"
-    completed = subprocess.run(
-        [str(script), str(project_root)],
-        env={**os.environ, "GMS_HOST_TOOLS_ROOT": str(_host_tools_cache(project_root))},
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
+    completed = run_checked_command(
+        [str(script), str(project_root)], timeout=900, env={**os.environ, "GMS_HOST_TOOLS_ROOT": str(_host_tools_cache(project_root))}, check=False,
     )
-    if completed.returncode != 0:
+    if completed.code != 0:
         message = (completed.stderr or completed.stdout).strip()
         raise RuntimeError(message or "GMS Host Tools preparation failed")
 
@@ -126,14 +123,8 @@ def _reconfigure_local_software() -> str:
     systemctl = "/usr/bin/systemctl"
     if not Path(systemctl).is_file():
         systemctl = "/bin/systemctl"
-    unit_state = subprocess.run(
-        [systemctl, "show", unit, "--property=LoadState", "--value"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    if unit_state.returncode == 0 and unit_state.stdout.strip() == "loaded":
+    unit_state = run_local_command([systemctl, 'show', unit, '--property=LoadState', '--value'], timeout=10)
+    if unit_state.ok and unit_state.stdout.strip() == 'loaded':
         command = ["sudo", systemctl, "start", unit]
     else:
         project_root = Path(os.environ.get("GMS_PROJECT_ROOT") or Path(__file__).resolve().parents[3]).resolve()
@@ -141,17 +132,10 @@ def _reconfigure_local_software() -> str:
         if not script.is_file():
             raise RuntimeError(f"local Software script is missing: {script}")
         command = ["/bin/bash", str(script), str(project_root), str(Path.home())]
-    # Both branches select a fixed executable and deployment-owned arguments.
-    completed = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-    )
-    output = (completed.stdout + completed.stderr).strip()
-    if completed.returncode:
-        raise RuntimeError(output or f"Software setup exited with {completed.returncode}")
+    completed = run_local_command(command, timeout=900)
+    output = completed.output
+    if not completed.ok:
+        raise RuntimeError(output or f'Software setup exited with {completed.code}')
     return output
 
 
@@ -519,7 +503,7 @@ async def deploy_adb_proxy_source(
                         controller_certificate,
                         arcname="controller-ca.crt",
                     )
-            sftp = ssh.open_sftp()
+            sftp = open_sftp_channel(ssh)
             try:
                 sftp.put(str(archive_path), remote_archive)
                 write_remote_token_file(sftp, remote_token, token)
@@ -665,7 +649,7 @@ async def deploy_worker(
             ) as temporary:
                 archive_path = Path(temporary.name)
             build_worker_bundle(project_root, archive_path)
-            sftp = ssh.open_sftp()
+            sftp = open_sftp_channel(ssh)
             remote_archive = _staged_credential_path("gms-worker-setup.tar.gz")
             # 凭据暂存名随机化：固定名允许同主机低权用户预置 symlink 或
             # 抢在 chmod 前读取；随机名使预置不可行（见 _staged_credential_path）。

@@ -74,6 +74,7 @@ const ModalManager = {
     _escListener: null,
     _trapListener: null,
     _activeModals: [],
+    _minimizedModals: new Set(),
     _dynamicModals: new Set(),
     _closeHandlers: new Map(),
     _originalZIndexes: new Map(),
@@ -94,6 +95,7 @@ const ModalManager = {
             return;
         }
 
+        this._hideMinimized(modalId);
         if (!this._originalZIndexes.has(modalId)) {
             this._originalZIndexes.set(modalId, modal.style.zIndex || '');
         }
@@ -113,14 +115,15 @@ const ModalManager = {
         window.requestAnimationFrame(() => this._focusModal(modalId));
     },
 
-    close(modalId) {
+    close(modalId, {minimizing = false} = {}) {
+        if (!minimizing) this._hideMinimized(modalId);
         if (this._dynamicModals.has(modalId)) {
             this.unregisterDynamic(modalId);
             return;
         }
         const modal = document.getElementById(modalId);
         if (modal) {
-            ModalLifecycle.invalidateRequests(modal);
+            if (!minimizing) ModalLifecycle.invalidateRequests(modal);
             modal.classList.remove('show');
             if (modal.classList.contains('modal')) {
                 modal.style.display = 'none';
@@ -130,15 +133,53 @@ const ModalManager = {
             modal.inert = false;
             this._removeActiveModal(modalId);
             this._restoreZIndex(modalId, modal);
-            this._emitClose(modalId);
+            if (!minimizing) this._emitClose(modalId);
             this._syncModalStack();
             this._restoreFocus(modalId);
             this._cleanupEscListener();
         }
     },
 
+    _minimizedChip(modalId) {
+        const chip = document.getElementById(modalId.replace(/-modal$/, '-minimized'));
+        return chip?.dataset.modalFor === modalId ? chip : null;
+    },
+
+    setMinimizedTitle(modalId, message) {
+        const title = this._minimizedChip(modalId)?.querySelector('.modal-minimized-title');
+        if (title) {
+            title.textContent = message || '';
+            title.title = message || '';
+        }
+    },
+
+    isMinimized(modalId) {
+        return this._minimizedModals.has(modalId);
+    },
+
+    _hideMinimized(modalId) {
+        const chip = this._minimizedChip(modalId);
+        if (chip) chip.style.display = 'none';
+        this._minimizedModals.delete(modalId);
+    },
+
+    minimize(modalId, message) {
+        const chip = this._minimizedChip(modalId);
+        if (!chip || !this.isOpen(modalId) || this._dynamicModals.has(modalId)) return;
+        this.setMinimizedTitle(modalId, message);
+        this.close(modalId, {minimizing: true});
+        this._minimizedModals.add(modalId);
+        chip.style.display = 'flex';
+        if (!this._activeModals.length) chip.querySelector('button')?.focus({preventScroll: true});
+    },
+
+    restore(modalId) {
+        this.open(modalId);
+    },
+
     closeAll() {
         [...this._activeModals].reverse().forEach(modalId => this.close(modalId));
+        [...this._minimizedModals].forEach(modalId => this.close(modalId));
         document.querySelectorAll('.modal.show').forEach(modal => {
             modal.classList.remove('show');
             modal.style.display = 'none';

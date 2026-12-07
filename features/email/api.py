@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from features.auth import CurrentUser, require_authenticated_user, require_role
 from features.email.service import normalize_email_addresses, send_email
-from foundation.error_model import record_internal_error
+from foundation.error_model import ApiError, record_internal_error
 from foundation.responses import error_response, success_response
 
 
@@ -123,15 +123,15 @@ async def send_email_endpoint(request: Request):
             "[EMAIL_SEND] rate limited: user %s exceeds %d/%ds",
             user.username, RATE_LIMIT_MAX_SENDS, RATE_LIMIT_WINDOW_SECONDS,
         )
-        return error_response(
+        raise ApiError.rate_limited(
             f"发送过于频繁,请稍后再试(每 {RATE_LIMIT_WINDOW_SECONDS} 秒最多 "
-            f"{RATE_LIMIT_MAX_SENDS} 封)", status_code=429,
+            f"{RATE_LIMIT_MAX_SENDS} 封)",
         )
 
     raw_body = bytearray()
     async for chunk in request.stream():
         if len(raw_body) + len(chunk) > MAX_JSON_BODY_BYTES:
-            return error_response("JSON 请求体过大", status_code=413)
+            raise ApiError.payload_too_large('JSON 请求体过大')
         raw_body.extend(chunk)
     try:
         body = json.loads(raw_body)
@@ -161,9 +161,7 @@ async def send_email_endpoint(request: Request):
             f"主题过长(最多 {MAX_SUBJECT_CHARS} 字符)", status_code=400
         )
     if len(str(content)) > MAX_BODY_CHARS:
-        return error_response(
-            f"正文过大(最多 {MAX_BODY_CHARS} 字符)", status_code=413
-        )
+        raise ApiError.payload_too_large(f'正文过大(最多 {MAX_BODY_CHARS} 字符)')
 
     # 客户端路径型附件（attachment_paths）已下线——路径不能证明所有权。
     if body.get("attachment_paths"):

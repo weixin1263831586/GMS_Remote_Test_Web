@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import functools
 import inspect
 import logging
@@ -10,7 +9,9 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from foundation.error_model import ApiError
+from foundation.ssh_connection import acquire_ssh_async
 from foundation.timestamps import utc_iso
+from foundation.websocket_registry import notification_targets, send_notification
 
 from . import runtime
 from .locks import device_lock_manager
@@ -26,10 +27,10 @@ logger = logging.getLogger(__name__)
 
 # Shared review-page login shell used by deployment/debug approval routes;
 # request data stays behind authenticated APIs.
-LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/form-controls.css?v=20261202-modal-cleanup">
-<link rel="stylesheet" href="/static/css/modal-tech.css?v=20261202-modal-cleanup">
-<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=20261202-modal-residue">
-<script src="/static/js/utils.js?v=20261202-modal-residue-final" defer></script>
+LOGIN_ASSETS = '''<link rel="stylesheet" href="/static/css/form-controls.css?v=695213fc1be9">
+<link rel="stylesheet" href="/static/css/modal-tech.css?v=fa857ed97a47">
+<link rel="stylesheet" href="/static/css/modal-tech-dialogs.css?v=c7f3c8b6f037">
+<script src="/static/js/utils.js?v=21d0f4ebab7a" defer></script>
 <script src="/static/js/modal-lifecycle.js" defer></script>
 <script src="/static/js/modal.js" defer></script>
 <script src="/static/js/pages/device-review-login.js" defer></script>'''
@@ -51,22 +52,8 @@ LOGIN_PANEL = '''<div id="review-login-modal" class="modal" aria-hidden="true" a
 
 
 def iter_websocket_targets() -> list[tuple[str, Any]]:
-    """Flatten {client_id: set[socket] | socket} to (client_id, socket).
-
-    Several broadcast paths still iterated ``websocket_connections.items()``
-    and called ``ws.send_json`` on the SET itself — the TypeError was
-    swallowed and every tab silently received nothing, including the
-    single-tab case (a one-element set is still not a socket).
-    """
-    with runtime.global_state.websocket_connections_lock:
-        clients = list(runtime.global_state.websocket_connections.items())
-    targets: list[tuple[str, Any]] = []
-    for cid, connections in clients:
-        if isinstance(connections, set):
-            targets.extend((cid, socket) for socket in connections)
-        else:
-            targets.append((cid, connections))
-    return targets
+    """Snapshot public system-notification subscriptions."""
+    return notification_targets(runtime.global_state)
 
 
 # ==================== 设备锁管理 ====================
@@ -249,12 +236,7 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
         'timestamp': utc_iso(timespec='auto')
     }
 
-    logger.info(f"[Broadcast] Notifying {len(runtime.global_state.websocket_connections)} clients about device change (source: {source})")
-
-    # Each client maps to a SET of live sockets (multi-tab).  Flatten
-    # to per-socket pairs so every tab receives the device change; the old
-    # single-websocket path would crash on sets (AttributeError swallowed
-    # by the per-socket handler) and silently drop all device broadcasts.
+    logger.debug("[Broadcast] Device change source: %s", source)
     sockets = iter_websocket_targets()
 
     notification_level = ''
@@ -275,8 +257,7 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
     # 持久化。
     owners: dict[str, list] = {}
     for cid, socket in sockets:
-        base = cid.split(':', 1)[0] if cid else ''
-        owners.setdefault(base, []).append((cid, socket))
+        owners.setdefault(cid, []).append((cid, socket))
 
     notifications_by_owner: dict[str, Any] = {}
     if notification_title:
@@ -300,11 +281,10 @@ async def broadcast_device_change(devices: list[str], disconnected: list[str] | 
         try:
             if socket.client_state == WebSocketState.CONNECTED:
                 client_message = dict(message)
-                owner_id = client_id.split(':', 1)[0]
-                notification = notifications_by_owner.get(owner_id)
+                notification = notifications_by_owner.get(client_id)
                 if notification is not None:
                     client_message['notification'] = notification
-                await socket.send_json(client_message)
+                await send_notification(socket, client_message)
         except Exception as e:
             logger.debug(f"Failed to broadcast to {client_id}: {e}")
 
@@ -392,14 +372,15 @@ async def broadcast_device_lock_update(device_ids: list | None = None):
             {"devices": [item["device_id"] for item in device_updates]},
         )
 
-        async def _send_lock_update(cid, ws):
-            with contextlib.suppress(Exception):
-                await ws.send_json(lock_msg)
+        async def send_lock_state(owner, socket):
+            visible_updates = [
+                item if item.get("locked_client_id") == owner else
+                {"device_id": item["device_id"], "locked": item["locked"]}
+                for item in device_updates
+            ]
+            await send_notification(socket, {**lock_msg, "devices": visible_updates})
 
-        # websocket_connections values are sets of sockets since the
-        # multi-tab migration; sending on the set itself raised inside the
-        # suppressed handler and NO tab got the lock update.
-        await asyncio.gather(*[_send_lock_update(cid, ws) for cid, ws in iter_websocket_targets()])
+        await asyncio.gather(*(send_lock_state(owner, socket) for owner, socket in iter_websocket_targets()))
 
     except Exception as e:
         logger.error(f"[Broadcast Device Lock] 广播设备锁定更新失败: {e}")
@@ -414,7 +395,6 @@ def get_or_create_user_state(client_id: str) -> dict:
             runtime.global_state.user_states[client_id] = {
                 'running': False,
                 'devices': [],
-                'logs': [],
                 'ssh_connected': False,
                 'log_file': None,
                 'test_type': 'cts',
@@ -528,7 +508,7 @@ class AsyncSSHConnection:
         self._ssh_manager = runtime.ssh_manager
 
     async def __aenter__(self):
-        self.ssh = await asyncio.to_thread(
+        self.ssh = await acquire_ssh_async(
             self._ssh_manager.get_connection, self.config
         )
         if not self.ssh:
@@ -539,12 +519,15 @@ class AsyncSSHConnection:
             )
         return self.ssh
 
-    async def __aexit__(self, *_exc):
+    async def __aexit__(self, exc_type, *_exc):
         if self.ssh:
             try:
-                await asyncio.to_thread(
-                    self._ssh_manager.return_connection, self.ssh
-                )
+                if exc_type is not None:
+                    await asyncio.to_thread(self.ssh.close)
+                else:
+                    await asyncio.to_thread(
+                        self._ssh_manager.return_connection, self.ssh
+                    )
             except Exception as e:
                 logger.error(f"Failed to return SSH connection: {e}")
 
@@ -624,14 +607,12 @@ def _invalidate_cached_readiness(error: ApiError) -> None:
     state = runtime.global_state
     if not state or not status:
         return
-    with state.device_cache_lock:
-        cache = state.device_cache
-        matches = [item for item in cache.get("devices", [])
-                   if isinstance(item, dict) and item.get("device_id") == details.get("device")]
-        if matches:
-            for item in matches:
-                item["status"] = status
-            cache["timestamp"] = 0
+    cache = state.device_cache
+    snapshot = cache.get(None, allow_expired=True)
+    device_id = details.get('device')
+    if snapshot and any(item.get('device_id') == device_id for item in snapshot):
+        updated = [{**item, 'status': status} if item.get('device_id') == device_id else item for item in snapshot]
+        cache.replace(None, snapshot, updated, ttl_seconds=0)
 
 
 def _read_device_info(device_id: str, ssh) -> dict:

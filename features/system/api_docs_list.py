@@ -252,7 +252,7 @@ API_DOCS_LIST = [
     {
         "method": "POST",
         "path": "/api/test/clean",
-        "description": "清理测试环境",
+        "description": "兼容旧客户端的测试日志显示清理",
         "params": [],
         "category": "test",
         "skill": "gms-rt-test-clean"
@@ -268,8 +268,13 @@ API_DOCS_LIST = [
     {
         "method": "GET",
         "path": "/api/test/status",
-        "description": "获取当前测试运行状态",
-        "params": [],
+        "description": "获取当前测试运行状态及持久化任务日志",
+        "params": [
+            {"name": "job_id", "type": "string", "required": False, "desc": "指定本人任务（包括已结束任务）"},
+            {"name": "worker_id", "type": "string", "required": False, "desc": "限定日志所属 Worker"},
+            {"name": "since", "type": "integer", "required": False, "desc": "从指定日志偏移读取，单页最多 1000 条"},
+            {"name": "logs", "type": "boolean", "required": False, "desc": "是否返回日志正文，默认 true"},
+        ],
         "category": "test",
         "skill": "gms-rt-test-status"
     },

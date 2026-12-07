@@ -9,7 +9,7 @@ class RuntimeAgentModelProbeTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             page.evaluate("""() => {
-                const originalFetch = window.fetch;
+                const originalFetch = window.GmsApi.requestRaw;
                 window.modelProbeRequests = [];
                 window.modelProbeToasts = [];
                 const originalToast = window.showToast;
@@ -17,7 +17,7 @@ class RuntimeAgentModelProbeTests(RuntimeUiHarness):
                     if (/模型/.test(message)) modelProbeToasts.push(message);
                     else originalToast(message, ...args);
                 };
-                window.fetch = (input, options) => {
+                window.GmsApi.requestRaw = (input, options) => {
                     if (String(input).startsWith('/api/config/ai')) {
                         modelProbeRequests.push(String(input));
                         return new Promise(resolve => {window.finishModelProbe = () => resolve(new Response(JSON.stringify({

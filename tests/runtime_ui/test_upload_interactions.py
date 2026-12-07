@@ -9,6 +9,48 @@ class RuntimeUploadInteractionTests(RuntimeUiHarness):
         self.assertEqual(chooser.value.element.get_attribute("id"), input_id)
         return chooser.value
 
+    def test_failed_chunk_batch_drains_siblings_before_elevation_recovery(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""async () => {
+                const original = window.gmsSendXhr;
+                const calls = [];
+                let siblingAborted = false;
+                window.gmsSendXhr = (xhr, method, url, body, {signal}) => {
+                    const index = Number(body.get('chunk_index'));
+                    calls.push(index);
+                    if (index === 0) {
+                        const error = new Error('elevation required');
+                        error.status = 403;
+                        error.elevationRequired = true;
+                        return Promise.reject(error);
+                    }
+                    return new Promise((resolve, reject) => {
+                        signal.addEventListener('abort', () => {
+                            siblingAborted = true;
+                            reject(signal.reason);
+                        }, {once: true});
+                    });
+                };
+                try {
+                    const file = new File(['abc'], 'test.bin');
+                    await uploadFileInChunks(file, '/api/fixture', {
+                        chunkSize: 1, concurrent: 2, maxRetries: 0
+                    });
+                    return {unexpectedSuccess: true};
+                } catch (error) {
+                    return {calls, siblingAborted, status: error.status,
+                            elevationRequired: error.elevationRequired};
+                } finally {
+                    window.gmsSendXhr = original;
+                }
+            }""")
+            self.assertEqual(result, {"calls": [0, 1], "siblingAborted": True,
+                                      "status": 403, "elevationRequired": True})
+        finally:
+            page.close()
+
     def test_analysis_surfaces_open_chooser_from_icon_text_and_blank_area(self):
         page = self.new_page()
         try:

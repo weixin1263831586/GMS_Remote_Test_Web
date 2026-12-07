@@ -245,7 +245,7 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                 const caller = new AbortController();
                 const check = async (input, init) => {
                     try {
-                        await fetch(input, init);
+                        await window.GmsApi.requestRaw(input, init);
                         return 'resolved';
                     } catch (error) {
                         return error.name;
@@ -301,6 +301,11 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             self.goto_shell(page)
             page.evaluate("switchPage('agent', null)")
             expect(page.locator(".agent-session-item")).to_have_count(3)
+            rows = page.locator(".agent-session-item").all()
+            for row in rows:
+                self.assertAlmostEqual(row.bounding_box()["height"], 44, delta=1)
+                self.assertEqual(row.evaluate("el => getComputedStyle(el).padding"), "4px 6px")
+            self.assertAlmostEqual(rows[1].bounding_box()["y"] - rows[0].bounding_box()["y"], 48, delta=1)
             # 目录按 updated_at 倒序：running 会话最新在前。
             first_title = page.locator(".agent-session-item").first.locator(".agent-session-title")
             expect(first_title).to_have_text("跑 CtsWifiTestCases 并 retry")
@@ -435,12 +440,12 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
                     }));
                 }""", selectors)
                 for row in metrics:
-                    self.assertAlmostEqual(row["height"], toolbar_height, delta=1, msg=metrics)
+                    self.assertEqual(row["height"], toolbar_height, msg=metrics)
                     for height in row["controls"]:
-                        self.assertAlmostEqual(height, control_height, delta=1, msg=metrics)
+                        self.assertEqual(height, control_height, msg=metrics)
                 if aligned:
                     bottoms = [row["bottom"] for row in metrics]
-                    self.assertLessEqual(max(bottoms) - min(bottoms), 1, metrics)
+                    self.assertEqual(max(bottoms) - min(bottoms), 0, metrics)
 
             def shared_layout(root):
                 return page.locator(root).evaluate("""stack => {
@@ -462,18 +467,21 @@ class AgentSessionDirectoryTests(RuntimeUiHarness):
             expect(page.locator("#page-notes .kb-layout")).to_be_visible()
             check("#page-notes", [".kb-layout > .ui-workspace-panel:nth-child(1) > .pane-bar",
                                   ".kb-editor-toolbar"], aligned=True)
-            self.assertEqual(page.locator("#kb-editor .kb-editor-tags").count(), 0)
+            # Tags belong to the collapsed details panel, never the toolbar.
+            expect(page.locator("#kb-editor .kb-editor-toolbar .kb-editor-tags")).to_have_count(0)
+            expect(page.locator("#kb-side-info .kb-editor-tags")).to_have_count(1)
+            expect(page.locator("#kb-side-info")).to_be_hidden()
             page.locator('#page-notes [data-kb-view="external"]').click()
             expect(page.locator("#page-notes [data-kb-source-form]")).to_be_visible()
-            check("#page-notes", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)
+            check("#page-notes", [".ui-workspace-toolbar-panel"])
             external = shared_layout("#page-notes [data-kb-external]")
             page.evaluate("switchPage('test-suites', null)")
             expect(page.locator("#page-test-suites .suite-download-row")).to_be_visible()
-            check("#page-test-suites", [".ui-workspace-toolbar-panel"], control_height=32, toolbar_height=42)
+            check("#page-test-suites", [".ui-workspace-toolbar-panel"])
             suites = shared_layout("#page-test-suites .ui-workspace-stack")
             for layout in (external, suites):
                 self.assertAlmostEqual(layout["gap"], 8, delta=0.5)
-                self.assertAlmostEqual(layout["toolbarHeight"], 42, delta=0.5)
+                self.assertEqual(layout["toolbarHeight"], 36)
                 self.assertAlmostEqual(layout["left"], 0, delta=0.5)
                 self.assertAlmostEqual(layout["right"], 0, delta=0.5)
                 for panel in layout["panels"]:

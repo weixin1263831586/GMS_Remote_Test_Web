@@ -52,6 +52,7 @@ def test_nonhuman_cannot_read_or_mutate_personal_documents(personal_client, auth
         ("PUT", f"/api/knowledge/docs/{doc['doc_id']}", {"content_md": "changed"}),
         ("DELETE", f"/api/knowledge/nodes/{doc['node_id']}", None),
         ("POST", "/api/knowledge/spaces", {"name": "new"}),
+        ("DELETE", f"/api/knowledge/spaces/{doc['space_id']}", None),
     ]
     for method, path, body in requests:
         response = client.request(method, path, headers={"X-Auth": auth, "X-Scopes": scopes}, json=body)
@@ -84,6 +85,10 @@ def test_import_readonly_version_upload_and_original_integrity(personal_client, 
     assert first.status_code == 200, first.text
     doc = first.json()["data"]
     assert doc["read_only"] and len(doc["original_sha256"]) == 64
+    tree = client.get("/api/knowledge/tree", params={"space_id": doc["space_id"]}).json()["data"]["nodes"]
+    imported = next(node for node in tree if node.get("doc_id") == doc["doc_id"])
+    assert imported["source_file"] == "guide.md"
+    assert imported["title"] == doc["title"]
     path = f"/api/knowledge/docs/{doc['doc_id']}"
     original = path + f"/attachments/{doc['original_attachment_id']}/download"
     assert client.get(original).content == b"# Guide\n\noldtoken"
@@ -435,3 +440,197 @@ def test_public_write_endpoints_require_admin_for_upload_folder_move_and_version
     assert client.delete(node, headers=admin).status_code == 200
     assert client.delete("/api/knowledge/nodes/" + parent, headers=admin).status_code == 200
     assert not store.list_docs(PUBLIC_KNOWLEDGE_OWNER)
+
+
+def test_pdf_picture_resources_follow_exact_version_and_owner(personal_client, monkeypatch):
+    import hashlib
+
+    from features.knowledge import parsers
+    from foundation.document_parser import ParsedPdf
+
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7VQAAAAASUVORK5CYII=")
+    name = "pdf-images/" + hashlib.sha256(png).hexdigest() + ".png"
+    markdown = f"## PDF 第 1 页\n\nAPI Level 33\n\n![picture]({name})"
+    monkeypatch.setattr(parsers, "parse_pdf", lambda path: ParsedPdf(markdown, {
+        "parser_revision": "fixture", "assets": {name: base64.b64encode(png).decode()}}))
+    response = client.post("/api/knowledge/upload", files={"file": ("guide.pdf", b"%PDF-1.7 fake")})
+    assert response.status_code == 200, response.text
+    doc = response.json()["data"]
+    path = f"/api/knowledge/docs/{doc['doc_id']}"
+    original = path + f"/attachments/{doc['original_attachment_id']}/download"
+    assert client.get(path).json()["data"]["bundle_assets"] == [{"path": name, "image": True, "pdf": True}]
+    picture = client.get(original, params={"resource": name, "preview": True})
+    assert picture.content == png and picture.headers["content-type"] == "image/png"
+    assert client.get(original, params={"resource": name}, headers={"X-Owner": "other"}).status_code == 404
+    assert client.get(original, params={"resource": "../bad"}).status_code == 404
+    version = client.get(path + "/versions").json()["data"]["versions"][0]["version_id"]
+    monkeypatch.setattr(parsers, "parse_pdf", lambda path: ParsedPdf("## PDF 第 1 页\n\nAPI Level 34", {
+        "parser_revision": "fixture2", "assets": {}}))
+    update = client.post(path + "/versions/upload", files={"file": ("guide.pdf", b"%PDF-1.7 fake")})
+    assert update.status_code == 200, update.text
+    assert update.json()["data"]["original_attachment_id"] == doc["original_attachment_id"]
+    assert client.get(original, params={"resource": name}).status_code == 404
+    assert client.get(original, params={"resource": name, "pdf_version": version}).content == png
+
+
+def test_delete_private_space_cascades_and_preserves_other_corpora(personal_client, monkeypatch):
+    client, store, doc = personal_client
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    space = doc["space_id"]
+    keep = store.create_space("owner", "Keep")["space_id"]
+    other = store.create_space("other", "Other")["space_id"]
+    store.ensure_default_spaces(PUBLIC_KNOWLEDGE_OWNER)
+    root = store.create_folder("owner", space, "Nested")
+    nested = store.create_doc("owner", space_id=space, parent_id=root["node_id"],
+                              title="Nested doc", content_md="unique-delete-token")
+    kept_doc = store.create_doc("owner", space_id=keep, title="Keep", content_md="keep")
+    shared_doc = store.create_doc(PUBLIC_KNOWLEDGE_OWNER, space_id=PUBLIC_KNOWLEDGE_SPACE,
+                                  title="Shared", content_md="shared")
+    doc_url = f"/api/knowledge/docs/{nested['doc_id']}"
+    upload = client.post(doc_url + "/attachments", files={"file": ("notes.txt", b"attachment")})
+    assert upload.status_code == 200, upload.text
+    aid = upload.json()["data"]["attachment_id"]
+    attachment = store.get_attachment("owner", nested["doc_id"], aid)
+    from pathlib import Path
+    attachment_path = Path(attachment["path"])
+    assert attachment_path.exists()
+    version = client.get(doc_url + "/versions").json()["data"]["versions"][0]["version_id"]
+    url = f"/api/knowledge/spaces/{space}"
+    for role in ("user", "admin"):
+        assert client.delete(url, headers={"X-Owner": "other", "X-Role": role}).status_code == 404
+    assert client.delete("/api/knowledge/spaces/public_knowledge",
+                         headers={"X-Role": "user"}).status_code == 403
+    assert client.delete("/api/knowledge/spaces/gms").status_code == 404
+    assert client.delete(url).status_code == 200
+    assert client.delete(url).status_code == 404
+    assert not store.list_tree("owner", space)
+    assert not store.get_doc("owner", doc["doc_id"])
+    assert not store.get_doc("owner", nested["doc_id"])
+    assert not store.search("owner", "unique-delete-token")
+    assert not attachment_path.exists()
+    assert client.get(doc_url + f"/versions/{version}").status_code == 404
+    assert client.get(doc_url + f"/attachments/{aid}/download").status_code == 404
+    assert [row["space_id"] for row in store.list_spaces("owner")] == [keep]
+    assert store.get_doc("owner", kept_doc["doc_id"])
+    assert store.get_doc(PUBLIC_KNOWLEDGE_OWNER, shared_doc["doc_id"])
+    assert store.list_spaces("other")[0]["space_id"] == other
+    assert client.delete(f"/api/knowledge/spaces/{keep}").status_code == 200
+    assert store.list_spaces("owner") == []
+    assert [row["space_id"] for row in client.get("/api/knowledge/spaces").json()["data"]["spaces"]] == [PUBLIC_KNOWLEDGE_SPACE]
+    with pytest.raises(ValueError, match="知识库不存在"):
+        store.create_folder("owner", space, "Stale write")
+
+
+
+def test_upload_progress_is_actor_scoped_and_request_bound(personal_client):
+    from features.knowledge.upload_progress import report_upload, track_upload
+
+    client, _, _ = personal_client
+    upload_id = "a" * 32
+    path = "/api/knowledge/upload/progress/" + upload_id
+    assert client.get(path).json()["data"]["phase"] == "inactive"
+    with track_upload("owner", upload_id):
+        assert client.get(path).json()["data"]["percent"] == 25
+        report_upload("parsing", 30)
+        report_upload("received", 25)
+        assert client.get(path).json()["data"] == {"phase": "parsing", "percent": 30}
+        assert client.get(path, headers={"X-Owner": "other"}).json()["data"]["phase"] == "inactive"
+        assert client.get(path, headers={"X-Auth": "agent_token"}).status_code == 403
+    assert client.get(path).json()["data"]["phase"] == "inactive"
+
+
+
+def test_upload_progress_reaches_parser_thread_and_is_removed_on_failure(personal_client, monkeypatch):
+    from features.knowledge import service
+    from features.knowledge.upload_progress import upload_status
+    from foundation.document_parser import CorruptDocumentError
+
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    upload_id = "b" * 32
+    seen = []
+
+    def fail_parse(*args, **kwargs):
+        seen.append(upload_status("owner", upload_id))
+        raise CorruptDocumentError("test parser failure")
+
+    monkeypatch.setattr(service, "parse_file", fail_parse)
+    response = client.post("/api/knowledge/upload",
+                           headers={"X-GMS-Upload-ID": upload_id},
+                           files={"file": ("guide.pdf", b"test", "application/pdf")})
+    assert response.status_code == 400
+    assert response.json()["details"]["category"] == "corrupt_document"
+    assert seen == [{"phase": "parsing", "percent": 30}]
+    assert upload_status("owner", upload_id) is None
+
+
+def test_public_library_clear_requires_admin_and_keeps_fixed_entry(personal_client, monkeypatch):
+    from pathlib import Path
+
+    from features.knowledge.storage import PUBLIC_KNOWLEDGE_OWNER, PUBLIC_KNOWLEDGE_SPACE
+
+    client, store, private = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    public = PUBLIC_KNOWLEDGE_SPACE
+    admin = {"X-Role": "admin"}
+    store.ensure_default_spaces(PUBLIC_KNOWLEDGE_OWNER)
+    folder = store.create_folder(PUBLIC_KNOWLEDGE_OWNER, public, "Shared folder")
+    doc = store.create_doc(PUBLIC_KNOWLEDGE_OWNER, space_id=public, parent_id=folder["node_id"],
+                           title="Shared", content_md="shared-clear-token")
+    endpoint = f"/api/knowledge/docs/{doc['doc_id']}"
+    upload = client.post(endpoint + "/attachments", headers=admin,
+                         files={"file": ("shared.txt", b"shared")})
+    assert upload.status_code == 200, upload.text
+    aid = upload.json()["data"]["attachment_id"]
+    original = Path(store.get_attachment(PUBLIC_KNOWLEDGE_OWNER, doc["doc_id"], aid)["path"])
+    version = client.get(endpoint + "/versions").json()["data"]["versions"][0]["version_id"]
+    url = f"/api/knowledge/spaces/{public}"
+    assert client.delete(url).status_code == 403
+    assert client.delete(url, headers={"X-Auth": "agent_token", "X-Scopes": "knowledge.read"}).status_code == 403
+    assert store.get_doc(PUBLIC_KNOWLEDGE_OWNER, doc["doc_id"])
+    assert original.exists()
+    assert client.delete(url, headers=admin).status_code == 200
+    assert not store.list_tree(PUBLIC_KNOWLEDGE_OWNER, public)
+    assert not store.search(PUBLIC_KNOWLEDGE_OWNER, "shared-clear-token")
+    assert not original.exists()
+    assert client.get(endpoint).status_code == 404
+    assert client.get(endpoint + f"/versions/{version}").status_code == 404
+    assert client.get(endpoint + f"/attachments/{aid}/download").status_code == 404
+    assert store.get_doc("owner", private["doc_id"])
+    for headers in ({}, admin):
+        first = client.get("/api/knowledge/spaces", headers=headers).json()["data"]["spaces"][0]
+        assert first["space_id"] == public and first["doc_count"] == 0
+    assert client.delete(url, headers=admin).status_code == 200
+    assert client.post("/api/knowledge/docs", headers=admin,
+                       json={"space_id": public, "title": "New shared", "content_md": "new"}).status_code == 200
+
+
+def test_parser_page_progress_is_scoped_to_upload_actor_and_cleared(personal_client, monkeypatch):
+    from features.knowledge import service
+    from features.knowledge.upload_progress import upload_status
+    from foundation.document_progress import emit_document_progress
+
+    client, store, _ = personal_client
+    monkeypatch.setattr(api, "ATTACHMENT_DIR", store.attachment_dir)
+    upload_id = "c" * 32
+    seen = []
+
+    def parse(*args, **kwargs):
+        emit_document_progress("converting", total=12)
+        seen.append(upload_status("owner", upload_id))
+        assert upload_status("other", upload_id) is None
+        emit_document_progress("exporting", completed=5, total=12)
+        seen.append(upload_status("owner", upload_id))
+        return {"text": "# Imported", "source": "pdf"}
+
+    monkeypatch.setattr(service, "parse_file", parse)
+    response = client.post("/api/knowledge/upload", headers={"X-GMS-Upload-ID": upload_id},
+                           files={"file": ("guide.pdf", b"test", "application/pdf")})
+    assert response.status_code == 200, response.text
+    assert seen == [{"phase": "converting", "percent": 30, "total": 12},
+                    {"phase": "exporting", "percent": 30, "completed": 5, "total": 12}]
+    assert upload_status("owner", upload_id) is None

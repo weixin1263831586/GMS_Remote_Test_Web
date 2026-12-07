@@ -8,7 +8,10 @@ from __future__ import annotations
 import asyncio
 import time
 
+from anyio import fail_after
 from starlette.requests import HTTPConnection
+
+from foundation.websocket_registry import websocket_registry
 
 from .service import AUTH_COOKIE_NAME, auth_service
 
@@ -33,7 +36,9 @@ class BrowserWebSocketSessionMiddleware:
         if not token:
             # The endpoint's normal handshake still enforces authentication.
             # Do not change worker/service or explicit anonymous dev protocols.
-            await self.app(scope, receive, send)
+            with websocket_registry.track(None, scope.get("path", "")) as connection_id:
+                connection.state.transport_connection_id = connection_id
+                await self.app(scope, receive, send)
             return
 
         original = await asyncio.to_thread(auth_service.get_user_for_token, token, refresh=False)
@@ -44,6 +49,7 @@ class BrowserWebSocketSessionMiddleware:
         if expected_actor is not None and expected_actor != "user:" + original.actor_id:
             await send({"type": "websocket.close", "code": 4401})
             return
+        revoked = asyncio.Event()
         checked_at = time.monotonic()
         closed = False
         check_lock = asyncio.Lock()
@@ -52,7 +58,7 @@ class BrowserWebSocketSessionMiddleware:
         async def valid(*, force=False):
             nonlocal checked_at
             async with check_lock:
-                if closed:
+                if closed or revoked.is_set():
                     return False
                 if not force and time.monotonic() - checked_at < self.poll_interval:
                     return True
@@ -61,10 +67,15 @@ class BrowserWebSocketSessionMiddleware:
                     return False
                 # Routes that authorize an ongoing privileged connection declare
                 # that requirement once; no feature owns its own expiry timer.
-                if getattr(connection.state, "requires_live_elevation", False) and current.role != "admin":
+                privileged = (getattr(connection.state, "requires_live_elevation", False)
+                              or bool(getattr(connection.state, "terminal_connection_id", "")))
+                if privileged and current.role != "admin":
                     grant = await asyncio.to_thread(auth_service.get_elevation_grant, token)
                     if not grant:
                         return False
+                # Revocation may have arrived while the database or grant lookup was running.
+                if closed or revoked.is_set():
+                    return False
                 checked_at = time.monotonic()
                 return True
 
@@ -73,9 +84,12 @@ class BrowserWebSocketSessionMiddleware:
             async with send_lock:
                 if not closed:
                     closed = True
-                    await send({"type": "websocket.close", "code": 4401})
+                    with fail_after(5):
+                        await send({"type": "websocket.close", "code": 4401})
 
         async def guarded_receive():
+            if closed:
+                return {"type": "websocket.disconnect", "code": 4401}
             task = asyncio.create_task(receive())
             try:
                 while not closed:
@@ -91,16 +105,51 @@ class BrowserWebSocketSessionMiddleware:
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+        pending_sends = 0
+
         async def guarded_send(message):
-            nonlocal closed
-            if not await valid():
+            nonlocal closed, pending_sends
+            if pending_sends >= 128:
+                await close()
+                raise ConnectionError("WebSocket send backlog exceeded")
+            pending_sends += 1
+            try:
+                async with send_lock:
+                    if closed:
+                        return
+                    if not await valid():
+                        closed = True
+                        with fail_after(5):
+                            await send({"type": "websocket.close", "code": 4401})
+                        return
+                    if message["type"] == "websocket.close":
+                        closed = True
+                    # Keep ASGI send in the endpoint task: a separate wait_for task
+                    # can deliver a close before the endpoint records its terminal state.
+                    with fail_after(10):
+                        await send(message)
+            finally:
+                pending_sends -= 1
+
+        with websocket_registry.track(
+            original.actor_id, scope.get("path", ""), session_key=auth_service.hash_token(token),
+            revoked=revoked,
+        ) as connection_id:
+            connection.state.transport_connection_id = connection_id
+            # Revalidate once after registration to cover revocation during authentication.
+            if not await valid(force=True):
                 await close()
                 return
-            async with send_lock:
-                if closed:
-                    return
-                await send(message)
-                if message["type"] == "websocket.close":
-                    closed = True
-
-        await self.app(scope, guarded_receive, guarded_send)
+            endpoint = asyncio.create_task(self.app(scope, guarded_receive, guarded_send))
+            revocation = asyncio.create_task(revoked.wait())
+            try:
+                completed, _ = await asyncio.wait({endpoint, revocation}, return_when=asyncio.FIRST_COMPLETED)
+                if endpoint in completed:
+                    await endpoint
+                else:
+                    await close()
+            finally:
+                for task in (endpoint, revocation):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(endpoint, revocation, return_exceptions=True)

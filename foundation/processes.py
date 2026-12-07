@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
+import select
 import signal
 import subprocess
 import threading
 import time
+from collections.abc import Callable
+from typing import Any, Generic, TypeVar
 
 from foundation.command_result import CommandResult
 from foundation.redaction import redact_sensitive_text
@@ -14,49 +18,211 @@ from foundation.redaction import redact_sensitive_text
 
 logger = logging.getLogger(__name__)
 
+# Characters retained per stream by the synchronous executors. Head and tail
+# share the budget: parsers read the beginning, error causes and progress read
+# the end, and the middle of a very large output is what gets dropped.
+DEFAULT_MAX_OUTPUT_CHARS = 256 * 1024
+
+
+_Output = TypeVar("_Output", str, bytes)
+
+
+class BoundedOutput(Generic[_Output]):
+    """Retain the head and tail in the units of the input (characters or bytes)."""
+
+    def __init__(self, empty: _Output, *, head: int, tail: int):
+        if min(head, tail) < 0:
+            raise ValueError("output limits must be non-negative")
+        self.head = empty
+        self.tail = empty
+        self._head_limit = head
+        self._tail_limit = tail
+        self._total = 0
+
+    def add(self, chunk: _Output) -> None:
+        self._total += len(chunk)
+        keep = min(len(chunk), self._head_limit - len(self.head))
+        if keep:
+            self.head += chunk[:keep]
+        if self._tail_limit and keep < len(chunk):
+            remainder = chunk[keep:]
+            self.tail = (self.tail + remainder)[-self._tail_limit:]
+
+    @property
+    def omitted(self) -> int:
+        return self._total - len(self.head) - len(self.tail)
+
+    @property
+    def truncated(self) -> bool:
+        return self.omitted > 0
+
+
+class _BoundedTextBuffer(BoundedOutput[str]):
+    def __init__(self, limit: int):
+        if limit < 1:
+            raise ValueError("max_output_chars must be positive")
+        super().__init__("", head=(limit + 1) // 2, tail=limit // 2)
+
+    def text(self) -> str:
+        if not self.truncated:
+            return self.head + self.tail
+        return f"{self.head}\n[output truncated: {self.omitted} characters omitted]\n{self.tail}"
+
+
+class _BoundedBytesBuffer(BoundedOutput[bytes]):
+    """Same retention rule for callers that must not decode binary output."""
+
+    def __init__(self, limit: int):
+        if limit < 1:
+            raise ValueError('max_output_chars must be positive')
+        super().__init__(b'', head=(limit + 1) // 2, tail=limit // 2)
+
+    def text(self) -> bytes:  # keeps the shared result-construction call sites
+        return self.head + self.tail
+
+
+def _pump_stream(stream, buffer: _BoundedTextBuffer) -> None:
+    """Drain one pipe into a bounded buffer so a fast writer never blocks."""
+    try:
+        while True:
+            chunk = stream.read(64 * 1024)
+            if not chunk:
+                break
+            buffer.add(chunk)
+    except (OSError, ValueError):
+        pass
+    finally:
+        with contextlib.suppress(Exception):
+            stream.close()
+
+
+def _feed_stdin(stream, text: str) -> None:
+    try:
+        if text:
+            stream.write(text)
+            stream.flush()
+    except (OSError, ValueError):
+        pass
+    finally:
+        with contextlib.suppress(Exception):
+            stream.close()
+
 
 def command_reports_running(output: str | None) -> bool:
     """Return True if a status command's output contains an exact ``RUNNING`` line."""
     return any(line.strip() == 'RUNNING' for line in (output or '').splitlines())
 
 
-def _kill_process_group(process: subprocess.Popen) -> None:
-    """Kill a Popen started with start_new_session=True, whole group included."""
+def _signal_process_group(process: subprocess.Popen) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
     except Exception as exc:
         logger.warning("Failed to kill command process group: %s", exc)
-    with contextlib.suppress(Exception):
-        process.communicate(timeout=1)
 
 
-class _CommandCancelledError(Exception):
-    """Internal: raised when a caller-provided cancel event fires."""
+def _kill_process_group(process: subprocess.Popen) -> None:
+    """Kill and reap a process started with its own session.
 
-
-def _communicate_cancellable(
-    process: subprocess.Popen, timeout: int, cancel_event: threading.Event,
-) -> tuple[str, str]:
-    """communicate() variant that aborts within ~1s of the cancel event firing.
-
-    Polls in short intervals so a shutdown can stop a long scan subprocess
-    (radar scans run up to timeout=3600s) instead of waiting it out. Raises
-    subprocess.TimeoutExpired once the overall timeout elapses, mirroring the
-    plain communicate(timeout=...) contract.
+    Uses ``wait`` rather than ``communicate``: the pipes may already be owned
+    by reader threads, and reaping must not race them.
     """
-    deadline = time.monotonic() + timeout
-    while True:
-        if cancel_event.is_set():
-            raise _CommandCancelledError
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(process.args, timeout)
-        try:
-            return process.communicate(timeout=min(1.0, remaining))
-        except subprocess.TimeoutExpired:
-            continue
+    _signal_process_group(process)
+    with contextlib.suppress(Exception):
+        process.wait(timeout=1)
+
+
+def _run_bounded(
+    process: subprocess.Popen,
+    *,
+    timeout: float,
+    bounds: dict[str, _BoundedTextBuffer],
+    cancel_event: threading.Event | None = None,
+    input_text: str | None = None,
+) -> CommandResult:
+    """Drain both pipes into bounded buffers while watching timeout and cancel.
+
+    Reading happens in pump threads so a command that writes more than a pipe
+    buffer can never block, and only ``max_output_chars`` per stream is kept in
+    memory. Containers are shared with the caller so a timeout or cancellation
+    still returns whatever the command produced before it was killed.
+    """
+    stdout_buffer, stderr_buffer = bounds['stdout'], bounds['stderr']
+    readers = [
+        threading.Thread(target=_pump_stream, args=(process.stdout, stdout_buffer), daemon=True),
+        threading.Thread(target=_pump_stream, args=(process.stderr, stderr_buffer), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    feeder = None
+    if input_text is not None and process.stdin is not None:
+        feeder = threading.Thread(target=_feed_stdin, args=(process.stdin, input_text), daemon=True)
+        feeder.start()
+
+    finished = threading.Event()
+    cancelled = threading.Event()
+
+    def watch_cancel():
+        while not finished.wait(0.1):
+            if cancel_event.is_set():
+                cancelled.set()
+                _signal_process_group(process)
+                return
+
+    watcher = None
+    if cancel_event is not None:
+        watcher = threading.Thread(target=watch_cancel, daemon=True)
+        watcher.start()
+    timed_out = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _signal_process_group(process)
+        with contextlib.suppress(Exception):
+            process.wait(timeout=5)
+    finally:
+        finished.set()
+        if watcher is not None:
+            watcher.join()
+        for reader in readers:
+            reader.join(timeout=5)
+        if feeder is not None:
+            feeder.join(timeout=5)
+
+    return _command_result(process, stdout_buffer, stderr_buffer, cancelled.is_set(), timed_out)
+
+
+def _command_result(
+    process, stdout_buffer: BoundedOutput, stderr_buffer: BoundedOutput,
+    cancelled: bool, timed_out: bool,
+) -> CommandResult:
+    truncated = stdout_buffer.truncated or stderr_buffer.truncated
+    if isinstance(stdout_buffer, _BoundedBytesBuffer):
+        return CommandResult(
+            stdout_bytes=stdout_buffer.text(), stderr_bytes=stderr_buffer.text(),
+            code=-1 if (cancelled or timed_out) else process.returncode,
+            timed_out=timed_out, truncated=truncated,
+        )
+    if cancelled:
+        return CommandResult(stdout=stdout_buffer.text(), stderr="Command cancelled", code=-1)
+    if timed_out:
+        return CommandResult(
+            stdout=stdout_buffer.text(), stderr="Command timed out", code=-1, timed_out=True,
+        )
+    return CommandResult(
+        stdout=stdout_buffer.text(), stderr=stderr_buffer.text(), code=process.returncode,
+        truncated=truncated,
+    )
+
+
+def _result_bounds(max_output_chars: int, *, text: bool = True) -> dict[str, BoundedOutput]:
+    buffer = _BoundedTextBuffer if text else _BoundedBytesBuffer
+    return {
+        'stdout': buffer(max_output_chars),
+        'stderr': buffer(max_output_chars),
+    }
 
 
 def run_local_command(
@@ -64,6 +230,9 @@ def run_local_command(
     env: dict[str, str] | None = None, cwd: str | None = None,
     cancel_event: threading.Event | None = None,
     pass_fds: tuple[int, ...] = (),
+    input_text: str | None = None,
+    text: bool = True,
+    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
 ) -> CommandResult:
     """Run a local command from an argv list (no shell interpretation).
 
@@ -77,41 +246,87 @@ def run_local_command(
     running, the process group is killed and the result reports a non-zero
     exit with ``stderr='Command cancelled'`` so callers can persist an
     interrupted state instead of orphaning the subprocess.
+
+    ``max_output_chars`` bounds what is retained per stream. Output beyond it
+    keeps the head and tail and drops the middle, and the result sets
+    ``truncated``; the pipes are still drained completely so a chatty command
+    cannot deadlock.
     """
     if cancel_event is not None and cancel_event.is_set():
         return CommandResult(stdout="", stderr="Command cancelled", code=-1)
+    bounds = _result_bounds(max_output_chars, text=text)
     process = None
     try:
         process = subprocess.Popen(
             argv,
+            stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=text,
             start_new_session=True,
             env=env,
             cwd=cwd,
             **({'pass_fds': pass_fds} if pass_fds else {}),
         )
-        if cancel_event is None:
-            stdout, stderr = process.communicate(timeout=timeout)
-        else:
-            try:
-                stdout, stderr = _communicate_cancellable(process, timeout, cancel_event)
-            except _CommandCancelledError:
-                _kill_process_group(process)
-                return CommandResult(stdout="", stderr="Command cancelled", code=-1)
-        return CommandResult(
-            stdout=stdout, stderr=stderr, code=process.returncode,
+        return _run_bounded(
+            process, timeout=timeout, bounds=bounds,
+            cancel_event=cancel_event, input_text=input_text,
         )
-    except subprocess.TimeoutExpired:
+    except Exception as exc:
         if process is not None:
             _kill_process_group(process)
-        return CommandResult(stdout="", stderr="Command timed out", code=-1, timed_out=True)
-    except Exception as exc:
-        return CommandResult(stdout="", stderr=redact_sensitive_text(exc), code=-1)
+        return CommandResult(
+            stdout=bounds['stdout'].text(), stderr=redact_sensitive_text(exc), code=-1,
+        )
 
 
-def run_local_shell_command(command: str, timeout: int = 30) -> CommandResult:
+def run_checked_command(
+    argv: list[str], timeout: float = 30, *,
+    check: bool = False,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    input_text: str | None = None,
+    text: bool = True,
+    max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+) -> CommandResult:
+    """Run a local argv command with the ``subprocess.run`` exception contract.
+
+    :func:`run_local_command` folds a timeout and a missing executable into a
+    failed result. Call sites that branch on those causes — 504 on timeout, 503
+    when a tool is not installed — need them raised, and must not fall back to a
+    raw ``subprocess.run`` to get that. This helper applies the same
+    process-group, bounded-output and kill-on-timeout handling and raises
+    ``subprocess.TimeoutExpired``/``OSError`` like the standard library; with
+    ``check=True`` a non-zero exit raises ``CalledProcessError`` carrying the
+    captured output.
+
+    ``text=False`` keeps binary output byte-exact in ``stdout_bytes`` /
+    ``stderr_bytes`` (git blobs, firmware tooling) under the same retention
+    limit.
+    """
+    try:
+        result = run_local_command(
+            argv, timeout, env=env, cwd=cwd, input_text=input_text, text=text,
+            max_output_chars=max_output_chars,
+        )
+    except OSError:
+        raise
+    stdout = result.stdout if text else result.stdout_bytes
+    stderr = result.stderr if text else result.stderr_bytes
+    if result.timed_out:
+        raise subprocess.TimeoutExpired(argv, timeout, output=stdout, stderr=stderr)
+    if result.code == -1 and stderr and not stdout:
+        # Popen could not start the process (missing binary, bad permission).
+        detail = stderr if text else stderr.decode("utf-8", "replace")
+        raise FileNotFoundError(detail)
+    if check and result.code != 0:
+        raise subprocess.CalledProcessError(result.code, argv, stdout, stderr)
+    return result
+
+
+def run_local_shell_command(
+    command: str, timeout: int = 30, *, max_output_chars: int = DEFAULT_MAX_OUTPUT_CHARS,
+) -> CommandResult:
     """Run a local shell command and return a :class:`CommandResult`.
 
     Keep shell-string execution behind this helper so call sites can be audited
@@ -119,6 +334,7 @@ def run_local_shell_command(command: str, timeout: int = 30) -> CommandResult:
     SSH 侧 ``SSHExecutor`` 一致（``result.stdout``/``result.ok``），本节
     重构后本地与远程执行不再有第二套结果形态。
     """
+    bounds = _result_bounds(max_output_chars)
     process = None
     try:
         # 审计过的 shell-string 边界（见上方 docstring）：调用方负责转义
@@ -134,16 +350,92 @@ def run_local_shell_command(command: str, timeout: int = 30) -> CommandResult:
             text=True,
             start_new_session=True,
         )
-        stdout, stderr = process.communicate(timeout=timeout)
+        return _run_bounded(process, timeout=timeout, bounds=bounds)
+    except Exception as exc:
+        if process is not None:
+            _kill_process_group(process)
         return CommandResult(
-            stdout=stdout, stderr=stderr, code=process.returncode,
+            stdout=bounds['stdout'].text(), stderr=redact_sensitive_text(exc), code=-1,
         )
+
+
+def run_local_stream(
+    argv: list[str], *, timeout: int, on_line: Callable[[str], None],
+    tail_bytes: int = 64 * 1024,
+    cancel_event: threading.Event | None = None,
+) -> CommandResult:
+    """Stream merged command output and retain a bounded tail for the result.
+
+    Only ``tail_bytes`` of output is retained and each delivered line is passed
+    to ``on_line`` as it arrives, so memory stays bounded regardless of how
+    much the command writes. ``cancel_event`` follows the same contract as
+    :func:`run_local_command`: the process group is killed and the result
+    reports ``stderr='Command cancelled'`` with the tail captured so far.
+    """
+    if tail_bytes < 1:
+        raise ValueError('tail_bytes must be positive')
+    if cancel_event is not None and cancel_event.is_set():
+        return CommandResult(stdout='', stderr='Command cancelled', code=-1)
+    process = None
+    tail = b''
+    pending = b''
+
+    def deliver(raw: bytes) -> None:
+        try:
+            on_line(raw.decode('utf-8', errors='replace').rstrip('\r'))
+        except Exception:
+            logger.debug('Command output listener failed')
+
+    try:
+        process = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        deadline = time.monotonic() + timeout
+        fd = process.stdout.fileno()
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                _kill_process_group(process)
+                return CommandResult(
+                    stdout=tail.decode('utf-8', errors='replace'),
+                    stderr='Command cancelled', code=-1,
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            # A cancellation watcher needs a bounded select wait to notice it.
+            wait = min(remaining, 0.2) if cancel_event is not None else remaining
+            readable, _, _ = select.select([fd], [], [], wait)
+            if not readable:
+                if cancel_event is None:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                continue
+            chunk = os.read(fd, 64 * 1024)
+            if not chunk:
+                break
+            tail = (tail + chunk)[-tail_bytes:]
+            *lines, pending = (pending + chunk).split(b'\n')
+            for line in lines:
+                deliver(line)
+            if len(pending) >= 64 * 1024:
+                deliver(pending)
+                pending = b''
+        if pending:
+            deliver(pending)
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        return CommandResult(stdout=tail.decode('utf-8', errors='replace'), code=code)
     except subprocess.TimeoutExpired:
         if process is not None:
             _kill_process_group(process)
-        return CommandResult(stdout="", stderr="Command timed out", code=-1, timed_out=True)
+        return CommandResult(stdout=tail.decode('utf-8', errors='replace'),
+                             stderr='Command timed out', code=-1, timed_out=True)
     except Exception as exc:
-        return CommandResult(stdout="", stderr=redact_sensitive_text(exc), code=-1)
+        if process is not None:
+            _kill_process_group(process)
+        return CommandResult(stdout=tail.decode('utf-8', errors='replace'),
+                             stderr=redact_sensitive_text(exc), code=-1)
+    finally:
+        if process is not None and process.stdout is not None:
+            process.stdout.close()
 
 
 def start_detached_process(
@@ -152,13 +444,17 @@ def start_detached_process(
     stdout=None,
     stderr=None,
     name: str | None = None,
+    stdin=None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.Popen:
     """Start a long-lived local process and reap it when it exits."""
     process = subprocess.Popen(
         args,
+        stdin=stdin,
         stdout=stdout,
         stderr=stderr,
         start_new_session=True,
+        env=env,
     )
 
     def _reap() -> None:
@@ -172,3 +468,86 @@ def start_detached_process(
     )
     thread.start()
     return process
+
+def stop_detached_process(process: subprocess.Popen, *, timeout: float = 3.0) -> None:
+    """Terminate and reap a process started by start_detached_process.
+
+    The child owns its process group. Stop the whole group rather than
+    leaving descendants alive; an already exited process is safe to stop
+    again. The reaper thread and Popen.wait share Popen's wait lock.
+    """
+    if process.poll() is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=timeout)
+
+
+PROCESS_STOP_GRACE_SECONDS = 5.0
+
+
+async def terminate_process_tree(process: asyncio.subprocess.Process, *, grace: float = PROCESS_STOP_GRACE_SECONDS) -> None:
+    """TERM→grace→KILL 并回收独立进程组。"""
+    if process.returncode is not None:
+        return
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    else:  # pragma: no cover - Windows fallback
+        process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), timeout=grace)
+        return
+    except asyncio.TimeoutError:
+        pass
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:  # pragma: no cover - Windows fallback
+        process.kill()
+    await process.wait()
+
+
+async def settle_reader_future(reader: asyncio.Future[Any]) -> None:
+    """回收 communicate/gather，避免其异常在 event loop 关闭后泄漏。"""
+    if not reader.done():
+        # 子进程已在调用前收敛；此时取消仅剩的 pipe reader
+        # 比无界等待更稳健，也不会遗留孤儿子进程。
+        reader.cancel()
+    try:
+        await reader
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        # 与正常 cancel 区分：reader 自身异常（pipe 损坏/解码失败等）
+        # 直接影响实时分析轨迹与 session replay 的故障定位，必须可观测。
+        logger.debug("Subprocess stream reader failed", exc_info=True)
+
+
+async def start_async_process(*argv: str, **options: Any) -> asyncio.subprocess.Process:
+    """Create an independent argv-only subprocess; reclaim cancelled startups."""
+    options["start_new_session"] = os.name == "posix"
+    pending = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **options))
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        try:
+            process = await pending
+        except Exception:
+            logger.debug("Cancelled subprocess startup failed", exc_info=True)
+        else:
+            draining = asyncio.create_task(process.communicate())
+            try:
+                await terminate_process_tree(process)
+            finally:
+                await settle_reader_future(draining)
+        raise

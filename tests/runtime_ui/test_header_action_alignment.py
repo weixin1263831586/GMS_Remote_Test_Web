@@ -133,3 +133,68 @@ class HeaderActionAlignmentTests(RuntimeUiHarness):
                 )
         finally:
             page.close()
+
+
+    def test_reports_and_suites_share_rightmost_host_field(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1920, 1080), (1792, 856), (1440, 900), (960, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                result = page.evaluate("""() => {
+                    const pages = [...document.querySelectorAll('.main-container > .page-content')];
+                    const active = pages.map(el => el.classList.contains('active'));
+                    const bodyClass = document.body.className;
+                    const samples = {};
+                    try {
+                        document.body.classList.remove('workspace-scope-single', 'workspace-scope-pending');
+                        document.body.classList.add('workspace-scope-cluster');
+                        for (const [name, id] of [['reports', 'reports-worker-filter'],
+                                                  ['test-suites', 'suite-worker-select']]) {
+                            const root = document.getElementById('page-' + name);
+                            pages.forEach(el => el.classList.toggle('active', el === root));
+                            const actions = root.querySelector('.page-header-actions');
+                            const field = actions.querySelector('.ui-header-host-field');
+                            const select = document.getElementById(id);
+                            const oldDisplay = field.style.display;
+                            if (oldDisplay === 'none') field.style.removeProperty('display');
+                            try {
+                                actions.scrollLeft = actions.scrollWidth;
+                                const r = root.getBoundingClientRect();
+                                const f = field.getBoundingClientRect();
+                                const s = select.getBoundingClientRect();
+                                const checkbox = root.querySelector('#filter-user-checkbox');
+                                const prior = checkbox && checkbox.closest('label').getBoundingClientRect();
+                                samples[name] = {
+                                    left: s.left, right: s.right, width: s.width, height: s.height,
+                                    top: s.top - r.top, inset: r.right - s.right,
+                                    fieldWidth: f.width, fieldRight: f.right,
+                                    labelGap: getComputedStyle(field).gap,
+                                    labelColor: getComputedStyle(field).color,
+                                    last: actions.lastElementChild === field,
+                                    checkboxGap: prior ? f.left - prior.right : null
+                                };
+                            } finally {
+                                field.style.display = oldDisplay;
+                            }
+                        }
+                    } finally {
+                        pages.forEach((el, i) => el.classList.toggle('active', active[i]));
+                        document.body.className = bodyClass;
+                    }
+                    return samples;
+                }""")
+                reports, suites = result["reports"], result["test-suites"]
+                with self.subTest(width=width):
+                    for item in (reports, suites):
+                        self.assertTrue(item["last"], item)
+                        self.assertAlmostEqual(item["width"], 200, delta=1)
+                        self.assertAlmostEqual(item["height"], 28, delta=1)
+                        self.assertAlmostEqual(item["inset"], 8, delta=1)
+                    for key in ("left", "right", "top", "fieldWidth", "fieldRight"):
+                        self.assertAlmostEqual(reports[key], suites[key], delta=1, msg=str(result))
+                    self.assertEqual(reports["labelGap"], suites["labelGap"])
+                    self.assertEqual(reports["labelColor"], suites["labelColor"])
+                    self.assertAlmostEqual(reports["checkboxGap"], 8, delta=1)
+        finally:
+            page.close()

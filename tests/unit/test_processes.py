@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import tempfile
@@ -6,7 +7,14 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from foundation.processes import run_local_command, start_detached_process
+from foundation.processes import (
+    run_local_command,
+    run_local_stream,
+    start_async_process,
+    start_detached_process,
+    stop_detached_process,
+    terminate_process_tree,
+)
 
 
 class ProcessHelperTests(unittest.TestCase):
@@ -60,6 +68,35 @@ class ProcessHelperTests(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertIn("done", result.stdout)
 
+    def test_cancellable_command_delivers_full_stdin_to_a_slow_reader(self):
+        payload = "value\n" * 50_000
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys, time; time.sleep(1.1); print(len(sys.stdin.read()))",
+        ], input_text=payload, timeout=5, cancel_event=threading.Event())
+        self.assertTrue(result.ok, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(len(payload)))
+
+    def test_stream_reports_unterminated_line_and_bounds_retained_output(self):
+        lines = []
+        result = run_local_stream(
+            [sys.executable, "-c", "print('x' * 512); print('progress 50%', end='')"],
+            timeout=5, on_line=lines.append, tail_bytes=32,
+        )
+        self.assertTrue(result.ok, result.stderr)
+        self.assertEqual(lines, ["x" * 512, "progress 50%"])
+        self.assertEqual(len(result.stdout), 32)
+        self.assertTrue(result.stdout.endswith("progress 50%"))
+
+    def test_stream_times_out_with_pending_line(self):
+        result = run_local_stream(
+            [sys.executable, "-c", "import time; print('progress', end='', flush=True); time.sleep(30)"],
+            timeout=1, on_line=lambda _: None,
+        )
+        self.assertFalse(result.ok)
+        self.assertTrue(result.timed_out)
+        self.assertEqual(result.stdout, "progress")
+
     def test_start_detached_process_starts_reaper_thread(self):
         process = Mock()
         process.pid = 1234
@@ -74,6 +111,144 @@ class ProcessHelperTests(unittest.TestCase):
         self.assertTrue(popen.call_args.kwargs["start_new_session"])
         thread_cls.assert_called_once()
         thread_cls.return_value.start.assert_called_once()
+
+    def test_stop_detached_process_reaps_and_is_idempotent(self):
+        process = start_detached_process([sys.executable, "-c", "import time; time.sleep(300)"])
+        try:
+            stop_detached_process(process)
+            self.assertIsNotNone(process.poll())
+            stop_detached_process(process)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=3)
+
+    def test_large_stdout_keeps_head_and_tail_within_the_limit(self):
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys; sys.stdout.write('A' * 200000 + 'B' * 600000 + 'C' * 200000)",
+        ], timeout=60, max_output_chars=4000)
+        self.assertTrue(result.ok, result.stderr)
+        self.assertTrue(result.truncated)
+        self.assertLessEqual(len(result.stdout), 4000 + 100)
+        self.assertTrue(result.stdout.startswith("A" * 100))
+        self.assertTrue(result.stdout.endswith("C" * 100))
+        self.assertIn("characters omitted", result.stdout)
+
+    def test_small_output_is_returned_verbatim_without_truncation_flag(self):
+        result = run_local_command(
+            [sys.executable, "-c", "print('ok')"], timeout=30, max_output_chars=1024,
+        )
+        self.assertEqual(result.stdout, "ok\n")
+        self.assertFalse(result.truncated)
+
+    def test_huge_stdout_and_stderr_do_not_deadlock_the_executor(self):
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys\n"
+            "sys.stdout.write('o' * 3000000)\n"
+            "sys.stderr.write('e' * 3000000)\n"
+            "sys.stdout.flush(); sys.stderr.flush()\n",
+        ], timeout=120, max_output_chars=2048, cancel_event=threading.Event())
+        self.assertTrue(result.ok, result.stderr)
+        self.assertTrue(result.truncated)
+        self.assertEqual(len(result.stdout), len(result.stderr))
+        self.assertLessEqual(len(result.stdout), 2048 + 100)
+
+    def test_timeout_keeps_partial_output_and_reaps_the_group(self):
+        started = time.monotonic()
+        result = run_local_command([
+            sys.executable, "-c",
+            "import sys, time; print('partial', flush=True); time.sleep(60)",
+        ], timeout=1, max_output_chars=1024)
+        self.assertTrue(result.timed_out)
+        self.assertIn("partial", result.stdout)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_shell_helper_truncates_large_output(self):
+        from foundation.processes import run_local_shell_command
+
+        result = run_local_shell_command(
+            "head -c 200000 /dev/zero | tr '\\0' 'x'", timeout=60, max_output_chars=1000,
+        )
+        self.assertTrue(result.ok, result.stderr)
+        self.assertTrue(result.truncated)
+        self.assertLessEqual(len(result.stdout), 1000 + 100)
+
+    def test_stream_cancel_event_kills_the_process_and_reports_cancelled(self):
+        cancel = threading.Event()
+        lines = []
+        threading.Timer(0.5, cancel.set).start()
+        started = time.monotonic()
+        result = run_local_stream(
+            [sys.executable, "-c",
+             "import time\n"
+             "for index in range(600):\n"
+             "    print('tick', index, flush=True); time.sleep(0.05)\n"],
+            timeout=60, on_line=lines.append, cancel_event=cancel,
+        )
+        self.assertFalse(result.ok)
+        self.assertFalse(result.timed_out)
+        self.assertEqual(result.stderr, "Command cancelled")
+        self.assertTrue(lines)
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_stream_cancel_event_set_before_start_skips_process_creation(self):
+        cancel = threading.Event()
+        cancel.set()
+        with patch("foundation.processes.subprocess.Popen") as popen:
+            result = run_local_stream(
+                [sys.executable, "-c", "print('never')"], timeout=5,
+                on_line=lambda _: None, cancel_event=cancel,
+            )
+            popen.assert_not_called()
+        self.assertEqual(result.stderr, "Command cancelled")
+        self.assertFalse(result.timed_out)
+
+
+class AsyncProcessHelperTests(unittest.IsolatedAsyncioTestCase):
+    async def test_async_process_uses_group_and_reaps_on_stop(self):
+        process = await start_async_process(sys.executable, "-c", "import time; time.sleep(300)")
+        try:
+            if os.name == "posix":
+                self.assertEqual(os.getpgid(process.pid), process.pid)
+            await terminate_process_tree(process)
+            self.assertIsNotNone(process.returncode)
+            await terminate_process_tree(process)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+    async def test_cancellation_during_start_reaps_late_child(self):
+        launched = asyncio.Event()
+        release = asyncio.Event()
+        original = asyncio.create_subprocess_exec
+        children = []
+
+        async def delayed(*args, **kwargs):
+            process = await original(*args, **kwargs)
+            children.append(process)
+            launched.set()
+            await release.wait()
+            return process
+
+        with patch("asyncio.create_subprocess_exec", side_effect=delayed):
+            task = asyncio.create_task(start_async_process(
+                sys.executable, "-c", "import time; time.sleep(300)"))
+            try:
+                await asyncio.wait_for(launched.wait(), 5)
+                task.cancel()
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 10)
+                self.assertIsNotNone(children[0].returncode)
+            finally:
+                release.set()
+                for child in children:
+                    if child.returncode is None:
+                        child.kill()
+                        await child.wait()
 
 
 if __name__ == "__main__":

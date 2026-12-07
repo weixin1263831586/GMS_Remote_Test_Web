@@ -140,10 +140,13 @@ function renderPlanTable() {
     syncPlanSelection();
 }
 
-async function loadTestPlans() {
-    const request = ++atsPlanRequest;
-    const data = await api('/api/automation/plans');
-    if (request !== atsPlanRequest) return;
+async function loadTestPlans({signal} = {}) {
+    return withAtsRead('plans', signal, readTestPlans);
+}
+
+async function readTestPlans(signal) {
+    const data = await api('/api/automation/plans', {signal});
+    if (signal.aborted) return;
     atsTestPlans = data.items || [];
     for (const id of selectedPlanIds) if (!atsTestPlans.some(plan => plan.id === id)) selectedPlanIds.delete(id);
     renderPlanTable();

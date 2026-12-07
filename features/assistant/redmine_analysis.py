@@ -14,6 +14,7 @@ from features.redmine import (
     get_analysis_for_assistant,
 )
 from foundation.error_model import ApiError
+from foundation.tasks import finish_keyed_task
 from foundation.timestamps import elapsed_seconds
 
 from .response import ToolResult
@@ -33,6 +34,7 @@ from .session_registry import (
     finish_run_state,
     monitor_run_is_current,
     save_session_anchor,
+    start_monitor_task,
 )
 
 
@@ -195,7 +197,7 @@ async def start_analysis(session, request, params):
         "redmine_run_id": data["run_id"], "redmine_issue_id": data["issue_id"],
     })
     sid = session["session_id"]
-    _agent_monitor_tasks[sid] = asyncio.create_task(monitor_redmine_run(sid, AgentRequestShim(request), token))
+    start_monitor_task(sid, monitor_redmine_run(sid, AgentRequestShim(request), token))
     return outcome
 
 
@@ -335,5 +337,4 @@ async def monitor_redmine_run(session_id, request, monitor_token=None):
             finish_run_state(session, "idle")
             _append_message(session, "assistant", f"分析状态跟踪异常，任务 {run_id} 未被取消，请到 Redmine 单号分析查看。")
     finally:
-        if _agent_monitor_tasks.get(session_id) is asyncio.current_task():
-            _agent_monitor_tasks.pop(session_id, None)
+        finish_keyed_task(_agent_monitor_tasks, session_id, asyncio.current_task())

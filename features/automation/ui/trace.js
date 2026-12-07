@@ -5,8 +5,13 @@ function traceField(label, value) {
     return `<div class="trace-key">${esc(label)}</div><div class="trace-val">${esc(value)}</div>`;
 }
 
-async function loadDashboard() {
-    const data = await api('/api/automation/dashboard');
+async function loadDashboard({signal} = {}) {
+    return withAtsRead('dashboard', signal, readDashboard);
+}
+
+async function readDashboard(signal) {
+    const data = await api('/api/automation/dashboard', {signal});
+    if (signal.aborted) return;
     const stats = qs('dashboard-stats');
     if (!stats) return;
     const byStatus = data.run_by_status || {};
@@ -26,8 +31,13 @@ async function loadDashboard() {
 }
 
 async function loadTrace(runId) {
+    return withAtsRead('trace', undefined, signal => readTrace(runId, signal));
+}
+
+async function readTrace(runId, signal) {
     try {
-        const data = await api(`/api/automation/runs/${encodeURIComponent(runId)}/trace`);
+        const data = await api(`/api/automation/runs/${encodeURIComponent(runId)}/trace`, {signal});
+        if (signal.aborted) return;
         qs('trace-title').textContent = `运行链路 / ${data.run_id}`;
         const commit = data.commit || {};
         qs('trace-commit').innerHTML = [
@@ -86,7 +96,7 @@ async function loadTrace(runId) {
             || '<div class="muted">尚未生成报告。</div>';
 
         openTrace();
-    } catch (err) { toast(err.message); }
+    } catch (err) { if (!signal.aborted) toast(err.message); }
 }
 
 function jumpToBuildLog(jobId) {
@@ -107,6 +117,7 @@ function openTrace() {
     drawer.focus({preventScroll: true});
 }
 function closeTrace() {
+    atsReads.cancel('trace');
     qs('ats-trace-drawer').classList.remove('open');
     qs('workflow-pane-events').inert = false;
     qs('ats-trace-backdrop').classList.remove('open');

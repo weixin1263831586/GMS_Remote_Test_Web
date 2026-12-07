@@ -13,7 +13,7 @@ flowchart TB
     Private -->|"私有文档"| Build
     Public -->|"公共文档"| Build
     External -->|"授权来源"| Retrieve
-    Build -->|"增量构建"| Index
+    Build -->|"按片段内容更新向量"| Index
     Index -->|"范围内召回"| Retrieve
     Assistant -.->|"查询"| Retrieve
     Retrieve -->|"候选证据"| Evidence

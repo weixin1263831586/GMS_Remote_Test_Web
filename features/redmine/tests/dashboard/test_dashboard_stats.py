@@ -1,6 +1,8 @@
+import asyncio
 import json
 import re
 import subprocess
+import threading
 import unittest
 from datetime import datetime
 from importlib import import_module
@@ -8,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import pytest
 
 from features.redmine.repository import RedmineAgentDB
 from tests.contract.snapshot_tools import read_page_scripts
@@ -33,6 +37,58 @@ def _issue(issue_id, assigned_to_name, status_name="新建", closed_on="", journ
 
 def _db(root):
     return RedmineAgentDB(db_path=Path(root) / "redmine.sqlite3", docs_dir=Path(root) / "docs")
+
+
+@pytest.mark.asyncio
+async def test_department_refresh_leaves_event_loop_responsive_during_commit(tmp_path, monkeypatch):
+    from features.redmine.repository import compute_user_overdue_stats
+
+    class Client:
+        async def count_issues_by_assignee(self, user_id):
+            return {"open_count": 1}
+
+        async def fetch_open_issue_snapshots_by_assignee(self, assignee_id, limit, window_days):
+            return [_issue(301, "Owner")]
+
+    database = _db(tmp_path)
+    original_index = database._replace_fts
+    entered_storage = asyncio.Event()
+    release_storage = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def block_storage(connection, payload):
+        loop.call_soon_threadsafe(entered_storage.set)
+        assert release_storage.wait(5), "database write blocked the event loop"
+        original_index(connection, payload)
+
+    monkeypatch.setattr(database, "_replace_fts", block_storage)
+    refresh = asyncio.create_task(compute_user_overdue_stats(
+        Client(), database, {"id": 1, "name": "Owner"}, stale_days=3,
+    ))
+    try:
+        await asyncio.wait_for(entered_storage.wait(), timeout=3)
+        assert not refresh.done()
+    finally:
+        release_storage.set()
+        result = await refresh
+    assert result["scanned_open_count"] == 1
+
+
+def test_snapshot_merge_rolls_back_issue_and_index_together(tmp_path, monkeypatch):
+    database = _db(tmp_path)
+    database.upsert_issue(_issue(1, "Owner"))
+    original_index = database._replace_fts
+
+    def fail_on_second(connection, payload):
+        if payload["issue_id"] == 2:
+            raise RuntimeError("index write failed")
+        original_index(connection, payload)
+
+    monkeypatch.setattr(database, "_replace_fts", fail_on_second)
+    with pytest.raises(RuntimeError, match="index write failed"):
+        database.merge_issue_snapshots([{"issue_id": 1, "subject": "Updated"}, _issue(2, "Owner")])
+    assert database.get_issue(1)["subject"] == "Issue 1"
+    assert database.get_issue(2) is None
 
 
 class RedmineDashboardStatsTests(unittest.TestCase):

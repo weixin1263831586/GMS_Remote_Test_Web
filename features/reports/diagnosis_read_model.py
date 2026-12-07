@@ -17,11 +17,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from foundation.diagnosis_gate import report_conclusion_gate
 from foundation.diagnosis_read_model import (
     build_conclusion,
     build_diagnosis_read_model,
     build_failure_cluster_stub,
 )
+from foundation.failure_identity import failure_identity
 
 
 def _code_search_reference(hit: dict[str, Any]) -> str:
@@ -33,16 +35,7 @@ def _code_search_reference(hit: dict[str, Any]) -> str:
 
 
 def _failure_identity_for(diagnosis: dict[str, Any]) -> dict[str, Any] | None:
-    """从报告失败上下文派生确定性指纹（跨 feature 经 redmine 公共面）。
-
-    失败原因是 Error Message 优先、堆栈兜底；suite 取 suite_target 的
-    匹配套件名。任何异常（含循环 import 防线失效）都降级为 ``None``，
-    不阻断诊断主流程。
-    """
-    try:
-        from features.redmine import failure_identity
-    except Exception:
-        return None
+    """从报告失败上下文派生公共确定性指纹。异常输入降级为 None。"""
     suite_target = diagnosis.get("suite_target") or {}
     suite = ""
     if isinstance(suite_target, dict):
@@ -113,18 +106,22 @@ def read_model_from_report_diagnosis(diagnosis: dict[str, Any] | None) -> dict[s
         elif patch:
             evidence.append({"kind": "mainline_security_patch", "fact": str(patch)})
 
+    for entry in diagnosis.get("linked_evidence") or []:
+        for signal in entry.get("signals") or []:
+            evidence.append({
+                "kind": "linked_event_candidate",
+                "source": entry.get("source"),
+                "reference": f"{entry.get('reference')}:{signal.get('line')}",
+                "fact": str(signal.get("kind") or "") + " (not attributed to this testcase)",
+            })
+        if entry.get("source") == "redmine_snapshot":
+            evidence.append({
+                "kind": "linked_passage_candidate", "source": "redmine_snapshot",
+                "reference": entry.get("reference"), "fact": "Retained issue passage candidate",
+            })
     identity = _failure_identity_for(diagnosis)
-    ai_enabled = bool(ai_result.get("ai_enabled"))
     root_cause = ai_result.get("root_cause") or ""
-    if ai_enabled:
-        status = "likely"
-    elif root_cause:
-        status = "possible"  # 规则兜底结论只是启发式，不得宣称 likely。
-    else:
-        status = "unknown"
-    missing = [ai_result["ai_error"]] if ai_result.get("ai_error") else []
-    if not root_cause and not missing:
-        missing = ["no root cause available from AI or rule fallback"]
+    gate = report_conclusion_gate(diagnosis)
 
     return build_diagnosis_read_model(
         producer="reports.diagnose",
@@ -146,9 +143,9 @@ def read_model_from_report_diagnosis(diagnosis: dict[str, Any] | None) -> dict[s
         conclusion=build_conclusion(
             summary=diagnosis.get("summary"),
             root_cause=root_cause,
-            status=status,
+            status=gate['status'],
             risk="high" if diagnosis.get("mainline_exempt") else "",
-            missing_information=missing,
+            missing_information=gate['missing_information'],
             provider={
                 "model": ai_result.get("ai_model") or "",
                 "provider": ai_result.get("ai_provider") or "",

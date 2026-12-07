@@ -11,6 +11,7 @@ from features.redmine.analysis.kkagent.evidence_gate import (
     gate_and_errors,
     gate_errors,
     is_test_failure_subject,
+    result_analysis_mode,
 )
 from features.redmine.analysis.kkagent.trace import KkAgentTrace, ToolTrace, consume_line
 
@@ -60,9 +61,29 @@ def _full_trace(history_searches: int = 2, with_attachments: bool = True, issue_
 
 
 class EvidenceGateTests(unittest.TestCase):
-    def test_full_trace_passes_gate(self):
+    def test_missing_target_issue_cannot_pass_the_gate(self):
         trace = _full_trace()
         gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        errors = gate_errors(gate)
+        self.assertTrue(any("target issue_id is missing" in e for e in errors), errors)
+        self.assertTrue(any("issue was not fetched" in e for e in errors), errors)
+        self.assertTrue(any("journals were not checked" in e for e in errors), errors)
+        self.assertFalse(gate["attachments_listed"])
+        self.assertFalse(gate["journals_checked"])
+
+    def test_only_a_persisted_gate_marks_a_result_as_diagnostic(self):
+        # Report text alone never turns a stored result into a deep diagnosis.
+        self.assertEqual(result_analysis_mode({"root_cause": "patch missing",
+                                               "root_cause_type": "likely"}), "triage")
+        self.assertEqual(result_analysis_mode({"evidence_gate": {"analysis_mode": "triage"},
+                                               "root_cause": "patch missing"}), "triage")
+        self.assertEqual(result_analysis_mode({"evidence_gate": {"analysis_mode": "diagnostic"}}),
+                         "diagnostic")
+        self.assertEqual(result_analysis_mode("not a result"), "triage")
+
+    def test_full_trace_passes_gate(self):
+        trace = _full_trace()
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertEqual(gate_errors(gate), [])
         self.assertTrue(gate["history_checked"])
         self.assertEqual(gate["history_search_count"], 2)
@@ -71,17 +92,17 @@ class EvidenceGateTests(unittest.TestCase):
 
     def test_missing_history_search_fails(self):
         trace = _full_trace(history_searches=1)
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 0})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 0})
         errors = gate_errors(gate)
         self.assertTrue(any("only used 1 distinct" in e for e in errors))
         self.assertFalse(gate["history_checked"])
 
     def test_attachments_required_when_snapshot_has_attachments(self):
         trace = _full_trace(with_attachments=False)
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 3})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 3})
         self.assertTrue(any("attachments" in e for e in gate_errors(gate)))
         # 快照无附件时不得强求。
-        gate2 = evaluate_evidence_gate(trace, {"attachment_count": 0})
+        gate2 = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 0})
         self.assertFalse(any("attachments" in e for e in gate_errors(gate2)))
 
     def test_gate_overwrites_model_claimed_history_checked(self):
@@ -98,7 +119,7 @@ class EvidenceGateTests(unittest.TestCase):
             call for call in trace.tool_calls if "redmine_attachments" in call.tool_name
         )
         attachment_call.text_artifact_ids = ["text-1"]
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertFalse(gate["attachments_checked"])
         self.assertTrue(any("text-1" in error for error in gate_errors(gate)))
 
@@ -111,7 +132,7 @@ class EvidenceGateTests(unittest.TestCase):
             "type": "tool_result", "tool_call_id": "read-1",
             "is_error": False, "output": "contents",
         }))
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertTrue(gate["attachments_checked"])
 
     def test_window_read_only_attachment_is_flagged_without_coverage_search(self):
@@ -133,7 +154,7 @@ class EvidenceGateTests(unittest.TestCase):
             "is_error": False, "output": "first window contents",
         }))
 
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertTrue(gate["attachments_checked"])  # 读过 → 通过基础门禁
         self.assertIn("log-1", gate["window_read_only_artifact_ids"])
         errors = gate_errors(gate)
@@ -159,7 +180,7 @@ class EvidenceGateTests(unittest.TestCase):
             }}),
         }))
 
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertEqual(gate["window_read_only_artifact_ids"], [])
         self.assertFalse(any("only window-read" in e for e in gate_errors(gate)))
 
@@ -181,7 +202,7 @@ class EvidenceGateTests(unittest.TestCase):
             "is_error": False, "output": "saved to ~/.local/state/gms-remote-test/artifacts/bugreport-1",
         }))
 
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertTrue(gate["attachments_checked"])
         self.assertNotIn("bugreport-1", gate["unread_text_artifact_ids"])
         self.assertNotIn("bugreport-1", gate["window_read_only_artifact_ids"])
@@ -231,7 +252,7 @@ class EvidenceGateTests(unittest.TestCase):
         )
         attachment_call.text_artifact_ids = ["text-live"]
 
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 0})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 0})
 
         self.assertEqual(gate["listed_attachment_count"], 3)
         self.assertFalse(gate["attachments_checked"])
@@ -247,7 +268,7 @@ class EvidenceGateTests(unittest.TestCase):
             call for call in trace.tool_calls if "redmine_attachments" in call.tool_name
         )
         attachment_call.text_artifact_ids = ["pdf-no-text"]
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertFalse(gate["attachments_checked"])
 
         consume_line(trace, json.dumps({
@@ -263,7 +284,7 @@ class EvidenceGateTests(unittest.TestCase):
                 ensure_ascii=False,
             ),
         }))
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertTrue(gate["attachments_checked"])
         self.assertNotIn("pdf-no-text", gate["unread_text_artifact_ids"])
 
@@ -285,7 +306,7 @@ class EvidenceGateTests(unittest.TestCase):
             "output": json.dumps({"ok": False, "error": "artifact 不存在"},
                                  ensure_ascii=False),
         }))
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 2})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 2})
         self.assertFalse(gate["attachments_checked"])
         self.assertIn("text-1", gate["unread_text_artifact_ids"])
 
@@ -297,7 +318,7 @@ class EvidenceGateTests(unittest.TestCase):
         for call in trace.tool_calls:
             if "history_search" in call.tool_name:
                 call.tool_input = {"q": "same query"}
-        gate = evaluate_evidence_gate(trace, {"attachment_count": 0})
+        gate = evaluate_evidence_gate(trace, {"issue_id": 1, "attachment_count": 0})
         self.assertEqual(gate["history_search_count"], 2)
         self.assertEqual(gate["distinct_history_search_count"], 1)
         self.assertTrue(gate_errors(gate))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import threading
 import unittest
 from contextlib import asynccontextmanager
 from tempfile import TemporaryDirectory
@@ -128,6 +129,7 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
                 firmware_upload_progress={},
                 firmware_upload_progress_lock=__import__("threading").RLock(),
                 websocket_connections={},
+                websocket_connections_lock=threading.Lock(),
             ),
             generate_help_or_continue=lambda help, *_args: None,
             get_client_id_from_request=lambda _request: "codex@127.0.0.1",
@@ -641,7 +643,7 @@ class AgentBurnAuthorizationTests(unittest.TestCase):
             auth_service.db_path = Path(auth_dir) / "platform_auth.sqlite3"
             auth_service._initialized = False
             try:
-                user = CurrentUser(id="u-agent", username="agent", role="admin")
+                user = auth_service.create_user("agent", "Fixture-password-2026!", role="admin")
                 created = auth_service.create_approval_token(
                     user=user,
                     tool="gms_rt_burn_firmware",

@@ -19,9 +19,11 @@ from features.auth import (
     require_elevated_admin,
     require_elevated_admin_when_auth_required,
 )
+from foundation import runtime_env
 from foundation.error_model import ApiError
 from foundation.gms_assistant_url import normalize_assistant_url
 from foundation.private_config import atomic_write_json
+from foundation.processes import run_checked_command
 from foundation.responses import error_response, success_response
 from foundation.static_routes import apply_static_routes
 
@@ -86,10 +88,7 @@ SIDEBAR_PAGES = {
 def _get_tailscale_ip() -> str:
     """Read the daemon state and return one assigned IPv4 address."""
     try:
-        result = subprocess.run(
-            ['tailscale', 'status', '--json', '--peers=false'],
-            capture_output=True, text=True, timeout=3
-        )
+        result = run_checked_command(['tailscale', 'status', '--json', '--peers=false'], timeout=3)
     except FileNotFoundError as exc:
         raise ApiError.dependency_unavailable('请先在 Controller 上安装 Tailscale') from exc
     except subprocess.TimeoutExpired as exc:
@@ -97,7 +96,7 @@ def _get_tailscale_ip() -> str:
     except OSError as exc:
         raise ApiError.dependency_unavailable('无法执行 Tailscale 状态查询，请检查 Controller 上的安装') from exc
 
-    if result.returncode != 0:
+    if result.code != 0:
         raise ApiError.dependency_unavailable(
             '无法读取 Tailscale 状态，请检查 Controller 上的 tailscaled 服务',
             next_actions=[{'action': '在 Controller 上查看 tailscaled 服务', 'command': 'systemctl status tailscaled'}],
@@ -222,12 +221,12 @@ async def update_external_services_config(
         url = normalize_assistant_url(str(req.get("gms_assistant_url") or "").strip())
     except ValueError as exc:
         return error_response(str(exc), status_code=400)
-    if os.getenv("GMS_ASSISTANT_URL", "").strip():
+    if runtime_env.assistant_url_override():
         return error_response("GMS_ASSISTANT_URL 环境变量已覆盖运行时配置", status_code=409)
     external = dict(config_manager.load_config().get("external_services") or {})
     external["gms_assistant_url"] = url
     if not config_manager.update_runtime_config({"external_services": external}):
-        return error_response("保存 GMS助手配置失败", status_code=500)
+        return ApiError.dependency_unavailable("保存 GMS助手配置失败").to_response()
     return success_response({"gms_assistant_url": url})
 
 @router.get("/api/config/read")
@@ -352,7 +351,7 @@ async def update_config(
     if config_manager.update_runtime_config(runtime_updates):
         return success_response()
     else:
-        return error_response("保存配置失败", status_code=500)
+        return ApiError.dependency_unavailable("保存配置失败").to_response()
 
 
 # ==================== Client SSH Credentials ====================
@@ -408,7 +407,7 @@ async def upsert_client_ssh_credential(
 
     if config_manager.upsert_device_host_password(device_host, password):
         return success_response(message="凭据已保存")
-    return error_response("保存凭据失败", status_code=500)
+    return ApiError.dependency_unavailable("保存凭据失败").to_response()
 
 
 @router.delete("/api/config/client-ssh-credentials")
@@ -427,7 +426,7 @@ async def delete_client_ssh_credential(
     # （user@host 拆分与匹配都在 ConfigManager 内部完成。）
     if config_manager.delete_client_ssh_credential(device_host):
         return success_response(message="凭据已删除")
-    return error_response("删除凭据失败", status_code=500)
+    return ApiError.dependency_unavailable("删除凭据失败").to_response()
 
 
 # ==================== Static Routes ====================
@@ -517,7 +516,7 @@ async def update_static_routes_config(
 
     payload = {'enabled': next_enabled, 'routes': routes}
     if not config_manager.update_runtime_config({'static_routes': payload}):
-        return error_response("保存路由配置失败", status_code=500)
+        return ApiError.dependency_unavailable("保存路由配置失败").to_response()
     config_manager.invalidate_cache()
 
     applied = apply_static_routes({'static_routes': payload})

@@ -245,7 +245,7 @@ def test_heartbeat_renews_quiet_session_and_stops_at_terminal(tmp_path):
 def test_cancelled_heartbeat_leaves_no_further_refreshes(tmp_path):
     async def run():
         ledger = AIExecutionLedger(tmp_path / "receipts.sqlite3")
-        with patch("features.redmine.ai_execution_ledger.asyncio.sleep", new_callable=AsyncMock) as sleep:
+        with patch("foundation.tasks.asyncio.sleep", new_callable=AsyncMock) as sleep:
             sleep.side_effect = asyncio.CancelledError
             with patch.object(ledger, "touch") as touch:
                 try:

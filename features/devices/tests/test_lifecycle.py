@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from features.devices import monitor, reconnect
+from foundation.cache import TTLCache
 
 
 class DeviceLifecycleTests(unittest.TestCase):
@@ -51,18 +52,12 @@ class DeviceLifecycleTests(unittest.TestCase):
         self.assertFalse(usb_monitor.is_running)
 
     def test_usb_change_invalidates_device_cache(self):
-        state = type(
-            "State",
-            (),
-            {
-                "device_cache": {"devices": [{"device_id": "old"}], "timestamp": 1},
-                "device_cache_lock": threading.RLock(),
-            },
-        )()
+        state = type('State', (), {'device_cache': TTLCache(3, max_entries=1, retain_expired=True)})()
+        state.device_cache.set(None, [{'device_id': 'old'}])
 
         monitor.invalidate_device_cache(state)
 
-        self.assertEqual(state.device_cache, {"devices": [], "timestamp": 0})
+        self.assertIsNone(state.device_cache.get(None, allow_expired=True))
 
     def test_suppressed_usbip_device_is_hidden_from_monitor_getter(self):
         reconnect.suppress_usbip_reconnect("host", ["USBIP001"])

@@ -44,7 +44,6 @@ Daily Brief 已有 per-attempt 的执行轨迹审计
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -54,6 +53,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from foundation.database import connect_sqlite
+from foundation.tasks import renew_lease_until_lost
 from foundation.timestamps import (
     elapsed_seconds,
     parse_utc,
@@ -266,13 +266,11 @@ class AIExecutionLedger:
 
     async def keep_alive(self, receipt_id: str) -> None:
         """Renew while the owning analysis task is alive, including quiet streams."""
-        while True:
-            await asyncio.sleep(RECEIPT_HEARTBEAT_SECONDS)
-            try:
-                if not await asyncio.to_thread(self.touch, receipt_id):
-                    return
-            except Exception:
-                logger.exception("receipt heartbeat failed for %s", receipt_id)
+        await renew_lease_until_lost(
+            lambda: self.touch(receipt_id),
+            interval=RECEIPT_HEARTBEAT_SECONDS,
+            on_error=lambda: logger.exception("receipt heartbeat failed for %s", receipt_id),
+        )
 
     def mark_received(
         self, receipt_id: str, *, session_id: str = "", provider_request_id: str = ""

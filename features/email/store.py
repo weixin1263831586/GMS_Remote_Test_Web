@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from foundation.config import settings
+from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.timestamps import utc_iso as utc_now_iso
 
 
@@ -37,10 +38,7 @@ class EmailOutboxStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=30000")
-        return conn
+        return open_write_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         conn = self._open_connection()
@@ -58,7 +56,7 @@ class EmailOutboxStore:
 
     def _init_schema(self) -> None:
         # 进程安全（仓库硬规则）：BEGIN IMMEDIATE 串行化建表迁移，语句幂等。
-        with self._schema_lock, self._open_connection() as conn:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS email_outbox (
@@ -99,7 +97,7 @@ class EmailOutboxStore:
         """
         email_id = "email-" + uuid.uuid4().hex[:12]
         try:
-            with self._connect() as conn:
+            with sqlite_transaction(self._connect()) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     """INSERT INTO email_outbox
@@ -137,7 +135,7 @@ class EmailOutboxStore:
 
     def _prune_if_needed(self) -> None:
         try:
-            with self._connect() as conn:
+            with sqlite_transaction(self._connect()) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     """DELETE FROM email_outbox WHERE id IN (
@@ -192,7 +190,7 @@ class EmailOutboxStore:
             )
             params.extend([needle, needle, needle])
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             aggregate = conn.execute(
                 f"""SELECT COUNT(*) AS total,
                            COALESCE(SUM(CASE WHEN sent = 1 THEN 1 ELSE 0 END), 0) AS success,
@@ -220,7 +218,7 @@ class EmailOutboxStore:
         }
 
     def get(self, email_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM email_outbox WHERE id = ?", (email_id,)
             ).fetchone()

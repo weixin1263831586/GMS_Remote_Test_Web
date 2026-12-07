@@ -3,7 +3,6 @@ import argparse
 import json
 import os
 import re
-import sqlite3
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
@@ -17,6 +16,7 @@ from features.gms.parsers.critical import _cf_month_link, parse_gms_bulletins
 from features.gms.parsing import text_content
 from features.gms.sources import SOURCES
 from features.gms.update_records import bulletin_detail_coverage
+from foundation.database import connect_readonly
 from tools.scripts.testing.resolve_soak_host_config import resolve
 
 
@@ -39,8 +39,7 @@ def guarded(stage, fn):
 
 
 def index(db):
-    with sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True) as conn:
-        conn.row_factory=sqlite3.Row
+    with connect_readonly(db) as conn:
         rows=[dict(r) for r in conn.execute('SELECT * FROM gms_update_bulletin_patches')]
         cov=bulletin_detail_coverage(conn)
     kinds=Counter(r['patch_kind'] for r in rows)

@@ -267,7 +267,7 @@ class IssueSimilarity:
 """
 
         try:
-            resp_text = await asyncio.to_thread(self.model_analysis.call_model_raw, analyzer, provider_name, provider, prompt)
+            resp_text = await asyncio.to_thread(self.model_analysis.call_model_raw, provider_name, provider, prompt)
             match = re.search(r'\{.*\}', resp_text, re.S)
             if match:
                 parsed = json.loads(match.group(0))

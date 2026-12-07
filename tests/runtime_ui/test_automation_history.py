@@ -57,7 +57,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
 
     def open_history(self, page):
         page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
-        page.wait_for_function("document.body.dataset.automationReady === 'true'")
+        page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
         expect(page.locator('#automation-runs .task-row')).to_have_count(1)
 
     def test_task_table_and_detail_evidence(self):
@@ -117,7 +117,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             self.assertEqual(matching[-1]['worker_id'], ['worker-1'])
 
             page.reload(wait_until='domcontentloaded')
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             expect(page.locator('#history-query-runs')).to_have_value('rk3576')
             expect(page.locator('#history-outcome-runs')).to_have_value('failed')
             for _ in range(3):
@@ -190,7 +190,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
         try:
             page.route('**/api/automation/runs?*', runs)
             page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             cards = page.locator('#automation-runs .task-row')
             expect(cards).to_have_count(3)
             for run_id in ['peer-queued', 'peer-finished']:
@@ -238,7 +238,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             page.route('**/api/automation/runs?*', runs)
             page.route('**/api/automation/runs/*/release-reservation', release)
             page.goto(f'{self.base_url}/automation?tab=runs', wait_until='domcontentloaded')
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             button = page.locator('button[data-click="releaseRunReservation"]')
             expect(button).to_have_count(1)
             expect(button).to_have_attribute('data-a0', 'own-completed')
@@ -251,7 +251,7 @@ class RuntimeAutomationHistoryTests(RuntimeUiHarness):
             self.assertEqual(len(released), 1)
             self.assertTrue(released[0].endswith('/own-completed/release-reservation'))
             page.reload(wait_until='domcontentloaded')
-            page.wait_for_function("document.body.dataset.automationReady === 'true'")
+            page.wait_for_function("document.documentElement.dataset.initialDataState === 'settled'")
             self.assertEqual(len(released), 1)
         finally:
             page.close()

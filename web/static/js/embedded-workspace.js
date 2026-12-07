@@ -1,6 +1,11 @@
 (function embeddedWorkspaceBootstrap() {
     'use strict';
 
+    // Only Shell navigation frames already have an outer page perimeter.
+    // Dialog frames and standalone documents retain their own content inset.
+    const shellOwnsPerimeter = !!window.frameElement?.closest('.embedded-frame-shell');
+    document.documentElement.classList.toggle('ui-embedded-workspace', shellOwnsPerimeter);
+
     let context = {};
     let resolveReady;
     const ready = new Promise(resolve => { resolveReady = resolve; });
@@ -41,18 +46,77 @@
         send('workspace-navigate', {page, context: patch});
     }
 
+    const headerScript = document.currentScript;
+    const earlyHeader = headerScript?.hasAttribute('data-embedded-header')
+        ? headerScript.previousElementSibling : null;
+
     let surfaceReadySent = false;
     function markReady() {
         if (surfaceReadySent) return;
         surfaceReadySent = true;
+        if (earlyHeader) earlyHeader.inert = false;
+        document.documentElement.dataset.layoutState = 'ready';
         send('embedded-surface-ready');
     }
+
+    // Data settlement is observational; it never gates revealing the layout.
+    // Business loaders keep their own errors, cancellation and retry semantics.
+    let initialDataGeneration = 0;
+    let disposed = false;
+    function trackInitialData(task) {
+        const generation = ++initialDataGeneration;
+        const root = document.documentElement;
+        if (!disposed) root.dataset.initialDataState = 'loading';
+        const finish = state => {
+            if (!disposed && generation === initialDataGeneration) {
+                root.dataset.initialDataState = state;
+            }
+        };
+        return Promise.resolve(task).then(value => {
+            finish('settled');
+            return value;
+        }, error => {
+            finish(error?.name === 'AbortError' ? 'cancelled' : 'error');
+            throw error;
+        });
+    }
+    window.addEventListener('pagehide', event => {
+        if (event.persisted) return;
+        disposed = true;
+        document.documentElement.dataset.layoutState = 'disposed';
+        document.documentElement.dataset.initialDataState = 'disposed';
+    }, {once: false});
+
+    let activeView = '';
+    // Use the same keyed request registry as Shell report/APK workspaces.
+    let viewRequests;
+    function cancelViewRequests() {
+        viewRequests?.cancelAll();
+    }
+    function activateView(view) {
+        if (activeView === view) return;
+        cancelViewRequests();
+        activeView = view;
+    }
+    function beginViewRequest(view, key = view) {
+        if (disposed || !isVisible() || (activeView && activeView !== view)) {
+            return AbortSignal.abort();
+        }
+        viewRequests ??= window.gmsCreateRequestScope();
+        return viewRequests.begin(key);
+    }
+    function finishViewRequest(key, signal) {
+        viewRequests?.finish(key, signal);
+    }
+    window.addEventListener('pagehide', cancelViewRequests);
+    window.GmsDocumentAbort?.signal.addEventListener('abort', cancelViewRequests, {once: true});
 
     function isVisible() {
         return parentSurfaceVisible && !document.hidden;
     }
 
     function dispatchVisibility() {
+        if (!isVisible()) cancelViewRequests();
         window.dispatchEvent(new CustomEvent('gms:embedded-visibility', {
             detail: {visible: isVisible()}
         }));
@@ -98,8 +162,23 @@
     document.addEventListener('visibilitychange', dispatchVisibility);
 
     window.GmsEmbeddedWorkspace = Object.freeze({
-        ready, get: snapshot, update, navigate, markReady, isVisible
+        ready, get: snapshot, update, navigate, markReady, trackInitialData, activateView, beginViewRequest, finishViewRequest, isVisible
     });
+    if (earlyHeader) {
+        if (window.gmsForceFirstTab) {
+            const tabs = earlyHeader.querySelectorAll('[role="tab"]');
+            tabs.forEach((tab, index) => {
+                const active = index === 0;
+                tab.classList.toggle('active', active);
+                tab.setAttribute('aria-selected', String(active));
+                tab.tabIndex = active ? 0 : -1;
+            });
+        }
+        // Paint the parsed header while the controls await their handlers.
+        earlyHeader.inert = true;
+        document.documentElement.dataset.layoutState = 'painted';
+        send('embedded-header-painted');
+    }
     send('workspace-context-request');
     window.addEventListener('DOMContentLoaded', () => send('workspace-context-request'), {once: true});
 })();

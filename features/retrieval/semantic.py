@@ -6,7 +6,6 @@ import hashlib
 import importlib.util
 import math
 import os
-import sqlite3
 import struct
 import threading
 from collections import OrderedDict
@@ -15,6 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from foundation.config import config_manager
+from foundation.database import open_write_sqlite
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 
 
@@ -264,7 +264,7 @@ class VectorIndex:
         # Restrict newly created derived databases, including owner-scoped vectors.
         fd = os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600)
         os.close(fd)
-        conn = sqlite3.connect(self.path, timeout=5)
+        conn = open_write_sqlite(self.path, timeout=5)
         conn.execute("""CREATE TABLE IF NOT EXISTS vectors (
             namespace TEXT NOT NULL, model TEXT NOT NULL, token TEXT NOT NULL,
             dimensions INTEGER NOT NULL, vector BLOB NOT NULL,

@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote, unquote
 
+from foundation.cache import TTLCache
 from foundation.timestamps import utc_iso
 
 
@@ -28,8 +29,14 @@ _CACHE_TTL_SECONDS = 900
 _CACHE_MAX_ENTRIES = 128
 _QUERY_CHANGES = Callable[..., Awaitable[dict[str, Any]]]
 
-_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
-_cache_lock = asyncio.Lock()
+_cache = TTLCache(_CACHE_TTL_SECONDS, max_entries=_CACHE_MAX_ENTRIES)
+_load_lock = asyncio.Lock()
+
+
+def _sync_cache_limits() -> None:
+    """Re-read module limits so tests and runtime overrides take effect."""
+    _cache.ttl_seconds = _CACHE_TTL_SECONDS
+    _cache.max_entries = _CACHE_MAX_ENTRIES
 
 
 def clear_gerrit_match_cache() -> None:
@@ -616,11 +623,13 @@ async def match_critical_patches(
             "items": {},
         }
     key = _cache_key(cfg, patches)
-    now = time.monotonic()
-    if not refresh:
+    _sync_cache_limits()
+    if refresh:
+        _cache.invalidate(key)
+    else:
         cached = _cache.get(key)
-        if cached and now - cached[0] < _CACHE_TTL_SECONDS:
-            return {**cached[1], "cached": True}
+        if cached is not None:
+            return {**cached, "cached": True}
     evidence: list[dict[str, Any]] = []
     query_patches: list[dict[str, str]] = []
     seen_patch_keys: set[str] = set()
@@ -635,35 +644,31 @@ async def match_critical_patches(
             if patch_key not in seen_patch_keys:
                 seen_patch_keys.add(patch_key)
                 query_patches.append(commit)
-    async with _cache_lock:
+    # Errors are never cached, so the load runs outside TTLCache's
+    # get_or_load (which stores whatever the loader returns) and only a
+    # successful payload is published. The lock still serialises concurrent
+    # cold loads for the same key.
+    async with _load_lock:
         if not refresh:
             cached = _cache.get(key)
-            if cached and time.monotonic() - cached[0] < _CACHE_TTL_SECONDS:
-                return {**cached[1], "cached": True}
+            if cached is not None:
+                return {**cached, "cached": True}
         hits, truncated, error = await _collect_hits(cfg, query_patches, query_changes)
-    items = {
-        row["patch_id"]: classify_patch(
-            patches=row["patches"], hits=hits, truncated=truncated,
-            expected_versions=row["versions"], stale=row["stale"],
-        )
-        for row in evidence
-        if row["patch_id"]
-    }
-    payload = {
-        "configured": True,
-        "cached": False,
-        "checked_at": utc_iso(),
-        "error": error,
-        "items": items,
-    }
-    if not error:
-        now = time.monotonic()
-        for expired in [entry for entry, (saved, _) in _cache.items()
-                        if now - saved >= _CACHE_TTL_SECONDS]:
-            del _cache[expired]
-        # Refresh moves a key to the newest position; evict oldest entries first.
-        _cache.pop(key, None)
-        while len(_cache) >= _CACHE_MAX_ENTRIES:
-            del _cache[next(iter(_cache))]
-        _cache[key] = (now, payload)
+        items = {
+            row["patch_id"]: classify_patch(
+                patches=row["patches"], hits=hits, truncated=truncated,
+                expected_versions=row["versions"], stale=row["stale"],
+            )
+            for row in evidence
+            if row["patch_id"]
+        }
+        payload = {
+            "configured": True,
+            "cached": False,
+            "checked_at": utc_iso(),
+            "error": error,
+            "items": items,
+        }
+        if not error:
+            _cache.set(key, payload)
     return payload

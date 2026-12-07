@@ -3,7 +3,7 @@ function resourceBytes(bytes) {
     return value >= 1024**3 ? `${(value / 1024**3).toFixed(2)} GiB` : `${(value / 1024**2).toFixed(1)} MiB`;
 }
 
-async function loadRuns() {
+async function loadRuns({signal} = {}) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', async () => {
             const pane = activeWorkflowPane;
@@ -15,6 +15,10 @@ async function loadRuns() {
             catch (error) { toast(error.message); }
         });
     }
+    return withAtsRead('runs', signal, readRuns);
+}
+
+async function readRuns(signal) {
     const view = 'runs';
     const state = atsHistoryViews[view];
     const query = new URLSearchParams({limit: state.limit, cursor: state.cursors[state.index] || ''});
@@ -23,9 +27,8 @@ async function loadRuns() {
     }
     if (state.reports_only) query.set('reports_only', 'true');
     if (atsStatus) query.set('status', atsStatus);
-    const request = ++atsHistoryRequest;
-    const data = await api('/api/automation/runs?' + query);
-    if (request !== atsHistoryRequest) return;
+    const data = await api('/api/automation/runs?' + query, {signal});
+    if (signal.aborted) return;
     atsRuns = data.items || [];
     refreshHistoryFilterOptions();
     state.hasMore = Boolean(data.has_more && data.next_cursor);
@@ -151,16 +154,16 @@ async function clearRunHistoryFilters(view) {
     await applyRunHistoryFilters(view);
 }
 
-function renderRunHistoryPager(view) {
+function renderRunHistoryPager(view, busy = false) {
     const state = atsHistoryViews[view];
     const previous = qs(`history-previous-${view}`);
     const next = qs(`history-next-${view}`);
     const first = qs(`history-first-${view}`);
-    if (first) first.disabled = state.index === 0;
-    if (previous) previous.disabled = state.index === 0;
-    if (next) next.disabled = !state.hasMore;
-    const label = qs(`history-page-${view}`);
-    if (label) label.textContent = `第 ${state.index + 1} 页 · 每页 ${state.limit} 条`;
+    renderPagerControls({
+        first, previous, next, label: qs(`history-page-${view}`),
+        canPrevious: state.index > 0, canNext: state.hasMore, busy,
+        text: `第 ${state.index + 1} 页 · 每页 ${state.limit} 条`,
+    });
 }
 
 async function changeRunHistoryPage(view, direction) {
@@ -169,9 +172,7 @@ async function changeRunHistoryPage(view, direction) {
     const previousIndex = state.index;
     if (direction > 0) state.cursors[state.index + 1] = state.nextCursor;
     state.index = direction === 0 ? 0 : state.index + direction;
-    qs(`history-first-${view}`).disabled = true;
-    qs(`history-next-${view}`).disabled = true;
-    qs(`history-previous-${view}`).disabled = true;
+    renderRunHistoryPager(view, true);
     try { await loadRuns(); } catch (error) { state.index = previousIndex; toast(error.message); }
     renderRunHistoryPager(view);
 }

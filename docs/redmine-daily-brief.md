@@ -38,7 +38,7 @@ Web 手动触发 → SQLite 持久 job 队列 → 独立 daily_brief_worker
 | `features/redmine/daily_brief/models.py` | Run/Issue 数据模型、schema 校验、优先级规则 |
 | `features/redmine/daily_brief/repository.py` | per-owner SQLite（runs/issues，幂等唯一索引） |
 | `features/redmine/ai_execution_ledger.py` | AI 逻辑调用账本（receipt：pending→received→completed/failed/unknown，防重复发送） |
-| `features/redmine/failure_identity.py` | 失败确定性身份（共用 RedmineCaseExtractor 事实；clusterable 门禁；同用例不同根因不合 Cluster） |
+| `foundation/failure_identity.py` | 失败确定性身份（共用 RedmineCaseExtractor 事实；clusterable 门禁；同用例不同根因不合 Cluster） |
 | `features/redmine/daily_brief/snapshot.py` | triage 快照（去重/bucket/fingerprint/delta） |
 | `features/redmine/daily_brief/service.py` | 编排：幂等 run、并发控制、失败隔离、聚合 |
 | `features/redmine/analysis/kkagent/` | stream-json 进程、轨迹、schema 与 runtime evidence gate、同会话修复 |

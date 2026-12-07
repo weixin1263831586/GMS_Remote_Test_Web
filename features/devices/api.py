@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import re
-import time
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Query, Request
@@ -67,6 +66,84 @@ def _api_error(message, status_code=500, **extra_fields):
     return error_response(message, status_code=status_code, **extra_fields)
 
 
+async def _scan_connected_inventory(force_refresh: bool, cached_inventory: list[dict]) -> list[dict]:
+    """Read device protocols without joining account or lease state."""
+    adb_devices, fastboot_devices = await asyncio.gather(
+        asyncio.to_thread(
+            device_manager.get_connected_devices,
+            force_refresh,
+        ),
+        asyncio.to_thread(
+            device_manager.get_fastboot_devices,
+        ),
+    )
+    if adb_devices:
+        try:
+            from worker.adb_proxy import imported_device_for_serial
+        except ImportError:
+            imported_device_for_serial = None
+        inventory = []
+        for device_id in adb_devices:
+            proxy_source = (
+                imported_device_for_serial(device_id)
+                if imported_device_for_serial
+                else None
+            )
+            observed = {
+                "device_id": device_id,
+                "status": "online",
+                "protocol": "adb",
+                "transport": "adb_proxy" if proxy_source else "local_usb",
+            }
+            if proxy_source:
+                observed.update({
+                    "adb_proxy_source_worker_id": proxy_source[
+                        "source_worker_id"
+                    ],
+                    "adb_proxy_source_address": proxy_source[
+                        "source_address"
+                    ],
+                    "adb_proxy_source_serial": proxy_source["source_serial"],
+                })
+            inventory.append(observed)
+    elif cached_inventory:
+        logger.warning("[Device] ADB scan returned no devices; cached devices require confirmation")
+        inventory = [{**item, "status": "unknown", "stale": True} for item in cached_inventory]
+    else:
+        inventory = []
+
+    # 同一序列号从 ADB 切到 Fastboot 时以本次 Fastboot 状态为准。
+    inventory_by_id = {item["device_id"]: item for item in inventory}
+    for device_id in fastboot_devices:
+        inventory_by_id[device_id] = {
+            "device_id": device_id,
+            "status": "fastboot",
+            "protocol": "fastboot",
+            "transport": "local_usb",
+        }
+
+    # Rockchip Loader/MaskROM 设备：烧写失败后设备停留在烧写模式，
+    # 对 adb/fastboot 不可见；并入列表以便重新选中直接烧写。
+    try:
+        loader_devices = await asyncio.to_thread(
+            device_manager.get_rockusb_loader_devices,
+            set(inventory_by_id),
+        )
+    except Exception:
+        logger.warning("[Device] rockusb loader scan failed", exc_info=True)
+        loader_devices = []
+    for device_id in loader_devices:
+        if device_id in inventory_by_id:
+            continue
+        inventory_by_id[device_id] = {
+            "device_id": device_id,
+            "status": "loader",
+            "protocol": "rockusb-loader",
+            "transport": "local_usb",
+        }
+    return list(inventory_by_id.values())
+
+
 @router.get("/api/devices/list")
 @handle_api_errors
 async def get_connected_devices(
@@ -87,119 +164,18 @@ async def get_connected_devices(
     client_id = runtime.get_client_id_from_request(request)
     get_or_create_user_state(client_id)
 
-    now = time.time()
-    with runtime.global_state.device_cache_lock:
-        cached_devices = runtime.global_state.device_cache.get("devices") or []
-        cache_timestamp = runtime.global_state.device_cache.get("timestamp", 0)
-    cached_inventory = []
-    for item in cached_devices:
-        if not isinstance(item, dict) or not item.get("device_id"):
-            continue
-        cached_inventory.append({
-            key: value
-            for key, value in {
-                "device_id": item["device_id"],
-                "status": item.get("status") or "online",
-                "protocol": item.get("protocol") or (
-                    "fastboot" if item.get("status") == "fastboot" else "adb"
-                ),
-                "transport": item.get("transport") or "local_usb",
-                "adb_proxy_source_worker_id": item.get(
-                    "adb_proxy_source_worker_id"
-                ),
-                "adb_proxy_source_address": item.get(
-                    "adb_proxy_source_address"
-                ),
-                "adb_proxy_source_serial": item.get("adb_proxy_source_serial"),
-            }.items()
-            if value not in {None, ""}
-        })
-    cache_fresh = bool(
-        cache_timestamp
-        and not force_refresh
-        and now - cache_timestamp < runtime.device_cache_ttl
+    cache = runtime.global_state.device_cache
+    await cache.get_or_load_async(
+        None,
+        lambda: _scan_connected_inventory(force_refresh, cache.get(None, allow_expired=True) or []),
+        refresh=force_refresh,
     )
-
-    usb_only_inventory = await asyncio.to_thread(local_usb_only_inventory)
-    unresponsive_inventory = await asyncio.to_thread(local_unresponsive_inventory)
-    # 共享缓存仅保存主机和设备事实，用户状态按请求合并。
-    if cache_fresh:
-        inventory = cached_inventory
-    else:
-        adb_devices, fastboot_devices = await asyncio.gather(
-            asyncio.to_thread(
-                device_manager.get_connected_devices,
-                force_refresh,
-            ),
-            asyncio.to_thread(
-                device_manager.get_fastboot_devices,
-            ),
-        )
-        if adb_devices:
-            try:
-                from worker.adb_proxy import imported_device_for_serial
-            except ImportError:
-                imported_device_for_serial = None
-            inventory = []
-            for device_id in adb_devices:
-                proxy_source = (
-                    imported_device_for_serial(device_id)
-                    if imported_device_for_serial
-                    else None
-                )
-                observed = {
-                    "device_id": device_id,
-                    "status": "online",
-                    "protocol": "adb",
-                    "transport": "adb_proxy" if proxy_source else "local_usb",
-                }
-                if proxy_source:
-                    observed.update({
-                        "adb_proxy_source_worker_id": proxy_source[
-                            "source_worker_id"
-                        ],
-                        "adb_proxy_source_address": proxy_source[
-                            "source_address"
-                        ],
-                        "adb_proxy_source_serial": proxy_source["source_serial"],
-                    })
-                inventory.append(observed)
-        elif cached_inventory:
-            logger.warning("[Device] ADB scan returned no devices; cached devices require confirmation")
-            inventory = [{**item, "status": "unknown", "stale": True} for item in cached_inventory]
-        else:
-            inventory = []
-
-        # 同一序列号从 ADB 切到 Fastboot 时以本次 Fastboot 状态为准。
-        inventory_by_id = {item["device_id"]: item for item in inventory}
-        for device_id in fastboot_devices:
-            inventory_by_id[device_id] = {
-                "device_id": device_id,
-                "status": "fastboot",
-                "protocol": "fastboot",
-                "transport": "local_usb",
-            }
-
-        # Rockchip Loader/MaskROM 设备：烧写失败后设备停留在烧写模式，
-        # 对 adb/fastboot 不可见；并入列表以便重新选中直接烧写。
-        try:
-            loader_devices = await asyncio.to_thread(
-                device_manager.get_rockusb_loader_devices,
-                set(inventory_by_id),
-            )
-        except Exception:
-            logger.warning("[Device] rockusb loader scan failed", exc_info=True)
-            loader_devices = []
-        for device_id in loader_devices:
-            if device_id in inventory_by_id:
-                continue
-            inventory_by_id[device_id] = {
-                "device_id": device_id,
-                "status": "loader",
-                "protocol": "rockusb-loader",
-                "transport": "local_usb",
-            }
-        inventory = list(inventory_by_id.values())
+    usb_only_inventory, unresponsive_inventory = await asyncio.gather(
+        asyncio.to_thread(local_usb_only_inventory),
+        asyncio.to_thread(local_unresponsive_inventory),
+    )
+    snapshot = cache.get(None, allow_expired=True)
+    inventory = snapshot or []
 
     # A fresh owning-Worker USB-only observation must supersede an old ADB
     # label. Fastboot/Loader remain explicit modes rather than HID candidates.
@@ -216,6 +192,8 @@ async def get_connected_devices(
         if previous.get('status') not in {'fastboot', 'loader'}:
             by_id[serial] = dict(observed)
     inventory = list(by_id.values())
+    if snapshot is not None and any(item.get("stale") or item.get("protocol") == "usb_only" for item in inventory):
+        cache.replace(None, snapshot, inventory, ttl_seconds=0)
 
     adb_devices = [
         item["device_id"]
@@ -231,7 +209,6 @@ async def get_connected_devices(
 
     # 保留断线设备来源，供 USB/IP 自动重连使用。
     devices_with_status = []
-    cache_records = []
 
     # 设备 -> 所属分组 id 列表（按当前用户读取其 per-user 分组）
     from features.users import (
@@ -297,24 +274,6 @@ async def get_connected_devices(
             device_info["is_usbip"] = True
 
         devices_with_status.append(device_info)
-        cache_records.append(
-            {
-                key: device_info[key]
-                for key in (
-                    "device_id", "status", "protocol", "transport",
-                    "source", "is_usbip", "stale", "adb_proxy_source_worker_id",
-                    "adb_proxy_source_address", "adb_proxy_source_serial",
-                )
-                if key in device_info
-            }
-        )
-
-    with runtime.global_state.device_cache_lock:
-        runtime.global_state.device_cache = {
-            "devices": cache_records,
-            "timestamp": (0 if any(item.get("stale") or item.get("protocol") == "usb_only"
-                                   for item in cache_records) else cache_timestamp if cache_fresh else now),
-        }
 
     return JSONResponse(content=devices_with_status)
 

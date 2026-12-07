@@ -4,14 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GMS Remote Test - 系统架构</title>
-  <link rel="stylesheet" href="/static/css/theme.css?v=20261201-compact-table-cells">
-  <link rel="stylesheet" href="/static/css/architecture-layers.css?v=20261201-compact-table-cells">
-  <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=20261201-compact-table-cells">
-  <link rel="stylesheet" href="/static/css/architecture-v2.css?v=20261203-eight-tabs">
-  <link rel="stylesheet" href="/static/css/architecture-scenes.css?v=20261202-ui-audit">
-  <script src="/static/js/workspace-tabs.js?v=20261202-modal-residue-final" defer></script>
-    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=20261201-compact-table-cells">
-    <link rel="stylesheet" href="/static/css/typography.css?v=20261203-markdown-reader">
+  <link rel="stylesheet" href="/static/css/theme.css?v=410fc6ba827d">
+  <link rel="stylesheet" href="/static/css/architecture-layers.css?v=f89e037c67af">
+  <link rel="stylesheet" href="/static/css/workspace-tabs.css?v=f74458533893">
+  <link rel="stylesheet" href="/static/css/architecture-v2.css?v=f44ddaea356f">
+  <link rel="stylesheet" href="/static/css/architecture-scenes.css?v=75c723207d2a">
+  <script src="/static/js/workspace-tabs.js?v=ff2f97939990" defer></script>
+    <link rel="stylesheet" href="/static/css/ui-sizing.css?v=c0eb1f4875f8">
+    <link rel="stylesheet" href="/static/css/typography.css?v=a384b3666e28">
 </head>
 <body class="architecture-v2">
 <header class="arch-header workspace-header">
@@ -23,7 +23,7 @@
     <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-test-flow" data-arch="test-flow" aria-selected="false" aria-controls="arch-pane-test-flow" tabindex="-1">测试执行闭环</button>
     <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-agent-analysis" data-arch="agent-analysis" aria-selected="false" aria-controls="arch-pane-agent-analysis" tabindex="-1">Agent 诊断流程</button>
     <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-identity" data-arch="identity" aria-selected="false" aria-controls="arch-pane-identity" tabindex="-1">统一身份</button>
-    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-knowledge-assistant" data-arch="knowledge-assistant" aria-selected="false" aria-controls="arch-pane-knowledge-assistant" tabindex="-1">知识空间 / 私人助理</button>
+    <button type="button" role="tab" class="arch-tab workspace-tab" id="arch-tab-knowledge-assistant" data-arch="knowledge-assistant" aria-label="知识空间与私人助理" aria-selected="false" aria-controls="arch-pane-knowledge-assistant" tabindex="-1">知识与助理</button>
   </nav>
 </header>
 <main class="ui-page-edge">
@@ -91,8 +91,9 @@
     <div class="arch-v2-bottom arch-v2-flow-bottom"></div>
   </div>
 </main>
-<script src="/static/js/pages/architecture-view.js?v=20261203-eight-tabs" defer></script>
-<script src="/static/js/pages/architecture-scene-data.js?v=20261203-identity-knowledge-fit" defer></script>
-<script src="/static/js/pages/architecture-scenes.js?v=20261203-identity-knowledge" defer></script>
+<script src="/static/js/embedded-workspace.js?v=ff6d42a3c885" defer></script>
+<script src="/static/js/pages/architecture-view.js?v=a461c40770f0" defer></script>
+<script src="/static/js/pages/architecture-scene-data.js?v=8a89985be3ac" defer></script>
+<script src="/static/js/pages/architecture-scenes.js?v=aa243474e085" defer></script>
 </body>
 </html>

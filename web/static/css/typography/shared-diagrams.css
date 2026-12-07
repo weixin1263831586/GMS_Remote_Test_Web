@@ -10,7 +10,7 @@
 .page-title-icon { font-size: var(--ui-type-size-page-heading); }
 .ui-name { font-size: var(--ui-type-size-body); font-weight: var(--ui-type-weight-semibold); }
 .ui-meta { font-size: var(--ui-type-size-small); font-weight: var(--ui-type-weight-regular); }
-.ui-mono, pre, code, .xterm, .log-content, .log-output, .file-path,
+.ui-mono, pre, code, .xterm, .log-output, .file-path,
 .suite-browser-path, .apk-file-path, #client-identity,
 #script-path, #device-host, #local-server, #test-module, #test-case, #retry-result,
 input[id$="-path"] { font-family: var(--ui-type-font-mono); }

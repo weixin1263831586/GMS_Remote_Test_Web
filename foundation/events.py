@@ -39,13 +39,28 @@ class EventBus:
         self._listeners: dict[str, list[Listener]] = defaultdict(list)
         self._lock = threading.Lock()
 
-    def subscribe(self, event_type: str, listener: Listener) -> None:
+    def subscribe(self, event_type: str, listener: Listener) -> Callable[[], None]:
         """Register *listener* to be called when ``event_type`` is emitted.
 
-        Use ``"*"`` to receive every event regardless of type.
+        Use ``"*"`` to receive every event regardless of type. Call the
+        returned function to release this subscription.
         """
         with self._lock:
             self._listeners[event_type].append(listener)
+
+        active = True
+
+        def unsubscribe() -> None:
+            nonlocal active
+            with self._lock:
+                if active:
+                    active = False
+                    listeners = self._listeners[event_type]
+                    listeners.remove(listener)
+                    if not listeners:
+                        del self._listeners[event_type]
+
+        return unsubscribe
 
     def emit(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         """Broadcast *event_type* with *payload* to all matching listeners.

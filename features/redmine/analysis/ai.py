@@ -12,8 +12,10 @@ from typing import Any
 
 import requests
 
+from features.kkagent import build_chat_request, parse_response_text, post_chat
 from features.redmine.analysis import AI_MODEL_MAX_TOKENS, AI_MODEL_TIMEOUT, _truncate
 from features.redmine.config import config_manager
+from foundation import runtime_env
 
 
 logger = logging.getLogger(__name__)
@@ -46,7 +48,7 @@ class IssueModelAnalysis:
         config = config_manager.load_config().get("ai_models", {}) or {}
         env_base_url = os.getenv("ANTHROPIC_BASE_URL", "").strip()
         env_model = os.getenv("ANTHROPIC_MODEL", "").strip()
-        env_token = os.getenv("ANTHROPIC_AUTH_TOKEN", "").strip()
+        env_token = runtime_env.anthropic_auth_token()
         if not (env_base_url or env_model or env_token):
             self._ai_config_cache = config
             return config
@@ -75,7 +77,7 @@ class IssueModelAnalysis:
 
     def _call_model(self, analyzer: Any, provider_name: str, provider: dict[str, Any], prompt: str) -> dict[str, Any]:
         """Call the AI model and parse the structured seven-field JSON response."""
-        raw = self.call_model_raw(analyzer, provider_name, provider, prompt)
+        raw = self.call_model_raw(provider_name, provider, prompt)
         try:
             match = re.search(r"\{.*\}", raw, re.S)
             result = json.loads(match.group(0) if match else raw)
@@ -93,41 +95,45 @@ class IssueModelAnalysis:
         except Exception:
             return {"success": False, "provider": provider_name, "summary": raw[:1200], "reply_draft": ""}
 
-    def call_model_raw(self, analyzer: Any, provider_name: str, provider: dict[str, Any], prompt: str) -> str:
-        """Call the AI model and return raw text response.
+    def call_model_raw(self, provider_name: str, provider: dict[str, Any], prompt: str) -> str:
+        """Return one prompt's raw model text through the shared model gateway.
 
-        Reuses UniversalAIAnalyzer's HTTP request logic to avoid duplicating
-        endpoint construction, header setup, and response parsing.
+        Endpoint, credential header, payload and the thinking-control fallback
+        come from ``features.kkagent`` so Redmine analysis cannot drift from the
+        gateway other model callers use; the response text is parsed by the same
+        shared parser. The provider chain is resolved by the caller, which owns
+        failover.
         """
-        api_key = provider.get("api_key") or ""
         base_url = provider.get("base_url") or ""
         model = provider.get("model") or ""
         if not base_url or not model:
             return ""
-        api_format = analyzer._get_api_format(provider_name, provider)
-
-        if api_format == analyzer.API_FORMAT_ANTHROPIC:
-            url = f"{base_url}/v1/messages" if not base_url.endswith("/messages") else base_url
-            headers = {"x-api-key": api_key, "Content-Type": "application/json", "anthropic-version": "2023-06-01"}
-            data = {"model": model, "max_tokens": AI_MODEL_MAX_TOKENS, "messages": [{"role": "user", "content": prompt}]}
-        else:
-            url = f"{base_url}/v1/chat/completions" if not base_url.endswith(("/chat/completions", "/completions")) else base_url
-            headers = {"Content-Type": "application/json"}
-            if api_key:
-                headers["Authorization"] = f"Bearer {api_key}"
-            data = {"model": model, "temperature": 0.2, "max_tokens": AI_MODEL_MAX_TOKENS, "messages": [{"role": "user", "content": prompt}]}
+        try:
+            url, headers, data, api_format = build_chat_request(
+                provider_name,
+                provider,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=AI_MODEL_MAX_TOKENS,
+            )
+        except ValueError as exc:
+            # auth_headers reports an unconfigured credential by name only.
+            logger.error("[RedmineAgent] model provider unavailable: %s", exc)
+            return ""
 
         try:
-            resp = requests.post(url, headers=headers, json=data, timeout=AI_MODEL_TIMEOUT)
+            response = post_chat(url, headers, data, api_format, timeout=AI_MODEL_TIMEOUT)
         except requests.exceptions.RequestException as exc:
             logger.error("[RedmineAgent] model request failed: %s", exc)
             return ""
-        if resp.status_code != 200:
-            logger.error("[RedmineAgent] model HTTP %s: %s", resp.status_code, resp.text[:300])
+        if response.status_code != 200:
+            logger.error("[RedmineAgent] model HTTP %s: %s", response.status_code, response.text[:300])
             return ""
-
-        # Delegate response parsing to the analyzer's robust parser
-        return analyzer._parse_response_raw(resp.json(), api_format)
+        try:
+            payload = response.json()
+        except ValueError:
+            logger.error("[RedmineAgent] model response is not JSON")
+            return ""
+        return parse_response_text(payload, api_format)
 
     def _build_ai_prompt(self, issue_payload: dict[str, Any], failures: list[dict[str, Any]], references: list[dict[str, Any]]) -> str:
         journals = issue_payload.get("journals_json") or []

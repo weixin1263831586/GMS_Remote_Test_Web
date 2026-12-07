@@ -108,6 +108,8 @@ def analyze_failure_with_ai(
     stack_trace_utils: Any,
     logger: Any,
     retrieval_context=None,
+    source_candidates=None,
+    evidence_signals=None,
 ) -> dict[str, Any]:
     class_names = class_names or []
     failure_location = stack_trace_utils.extract_failure_location(stack_trace)
@@ -129,12 +131,16 @@ def analyze_failure_with_ai(
         preferred_provider = analyzer.get_local_provider() or ''
         failure_info = parse_failure_info(test_name, error_message)
         options = {"retrieval_context": retrieval_context} if retrieval_context else {}
+        if source_candidates is not None:
+            options["source_candidates"] = source_candidates
+        if evidence_signals:
+            options["evidence_signals"] = evidence_signals
         result = analyzer.analyze_test_failure(
             class_name=failure_info.get('class_name', ''),
             method_name=failure_info.get('method_name'),
             error_message=error_message,
             stack_trace=stack_trace,
-            auto_fetch_source=True,
+            auto_fetch_source=source_candidates is None,
             preferred_provider=preferred_provider or None,
             **options,
         )

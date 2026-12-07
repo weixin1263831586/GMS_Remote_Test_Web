@@ -550,7 +550,7 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
         )
         page.add_init_script(
             """
-            const nativeFetch = window.fetch.bind(window);
+            const nativeFetch = window.fetch;
             window.__testWorkerRequestFinished = false;
             window.__deviceRequestedBeforeWorkersFinished = false;
             window.fetch = (input, options = {}) => {
@@ -663,8 +663,8 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
                 """async workers => {
                     const select = document.getElementById('cluster-worker');
                     const selectedOption = select.selectedOptions[0];
-                    const originalFetch = window.fetch.bind(window);
-                    window.fetch = (input, options = {}) => {
+                    const originalFetch = window.GmsApi.requestRaw;
+                    window.GmsApi.requestRaw = (input, options = {}) => {
                         if (String(input).includes('/api/cluster/workers')) {
                             return new Promise(resolve => setTimeout(() => resolve(
                                 new Response(JSON.stringify(workers), {
@@ -701,6 +701,25 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
             self.assertEqual(result["afterValue"], "ats-worker-controller")
             self.assertEqual(result["afterLabel"], expected_label)
             self.assertTrue(result["sameOptionNode"])
+        finally:
+            page.close()
+
+    def test_initial_status_preserves_saved_job_during_connection_failure(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            errors = []
+            page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            page.route("**/api/cluster/jobs/interrupted-connection", lambda route: route.abort("connectionrefused"))
+            saved = page.evaluate("""async () => {
+                stopTestStatusPolling();
+                await window.GmsWorkspace.ready;
+                gmsWritePrivateStorage('active_cluster_job', 'interrupted-connection', true);
+                await checkInitialTestStatus();
+                return gmsReadPrivateStorage('active_cluster_job', true);
+            }""")
+            self.assertEqual(saved, "interrupted-connection")
+            self.assertFalse(any("Failed to check initial test status" in error for error in errors), errors)
         finally:
             page.close()
 

@@ -7,7 +7,7 @@ import re
 import shutil
 import tempfile
 
-from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from features.auth import (
@@ -15,11 +15,13 @@ from features.auth import (
     require_authenticated_user,
     require_authenticated_user_when_auth_required,
 )
+from features.diagnosis import RequiredEvidenceUnavailableError
 from features.reports.access import can_access_report, get_accessible_report_by_timestamp
-from features.sdk import search_indexed_source
 from foundation.config import settings
+from foundation.error_model import ApiError, sqlite_dependency_error
 from foundation.redaction import redact_sensitive_text
 from foundation.responses import error_response, success_response
+from foundation.tasks import run_owned_thread
 from foundation.uploads import extract_report_name_from_upload, safe_upload_target_path, save_upload_to_path
 
 from .access import principal_has_reports_read as require_permission_reports_read
@@ -28,25 +30,13 @@ from .analysis_agent import ReportAnalysisAgent, ReportScanIncompleteError
 from .api_helpers import (
     AnalysisMode,
     ReportDiagnosisRequest,
-    StackTraceUtils,
-    _build_patch_draft,
     _ensure_uploaded_report_extension,
-    _extract_class_names_from_text,
-    _extract_failure_keywords,
     _get_knowledge_base,
     analyze_with_ai,
     config_manager,
     logger,
 )
 from .archive import ReportAnalyzer
-from .dependencies import dependencies
-from .diagnosis_recalls import (
-    android_api_level_from_request,
-    search_knowledge_base,
-    search_mainline_exemptions,
-    search_mainline_security_patches,
-    search_system_background,
-)
 from .display import report_display_name
 from .repository import test_report_db
 from .service import test_report_manager
@@ -240,13 +230,13 @@ async def analyze_reports(
                     )
 
                     analyzer = ReportAnalyzer(temp_dir=temp_dir)
-                    result = await asyncio.to_thread(analyzer.analyze_file, temp_file_path)
+                    result = await run_owned_thread(analyzer.analyze_file, temp_file_path)
 
                     if result:
                         result["report_name"] = extract_report_name_from_upload([uploaded_file])
                         return JSONResponse(content={"success": True, "data": result, "mode": "upload"})
 
-                    fallback_result = await asyncio.to_thread(analyzer.analyze_log_dir, temp_dir)
+                    fallback_result = await run_owned_thread(analyzer.analyze_log_dir, temp_dir)
                     if fallback_result:
                         fallback_result["report_type"] = "log"
                         fallback_result["report_name"] = extract_report_name_from_upload([uploaded_file])
@@ -281,7 +271,7 @@ async def analyze_reports(
                     # path discarded accompanying host_log files, so original
                     # ModuleListener timestamps could never reach the UI.
                     paths = [path for path, _size in staged]
-                    result = await asyncio.to_thread(
+                    result = await run_owned_thread(
                         ReportAnalysisAgent(temp_dir=temp_dir).analyze_paths, paths
                     )
                     if result:
@@ -425,162 +415,51 @@ async def analyze_suite_log_dir(
 
 @router.post("/api/reports/diagnose")
 async def diagnose_report_failure(request: ReportDiagnosisRequest, http_request: Request):
-    """Diagnose one report failure and locate matching suite APK/JAR source."""
+    """Expose the shared diagnosis service through the existing API envelope."""
+    from .diagnosis_service import ReportDiagnosisPermissionError, diagnose_report
+
     principal = require_authenticated_user(http_request)
-    # Same reports.read gate as list/analyze (agent principals).
     if not require_permission_reports_read(principal):
         return error_response(
-            {
-                "message": "Agent token scope 'reports.read' required",
-                "scope_required": "reports.read",
-            },
+            {"message": "Agent token scope 'reports.read' required", "scope_required": "reports.read"},
             status_code=403,
         )
     try:
-        failure_location = StackTraceUtils.extract_failure_location(request.stack_trace or "", request.test_name)
-        class_names = [c for c in (request.class_names or []) if c]
-        if not class_names:
-            class_names = _extract_class_names_from_text(request.test_name, request.error_message)
-
-        keywords = _extract_failure_keywords(request.test_name, request.error_message, request.stack_trace, request.module, class_names)
-
-        async def _resolve_suite_target():
-            try:
-                if dependencies.resolve_suite_target is None:
-                    raise RuntimeError("Suite target resolver is not configured")
-                return await asyncio.to_thread(
-                    dependencies.resolve_suite_target,
-                    config_manager.load_config(),
-                    test_type=request.test_type,
-                    suite_version=request.suite_version,
-                    module=request.module,
-                    test_name=request.test_name,
-                    class_names=class_names,
-                    source_path=request.source_path,
-                )
-            except Exception as target_error:
-                logger.warning("Suite target resolution failed: %s", redact_sensitive_text(target_error))
-                if dependencies.make_empty_suite_target is None:
-                    raise RuntimeError(
-                        "Empty suite target factory is not configured"
-                    ) from target_error
-                return dependencies.make_empty_suite_target(
-                    test_type=request.test_type,
-                    suite_version=request.suite_version,
-                    test_name=request.test_name,
-                    class_names=class_names,
-                    match_notes=[f"Resolution failed: {redact_sensitive_text(target_error)}"],
-                )
-
-        async def _run_ai_analysis(retrieval_context):
-            try:
-                options = {"retrieval_context": retrieval_context} if retrieval_context else {}
-                return await asyncio.to_thread(analyze_with_ai, request.test_name, request.error_message or "", request.stack_trace or "", request.module or "", class_names, **options)
-            except Exception as exc:
-                return {
-                    "root_cause": "AI analysis unavailable",
-                    "analysis": "N/A",
-                    "ai_enabled": False,
-                    "ai_attempted": True,
-                    "ai_error": public_provider_error(exc),
-                }
-
-        # 第五路召回：Android 系统机制背景知识（ADR 0014, background-only）。
-        # 报告上下文的 Android 版本统一转换为 API level 透传，version-aware
-        # rerank 在这条主入口同样生效（diagnosis_recalls 统一 helper）。
-        background_query = " ".join(keywords[:6]) or request.test_name or (request.error_message or "")[:120]
-        background_api_level = android_api_level_from_request(request)
-
-        async def _run_background_and_ai():
-            from features.knowledge import retrieve_public_cdd_context
-
-            background_hits = await search_system_background(
-                background_query, android_api_level=background_api_level,
-            )
-            try:
-                context = await asyncio.to_thread(
-                    retrieve_public_cdd_context, background_query, android_api_level=background_api_level,
-                    existing_hits=background_hits,
-                )
-            except Exception as exc:
-                logger.warning("Public CDD context unavailable: %s", type(exc).__name__)
-                context = []
-            return background_hits, context, await _run_ai_analysis(context)
-
-        suite_target, kb_results, mainline_exemptions, mainline_patches, analysis = await asyncio.gather(
-            _resolve_suite_target(),
-            search_knowledge_base(http_request, request, keywords),
-            search_mainline_exemptions(request),
-            search_mainline_security_patches(request),
-            _run_background_and_ai(),
-        )
-        system_background_results, retrieval_context, ai_result = analysis
-        source_search_results = []
-        search_terms = list(class_names[:3])
-        if failure_location and failure_location.get("file_name"):
-            search_terms.append(failure_location["file_name"])
-        search_terms.extend(keywords[:3])
-
-        source_search_coros = [
-            asyncio.to_thread(search_indexed_source, term, failure_location, 5, request.android_version or '')
-            for term in search_terms if term
-        ]
-        if source_search_coros:
-            seen_paths = set()
-            for hits in await asyncio.gather(*source_search_coros, return_exceptions=True):
-                if isinstance(hits, Exception):
-                    logger.warning("Source search failed: %s", redact_sensitive_text(hits))
-                    continue
-                for hit in hits or []:
-                    dedup_key = f"{hit.get('path', '')}:{hit.get('line', '')}"
-                    if dedup_key not in seen_paths:
-                        seen_paths.add(dedup_key)
-                        source_search_results.append(hit)
-
-        diagnosis = {
-            "test_name": request.test_name,
-            "error_message": request.error_message,
-            "stack_trace": request.stack_trace,
-            "module": request.module,
-            "report_name": request.report_name,
-            "failure_index": request.failure_index,
-            "android_version": request.android_version or "",
-            "source_path": request.source_path,
-            "source_attached": bool(request.source_code),
-            "failure_location": failure_location,
-            "class_names": class_names,
-            "keywords": keywords,
-            "ai_result": ai_result,
-            "source_search_results": source_search_results[:10],
-            "knowledge_base_results": kb_results[:8],
-            # ADR 0014: 外部 Android 系统机制背景知识。命名刻意区别于
-            # knowledge_base_results —— 这里是「Android 为什么这样工作」，
-            # 不是「我们以前遇到过什么」，且永远是 background，不参与根因判定。
-            "system_background_results": system_background_results[:6],
-            "retrieval_context": {"scope": "public_cdd_only", "candidate_count": len(retrieval_context),
-                                  "coverage_complete": False,
-                                  "references": [item["reference"] for item in retrieval_context]},
-            "suite_target": suite_target,
-            "mainline_exemptions": mainline_exemptions,
-            "mainline_exempt": bool(mainline_exemptions),
-            # Mainline release notes 的安全补丁行（CVE → 模块/版本说明），
-            # 供安全补丁合入类工单（如 CVE warning→fail）定位官方模块修复。
-            "mainline_security_patches": mainline_patches,
-            "mainline_security_patch_hit": bool(mainline_patches),
-        }
-        diagnosis["summary"] = ai_result.get("root_cause") or ai_result.get("analysis") or "Diagnosis orchestration complete"
-        diagnosis["patch_draft"] = _build_patch_draft(diagnosis)
-        # DiagnosisReadModel：canonical 诊断读模型，
-        # CLI/MCP/Assistant 消费该章节，Web 继续用原生字段渲染。
-        from .diagnosis_read_model import read_model_from_report_diagnosis
-
-        diagnosis["read_model"] = read_model_from_report_diagnosis(diagnosis)
-
+        diagnosis = await diagnose_report(request, http_request)
         return success_response(diagnosis, message="Diagnosis complete")
+    except HTTPException as exc:
+        return error_response(str(exc.detail), status_code=exc.status_code)
+    except ReportDiagnosisPermissionError:
+        return error_response(
+            {"message": "Agent token scope 'reports.read' required", "scope_required": "reports.read"},
+            status_code=403,
+        )
+    except RequiredEvidenceUnavailableError:
+        return ApiError.dependency_unavailable(
+            "诊断所需证据暂不可用",
+            next_actions=({"action": "检查套件及证据来源后重试"},),
+        ).to_response()
+    except ApiError:
+        raise
     except Exception as e:
+        database_error = sqlite_dependency_error(e)
+        if database_error:
+            return database_error.to_response()
         logger.error("Report diagnosis failed: %s", redact_sensitive_text(e), exc_info=True)
         return error_response("Report diagnosis failed", status_code=500)
 
+
+@router.get("/api/reports/diagnosis/{diagnosis_id}")
+async def get_report_diagnosis_receipt(diagnosis_id: str, request: Request):
+    """Read a historical receipt, with current report permission rechecked."""
+    from .diagnosis_service import ReportDiagnosisPermissionError, get_diagnosis_receipt
+
+    try:
+        return success_response(await get_diagnosis_receipt(diagnosis_id, request))
+    except HTTPException as exc:
+        return error_response(str(exc.detail), status_code=exc.status_code)
+    except ReportDiagnosisPermissionError:
+        return error_response("reports.read required", status_code=403)
 
 
 @router.delete("/api/reports/delete")

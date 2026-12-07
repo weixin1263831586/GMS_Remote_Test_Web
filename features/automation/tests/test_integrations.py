@@ -42,7 +42,31 @@ class FakeSession:
         return self.responses.pop(0)
 
 
+class _JenkinsSessionStub:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        pass
+
+
 class JenkinsClientTests(unittest.TestCase):
+    def test_only_owned_session_is_closed_after_failed_request(self):
+        from features.automation.jenkins_client import JenkinsClient
+
+        config = {'base_url': 'http://jenkins', 'crumb': False}
+        with patch('features.automation.jenkins_client.create_http_session') as factory:
+            factory.return_value.post.side_effect = OSError('request failed')
+            with self.assertRaisesRegex(OSError, 'request failed'), JenkinsClient(config) as client:
+                client.trigger_build('build')
+            factory.return_value.close.assert_called_once()
+
+        with patch('features.automation.jenkins_client.create_http_session') as factory:
+            with JenkinsClient(config, session=factory.return_value):
+                pass
+            factory.assert_not_called()
+            factory.return_value.close.assert_not_called()
+
     def test_trigger_build_uses_jenkins_queue_location(self):
         from features.automation.jenkins_client import JenkinsClient
 
@@ -239,7 +263,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
             """,
         }
 
-        class FakeJenkinsClient:
+        class FakeJenkinsClient(_JenkinsSessionStub):
             def __init__(self, config):
                 self.config = config
 
@@ -278,7 +302,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
     def test_http_executor_treats_cancelled_jenkins_queue_as_failure(self):
         from features.automation.executors import HttpAutomationExecutor
 
-        class CancelledQueueClient:
+        class CancelledQueueClient(_JenkinsSessionStub):
             def __init__(self, _config):
                 pass
 
@@ -324,7 +348,7 @@ class HttpAutomationExecutorTests(unittest.TestCase):
 
         calls = []
 
-        class CancellableQueueClient:
+        class CancellableQueueClient(_JenkinsSessionStub):
             def __init__(self, _config):
                 pass
 

@@ -510,7 +510,7 @@ async function openUsbipAttachModal() {
     targetSelect.innerHTML = '';
     targetSelect.append(new Option(localWorkerId, localWorkerId));
     try {
-        const response = await fetch('/api/cluster/hosts', {
+        const response = await window.GmsApi.requestRaw('/api/cluster/hosts', {
             credentials: 'same-origin',
             cache: 'no-store'
         });

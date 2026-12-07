@@ -15,10 +15,9 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
-from typing import Any
 
 from foundation import devices_port
+from foundation.cache import TTLCache
 from foundation.networking import split_host_port
 
 from ..usbip.manager import usbip_manager
@@ -29,7 +28,7 @@ logger = logging.getLogger(__name__)
 _CACHE_TTL_SECONDS = 60.0
 _FAILURE_TTL_SECONDS = 300.0
 
-_cache: dict[str, dict[str, Any]] = {}
+_cache = TTLCache[str, devices_port.HostInventory](_CACHE_TTL_SECONDS, max_entries=256, retain_expired=True)
 _inflight: set[str] = set()
 _lock = threading.Lock()
 
@@ -184,23 +183,15 @@ def _enumerate(device_host: str) -> devices_port.HostInventory:
 
 def _refresh(device_host: str) -> None:
     try:
-        entry = {**_enumerate(device_host), "updated_at": time.time()}
-        with _lock:
-            _cache[device_host] = entry
-            _inflight.discard(device_host)
+        entry = _enumerate(device_host)
     except Exception as exc:
         logger.warning(
             "[HostInventory] refresh failed for %s: %s", device_host, exc,
         )
-        with _lock:
-            _inflight.discard(device_host)
-            _cache[device_host] = {
-                "devices": [],
-                "source_os": "",
-                "available": False,
-                "error": str(exc),
-                "updated_at": time.time(),
-            }
+        entry = {"devices": [], "source_os": "", "available": False, "error": str(exc)}
+    with _lock:
+        _cache.set(device_host, entry, ttl_seconds=None if entry['available'] else _FAILURE_TTL_SECONDS)
+        _inflight.discard(device_host)
 
 
 def host_local_device_inventory(device_host: str) -> devices_port.HostInventory | None:
@@ -215,25 +206,19 @@ def host_local_device_inventory(device_host: str) -> devices_port.HostInventory 
         return None
     with _lock:
         entry = _cache.get(host)
-        inflight = host in _inflight
-    if entry is not None:
-        ttl = (
-            _CACHE_TTL_SECONDS
-            if entry.get("available")
-            else _FAILURE_TTL_SECONDS
-        )
-        expired = time.time() - float(entry.get("updated_at") or 0) > ttl
-    else:
-        expired = True
-    if expired and not inflight:
-        with _lock:
+        if entry is None:
+            entry = _cache.get(host, allow_expired=True)
             if host not in _inflight:
                 _inflight.add(host)
                 thread = threading.Thread(
                     target=_refresh, args=(host,), daemon=True,
                     name=f"HostInventory-{host}",
                 )
-                thread.start()
+                try:
+                    thread.start()
+                except RuntimeError:
+                    _inflight.discard(host)
+                    logger.exception('Unable to start host inventory refresh for %s', host)
     if entry is None:
         return None
     return {

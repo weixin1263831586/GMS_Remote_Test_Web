@@ -1,4 +1,4 @@
-@import url("/static/css/theme.css?v=20261201-compact-table-cells");
+@import url("/static/css/theme.css?v=410fc6ba827d");
 body{margin:0;background:var(--page-background);color:var(--text-primary);}
 main{max-width:760px;margin:0 auto;padding:32px;background:var(--card-bg);border:1px solid var(--border-color);border-radius:16px}
 h1{margin-top:0}dl{display:grid;grid-template-columns:90px 1fr;gap:12px}

@@ -5,12 +5,15 @@ set -euo pipefail
 
 RESTART_STARTED=$SECONDS
 CLEAN_CACHE=false
+INSTALL_PDF_RUNTIME=false
 for argument in "$@"; do
     case "$argument" in
         --clean-cache) CLEAN_CACHE=true ;;
+        --install-pdf-runtime) INSTALL_PDF_RUNTIME=true ;;
         -h|--help)
-            echo "用法: $0 [--clean-cache]"
+            echo "用法: $0 [--clean-cache] [--install-pdf-runtime]"
             echo "默认保留 Python 缓存；--clean-cache 清理项目源码缓存。"
+            echo "--install-pdf-runtime 在停止服务前安装并实测 Docling / RapidOCR。"
             exit 0
             ;;
         *) echo "未知参数: $argument" >&2; exit 2 ;;
@@ -185,6 +188,37 @@ check_controller_python() {
         || fail_service_action "Web Python 启动检查失败，尚未停止任何服务"
 }
 
+prepare_pdf_runtime() {
+    local service_user="$(id -un)"
+    if [[ -f "$SYSTEMD_UNIT_FILE" ]]; then
+        service_user="$(systemctl show "$SYSTEMD_SERVICE" --property=User --value)" \
+            || fail_service_action "无法读取 PDF 解析服务账号"
+        service_user="${service_user:-root}"
+    fi
+    local -a as_user=()
+    if [[ "$service_user" != "$(id -un)" ]]; then
+        as_user=(sudo -H -u "$service_user" --)
+    fi
+    if [[ "$INSTALL_PDF_RUNTIME" == true ]]; then
+        "${as_user[@]}" env \
+            "GMS_PDF_BASE_PYTHON=${GMS_PDF_BASE_PYTHON:-}" \
+            "GMS_PDF_PYTHON=${GMS_PDF_PYTHON:-}" \
+            "GMS_PDF_VENV=${GMS_PDF_VENV:-}" \
+            bash "${PROJECT_DIR}/scripts/deployment/install_pdf_runtime.sh" \
+            || fail_service_action "PDF 解析环境安装失败，尚未停止现有服务"
+    else
+        # A plain restart never installs; report the gap before an upload returns 503.
+        local status python="${PYTHON_BIN}"
+        if [[ -f "$SYSTEMD_UNIT_FILE" ]]; then
+            python="$(gms_systemd_executable "$SYSTEMD_SERVICE")" || python="${PYTHON_BIN}"
+        fi
+        status="$(gms_pdf_runtime_status "$python" "$service_user" "${PROJECT_DIR}")" || status=unknown
+        if [[ "$status" == missing ]]; then
+            echo -e "${YELLOW}  ⚠ PDF 解析环境未就绪：知识空间 PDF 上传/版本更新将返回 503。安装 Python 3.11+ 与 python3-venv 后执行 $0 --install-pdf-runtime${NC}"
+        fi
+    fi
+}
+
 ensure_vpn_proxy_control() {
     [[ -f "$VPN_PROXY_CONFIG" && -f "$SYSTEMD_UNIT_FILE" ]] || return 0
 
@@ -313,6 +347,7 @@ echo ""
 # Prepare TLS and installed service paths before stopping a working service.
 update_systemd_units
 check_controller_python
+prepare_pdf_runtime
 ensure_vpn_proxy_control
 ensure_https_cert
 echo -e "${BLUE}配置与证书准备耗时: $((SECONDS - RESTART_STARTED)) 秒${NC}"
@@ -465,27 +500,26 @@ if [[ -n "${GMS_CURL_CA_CERT:-}" ]]; then
 else
     CURL_TLS_ARGS=(-k)
 fi
-echo -e "${BLUE}  进行健康检查...${NC}"
-HEALTH_OK=false
-HEALTH_WEB_RESTARTS=''
-HEALTH_STARTED=$SECONDS
-HEALTH_DEADLINE=$((SECONDS + 60))
-attempt=0
-while (( SECONDS < HEALTH_DEADLINE )); do
-    if curl --noproxy '*' --connect-timeout 1 --max-time 2 -s -f "${CURL_TLS_ARGS[@]}" "https://localhost:${PORT}/api/system/health/live" >/dev/null 2>&1; then
-        HEALTH_OK=true
-        break
-    fi
-    check_web_startup
-    attempt=$((attempt + 1))
-    if (( attempt == 1 || attempt % 5 == 0 )); then
-        echo -e "${BLUE}  等待服务就绪... (已等待 $((SECONDS - HEALTH_STARTED)) 秒)${NC}"
-    fi
-    (( SECONDS < HEALTH_DEADLINE )) || break
-    sleep 1
-done
+wait_for_web_health() {
+    local endpoint="$1" HEALTH_WEB_RESTARTS='' started=$SECONDS deadline=$((SECONDS + 60)) attempt=0
+    while (( SECONDS < deadline )); do
+        if curl --noproxy '*' --connect-timeout 1 --max-time 2 -s -f "${CURL_TLS_ARGS[@]}" \
+            "https://localhost:${PORT}/api/system/health/${endpoint}" >/dev/null 2>&1; then
+            return 0
+        fi
+        check_web_startup
+        attempt=$((attempt + 1))
+        if (( attempt == 1 || attempt % 5 == 0 )); then
+            echo -e "${BLUE}  等待服务就绪... (已等待 $((SECONDS - started)) 秒)${NC}"
+        fi
+        (( SECONDS < deadline )) || break
+        sleep 1
+    done
+    return 1
+}
 
-if [[ "${HEALTH_OK}" == "true" ]]; then
+echo -e "${BLUE}  进行健康检查...${NC}"
+if wait_for_web_health live; then
     echo -e "${GREEN}  ✓ ${PORT} 启动成功${NC}"
 else
     echo -e "${RED}  ✗ ${PORT} 健康检查失败${NC}"
@@ -532,6 +566,8 @@ if [[ -f "${WORKER_UNIT_FILE}" ]]; then
         || fail_service_action "设备 Worker 未进入 active 状态 (${WORKER_SERVICE})"
     echo -e "${GREEN}  ✓ Worker Agent 已重启${NC}"
 fi
+echo -e "${BLUE}  验证 Controller 和 Worker 就绪状态...${NC}"
+wait_for_web_health ready || fail_service_action "Controller 或必需依赖尚未就绪，请检查系统健康详情"
 finish_stage
 echo ""
 

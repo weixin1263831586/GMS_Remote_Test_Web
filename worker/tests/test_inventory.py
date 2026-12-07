@@ -137,8 +137,8 @@ def test_detailed_probe_serves_from_cache_and_enriches_in_background():
         raise AssertionError(argv)
 
     shell_calls: list[tuple[str, tuple[str, ...]]] = []
-    _DEVICE_DETAILS_CACHE.pop("ABC", None)
-    _details_refresh_at.pop("ABC", None)
+    _DEVICE_DETAILS_CACHE.invalidate((None, "ABC"))
+    _details_refresh_at.pop((None, "ABC"), None)
     try:
         with patch("worker.device_actions._run", side_effect=run) as runner:
             devices = probe_devices(include_details=True)
@@ -161,7 +161,7 @@ def test_detailed_probe_serves_from_cache_and_enriches_in_background():
             details = {}
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
-                details = _DEVICE_DETAILS_CACHE.get("ABC", (0.0, {}))[1]
+                details = _DEVICE_DETAILS_CACHE.get((None, "ABC"), allow_expired=True) or {}
                 if details.get("soc_model") == "RK3588S":
                     break
                 time.sleep(0.1)
@@ -173,10 +173,10 @@ def test_detailed_probe_serves_from_cache_and_enriches_in_background():
         assert devices[0]["properties"]["build_id"] == "AP2A"
         assert devices[0]["properties"]["board"] == "rk3588"
     finally:
-        _DEVICE_DETAILS_CACHE.pop("ABC", None)
-        _details_refresh_at.pop("ABC", None)
+        _DEVICE_DETAILS_CACHE.invalidate((None, "ABC"))
+        _details_refresh_at.pop((None, "ABC"), None)
         from worker.device_actions import _details_last_seen_at
-        _details_last_seen_at.pop("ABC", None)
+        _details_last_seen_at.pop((None, "ABC"), None)
         from worker.device_actions import _details_enrich_stop
         _details_enrich_stop.set()
 

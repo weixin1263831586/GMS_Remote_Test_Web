@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -10,16 +9,16 @@ from fastapi.responses import JSONResponse
 
 from features.users import owner_id_from_request
 from foundation.error_model import ApiError, record_internal_error
+from foundation.tasks import run_owned_thread
 from foundation.timestamps import local_calendar_date, utc_iso
 
 from .api import (
     _DEPARTMENT_OVERDUE_CACHE,
     _PROJECT_STATS_CACHE,
     _WORKLOAD_STATS_CACHE,
-    _check_ttl_cache,
     _empty_user_stats,
     _get_redmine_stats_config,
-    _update_ttl_cache,
+    _load_stats,
     get_redmine_config_for_request,
     get_redmine_service_for_request,
     resolve_owner_names,
@@ -209,43 +208,20 @@ async def get_workload_statistics(
     stats_cfg = _get_redmine_stats_config(request)
     stale_days = bounded_stale_days(stale_days, stats_cfg["stale_days"])
     freshness_days = int(stats_cfg.get("freshness_days") or 180)
-    cache_key = f"{_request_user_id(request)}:{stale_days}:{list_limit}:{name}"
-    now_ts = time.monotonic()
-    cached = _check_ttl_cache(_WORKLOAD_STATS_CACHE, cache_key, stats_cfg["cache_ttl"], now_ts, refresh=refresh)
-    if cached is not None:
-        return {"success": True, "data": {**cached, "cache_hit": True}}
+    cache_key = (_request_user_id(request), stale_days, list_limit, name)
 
-    # 解析目标用户：指定姓名或当前登录用户。映射到 user_map 时拉取实时数据
-    user_map = _user_map_for_request(request)
-    live_stats: dict[str, Any] = {}
-    snapshot_user_id: int | None = None
-    candidate_names = [name] if name else []
-    if not candidate_names:
-        candidate_names = await resolve_owner_names(request, service)
-    mapped = find_user_mapping_for_names(user_map, candidate_names) if candidate_names else None
-    if mapped:
-        snapshot_user_id = int(mapped["id"])
-        owner_names = display_names_from_mapping(mapped)
-        display_names = owner_names
-        live_stats = await _live_stats_for_user(
-            service,
-            snapshot_user_id,
-            freshness_days=freshness_days,
-        )
-    else:
-        # /users 会为当前 Redmine 用户插入合成选项，前端回传其显示名。
-        # 将其视为当前 Redmine 账号而非回退到不完整的本地快照。
-        current_user = await _current_redmine_user_mapping(service)
-        selected_is_current = bool(
-            current_user
-            and (
-                not name
-                or find_user_mapping_for_names([current_user], candidate_names)
-            )
-        )
-        if selected_is_current:
-            snapshot_user_id = int(current_user["id"])
-            owner_names = display_names_from_mapping(current_user)
+    async def load():
+        # 解析目标用户：指定姓名或当前登录用户。映射到 user_map 时拉取实时数据
+        user_map = _user_map_for_request(request)
+        live_stats: dict[str, Any] = {}
+        snapshot_user_id: int | None = None
+        candidate_names = [name] if name else []
+        if not candidate_names:
+            candidate_names = await resolve_owner_names(request, service)
+        mapped = find_user_mapping_for_names(user_map, candidate_names) if candidate_names else None
+        if mapped:
+            snapshot_user_id = int(mapped["id"])
+            owner_names = display_names_from_mapping(mapped)
             display_names = owner_names
             live_stats = await _live_stats_for_user(
                 service,
@@ -253,114 +229,122 @@ async def get_workload_statistics(
                 freshness_days=freshness_days,
             )
         else:
-            owner_names = [n for n in candidate_names if n]
-            display_names = owner_names
-    # Collect extra names from run history for matching only, not display
-    extra_names = []
-    if not name:
-        try:
-            for run in service.repository.list_runs(10):
-                assigned_to = str(run.get("assigned_to") or "").strip()
-                if assigned_to:
-                    extra_names.append(assigned_to)
-        except Exception as exc:
-            logger.debug("Failed to load recent Redmine runs for owner matching: %s", exc, exc_info=True)
-    all_names = owner_names + [n for n in extra_names if n]
-    data = service.repository.get_workload_statistics(
-        owner_names=all_names,
-        stale_days=stale_days,
-        list_limit=list_limit,
-        display_names=display_names,
-        window_days=stats_cfg["window_days"],
-        organization_user_map=user_map,
-    )
-    snapshot_refresh_needed = bool(
-        snapshot_user_id is not None
-        and (
-            refresh
-            or (
-                int(live_stats.get("open_count") or 0) > 0
-                and int(data.get("open_count") or 0) == 0
+            # /users 会为当前 Redmine 用户插入合成选项，前端回传其显示名。
+            # 将其视为当前 Redmine 账号而非回退到不完整的本地快照。
+            current_user = await _current_redmine_user_mapping(service)
+            selected_is_current = bool(
+                current_user
+                and (
+                    not name
+                    or find_user_mapping_for_names([current_user], candidate_names)
+                )
+            )
+            if selected_is_current:
+                snapshot_user_id = int(current_user["id"])
+                owner_names = display_names_from_mapping(current_user)
+                display_names = owner_names
+                live_stats = await _live_stats_for_user(
+                    service,
+                    snapshot_user_id,
+                    freshness_days=freshness_days,
+                )
+            else:
+                owner_names = [n for n in candidate_names if n]
+                display_names = owner_names
+        # Collect extra names from run history for matching only, not display
+        extra_names = []
+        if not name:
+            try:
+                for run in await run_owned_thread(service.repository.list_runs, 10):
+                    assigned_to = str(run.get("assigned_to") or "").strip()
+                    if assigned_to:
+                        extra_names.append(assigned_to)
+            except Exception as exc:
+                logger.debug("Failed to load recent Redmine runs for owner matching: %s", exc, exc_info=True)
+        all_names = owner_names + [n for n in extra_names if n]
+        workload_filters = dict(
+            owner_names=all_names,
+            stale_days=stale_days,
+            list_limit=list_limit,
+            display_names=display_names,
+            window_days=stats_cfg["window_days"],
+            organization_user_map=user_map,
+        )
+        data = await run_owned_thread(service.repository.get_workload_statistics, **workload_filters)
+        snapshot_refresh_needed = bool(
+            snapshot_user_id is not None
+            and (
+                refresh
+                or (
+                    int(live_stats.get("open_count") or 0) > 0
+                    and int(data.get("open_count") or 0) == 0
+                )
             )
         )
-    )
-    if snapshot_refresh_needed:
-        try:
-            client = service.agent._make_client()
+        if snapshot_refresh_needed:
             try:
-                changed = await refresh_assignee_issue_snapshots(
-                    client,
-                    service.repository,
+                client = service.agent._make_client()
+                try:
+                    changed = await refresh_assignee_issue_snapshots(
+                        client,
+                        service.repository,
+                        snapshot_user_id,
+                        issue_limit=max(list_limit, 100),
+                        window_days=stats_cfg["window_days"],
+                    )
+                finally:
+                    await client.close()
+                if changed:
+                    data = await run_owned_thread(service.repository.get_workload_statistics, **workload_filters)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to refresh Redmine snapshots for user %s: %s",
                     snapshot_user_id,
-                    issue_limit=max(list_limit, 100),
-                    window_days=stats_cfg["window_days"],
+                    exc,
                 )
-            finally:
-                await client.close()
-            if changed:
-                data = service.repository.get_workload_statistics(
-                    owner_names=all_names,
-                    stale_days=stale_days,
-                    list_limit=list_limit,
-                    display_names=display_names,
-                    window_days=stats_cfg["window_days"],
-                    organization_user_map=user_map,
-                )
-        except Exception as exc:
-            logger.warning(
-                "Failed to refresh Redmine snapshots for user %s: %s",
-                snapshot_user_id,
-                exc,
-            )
-    if refresh:
-        lists = data.get("lists") or {}
-        pending_items = list(lists.get("waiting_my_reply") or [])
-        pending_items.extend(lists.get("no_reply_3_days") or [])
-        candidates: list[dict[str, Any]] = []
-        seen_issue_ids: set[int] = set()
-        for item in pending_items:
-            try:
-                issue_id = int(item.get("issue_id") or 0)
-            except (AttributeError, TypeError, ValueError):
-                issue_id = 0
-            if issue_id and issue_id not in seen_issue_ids:
-                seen_issue_ids.add(issue_id)
-                candidates.append(item)
-        refresh_one = getattr(service, "refresh_issue_metadata", None)
-        if callable(refresh_one) and candidates:
-            refreshed = False
-            refresh_errors: list[str] = []
-            for item in candidates[: min(list_limit, 30)]:
+        if refresh:
+            lists = data.get("lists") or {}
+            pending_items = list(lists.get("waiting_my_reply") or [])
+            pending_items.extend(lists.get("no_reply_3_days") or [])
+            candidates: list[dict[str, Any]] = []
+            seen_issue_ids: set[int] = set()
+            for item in pending_items:
                 try:
                     issue_id = int(item.get("issue_id") or 0)
-                except (TypeError, ValueError):
+                except (AttributeError, TypeError, ValueError):
                     issue_id = 0
-                if not issue_id:
-                    continue
-                try:
-                    await refresh_one(issue_id)
-                    refreshed = True
-                except Exception as exc:
-                    refresh_errors.append(f"#{issue_id}: {exc}")
-                    logger.debug("Personal workload metadata refresh failed for #%s", issue_id, exc_info=True)
-            if refreshed:
-                data = service.repository.get_workload_statistics(
-                    owner_names=all_names,
-                    stale_days=stale_days,
-                    list_limit=list_limit,
-                    display_names=display_names,
-                    window_days=stats_cfg["window_days"],
-                    organization_user_map=user_map,
-                )
-            if refresh_errors:
-                data["refresh_warning"] = "部分工单未能从 Redmine 刷新：" + "；".join(refresh_errors[:3])
-    if live_stats:
-        # 实时计数始终优先（本地快照不完整）；趋势仅在有实时数据时覆盖
-        data.update(live_stats)
-    data.setdefault("meta", {})["count_source"] = "redmine_live" if live_stats else "local_snapshot"
-    data["generated_at"] = utc_iso()
-    _update_ttl_cache(_WORKLOAD_STATS_CACHE, cache_key, time.monotonic(), data, ttl=stats_cfg["cache_ttl"])
-    return {"success": True, "data": data}
+                if issue_id and issue_id not in seen_issue_ids:
+                    seen_issue_ids.add(issue_id)
+                    candidates.append(item)
+            refresh_one = getattr(service, "refresh_issue_metadata", None)
+            if callable(refresh_one) and candidates:
+                refreshed = False
+                refresh_errors: list[str] = []
+                for item in candidates[: min(list_limit, 30)]:
+                    try:
+                        issue_id = int(item.get("issue_id") or 0)
+                    except (TypeError, ValueError):
+                        issue_id = 0
+                    if not issue_id:
+                        continue
+                    try:
+                        await refresh_one(issue_id)
+                        refreshed = True
+                    except Exception as exc:
+                        refresh_errors.append(f"#{issue_id}: {exc}")
+                        logger.debug("Personal workload metadata refresh failed for #%s", issue_id, exc_info=True)
+                if refreshed:
+                    data = await run_owned_thread(service.repository.get_workload_statistics, **workload_filters)
+                if refresh_errors:
+                    data["refresh_warning"] = "部分工单未能从 Redmine 刷新：" + "；".join(refresh_errors[:3])
+        if live_stats:
+            # 实时计数始终优先（本地快照不完整）；趋势仅在有实时数据时覆盖
+            data.update(live_stats)
+        data.setdefault("meta", {})["count_source"] = "redmine_live" if live_stats else "local_snapshot"
+        data["generated_at"] = utc_iso()
+        return {"success": True, "data": data}
+
+    return await _load_stats(_WORKLOAD_STATS_CACHE, cache_key, stats_cfg["cache_ttl"], refresh, load)
 
 
 async def _department_user_overdue(
@@ -449,7 +433,8 @@ async def get_resolved_issues_by_date(
         issues = issues[:limit]
     else:
         try:
-            issues = service.repository.get_resolved_issues_by_date(
+            issues = await run_owned_thread(
+                service.repository.get_resolved_issues_by_date,
                 owner_names=owner_names or None, start=start.strip(), end=end.strip(), limit=limit,
             )
         except Exception:
@@ -487,7 +472,6 @@ async def get_department_overdue_statistics(
     if not _has_redmine_credentials(request):
         return _missing_credentials_payload(request)
     service = _service_for_request(request)
-    now_ts = time.monotonic()
     stats_cfg = _get_redmine_stats_config(request)
     dashboard_cfg = _dashboard_config_for_request(request)
     profile = select_redmine_dashboard_profile(dashboard_cfg, profile_id)
@@ -497,75 +481,73 @@ async def get_department_overdue_statistics(
     effective_list_limit = int(list_limit or profile.get("list_limit") or dashboard_cfg["defaults"]["list_limit"])
     effective_issue_limit = int(issue_limit or profile.get("issue_limit") or dashboard_cfg["defaults"]["issue_limit"])
     cache_key = (
-        f"{profile.get('id')}:{effective_stale_days}:{effective_list_limit}:{effective_issue_limit}:"
-        f"{_user_map_mtime_for_request(request)}:"
-        f"{_request_user_id(request)}"
+        _request_user_id(request), profile.get("id"), effective_stale_days, effective_list_limit,
+        effective_issue_limit, _user_map_mtime_for_request(request),
     )
-    cached = _check_ttl_cache(_DEPARTMENT_OVERDUE_CACHE, cache_key, stats_cfg["cache_ttl"], now_ts, refresh=refresh)
-    if cached is not None:
-        return {"success": True, "data": {**cached, "cache_hit": True}}
 
-    users = filter_users_for_profile(_user_map_for_request(request), profile)
-    organization_user_map = _user_map_for_request(request)
-    if not users and str(profile.get("id") or "") == "all":
-        current_user = await _current_redmine_user_mapping(service)
-        if current_user:
-            users = [current_user]
-    try:
-        client = service.agent._make_client()
-    except Exception:
-        return ApiError.dependency_unavailable(record_internal_error(
-            logger, "获取 Redmine 客户端", "redmine client construction failed"
-        ), next_actions=({"action": "检查 Redmine 凭据配置后重试"},)).to_response()
-    window_days = int(profile.get("window_days") or stats_cfg["window_days"])
-    semaphore = asyncio.Semaphore(4)
+    async def load():
+        users = filter_users_for_profile(_user_map_for_request(request), profile)
+        organization_user_map = _user_map_for_request(request)
+        if not users and str(profile.get("id") or "") == "all":
+            current_user = await _current_redmine_user_mapping(service)
+            if current_user:
+                users = [current_user]
+        try:
+            client = service.agent._make_client()
+        except Exception:
+            return ApiError.dependency_unavailable(record_internal_error(
+                logger, "获取 Redmine 客户端", "redmine client construction failed"
+            ), next_actions=({"action": "检查 Redmine 凭据配置后重试"},)).to_response()
+        window_days = int(profile.get("window_days") or stats_cfg["window_days"])
+        semaphore = asyncio.Semaphore(4)
 
-    async def _safe_user(user: dict[str, Any]) -> dict[str, Any]:
-        async with semaphore:
-            return await _department_user_overdue(
-                client,
-                service.repository,
-                user,
-                effective_stale_days,
-                effective_issue_limit,
-                window_days,
-                force_refresh=refresh,
-                organization_user_map=organization_user_map,
-            )
+        async def _safe_user(user: dict[str, Any]) -> dict[str, Any]:
+            async with semaphore:
+                return await _department_user_overdue(
+                    client,
+                    service.repository,
+                    user,
+                    effective_stale_days,
+                    effective_issue_limit,
+                    window_days,
+                    force_refresh=refresh,
+                    organization_user_map=organization_user_map,
+                )
 
-    try:
-        if users:
-            results = await asyncio.gather(*[_safe_user(user) for user in users])
-        else:
-            results = []
-        for item in results:
-            item["overdue_issues"] = item.get("overdue_issues", [])[:effective_list_limit]
-            item["overdue_issue_ids"] = issue_id_list(item.get("overdue_issues", []))
-        summary = {
-            "user_count": len(results),
-            "open_count": sum(int(item.get("open_count") or 0) for item in results),
-            "waiting_my_reply": sum(int(item.get("waiting_my_reply") or 0) for item in results),
-            "no_reply_3_days": sum(int(item.get("no_reply_3_days") or 0) for item in results),
-            "waiting_customer_reply": sum(int(item.get("waiting_customer_reply") or 0) for item in results),
-            "customer_no_reply_3_days": sum(int(item.get("customer_no_reply_3_days") or 0) for item in results),
-            "rk_colleague_no_reply_3_days": sum(int(item.get("rk_colleague_no_reply_3_days") or 0) for item in results),
-            "total_owned": sum(int(item.get("total_owned") or 0) for item in results),
-        }
-        data = {
-            "summary": summary,
-            "users": results,
-            "trends": merge_resolved_trends(results),
-            "profile": profile,
-            "available_profiles": dashboard_cfg["profiles"],
-            "stale_days": effective_stale_days,
-            "window_days": window_days,
-            "generated_at": utc_iso(),
-            "cache_hit": False,
-        }
-        _update_ttl_cache(_DEPARTMENT_OVERDUE_CACHE, cache_key, time.monotonic(), data, ttl=stats_cfg["cache_ttl"])
-        return {"success": True, "data": data}
-    finally:
-        await client.close()
+        try:
+            if users:
+                results = await asyncio.gather(*[_safe_user(user) for user in users])
+            else:
+                results = []
+            for item in results:
+                item["overdue_issues"] = item.get("overdue_issues", [])[:effective_list_limit]
+                item["overdue_issue_ids"] = issue_id_list(item.get("overdue_issues", []))
+            summary = {
+                "user_count": len(results),
+                "open_count": sum(int(item.get("open_count") or 0) for item in results),
+                "waiting_my_reply": sum(int(item.get("waiting_my_reply") or 0) for item in results),
+                "no_reply_3_days": sum(int(item.get("no_reply_3_days") or 0) for item in results),
+                "waiting_customer_reply": sum(int(item.get("waiting_customer_reply") or 0) for item in results),
+                "customer_no_reply_3_days": sum(int(item.get("customer_no_reply_3_days") or 0) for item in results),
+                "rk_colleague_no_reply_3_days": sum(int(item.get("rk_colleague_no_reply_3_days") or 0) for item in results),
+                "total_owned": sum(int(item.get("total_owned") or 0) for item in results),
+            }
+            data = {
+                "summary": summary,
+                "users": results,
+                "trends": merge_resolved_trends(results),
+                "profile": profile,
+                "available_profiles": dashboard_cfg["profiles"],
+                "stale_days": effective_stale_days,
+                "window_days": window_days,
+                "generated_at": utc_iso(),
+                "cache_hit": False,
+            }
+            return {"success": True, "data": data}
+        finally:
+            await client.close()
+
+    return await _load_stats(_DEPARTMENT_OVERDUE_CACHE, cache_key, stats_cfg["cache_ttl"], refresh, load)
 
 
 @router.get("/statistics/project")
@@ -577,7 +559,6 @@ async def get_project_statistics(
     if not _has_redmine_credentials(request):
         return _missing_credentials_payload(request)
     service = _service_for_request(request)
-    now_ts = time.monotonic()
     manager = _config_for_request(request)
     stats_cfg = _get_redmine_stats_config(request)
     dashboard_cfg = manager.get_redmine_dashboard_config()
@@ -589,31 +570,30 @@ async def get_project_statistics(
     project_id = str(profile.get("project_id") or profile.get("id") or "").strip()
     issue_limit = int(profile.get("issue_limit") or dashboard_cfg["defaults"]["issue_limit"])
     list_limit = int(profile.get("list_limit") or dashboard_cfg["defaults"]["list_limit"])
-    cache_key = f"{_request_user_id(request)}:{project_id}:{issue_limit}:{list_limit}"
-    cached = _check_ttl_cache(_PROJECT_STATS_CACHE, cache_key, stats_cfg["cache_ttl"], now_ts, refresh=refresh)
-    if cached is not None:
-        return {"success": True, "data": {**cached, "cache_hit": True}}
+    cache_key = (_request_user_id(request), profile.get("id"), project_id, issue_limit, list_limit)
 
-    client = None
-    try:
-        client = service.agent._make_client()
-        issues = await client.fetch_project_issues(project_id=project_id, status_id="*", limit=issue_limit)
-        data = summarize_project_issues(issues, list_limit=list_limit)
-        data.update({
-            "profile": profile,
-            "available_profiles": profiles,
-            "generated_at": utc_iso(),
-            "cache_hit": False,
-        })
-        _update_ttl_cache(_PROJECT_STATS_CACHE, cache_key, time.monotonic(), data, ttl=stats_cfg["cache_ttl"])
-        return {"success": True, "data": data}
-    except Exception:
-        return ApiError.upstream_failure(
-            record_internal_error(
-                logger, "项目统计", "project statistics failed"
-            ),
-            service="redmine",
-        ).to_response()
-    finally:
-        if client is not None:
-            await client.close()
+    async def load():
+        client = None
+        try:
+            client = service.agent._make_client()
+            issues = await client.fetch_project_issues(project_id=project_id, status_id="*", limit=issue_limit)
+            data = summarize_project_issues(issues, list_limit=list_limit)
+            data.update({
+                "profile": profile,
+                "available_profiles": profiles,
+                "generated_at": utc_iso(),
+                "cache_hit": False,
+            })
+            return {"success": True, "data": data}
+        except Exception:
+            return ApiError.upstream_failure(
+                record_internal_error(
+                    logger, "项目统计", "project statistics failed"
+                ),
+                service="redmine",
+            ).to_response()
+        finally:
+            if client is not None:
+                await client.close()
+
+    return await _load_stats(_PROJECT_STATS_CACHE, cache_key, stats_cfg["cache_ttl"], refresh, load)

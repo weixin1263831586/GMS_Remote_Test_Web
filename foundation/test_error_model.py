@@ -1,5 +1,6 @@
 """foundation/error_model.py 的全局错误模型回归测试。"""
 
+import sqlite3
 import unittest
 from unittest.mock import Mock
 
@@ -18,7 +19,9 @@ class ApiErrorCodeTableTests(unittest.TestCase):
         self.assertEqual(API_ERROR_CODES['FORBIDDEN'], 403)
         self.assertEqual(API_ERROR_CODES['NOT_FOUND'], 404)
         self.assertEqual(API_ERROR_CODES['STATE_CONFLICT'], 409)
+        self.assertEqual(ApiError.payload_too_large('too large').status_code, 413)
         self.assertEqual(API_ERROR_CODES['INVALID_SEMANTICS'], 422)
+        self.assertEqual(ApiError.rate_limited('retry later').status_code, 429)
         self.assertEqual(API_ERROR_CODES['INTERNAL_ERROR'], 500)
         self.assertEqual(API_ERROR_CODES['UPSTREAM_FAILURE'], 502)
         self.assertEqual(API_ERROR_CODES['DEPENDENCY_UNAVAILABLE'], 503)
@@ -62,10 +65,32 @@ class HandlerIntegrationTests(unittest.TestCase):
         async def boom():
             raise RuntimeError('unexpected')
 
+        @app.get('/busy')
+        async def busy():
+            raise sqlite3.OperationalError('database table is locked: private_table')
+
+        @app.get('/full')
+        @handle_api_errors
+        def full():
+            raise sqlite3.OperationalError('database or disk is full')
+
         @app.get('/http-exc')
         @handle_api_errors
         async def http_exc():
             raise HTTPException(status_code=404, detail='absent')
+
+        # Service layers without ApiError in scope raise bare HTTPException(5xx).
+        @app.get('/worker-down')
+        async def worker_down():
+            raise HTTPException(status_code=503, detail='local Worker Agent is offline')
+
+        @app.get('/worker-timeout')
+        async def worker_timeout():
+            raise HTTPException(status_code=504, detail='worker command timed out')
+
+        @app.get('/scoped')
+        async def scoped():
+            raise HTTPException(status_code=403, detail={'scope_required': 'devices.read'})
 
         return app
 
@@ -83,11 +108,38 @@ class HandlerIntegrationTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 409)
         self.assertEqual(resp.json()['code'], 'STATE_CONFLICT')
 
+    def test_bare_infrastructure_http_exceptions_carry_the_code(self):
+        client = TestClient(self._app())
+        for path, status, code in (
+            ('/worker-down', 503, 'DEPENDENCY_UNAVAILABLE'),
+            ('/worker-timeout', 504, 'DEPENDENCY_TIMEOUT'),
+        ):
+            response = client.get(path)
+            self.assertEqual(response.status_code, status)
+            body = response.json()
+            self.assertEqual((body['success'], body['code'], body['error']),
+                             (False, code, body['detail']))
+
+    def test_client_and_structured_http_exceptions_keep_fastapi_shape(self):
+        client = TestClient(self._app())
+        self.assertEqual(client.get('/http-exc').json(), {'detail': 'absent'})
+        scoped = client.get('/scoped')
+        self.assertEqual(scoped.status_code, 403)
+        self.assertEqual(scoped.json(), {'detail': {'scope_required': 'devices.read'}})
+
     def test_unexpected_exception_still_500(self):
         client = TestClient(self._app(), raise_server_exceptions=False)
         resp = client.get('/boom')
         self.assertEqual(resp.status_code, 500)
-        self.assertNotIn('code', resp.json())
+        self.assertEqual(resp.json()['code'], 'INTERNAL_ERROR')
+
+    def test_storage_failures_share_safe_error_envelopes(self):
+        client = TestClient(self._app())
+        for path, message in (('/busy', 'Database is busy'), ('/full', 'Database storage is full')):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()['code'], 'DEPENDENCY_UNAVAILABLE')
+            self.assertEqual(response.json()['error'], message)
 
     def test_http_exception_passthrough(self):
         client = TestClient(self._app(), raise_server_exceptions=False)

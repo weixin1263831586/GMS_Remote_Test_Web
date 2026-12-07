@@ -395,8 +395,6 @@ window.openTestResultsModal = function openTestResultsModal() {
         return;
     }
     ModalManager.open('test-results-modal');
-    const minimized = document.getElementById('test-results-minimized');
-    if (minimized) minimized.style.display = 'none';
     // 若已有缓存则立即渲染，再后台静默刷新（后端缓存命中时几乎无延迟）。
     const suitePath = state.suiteBrowser.selectedSuitePath;
     const suite = _browserSuitesCache.find(item => item.tools_path === suitePath);
@@ -413,25 +411,15 @@ window.openTestResultsModal = function openTestResultsModal() {
 
 window.closeTestResultsModal = function closeTestResultsModal() {
     ModalManager.close('test-results-modal');
-    const minimized = document.getElementById('test-results-minimized');
-    if (minimized) minimized.style.display = 'none';
 };
 
 window.minimizeTestResultsModal = function minimizeTestResultsModal() {
-    ModalManager.close('test-results-modal');
-    const minimized = document.getElementById('test-results-minimized');
-    const title = document.getElementById('test-results-minimized-title');
-    if (title) {
-        const suite = document.getElementById('test-results-modal-suite');
-        title.textContent = suite ? suite.textContent.trim() : '';
-    }
-    if (minimized) minimized.style.display = 'flex';
+    const suite = document.getElementById('test-results-modal-suite');
+    ModalManager.minimize('test-results-modal', suite?.textContent.trim() || '');
 };
 
 window.restoreTestResultsModal = function restoreTestResultsModal() {
-    const minimized = document.getElementById('test-results-minimized');
-    if (minimized) minimized.style.display = 'none';
-    ModalManager.open('test-results-modal');
+    ModalManager.restore('test-results-modal');
 };
 
 async function loadTestResults(force = false, showSpinner = true) {

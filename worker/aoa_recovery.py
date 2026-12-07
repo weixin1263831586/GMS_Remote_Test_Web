@@ -35,12 +35,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import subprocess
 import time
 from collections.abc import Callable
 from typing import Any
 
 from foundation.aoa_profile import AOA_TOUCH_MAX_X, AOA_TOUCH_MAX_Y, real_to_aoa_point
+from foundation.processes import run_checked_command
 from worker.aoa_actions import (
     AoaError,
     _adb_run,
@@ -86,8 +86,7 @@ def real_to_logical(
 
 def _adb_state(serial: str) -> str:
     """读取 adb devices 里该 serial 的状态（absent/offline/unauthorized/device）。"""
-    completed = subprocess.run(
-        ["adb", "devices"], capture_output=True, text=True, timeout=15, check=False)
+    completed = run_checked_command(["adb", "devices"], timeout=15, check=False)
     for line in (completed.stdout or "").splitlines()[1:]:
         parts = line.split()
         if len(parts) >= 2 and parts[0] == serial:

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 from typing import Any
 
+from foundation.database import sqlite_transaction
 from foundation.timestamps import as_utc, instant_order_key, try_parse_utc
 
 from ..users import (
@@ -40,6 +41,27 @@ def _dedupe_display_names(names: list[str]) -> list[str]:
 
 class RepositoryQueryMixin:
     def upsert_issue(self, issue: dict[str, Any]) -> None:
+        with sqlite_transaction(self.connect()) as conn:
+            self._upsert_issue(conn, issue)
+
+    def merge_issue_snapshots(self, issues: list[dict[str, Any]], *, resolved: bool = False) -> bool:
+        snapshots = [issue for issue in issues if isinstance(issue, dict) and issue.get("issue_id")]
+        if not snapshots:
+            return False
+        with sqlite_transaction(self.connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for issue in snapshots:
+                row = conn.execute(
+                    "SELECT * FROM redmine_agent_issues WHERE issue_id=?", (int(issue["issue_id"]),),
+                ).fetchone()
+                payload = self._decode_row(row) if row else {}
+                payload.update({key: value for key, value in issue.items() if value is not None})
+                if resolved:
+                    payload["is_resolved"] = 1
+                self._upsert_issue(conn, payload)
+        return True
+
+    def _upsert_issue(self, conn, issue: dict[str, Any]) -> None:
         payload = dict(issue)
         payload["last_scanned_at"] = payload.get("last_scanned_at") or _now()
         json_fields = {"journals_json", "attachments_json", "failures_json", "references_json", "ai_json"}
@@ -58,16 +80,15 @@ class RepositoryQueryMixin:
         ]
         values = [payload.get(col) for col in columns]
         updates = ", ".join(f"{col}=excluded.{col}" for col in columns if col != "issue_id")
-        with self.connect() as conn:
-            conn.execute(
-                f"""
-                INSERT INTO redmine_agent_issues ({", ".join(columns)})
-                VALUES ({", ".join("?" for _ in columns)})
-                ON CONFLICT(issue_id) DO UPDATE SET {updates}
-                """,
-                values,
-            )
-            self._replace_fts(conn, payload)
+        conn.execute(
+            f"""
+            INSERT INTO redmine_agent_issues ({", ".join(columns)})
+            VALUES ({", ".join("?" for _ in columns)})
+            ON CONFLICT(issue_id) DO UPDATE SET {updates}
+            """,
+            values,
+        )
+        self._replace_fts(conn, payload)
 
     def update_issue_subjects(self, subjects: dict[int, str]) -> int:
         """Subject-only refresh of the local Redmine mirror.
@@ -76,7 +97,7 @@ class RepositoryQueryMixin:
         subject 参与 FTS 索引，变化时同步重建该行索引。
         """
         changed = 0
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             for issue_id, subject in subjects.items():
                 subject = str(subject or "").strip()
                 if not subject:
@@ -100,7 +121,7 @@ class RepositoryQueryMixin:
         return changed
 
     def get_issue(self, issue_id: int) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             row = conn.execute("SELECT * FROM redmine_agent_issues WHERE issue_id=?", (issue_id,)).fetchone()
         return self._decode_row(row) if row else None
 
@@ -114,7 +135,7 @@ class RepositoryQueryMixin:
         if not ids:
             return []
         placeholders = ",".join("?" * len(ids))
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 f"SELECT * FROM redmine_agent_issues WHERE issue_id IN ({placeholders})",
                 ids,
@@ -152,7 +173,7 @@ class RepositoryQueryMixin:
             params += [f"%{k}%" for k in owner_keys]
         sql = f"SELECT * {base} ORDER BY instant_key(closed_on) DESC, issue_id DESC LIMIT ?"
         params.append(limit)
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._decode_row(row) for row in rows]
 
@@ -180,7 +201,7 @@ class RepositoryQueryMixin:
         if sort_col in {"updated_on", "created_on"}:
             sort_col = f"instant_key({sort_col})"
         order_dir = "DESC" if order.lower() == "desc" else "ASC"
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 f"SELECT * FROM redmine_agent_issues {where} ORDER BY {sort_col} {order_dir} LIMIT ? OFFSET ?",
                 [*params, max(1, min(limit, 100)), max(0, offset)],
@@ -196,7 +217,7 @@ class RepositoryQueryMixin:
         assignee_names: list[str] | None = None,
     ) -> int:
         where, params = self._build_issue_where(status, priority, category, search, assignee_names=assignee_names)
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             row = conn.execute(f"SELECT COUNT(*) AS cnt FROM redmine_agent_issues {where}", params).fetchone()
         return int(row["cnt"]) if row else 0
 
@@ -215,7 +236,7 @@ class RepositoryQueryMixin:
             "", "", "", "", assignee_names=assignee_names,
         )
         conjunction = " AND " if where else " WHERE "
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 f"SELECT issue_id FROM redmine_agent_issues {where}"
                 f"{conjunction}is_resolved = 0 ORDER BY issue_id",
@@ -224,7 +245,7 @@ class RepositoryQueryMixin:
         return [int(row["issue_id"]) for row in rows]
 
     def get_issue_statistics(self) -> dict[str, Any]:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             # Single query for total, unresolved, and all group-by counts
             total = conn.execute("SELECT COUNT(*) AS c FROM redmine_agent_issues").fetchone()["c"]
             unresolved = conn.execute(
@@ -277,7 +298,7 @@ class RepositoryQueryMixin:
         list_limit = max(1, min(int(list_limit or 30), 100))
         window_cutoff = now - timedelta(days=int(window_days)) if int(window_days or 0) > 0 else None
 
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             # Assignee names are indexed and far smaller than decoded snapshots.
             # Preserve Python alias matching before fetching heavy journal JSON.
             matching = None
@@ -438,7 +459,7 @@ class RepositoryQueryMixin:
         columns = ("journals_json", "attachments_json", "failures_json")
         wanted_ids = [int(issue["issue_id"]) for issue in pending]
         decoded: dict[int, dict[str, Any]] = {}
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             for offset in range(0, len(wanted_ids), self._WORKLOAD_JSON_CHUNK):
                 batch = wanted_ids[offset:offset + self._WORKLOAD_JSON_CHUNK]
                 placeholders = ",".join("?" for _ in batch)
@@ -471,7 +492,7 @@ class RepositoryQueryMixin:
         return parsed if isinstance(parsed, list) else []
 
     def list_assignee_names(self) -> list[str]:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT assigned_to_name, COUNT(*) AS c

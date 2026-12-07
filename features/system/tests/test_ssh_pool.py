@@ -2,12 +2,13 @@ import asyncio
 from unittest.mock import MagicMock, patch
 
 from features.system.host.ssh import SSHAsyncManager, SSHManager
+from foundation.ssh_pool import connection_pool_key
 
 
 def test_failed_health_probe_closes_both_channel_and_client():
     manager = SSHManager(pool_size=1)
     pooled = MagicMock()
-    pooled._gms_pool_identity = ('host-a', '22', 'tester')
+    pooled._gms_pool_key = connection_pool_key('host-a', 22, 'tester', {'password': 'secret'})
     channel = MagicMock()
     channel.exit_status_ready.return_value = True
     channel.recv_exit_status.return_value = 1
@@ -15,14 +16,14 @@ def test_failed_health_probe_closes_both_channel_and_client():
     pooled.exec_command.return_value = (MagicMock(), stdout, MagicMock())
     manager.return_connection(pooled)
     with patch.object(manager, 'create_connection', return_value=None):
-        assert manager.get_connection({'host': 'host-a', 'username': 'tester'}) is None
+        assert manager.get_connection({'host': 'host-a', 'username': 'tester', 'password': 'secret'}) is None
     channel.close.assert_called_once()
     pooled.close.assert_called_once()
 
 def test_connection_pool_does_not_reuse_connection_for_another_host():
     manager = SSHManager(pool_size=2)
     pooled = MagicMock()
-    pooled._gms_pool_identity = ('host-a', '22', 'tester')
+    pooled._gms_pool_key = connection_pool_key('host-a', 22, 'tester', {'password': 'secret'})
     manager.return_connection(pooled)
 
     replacement = MagicMock()
@@ -30,7 +31,7 @@ def test_connection_pool_does_not_reuse_connection_for_another_host():
         result = manager.get_connection({'host': 'host-b', 'username': 'tester', 'password': 'secret'})
 
     assert result is replacement
-    pooled.close.assert_called_once_with()
+    pooled.close.assert_not_called()
     pooled.exec_command.assert_not_called()
     create.assert_called_once()
 
@@ -38,7 +39,7 @@ def test_connection_pool_does_not_reuse_connection_for_another_host():
 def test_connection_pool_reuses_matching_healthy_connection():
     manager = SSHManager(pool_size=2)
     pooled = MagicMock()
-    pooled._gms_pool_identity = ('host-a', '22', 'tester')
+    pooled._gms_pool_key = connection_pool_key('host-a', 22, 'tester', {'password': 'secret'})
     stdout = MagicMock()
     stdout.channel.recv_exit_status.return_value = 0
     pooled.exec_command.return_value = (MagicMock(), stdout, MagicMock())
@@ -77,7 +78,7 @@ def test_pool_health_check_matches_real_paramiko_contract():
 
     manager = SSHManager(pool_size=2)
     pooled = MagicMock()
-    pooled._gms_pool_identity = ('host-a', '22', 'tester')
+    pooled._gms_pool_key = connection_pool_key('host-a', 22, 'tester', {'password': 'secret'})
     channel = MagicMock(spec=paramiko.Channel)
     channel.recv_exit_status.return_value = 0
     stdout = MagicMock()
@@ -102,7 +103,7 @@ def test_key_auth_falls_back_to_agent_and_default_keys_when_configured_key_is_mi
 
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
         patch.object(manager, '_load_ssh_key', return_value=None),
     ):
         result = manager.create_connection({
@@ -123,39 +124,32 @@ def test_key_auth_falls_back_to_agent_and_default_keys_when_configured_key_is_mi
         allow_agent=True,
         look_for_keys=True,
     )
-    assert client._gms_pool_identity == ('host-a', '22', 'tester')
+    assert client._gms_pool_key is None
 
 
 def test_async_connections_are_scoped_by_username():
-    manager = SSHAsyncManager()
-    first = MagicMock()
-    second = MagicMock()
-
-    with patch('features.system.host.ssh.paramiko.SSHClient', side_effect=[first, second]):
-        alice = asyncio.run(manager.connect('host-a', 'alice', 'pw-a'))
-        bob = asyncio.run(manager.connect('host-a', 'bob', 'pw-b'))
-
-    assert alice is first
-    assert bob is second
-    assert len(manager.connections) == 2
-
-
-def test_async_connections_normalize_embedded_ports_and_close_exact_target():
-    manager = SSHAsyncManager()
+    manager = SSHManager()
+    facade = SSHAsyncManager(manager)
     first, second = MagicMock(), MagicMock()
 
-    with patch('features.system.host.ssh.paramiko.SSHClient', side_effect=[first, second]):
-        assert asyncio.run(manager.connect('host-a:2222', 'alice', 'pw')) is first
-        assert asyncio.run(manager.connect('host-a', 'alice', 'pw', port=2222)) is first
-        assert asyncio.run(manager.connect('host-a', 'alice', 'pw')) is second
+    with (
+        patch.object(manager, "create_connection", side_effect=[first, second]) as create,
+        patch("features.system.host.ssh.ssh_executor.run_async", return_value=MagicMock()),
+    ):
+        asyncio.run(facade.execute_command_simple("host-a", "alice", "pw-a", "whoami"))
+        asyncio.run(facade.execute_command_simple("host-a", "bob", "pw-b", "whoami"))
 
-    assert first.connect.call_args.kwargs['hostname'] == 'host-a'
-    assert first.connect.call_args.kwargs['port'] == 2222
-    assert second.connect.call_args.kwargs['port'] == 22
-    manager.close('host-a:2222')
-    first.close.assert_called_once_with()
-    second.close.assert_not_called()
-    assert set(manager.connections) == {('host-a', 22, 'alice')}
+    assert [call.args[0]["username"] for call in create.call_args_list] == ["alice", "bob"]
+
+
+def test_pool_credentials_and_ports_are_distinct():
+    first = connection_pool_key("host-a", 2222, "alice", {"password": "pw"})
+    assert first != connection_pool_key("host-a", 22, "alice", {"password": "pw"})
+    assert first != connection_pool_key("host-a", 2222, "alice", {"password": "new"})
+    assert first != connection_pool_key("host-a", 2222, "bob", {"password": "pw"})
+    assert first != connection_pool_key("host-a", 2222, "alice", {
+        "password": "pw", "authorization_scope": "other",
+    })
 
 
 def test_stream_reading_uses_stderr_api_for_stderr():
@@ -292,10 +286,9 @@ def test_simple_exec_drains_output_before_exit_status():
     )
 
     async def run():
-        with patch.object(
-            mod.SSHAsyncManager, 'connect', return_value=ssh,
-        ):
-            return await mod.SSHAsyncManager().execute_command_simple(
+        manager = mod.SSHManager()
+        with patch.object(manager, 'get_connection', return_value=ssh):
+            return await mod.SSHAsyncManager(manager).execute_command_simple(
                 'host-a', 'tester', 'pw', 'true',
             )
 
@@ -318,7 +311,7 @@ def test_pool_health_check_is_bounded_when_exit_status_never_arrives():
 
     manager = SSHManager(pool_size=2)
     pooled = MagicMock()
-    pooled._gms_pool_identity = ('host-a', '22', 'tester')
+    pooled._gms_pool_key = connection_pool_key('host-a', 22, 'tester', {'password': 'secret'})
     channel = MagicMock(spec=paramiko.Channel)
     channel.exit_status_ready.return_value = False
     stdout = MagicMock()
@@ -348,10 +341,10 @@ def test_pool_explicit_port_matches_connection_creation_and_isolates_targets():
     config = {'host': 'host-a:22', 'port': 2222, 'username': 'tester', 'password': 'secret'}
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
     ):
         assert manager.create_connection(config) is client
-    assert client._gms_pool_identity == ('host-a', '2222', 'tester')
+    assert client._gms_pool_key == connection_pool_key('host-a', 2222, 'tester', config)
     assert client.connect.call_args.kwargs['port'] == 2222
     manager.return_connection(client)
     with patch.object(manager, 'create_connection') as create:
@@ -360,17 +353,17 @@ def test_pool_explicit_port_matches_connection_creation_and_isolates_targets():
     manager.return_connection(client)
     with patch.object(manager, 'create_connection', return_value=None):
         assert manager.get_connection({**config, 'port': 2223}) is None
-    client.close.assert_called_once()
+    client.close.assert_not_called()
 
 
 def test_pool_does_not_reuse_different_username():
     manager = SSHManager(pool_size=2)
     client = MagicMock()
-    client._gms_pool_identity = ('host-a', '2222', 'tester')
+    client._gms_pool_key = connection_pool_key('host-a', 2222, 'tester', {'password': 'secret'})
     manager.return_connection(client)
     with patch.object(manager, 'create_connection', return_value=None):
         assert manager.get_connection({'host': 'host-a:2222', 'username': 'other'}) is None
-    client.close.assert_called_once()
+    client.close.assert_not_called()
     client.exec_command.assert_not_called()
 
 
@@ -380,47 +373,112 @@ def test_ssh_failed_connection_closes_client():
     client.connect.side_effect = OSError('offline')
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
     ):
         assert manager.create_connection({'host': 'host-a', 'username': 'tester', 'password': 'pw'}) is None
     client.close.assert_called_once_with()
 
 
 def test_async_ssh_replaces_and_closes_inactive_connection():
-    manager = SSHAsyncManager()
+    manager = SSHManager()
     stale, replacement = MagicMock(), MagicMock()
+    config = {"host": "host-a:2222", "username": "tester", "password": "pw",
+              "authorization_scope": "machine:windows-source", "health_probe": None}
+    stale._gms_pool_key = connection_pool_key("host-a", 2222, "tester", config)
     stale.get_transport.return_value.is_active.return_value = False
-    manager.connections[('host-a', 2222, 'tester')] = stale
-    with (
-        patch('features.system.host.ssh.paramiko.SSHClient', return_value=replacement),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
-    ):
-        assert asyncio.run(manager.connect('host-a:2222', 'tester', 'pw')) is replacement
+    manager.return_connection(stale)
+    with patch.object(manager, "create_connection", return_value=replacement):
+        assert manager.get_connection(config) is replacement
     stale.close.assert_called_once_with()
-    assert manager.connections == {('host-a', 2222, 'tester'): replacement}
 
 
 def test_async_ssh_failed_connection_closes_client():
-    import pytest
-
-    manager = SSHAsyncManager()
+    manager = SSHManager()
     client = MagicMock()
-    client.connect.side_effect = OSError('offline')
+    client.connect.side_effect = OSError("offline")
     with (
         patch('features.system.host.ssh.paramiko.SSHClient', return_value=client),
-        patch('features.system.host.ssh.configure_strict_host_keys'),
-        pytest.raises(OSError, match='offline'),
+        patch('foundation.ssh_connection.configure_strict_host_keys'),
     ):
-        asyncio.run(manager.connect('host-a', 'tester', 'pw'))
+        result = asyncio.run(SSHAsyncManager(manager).execute_command_simple(
+            "host-a", "tester", "pw", "whoami"
+        ))
+    assert result.code == -1
     client.close.assert_called_once_with()
-    assert manager.connections == {}
+    assert manager.pool.idle_count == 0
 
 
 def test_ssh_rejects_invalid_port_before_opening_client():
-    import pytest
-
     with patch('features.system.host.ssh.paramiko.SSHClient') as client:
         assert SSHManager().create_connection({'host': 'host-a', 'port': 0}) is None
-        with pytest.raises(ValueError, match='Invalid SSH host or port'):
-            asyncio.run(SSHAsyncManager().connect('host-a', 'tester', 'pw', port=65536))
+        assert SSHManager().get_connection({'host': 'host-a', 'port': 65536}) is None
         client.assert_not_called()
+
+
+def test_changed_password_cannot_reuse_existing_authenticated_client():
+    manager = SSHManager()
+    first, second = MagicMock(), MagicMock()
+    config = {"host": "host-a", "username": "tester", "password": "old"}
+    first._gms_pool_key = connection_pool_key("host-a", 22, "tester", config)
+    manager.return_connection(first)
+    with patch.object(manager, "create_connection", return_value=second):
+        assert manager.get_connection({**config, "password": "new"}) is second
+    first.exec_command.assert_not_called()
+    manager.pool.close()
+    first.close.assert_called_once()
+
+
+def test_pool_capacity_and_idle_expiry():
+    from foundation.ssh_pool import SSHConnectionPool
+    pool = SSHConnectionPool(capacity=1, per_target=1, idle_seconds=10)
+    first, second = MagicMock(), MagicMock()
+    first._gms_pool_key = ("first",)
+    second._gms_pool_key = ("second",)
+    with patch("foundation.ssh_pool.time.monotonic", return_value=0):
+        pool.release(first)
+        pool.release(second)
+    first.close.assert_called_once()
+    with patch("foundation.ssh_pool.time.monotonic", return_value=11):
+        pool.prune()
+    second.close.assert_called_once()
+    assert pool.idle_count == 0
+
+
+def test_unreadable_explicit_key_does_not_fall_back_to_agent(tmp_path):
+    path = tmp_path / "private_key"
+    path.write_text("invalid SSH private key")
+    manager = SSHManager()
+    with patch("features.system.host.ssh.open_ssh_connection") as open_connection:
+        result = manager.get_connection({
+            "host": "host-a", "username": "tester", "use_key_auth": True, "private_key_path": str(path),
+        })
+    assert result is None
+    open_connection.assert_not_called()
+
+
+def test_pool_counts_connecting_leases_and_closes_late_results_after_shutdown():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from foundation.ssh_pool import SSHConnectionPool
+
+    pool = SSHConnectionPool(capacity=1, per_target=1)
+    ready, proceed = Event(), Event()
+    client = MagicMock()
+
+    def connect():
+        ready.set()
+        assert proceed.wait(3)
+        return client
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(pool.checkout, None, connect, lambda _: True, target=("host", 22, "user"))
+        assert ready.wait(3)
+        unexpected = MagicMock()
+        assert pool.checkout(None, unexpected, lambda _: True, target=("other", 22, "user")) is None
+        pool.close()
+        proceed.set()
+        assert pending.result(timeout=3) is None
+    unexpected.assert_not_called()
+    client.close.assert_called_once()
+    assert pool.idle_count == 0

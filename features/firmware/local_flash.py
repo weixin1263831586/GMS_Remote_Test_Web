@@ -17,6 +17,7 @@ from foundation.cluster_port import (
 from foundation.error_model import ApiError
 from foundation.networking import is_local_host
 from foundation.ssh_executor import ssh_executor
+from foundation.websocket_registry import has_notification_target
 
 from . import runtime
 from .usbip_transport import (
@@ -106,7 +107,7 @@ async def run_local_firmware_batch(
             if not clean:
                 return
             _buffer.append(clean)
-            if client_id in runtime.global_state.websocket_connections:
+            if has_notification_target(runtime.global_state, client_id):
                 with contextlib.suppress(Exception):
                     await runtime.safe_websocket_send(client_id, {
                         "type": "log_update", "log": f"[{_device}] {clean}",

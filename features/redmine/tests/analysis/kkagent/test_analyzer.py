@@ -474,11 +474,14 @@ class AnalyzerE2ETests(unittest.TestCase):
         terminate.assert_awaited_once()
 
     def test_cancellation_cleans_up_process_tree(self):
+        reading = asyncio.Event()
+
         class _HangingStream:
             async def read(self, size=-1):
                 await asyncio.Event().wait()
 
             async def readline(self):
+                reading.set()
                 await asyncio.Event().wait()
 
         class Process:
@@ -498,7 +501,7 @@ class AnalyzerE2ETests(unittest.TestCase):
                 AsyncMock(),
             ) as terminate:
                 task = asyncio.create_task(analyzer.analyze(ENTRY))
-                await asyncio.sleep(0)
+                await asyncio.wait_for(reading.wait(), timeout=5)
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task

@@ -32,22 +32,7 @@ function downloadText(filename, content) {
 async function copyText(content, successMessage) {
     const value = String(content || '');
     if (!value) throw new Error('当前没有可复制的日志');
-    if (navigator.clipboard?.writeText) {
-        try {
-            await navigator.clipboard.writeText(value);
-            toast(successMessage);
-            return;
-        } catch (_) { /* 非安全上下文时回退到隐藏 textarea */ }
-    }
-    const input = document.createElement('textarea');
-    input.value = value;
-    input.style.position = 'fixed';
-    input.style.opacity = '0';
-    document.body.appendChild(input);
-    input.select();
-    const copied = document.execCommand('copy');
-    input.remove();
-    if (!copied) throw new Error('浏览器未允许复制，请使用日志下载');
+    await copyTextToClipboard(value);
     toast(successMessage);
 }
 function renderStageBar(status, currentStage) {
@@ -66,40 +51,20 @@ function renderStageBar(status, currentStage) {
         return `<span class="stage-cell ${cls}" title="${esc(label)}（${esc(stage)}）"></span>`;
     }).join('')}</div>`;
 }
-async function api(path, options, retried = false) {
-    const resp = await fetch(path, options);
-    const text = await resp.text();
-    let data;
-    try {
-        data = text ? JSON.parse(text) : {};
-    } catch (_error) {
-        data = {success: false, error: text || `HTTP ${resp.status}`};
-    }
-    const detail = data && data.detail;
-    if (
-        resp.status === 403
-        && !retried
-        && detail
-        && typeof detail === 'object'
-        && detail.elevation_required
-        && typeof window.parent?.requestElevatedAccess === 'function'
-    ) {
-        const granted = await window.parent.requestElevatedAccess(
-            '执行 GMS ATS 管理操作'
-        );
-        if (granted) return api(path, options, true);
-    }
-    if (!resp.ok || !data.success) {
-        const message = typeof detail === 'object'
-            ? (detail.message || JSON.stringify(detail))
-            : (detail || data.error || data.message);
-        throw new Error(message || `请求失败 (HTTP ${resp.status})`);
-    }
-    return data.data;
+async function api(path, options) {
+    const result = await window.GmsApi.requestJson(path, {
+        ...options, requireSuccess: true, elevation: '执行 GMS ATS 管理操作'
+    });
+    return result.data;
 }
 
-async function loadProfiles() {
-    const data = await api('/api/automation/profiles?enabled_only=true');
+async function loadProfiles({signal} = {}) {
+    return withAtsRead('profiles', signal, readProfiles);
+}
+
+async function readProfiles(signal) {
+    const data = await api('/api/automation/profiles?enabled_only=true', {signal});
+    if (signal.aborted) return false;
     atsProfiles = data.items || [];
     refreshHistoryFilterOptions();
     const select = qs('automation-profile');
@@ -201,18 +166,28 @@ function registeredWorkspaces(server) {
         && String(source.repo_root || '').startsWith(root + '/')
         && !String(source.repo_root).split('/').includes('..')).map(source => source.repo_root))];
 }
-async function refreshRegisteredBuildWorkspaces() {
-    const sources = await api('/api/sdk/manage/sources');
+async function refreshRegisteredBuildWorkspaces({signal} = {}) {
+    return withAtsRead('registered-build-sources', signal, readRegisteredBuildWorkspaces);
+}
+
+async function readRegisteredBuildWorkspaces(signal) {
+    const sources = await api('/api/sdk/manage/sources', {signal});
+    if (signal.aborted) return false;
     registeredBuildSources = Array.isArray(sources?.sources) ? sources.sources : [];
     const select = qs('build-workspace');
     const values = [...select.options].map(option => option.value).filter(Boolean);
     renderBuildWorkspaces([...new Set([...values, ...registeredWorkspaces(selectedBuildServer())])], select.value);
 }
-async function loadBuildConfig() {
+async function loadBuildConfig({signal} = {}) {
+    return withAtsRead('build-config', signal, readBuildConfig);
+}
+
+async function readBuildConfig(signal) {
     const [servers, templates, sources] = await Promise.all([
-        api('/api/build/servers'), api('/api/build/templates?enabled_only=true'),
-        api('/api/sdk/manage/sources').catch(() => ({sources: []})),
+        api('/api/build/servers', {signal}), api('/api/build/templates?enabled_only=true', {signal}),
+        api('/api/sdk/manage/sources', {signal}).catch(() => ({sources: []})),
     ]);
+    if (signal.aborted) return false;
     registeredBuildSources = Array.isArray(sources?.sources) ? sources.sources : [];
     buildServers = servers.items || [];
     buildTemplates = templates.items || [];

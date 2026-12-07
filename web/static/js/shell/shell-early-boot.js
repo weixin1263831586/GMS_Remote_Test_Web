@@ -117,39 +117,3 @@
                 }).join('') : '');
             document.head.appendChild(style);
         })();
-
-        // 刷新语义区分（reload 发生前唯一能拦截的窗口）：
-        // - 普通 F5 / Ctrl+R：sessionStorage 里的页签视图键保留 → 刷新后
-        //   恢复刷新前页签（设备管理「AOA工作台」/ 用户管理「Agent 接入 /
-        //   SDK 配置」/ 安全审计「历史邮件」）。
-        // - Ctrl+Shift+R（Cmd+Shift+R）及可拦截的 Ctrl+F5：清空页签视图键，
-        //   下次加载回到各页面第一个 Tab（包括主机集群 Dashboard）。
-        // iframe 内键盘事件由对应页面处理；浏览器菜单触发的硬刷新
-        // 不一定会下发键盘事件，是浏览器平台的已知限制。
-        window.addEventListener('keydown', function(e) {
-            var key = String(e.key || '').toLowerCase();
-            var forceReload = ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 'r')
-                || (e.ctrlKey && key === 'f5');
-            if (!forceReload) return;
-            try {
-                sessionStorage.removeItem('gms_devices_view');
-                sessionStorage.removeItem('gms_users_view');
-                sessionStorage.removeItem('gms_audit_view');
-                sessionStorage.removeItem('gms_knowledge_view');
-                sessionStorage.removeItem('gms_cluster_active_tab');
-                // A one-shot marker also overrides an iframe URL restored with
-                // ?tab=management, which otherwise wins over sessionStorage.
-                sessionStorage.setItem('gms_cluster_force_dashboard_once', '1');
-            } catch (_error) { /* sessionStorage 不可用时无页签可恢复 */ }
-        }, true);
-
-        // 提前在 DOMContentLoaded 触发懒加载 iframe，无需等到 window load。
-        // 这样 iframe 的网络请求与剩余资源加载重叠，缩短结构骨架的持续时间。
-        document.addEventListener('DOMContentLoaded', function() {
-            var earlyPage = window.__targetPage || 'test';
-            runAfterAuthReady(function() {
-                if (typeof ensureLazyFrameLoaded === 'function') {
-                    ensureLazyFrameLoaded(earlyPage, false);
-                }
-            });
-        }, {once: true});

@@ -183,6 +183,25 @@
 /* Upload is a real drop target, never a decorative image of one. */
 
 .tech-dialog--kb-upload #kb-upload-status:empty { display: none; }
+.tech-dialog--kb-upload #kb-upload-status:has(.kb-upload-percent) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.tech-dialog--kb-upload .kb-upload-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.tech-dialog--kb-upload .kb-upload-percent {
+    flex: 0 0 auto;
+    min-width: 4ch;
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
 .tech-dialog--kb-upload .upload-emblem { width: 56px; height: 56px; margin: 0 auto 14px; color: var(--primary-light); }
 .tech-dialog--mainline-sync .modal-body .modal-info-text { padding: 20px; border: 1px solid var(--tech-edge-soft); border-radius: 10px; }
 .tech-dialog--install-guide :is(pre,code),
@@ -291,7 +310,8 @@
 }
 /* Content-sized information and transfer dialogs reveal primary fields. */
 #tailscale-info-modal [data-modal-initial-focus]:focus { outline: none; }
-.tech-dialog--firmware .btn-small { min-height: var(--ui-control-height-dialog); padding: 7px 12px; border-color: var(--tech-edge-soft); background: var(--tech-control); }
+.tech-dialog--firmware .btn-small { border-color: var(--tech-edge-soft); background: var(--tech-control); }
+.tech-dialog--firmware .btn-small:not(.input-with-btn .btn-small) { min-height: var(--ui-control-height-dialog); }
 .tech-dialog--firmware .firmware-artifact-card .tech-section-title .ui-icon { display: block; }
 /* Native top-layer fallback for standalone pages without a modal stack owner. */
 dialog.gms-native-dialog { margin: 0; padding: 16px; border: 0; max-width: none; max-height: none; background: transparent; }
@@ -537,7 +557,7 @@ dialog.gms-native-dialog::backdrop { background: rgb(18 18 24 / 40%); backdrop-f
 /* Compact preflight cards follow the input height. */
 #firmware-modal .firmware-preflight-grid .modal-form-row { margin-bottom: 0; }
 #firmware-modal .firmware-artifact-card .tech-field-card { min-height: 0; }
-#firmware-modal .input-with-btn > button { height: var(--ui-control-height); padding: 4px 8px; flex: none; line-height: 1.4; }
+#firmware-modal .input-with-btn > button { flex: none; }
 #firmware-modal .firmware-target-list {  line-height: 1.4; }
 #firmware-modal .tech-section-title { margin-bottom: 7px; padding-bottom: 6px; }
 #firmware-modal .firmware-target-chip { white-space: normal; overflow-wrap: anywhere; }

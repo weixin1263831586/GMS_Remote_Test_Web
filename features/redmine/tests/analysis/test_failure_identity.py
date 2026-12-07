@@ -5,7 +5,8 @@ import unittest
 
 from features.redmine.cases.case_extractor import RedmineCaseExtractor
 from features.redmine.daily_brief.case_fact import build_issue_failure_identity
-from features.redmine.failure_identity import (
+from foundation.diagnosis_read_model import build_failure_cluster_stub
+from foundation.failure_identity import (
     VALID_RELATIONS,
     assertion_class,
     build_failure_clusters,
@@ -14,7 +15,6 @@ from features.redmine.failure_identity import (
     normalize_error_signature,
     relation_class,
 )
-from foundation.diagnosis_read_model import build_failure_cluster_stub
 
 
 def _identity(**overrides):

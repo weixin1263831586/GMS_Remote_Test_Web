@@ -43,12 +43,17 @@
         if (lifetime.signal.aborted) throw new DOMException('登录页面已失效', 'AbortError');
     }
 
+    function requireActiveRequest(signal) {
+        requireActiveDocument();
+        signal?.throwIfAborted();
+    }
+
     function sameOriginApi(url) {
         return url.origin === location.origin && url.pathname.startsWith('/api/');
     }
 
     const nativeFetch = window.fetch.bind(window);
-    window.fetch = async function (input, init = {}) {
+    async function requestRaw(input, init = {}) {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         if (!sameOriginApi(url)) return nativeFetch(input, init);
         requireActiveDocument();
@@ -58,36 +63,319 @@
         const callerSignal = init.signal ?? (input instanceof Request ? input.signal : null);
         const signal = callerSignal && callerSignal !== lifetime.signal
             ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal;
-        const response = await nativeFetch(input, {...init, headers, signal});
+        let response;
+        try {
+            response = await nativeFetch(input, {...init, headers, signal});
+        } catch (error) {
+            if (error instanceof TypeError) error.network = true;
+            throw error;
+        }
         if (response.headers.get('X-GMS-Identity-Changed') === '1') reloadIdentity();
-        requireActiveDocument();
+        requireActiveRequest(signal);
         return response;
-    };
+    }
 
-    window.gmsOpenApiXhr = function (xhr, method, url) {
-        const local = sameOriginApi(new URL(url, location.href));
-        if (local) requireActiveDocument();
-        xhr.open(method, url);
-        if (local) {
-            xhr.setRequestHeader('X-GMS-Expected-Actor', encodedActor);
-            xhr.addEventListener('readystatechange', () => {
-                if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED
-                        && xhr.getResponseHeader('X-GMS-Identity-Changed') === '1') reloadIdentity();
-            });
+    function responseError(response, result, fallback = 'Request failed') {
+        const detail = result?.detail;
+        const structured = detail && typeof detail === 'object' && !Array.isArray(detail)
+            ? detail : result;
+        const message = (typeof detail === 'string' || Array.isArray(detail)
+            ? detail : detail?.message || detail?.detail)
+            || result?.error || result?.message || fallback;
+        const text = Array.isArray(message)
+            ? message.map(item => item?.msg || JSON.stringify(item)).join('; ')
+            : (typeof message === 'string' ? message : message?.message || JSON.stringify(message));
+        const error = new Error(text);
+        error.status = response.status;
+        error.code = structured?.code || structured?.error_code || '';
+        error.retryable = structured?.retryable === true;
+        error.remediation = structured?.next_actions || structured?.remediation || '';
+        error.details = structured?.details || structured?.error_details || structured?.network_quality
+            || (structured !== result ? structured : {});
+        error.elevationRequired = response.status === 403 && detail?.elevation_required === true;
+        error.requestId = response.headers.get('X-Request-ID') || '';
+        error.traceId = response.headers.get('X-Trace-ID') || '';
+        return error;
+    }
+
+    window.GmsApi = {
+        requireActiveRequest,
+        requestRaw,
+        responseError,
+        isTemporarilyUnavailable(error) {
+            return error?.name === 'TimeoutError' || error?.network
+                || ['DEPENDENCY_UNAVAILABLE', 'DEPENDENCY_TIMEOUT', 'UPSTREAM_FAILURE'].includes(error?.code);
+        },
+        // Page-scoped reads: a read that names its page dies on the next page
+        // switch instead of landing in a page the user already left. Callers
+        // that must outlive a switch (identity, elevation) keep the document
+        // scope by omitting `page`.
+        async requestJson(url, {timeoutMs, requireSuccess = false, elevation, preserveUnauthorizedMessage = false, page, transport = window.GmsApi.requestRaw, ...init} = {}) {
+            if (page !== undefined && init.signal === undefined) {
+                const lifecycle = window.GmsPageLifecycle;
+                const scopeSignal = typeof lifecycle?.signalFor === 'function' ? lifecycle.signalFor(page) : null;
+                if (scopeSignal) init.signal = scopeSignal;
+            }
+            if (timeoutMs !== undefined) {
+                const timeout = AbortSignal.timeout(timeoutMs);
+                init.signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+            }
+            requireActiveRequest(init.signal);
+            const response = await transport(url, init);
+            let result;
+            try {
+                result = await response.json();
+            } catch (error) {
+                requireActiveRequest(init.signal);
+                if (!(error instanceof SyntaxError)) throw error;
+                throw responseError(response, null, response.ok ? '响应 JSON 解析失败' : 'HTTP ' + response.status);
+            }
+            requireActiveRequest(init.signal);
+            if (!response.ok || result?.success === false || (requireSuccess && result?.success !== true)) {
+                const error = responseError(response, result, 'HTTP ' + response.status);
+                const elevationOwner = parent || window;
+                if (error.elevationRequired && elevation && typeof elevationOwner.requestElevatedAccess === 'function') {
+                    const granted = await elevationOwner.requestElevatedAccess(elevation);
+                    requireActiveRequest(init.signal);
+                    if (granted) return window.GmsApi.requestJson(url, {...init, requireSuccess, preserveUnauthorizedMessage, transport});
+                    error.elevationDeclined = true;
+                }
+                if (response.status === 401 && !result?.need_password && !preserveUnauthorizedMessage) {
+                    error.message = '登录状态已失效，请刷新后重新登录';
+                }
+                throw error;
+            }
+            return result;
         }
     };
 
+    // Latest-wins request registry. Distinct keys run concurrently;
+    // a late finally must never remove a replacement's registration.
+    window.gmsCreateRequestScope = function () {
+        const pending = new Map();
+        function cancel(key) {
+            const entry = pending.get(key);
+            pending.delete(key);
+            entry?.controller.abort();
+        }
+        return Object.freeze({
+            begin(key, parentSignal) {
+                cancel(key);
+                const controller = new AbortController();
+                const signals = [controller.signal, lifetime.signal];
+                if (parentSignal) signals.push(parentSignal);
+                const signal = AbortSignal.any(signals);
+                pending.set(key, {controller, signal});
+                return signal;
+            },
+            finish(key, signal) {
+                if (pending.get(key)?.signal === signal) pending.delete(key);
+            },
+            cancel,
+            cancelAll() {
+                for (const key of pending.keys()) cancel(key);
+            },
+        });
+    };
+
+    window.gmsStartPolling = function (tick, {interval, signal, immediate = false} = {}) {
+        const controller = new AbortController();
+        let timer = null;
+        let running = false;
+        const clearTimer = () => {
+            clearTimeout(timer);
+            timer = null;
+        };
+        const stop = () => controller.abort();
+        const stopSignal = controller.signal;
+        const schedule = delay => {
+            clearTimer();
+            if (!stopSignal.aborted && !document.hidden && !running) {
+                timer = setTimeout(run, delay);
+            }
+        };
+        async function run() {
+            timer = null;
+            if (stopSignal.aborted || document.hidden) return;
+            running = true;
+            try {
+                await tick(stopSignal);
+            } catch (error) {
+                if (!stopSignal.aborted && error?.name !== 'AbortError') console.error('Polling failed:', error);
+            } finally {
+                running = false;
+                schedule(interval);
+            }
+        }
+        if (signal?.aborted || lifetime.signal.aborted) stop();
+        stopSignal.addEventListener('abort', clearTimer, {once: true});
+        lifetime.signal.addEventListener('abort', stop, {once: true, signal: stopSignal});
+        signal?.addEventListener('abort', stop, {once: true, signal: stopSignal});
+        document.addEventListener('visibilitychange', () => schedule(0), {signal: stopSignal});
+        schedule(immediate ? 0 : interval);
+        return {stop, signal: stopSignal};
+    };
+
+    // In-flight XHR registry: uploads and downloads join the document lifetime
+    // the same way fetch does, so an account switch or page teardown aborts
+    // them instead of letting a late response land in the next identity.
+    const documentRequests = new Set();
+    lifetime.signal.addEventListener('abort', () => {
+        for (const request of documentRequests) request.abort();
+        documentRequests.clear();
+    }, {once: true});
+
+    function trackApiXhr(xhr, method, url) {
+        const local = sameOriginApi(new URL(url, location.href));
+        requireActiveDocument();
+        xhr.open(method, url);
+        documentRequests.add(xhr);
+        xhr.addEventListener('loadend', () => documentRequests.delete(xhr), {once: true});
+        if (!local) return;
+        xhr.setRequestHeader('X-GMS-Expected-Actor', encodedActor);
+        xhr.addEventListener('readystatechange', () => {
+            if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED
+                    && xhr.getResponseHeader('X-GMS-Identity-Changed') === '1') reloadIdentity();
+        });
+    }
+
+    // No transfer progress for this long while the browser is still sending
+    // means the connection is dead (the peer's TCP timeout can be far longer);
+    // aborting early lets the caller retry instead of waiting it out.
+    const UPLOAD_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+
+    // Allocate native XHRs only here. The caller can attach view-specific
+    // listeners before the shared sender opens the request.
+    window.gmsCreateXhr = function () {
+        requireActiveDocument();
+        return new XMLHttpRequest();
+    };
+
+    // Send a caller-owned XHR and settle it once, so every XHR path ends the
+    // way fetch does. Resolves with the finished ``xhr`` only while the
+    // document and ``signal`` are still active (a late response is dropped,
+    // never handed to the next identity); rejects with AbortError when the
+    // document or the caller cancelled, TimeoutError when ``idleTimeoutMs``
+    // passed without upload progress (0 disables it) or when the response
+    // did not arrive within ``responseTimeoutMs`` of the upload finishing
+    // (off by default: a server phase that is silent by design, such as a
+    // burn, a parse or a merge, must not be cut), or Error for a transport
+    // failure. Upload progress events reach ``onUploadProgress``; response
+    // handling stays with the caller.
+    window.gmsSendXhr = function (xhr, method, url, body, {
+        signal, headers, idleTimeoutMs = UPLOAD_IDLE_TIMEOUT_MS, responseTimeoutMs = 0, onUploadProgress, onUploadComplete,
+    } = {}) {
+        return new Promise((resolve, reject) => {
+            let timer = null;
+            let phase = '';
+            let timedOut = false;
+            let uploading = body !== undefined && body !== null;
+            const cancel = () => xhr.abort();
+            const cleanup = () => {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', cancel);
+            };
+            const fail = error => {
+                cleanup();
+                reject(error);
+            };
+            const arm = (delay, name) => {
+                clearTimeout(timer);
+                phase = name;
+                if (delay > 0) {
+                    timer = setTimeout(() => {
+                        timedOut = true;
+                        xhr.abort();
+                    }, delay);
+                }
+            };
+            const uploaded = () => {
+                if (!uploading) return;
+                uploading = false;
+                arm(responseTimeoutMs, 'response');
+                onUploadComplete?.();
+            };
+            try {
+                signal?.throwIfAborted();
+                trackApiXhr(xhr, method, url);
+                for (const [name, value] of Object.entries(headers || {})) {
+                    if (value !== undefined && value !== null) xhr.setRequestHeader(name, value);
+                }
+                signal?.addEventListener('abort', cancel, {once: true});
+                xhr.upload.addEventListener('progress', event => {
+                    if (uploading) arm(idleTimeoutMs, 'upload');
+                    onUploadProgress?.(event);
+                    if (event.lengthComputable && event.loaded >= event.total) uploaded();
+                });
+                xhr.upload.addEventListener('load', uploaded, {once: true});
+                xhr.addEventListener('readystatechange', () => {
+                    if (xhr.readyState >= XMLHttpRequest.HEADERS_RECEIVED) uploaded();
+                });
+                xhr.addEventListener('load', () => {
+                    try {
+                        requireActiveRequest(signal);
+                    } catch (error) {
+                        fail(error);
+                        return;
+                    }
+                    cleanup();
+                    resolve(xhr);
+                });
+                xhr.addEventListener('error', () => fail(new Error('网络错误')));
+                xhr.addEventListener('abort', () => fail(new DOMException(
+                    timedOut ? (phase === 'upload' ? '上传长时间无进展' : '等待响应超时') : '请求已取消',
+                    timedOut ? 'TimeoutError' : 'AbortError',
+                )));
+                if (uploading) arm(idleTimeoutMs, 'upload'); else arm(responseTimeoutMs, 'response');
+                xhr.send(body);
+            } catch (error) {
+                documentRequests.delete(xhr);
+                fail(error);
+            }
+        });
+    };
+
     const NativeWebSocket = window.WebSocket;
+    const documentSockets = new Set();
+    const reconnectTimers = new Set();
+    window.gmsSocketSessionActive = () => !lifetime.signal.aborted;
+    window.gmsSocketCanReconnect = code => !lifetime.signal.aborted && ![1000, 4401, 4403, 4404].includes(code);
+    window.gmsScheduleSocketReconnect = (callback, delay) => {
+        if (lifetime.signal.aborted) return null;
+        const id = setTimeout(() => {
+            reconnectTimers.delete(id);
+            if (!lifetime.signal.aborted) callback();
+        }, delay);
+        reconnectTimers.add(id);
+        return id;
+    };
+    window.gmsCancelSocketReconnect = id => {
+        clearTimeout(id);
+        reconnectTimers.delete(id);
+    };
+    lifetime.signal.addEventListener('abort', () => {
+        for (const socket of documentSockets) {
+            if (socket.readyState < NativeWebSocket.CLOSING) socket.close(1000, 'Document session ended');
+        }
+        documentSockets.clear();
+        for (const timer of reconnectTimers) clearTimeout(timer);
+        reconnectTimers.clear();
+    }, {once: true});
     window.WebSocket = class extends NativeWebSocket {
         constructor(url, protocols) {
             const endpoint = new URL(url, location.href);
             if (endpoint.protocol === 'http:') endpoint.protocol = 'ws:';
             if (endpoint.protocol === 'https:') endpoint.protocol = 'wss:';
-            if (endpoint.host === location.host && endpoint.pathname.startsWith('/api/')) {
+            const local = endpoint.host === location.host;
+            if (local) {
                 requireActiveDocument();
                 endpoint.searchParams.set('_gms_actor', actor);
             }
             super(endpoint.href, protocols);
+            if (local) {
+                documentSockets.add(this);
+                this.addEventListener('close', () => documentSockets.delete(this), {once: true});
+            }
         }
     };
 
@@ -110,6 +398,63 @@
         setItem: (key, value) => window.gmsWritePrivateStorage(key, value, true),
         removeItem: key => window.gmsRemovePrivateStorage(key, true),
     });
+
+    // A refresh generation is shared by the Shell and its lazy workspaces.
+    // Only navigation state is reset; never clear task or business data.
+    const workspaceRefreshParams = Object.freeze({
+        'redmine-agent': ['tab', 'issue', 'q'],
+        cluster: ['tab'],
+        'gerrit-dashboard': ['tab'],
+        automation: ['tab', 'run'],
+        'devices-console': [],
+        architecture: ['arch'],
+    });
+    const shellTabKeys = Object.freeze([
+        'gms_devices_view', 'gms_users_view', 'gms_audit_view',
+        'gms_knowledge_view', 'gms_apk_analysis_tab',
+    ]);
+    const refreshStorage = window.gmsPrivateSessionStorage;
+    const generationKey = 'gms_page_refresh_generation';
+    const refreshGeneration = () => refreshStorage.getItem(generationKey) || '';
+    const seenKey = workspace => 'gms_page_refresh_seen:' + workspace;
+    function consumeRefresh(workspace) {
+        const generation = refreshGeneration();
+        if (!generation || refreshStorage.getItem(seenKey(workspace)) === generation) return false;
+        refreshStorage.setItem(seenKey(workspace), generation);
+        return true;
+    }
+    function requestGlobalRefresh() {
+        if (lifetime.signal.aborted) return;
+        // Each workspace acknowledges this generation independently.
+        const next = (Number(refreshGeneration().split(':')[1]) || 0) + 1;
+        refreshStorage.setItem(generationKey, String(Date.now()) + ':' + next);
+    }
+    window.GmsPageRefresh = Object.freeze({
+        generation: refreshGeneration,
+        consume: consumeRefresh,
+    });
+    const workspacePath = location.pathname.replace(/^\/|\/$/g, '');
+    const workspaceName = workspacePath === 'templates/architecture.html' ? 'architecture' : workspacePath;
+    // Analysis-only Redmine documents are not the navigation workspace.
+    const isWorkspace = Object.hasOwn(workspaceRefreshParams, workspaceName)
+        && !(workspaceName === 'redmine-agent' && new URLSearchParams(location.search).get('analysis_view') === '1');
+    const isShell = document.documentElement.dataset.uiTypeRoot === 'shell';
+    if (isShell && consumeRefresh('shell')) {
+        for (const key of shellTabKeys) refreshStorage.removeItem(key);
+    }
+    const forceFirstTab = isWorkspace && consumeRefresh(workspaceName);
+    window.gmsForceFirstTab = forceFirstTab;
+    if (forceFirstTab) {
+        const url = new URL(location.href);
+        for (const parameter of workspaceRefreshParams[workspaceName]) url.searchParams.delete(parameter);
+        history.replaceState(history.state, '', url);
+    }
+    if (isShell || isWorkspace) window.addEventListener('keydown', event => {
+        const key = String(event.key || '').toLowerCase();
+        const hardRefresh = ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'r')
+            || (event.ctrlKey && key === 'f5');
+        if (hardRefresh && !event.repeat) requestGlobalRefresh();
+    }, true);
 
     if (actor !== documentActor) reloadIdentity();
 })();

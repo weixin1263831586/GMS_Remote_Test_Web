@@ -39,6 +39,9 @@ def dashboard():
                 "/gerrit-dashboard/page.js": (
                     ROOT / "features/gerrit/ui/page.js", "text/javascript",
                 ),
+                "/gerrit-dashboard/tab-boot.js": (
+                    ROOT / "features/gerrit/ui/tab-boot.js", "text/javascript",
+                ),
                 # 2026-09-30 域拆分：渲染 chunk 先于入口加载。
                 "/gerrit-dashboard/render.js": (
                     ROOT / "features/gerrit/ui/render.js", "text/javascript",
@@ -48,9 +51,14 @@ def dashboard():
                 if url.path == "/gerrit-dashboard/page.js" and state.get("before_entry"):
                     state["before_entry"]()
                 path, content_type = assets[url.path]
-                route.fulfill(
-                    content_type=content_type, body=path.read_text()
-                )
+                body = path.read_text(encoding="utf-8")
+                if url.path == "/gerrit-dashboard":
+                    from fastapi import Request
+
+                    from features.auth import browser_session_page
+
+                    body = browser_session_page(Request({"type": "http", "headers": []}), body).body.decode()
+                route.fulfill(content_type=content_type, body=body)
                 return
             if url.path.startswith("/static/"):
                 static = ROOT / "web" / url.path.lstrip("/")

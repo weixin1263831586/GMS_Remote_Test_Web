@@ -264,11 +264,11 @@ async function confirmAndSendRedmineReply(modalId) {
         }
     }
 
-    fetch('/api/redmine/reply', {
+    window.GmsApi.requestJson('/api/redmine/reply', {
+        page: 'api-docs',
         method: 'POST',
         body: formData
     })
-    .then(response => response.json())
     .then(result => {
         if (result.success) {
             const replyData = result.data || {};
@@ -402,7 +402,7 @@ async function sendReportAnalysisEmail() {
 
     const subject = `测试报告分析 - ${reportName}（通过率 ${s.pass_rate || 'N/A'}）`;
     try {
-        const resp = await fetch('/api/email/send', {
+        const resp = await window.GmsApi.requestRaw('/api/email/send', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -488,7 +488,7 @@ function filterApiDocs() {
  * 加载API文档列表（带缓存优化）
  * @param {boolean} forceRefresh - 强制刷新，绕过缓存
  */
-async function loadApiDocs(forceRefresh = false, signal = window.GmsDocumentAbort?.signal) {
+async function loadApiDocs(forceRefresh = false, signal = window.GmsPageLifecycle?.signalFor('api-docs') ?? window.GmsDocumentAbort?.signal) {
     if (this?.matches?.('button[data-busy-size]')) {
         return withActionButtonBusy(this, '刷新中', async () => {
             if (await loadApiDocs(forceRefresh, signal)) showToast('系统接口已刷新', 'success');
@@ -511,7 +511,7 @@ async function loadApiDocs(forceRefresh = false, signal = window.GmsDocumentAbor
             return;
         }
 
-        const resp = await fetch('/api/system/docs', {signal});
+        const resp = await window.GmsApi.requestRaw('/api/system/docs', {signal});
 
         if (!resp.ok) {
             throw new Error(`HTTP ${resp.status}: ${resp.statusText}`);
@@ -986,7 +986,7 @@ function copyPaircodeInstallCommand() {
  */
 async function downloadSkillsZip() {
     try {
-        const response = await fetch('/api/system/skills');
+        const response = await window.GmsApi.requestRaw('/api/system/skills');
         if (!response.ok) {
             const error = await response.json();
             throw new Error(error.error || '下载失败');

@@ -22,12 +22,12 @@
 }
 
 /* Opt-in compact form rows align labels with the shared dense controls. */
-.ui-form--dense .form-row { min-height: var(--ui-control-height-dense); }
-.ui-form--dense .form-row label { line-height: var(--ui-control-height-dense); }
+.ui-form--dense .form-row { min-height: var(--ui-control-height-dense); --ui-field-content-inset: var(--ui-field-inset-compact); }
+.ui-form--dense .form-row label { line-height: var(--ui-control-height-dense); flex-shrink: 0; }
+.ui-form--dense .form-row > :is(.entry-field, .combo-box) { min-width: 0; }
 
 .entry-field {
     flex: 1;
-    padding: 6px 4px;
 
     transition: var(--transition-normal);
     height: var(--ui-control-height);
@@ -151,40 +151,37 @@ select option {
 
 .combo-box {
     flex: 1;
-    padding: 5px 8px;
 
     cursor: pointer;
     height: var(--ui-control-height);
     display: flex;
     align-items: center;
-    line-height: 1.4;
-}
-
-.combo-box option {
-    background: var(--light-bg);
-    color: #fff;
-    padding: 4px 8px;
+    line-height: var(--ui-control-line-height);
 }
 
 .input-with-btn {
+    --ui-compound-height: var(--ui-control-height-dense);
     display: flex;
     gap: var(--ui-spacing-xs);
     flex: 1;
-    align-items: stretch;
+    align-items: center;
+    min-width: 0;
 }
+/* Standard modal path controls must share the same height as their action. */
+.tech-dialog .input-with-btn { --ui-compound-height: var(--ui-control-height); }
 
 .input-with-btn .entry-field {
     flex: 1;
-    height: var(--ui-control-height-dense);
+    height: var(--ui-compound-height);
+    min-width: 0;
     margin: 0;
-    padding: 4px 8px;
 }
 
 .input-with-btn .btn-small {
     margin: 0;
-    padding: 4px 8px;
     white-space: nowrap;
-    height: var(--ui-control-height-dense);
+    height: var(--ui-compound-height);
+    min-height: var(--ui-compound-height);
     align-self: center;
 }
 
@@ -238,7 +235,6 @@ select option {
 }
 
 .btn-xs {
-    padding: 4px 10px;
     min-height: var(--ui-control-height-dense);
 }
 
@@ -261,7 +257,7 @@ select option {
 /* 共享固件操作列：收窄 .btn-xxs（紧凑操作宽度），作用域限定。 */
 .firmware-share-actions .btn-xxs {
     min-width: 0;
-    padding: 4px 8px;
+    padding-inline: var(--ui-button-inset-compact);
 
 }
 
@@ -279,7 +275,7 @@ select option {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    line-height: 1.4;
+    line-height: var(--ui-control-line-height);
 }
 
 .btn-primary {
@@ -1231,32 +1227,11 @@ select option {
 }
 
 /* ==================== Responsive ==================== */
-@media (max-width: 1400px) {
-    .input-container {
-        grid-template-columns: 1fr 1fr;
-    }
-
-    .right-frame {
-        grid-column: 1 / -1;
-        display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
-        gap: 5px;
-    }
-}
-
 @media (max-width: 1024px) {
     .middle-row {
         grid-template-columns: 1fr;
     }
 
-    .input-container {
-        grid-template-columns: 1fr;
-    }
-
-    .right-frame {
-        display: flex;
-        flex-direction: column;
-    }
 }
 
 

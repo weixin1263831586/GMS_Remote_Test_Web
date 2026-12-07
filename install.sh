@@ -200,6 +200,8 @@ package_web_app() {
             --exclude '.certs/' \
             --exclude '.env.production' \
             --exclude '.venv/' \
+            --exclude '.venv-pdf' \
+            --exclude '.venv-pdf.versions' \
             --exclude '.pytest_cache/' \
             --exclude '.ruff_cache/' \
             --exclude 'AGENTS.md' \
@@ -305,6 +307,8 @@ copy_project() {
             --exclude '.certs/' \
             --exclude '.env.production' \
             --exclude '.venv/' \
+            --exclude '.venv-pdf' \
+            --exclude '.venv-pdf.versions' \
             --exclude '__pycache__/' \
             --exclude '*.pyc' \
             --exclude '*.pyo' \
@@ -348,6 +352,11 @@ setup_python_env() {
     sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" -m pip install --upgrade pip wheel
     sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" -m pip install -r "${INSTALL_DIR}/requirements.txt"
     gms_check_controller_python "${INSTALL_PYTHON}" "${RUN_USER}" "${INSTALL_DIR}"
+    if ! sudo -H -u "${RUN_USER}" "${INSTALL_PYTHON}" -c 'from docling.document_converter import DocumentConverter; from rapidocr import RapidOCR; import onnxruntime' >/dev/null 2>&1; then
+        sudo -H -u "${RUN_USER}" env "GMS_PDF_BASE_PYTHON=${GMS_PDF_BASE_PYTHON:-}" \
+            bash "${INSTALL_DIR}/scripts/deployment/install_pdf_runtime.sh" \
+            || fail "PDF 解析环境未安装成功，请检查 Python 3.11+ 及模型下载环境"
+    fi
     sudo -H -u "${RUN_USER}" bash -c 'cd -- "$1" && exec "$2" -c "import app"' \
         _ "${INSTALL_DIR}" "${INSTALL_PYTHON}"
 }

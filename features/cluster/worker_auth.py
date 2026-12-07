@@ -16,6 +16,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from foundation import runtime_env
 from foundation.config_paths import worker_tokens_path
 from foundation.private_config import write_atomic_text
 from foundation.security import bearer_token
@@ -47,7 +48,7 @@ def _exclusive_token_lock(path: Path):
 
 
 def _worker_tokens_path() -> Path:
-    configured = os.getenv("GMS_WORKER_TOKENS_FILE", "").strip()
+    configured = runtime_env.worker_tokens_file()
     if configured:
         return Path(configured)
     return worker_tokens_path(Path(__file__).resolve().parents[2])

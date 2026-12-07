@@ -11,7 +11,7 @@ import paramiko
 
 from foundation.common_utils import CommonUtils
 from foundation.error_model import record_internal_error
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_connection import open_ssh_connection
 
 
 logger = logging.getLogger(__name__)
@@ -41,17 +41,15 @@ class ClientManager:
 
     def _ssh_whoami(self, client_ip: str, username: str, password: str) -> str:
         """Connect via SSH, run whoami, return username. Raises on failure."""
-        ssh = paramiko.SSHClient()
-        configure_strict_host_keys(ssh)
+        ssh = open_ssh_connection(
+            client_ip,
+            username=username,
+            password=password,
+            timeout=self.SSH_TIMEOUT,
+            banner_timeout=self.SSH_TIMEOUT,
+            auth_timeout=self.SSH_AUTH_TIMEOUT,
+        )
         try:
-            ssh.connect(
-                client_ip,
-                username=username,
-                password=password,
-                timeout=self.SSH_TIMEOUT,
-                banner_timeout=self.SSH_TIMEOUT,
-                auth_timeout=self.SSH_AUTH_TIMEOUT
-            )
             # 统一执行层：whoami 探测走 SSHExecutor，禁止裸 exec_command
             # （stdout/stderr 双流 drain 由执行器保证，无窗口互锁风险）。
             from foundation.ssh_executor import ssh_executor

@@ -1,11 +1,11 @@
 """Shared execution boundary for Web requests, scheduled radar and CLI."""
 import os
-import sqlite3
 import sys
 import threading
 from contextlib import closing
 
 from foundation.config import settings
+from foundation.database import open_sqlite
 from foundation.error_model import ApiError
 from foundation.processes import run_local_command
 from foundation.redaction import redact_sensitive_text
@@ -41,9 +41,7 @@ def release():
 
 
 def _read_connection():
-    conn = sqlite3.connect(DB_PATH.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
-    conn.row_factory = sqlite3.Row
-    return conn
+    return open_sqlite(DB_PATH, timeout=5, readonly=True)
 
 
 def _with_sources(conn, row):

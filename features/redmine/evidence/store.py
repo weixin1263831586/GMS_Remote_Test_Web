@@ -32,7 +32,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from foundation.database import open_write_sqlite
 from foundation.files import sha256_file
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    is_terminal,
+    register_task_kind,
+)
 from foundation.timestamps import (
     as_utc,
     instant_time_key,
@@ -47,11 +54,37 @@ from .. import users as _users
 logger = logging.getLogger(__name__)
 
 
+# 证据快照的生命周期由本契约声明：状态词汇、终态与可恢复性只有这一份来源，
+# 保留策略与启动对账都从它派生，避免"新增状态忘了加进终态集合"这类漂移。
+EVIDENCE_SNAPSHOT = register_task_kind(TaskKindContract(
+    kind="evidence_snapshot",
+    owner_required=True,
+    transitions={
+        "queued": {"fetching", "interrupted", "failed"},
+        "fetching": {"downloading", "failed", "partial", "ready", "interrupted"},
+        "downloading": {"ready", "partial", "failed", "interrupted"},
+    },
+    phases={
+        "queued": TaskPhase.QUEUED,
+        "fetching": TaskPhase.RUNNING,
+        "downloading": TaskPhase.RUNNING,
+        "ready": TaskPhase.SUCCEEDED,
+        "partial": TaskPhase.PARTIAL,
+        "failed": TaskPhase.FAILED,
+        "interrupted": TaskPhase.FAILED,
+    },
+    terminal=frozenset({"ready", "partial", "failed", "interrupted"}),
+    # 只有执行中的快照可被重启对账中断；终态永不复活。
+    resumable=frozenset({"queued", "fetching", "downloading"}),
+    cancellable=frozenset({"queued", "fetching", "downloading"}),
+))
+
 # 仅终态且非进行中的证据快照可回收：
 #   - GMS_EVIDENCE_RETENTION_DAYS（默认 90）：按 created_at 年龄回收；
 #   - GMS_EVIDENCE_MAX_SNAPSHOTS_PER_ISSUE（默认 10）：同一工单只保留最新 N 份。
-# queued/fetching/downloading 属于进行中（或崩溃后由启动对账处理），永不回收。
-TERMINAL_SNAPSHOT_STATUSES = ("ready", "partial", "failed")
+# 进行中的快照（或崩溃后由启动对账处理者）永不回收。集合从契约派生，所以
+# 重启对账写入的 interrupted 也在回收范围内，不会永久占用磁盘。
+TERMINAL_SNAPSHOT_STATUSES = tuple(sorted(EVIDENCE_SNAPSHOT.terminal))
 ORPHAN_SNAPSHOT_DIR_MIN_AGE_SECONDS = 24 * 60 * 60
 
 
@@ -99,8 +132,7 @@ class EvidenceStore:
     # ------------------------------------------------------------------ schema
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
+        conn = open_write_sqlite(self.db_path)
         register_sqlite_time_functions(conn)
         return conn
 
@@ -413,9 +445,31 @@ class EvidenceStore:
         assignments = ", ".join(f"{key} = ?" for key in updates)
         values = [*list(updates.values()), snapshot_id]
         with self._lock, contextlib.closing(self._connect()) as conn, conn:
+            if "status" in updates:
+                self._reject_terminal_revival(conn, snapshot_id, str(updates["status"]))
             conn.execute(
                 f"UPDATE redmine_evidence_snapshots SET {assignments} WHERE snapshot_id = ?",
                 values,
+            )
+
+    @staticmethod
+    def _reject_terminal_revival(conn: sqlite3.Connection, snapshot_id: str, target: str) -> None:
+        """A finished snapshot may only be rewritten as itself.
+
+        Late writers (a retry racing the retention sweep, a re-run reusing a
+        ready snapshot) must not move a terminal snapshot back into an active
+        status: the retention policy would then delete evidence that a waiter
+        is still polling, and the dashboard would report completion that never
+        happened.
+        """
+        row = conn.execute(
+            "SELECT status FROM redmine_evidence_snapshots WHERE snapshot_id = ?",
+            (snapshot_id,),
+        ).fetchone()
+        current = str(row["status"]) if row is not None else ""
+        if current and current != target and is_terminal(EVIDENCE_SNAPSHOT.kind, current):
+            raise ValueError(
+                f"evidence snapshot {snapshot_id} is {current} and cannot become {target}"
             )
 
     def get_snapshot(self, snapshot_id: str) -> dict[str, Any] | None:

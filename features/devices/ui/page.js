@@ -16,7 +16,7 @@
         refreshTimer: null,
         noticeTimer: null,
         activeView: 'ports',
-        canManageDevices: true,
+        canManageDevices: false,
         modalReturnFocus: null,
     };
 
@@ -28,13 +28,13 @@
             request.headers['Content-Type'] = 'application/json';
             request.body = JSON.stringify(request.body);
         }
-        const response = await fetch(path, request);
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload.success === false) {
-            const detail = payload.error || payload.detail?.message || payload.detail || response.statusText;
-            throw new Error(friendlyError(typeof detail === 'string' ? detail : JSON.stringify(detail)));
+        try {
+            const payload = await window.GmsApi.requestJson(path, request);
+            return payload.data || payload;
+        } catch (error) {
+            error.message = friendlyError(error.message);
+            throw error;
         }
-        return payload.data || payload;
     }
 
     function friendlyError(message) {
@@ -155,8 +155,7 @@
             const status = await api('/api/auth/status');
             state.canManageDevices = computeManagePermission(status);
         } catch {
-            // 状态读取失败时保持完整视图：可见性只是体验优化，
-            // 越权操作由服务端 403 兜底。
+            // 权限状态未确认时不开放管理操作；服务端仍独立校验。
         }
     }
 
@@ -249,20 +248,20 @@
         persistWorkspace();
     }
 
-    async function loadPorts(silent = false) {
+    async function loadPorts(silent = false, signal) {
         if (silent && state.portsRequestsInFlight > 0) return;
         const generation = ++state.portsRequestGeneration;
         state.portsRequestsInFlight += 1;
         if (!silent) $('refresh-status').textContent = '扫描中…';
         try {
-            const data = await api('/api/devices/console/ports');
+            const data = await api('/api/devices/console/ports', {signal});
             if (generation !== state.portsRequestGeneration) return;
             state.ports = data.ports || [];
             renderPorts();
             syncSessionHeadings();
             $('refresh-status').textContent = `串口更新于 ${formatLocalTimestamp(new Date(), {precision: 'time'})}`;
         } catch (error) {
-            if (generation !== state.portsRequestGeneration) return;
+            if (signal?.aborted || error.name === 'AbortError' || generation !== state.portsRequestGeneration) return;
             $('refresh-status').textContent = '刷新失败';
             if (!silent) notice(error.message, 'error');
         } finally {
@@ -271,12 +270,12 @@
     }
 
     function syncPortAutoRefresh(visible) {
-        if (state.refreshTimer) {
-            clearInterval(state.refreshTimer);
+        if (!visible) {
+            state.refreshTimer?.stop();
             state.refreshTimer = null;
+        } else if (!state.refreshTimer) {
+            state.refreshTimer = window.gmsStartPolling(signal => loadPorts(true, signal), {interval: 3000});
         }
-        if (!visible) return;
-        state.refreshTimer = setInterval(() => void loadPorts(true), 3000);
     }
 
     async function loadBindingDeviceOptions(selectedDevice, editingKey, token) {
@@ -506,10 +505,8 @@
             convertEol: true,
             cursorBlink: false,
             disableStdin: true,
-            // DejaVu/Liberation 置前：Linux 客户端 fontconfig 会把 Consolas
-            // 别名到比例宽度字体，xterm 量出的单元格宽度与行渲染字形不一致，
-            // 导致串口日志字符间距被 letter-spacing 补偿拉开。
-            fontFamily: '"DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace',
+            // Shared terminal font; xterm owns cell measurement and row rendering.
+            fontFamily: theme.getPropertyValue('--ui-type-font-terminal').trim(),
             fontSize: 13,
             scrollback: 10000,
             theme: {
@@ -521,7 +518,10 @@
         const fitAddon = new FitAddon.FitAddon();
         terminal.loadAddon(fitAddon);
         const output = session.pane.querySelector('.terminal-output');
-        terminal.open(output);
+        const mount = document.createElement('div');
+        mount.className = 'ui-terminal-mount';
+        output.replaceChildren(mount);
+        terminal.open(mount);
         session.terminal = terminal;
         session.fitAddon = fitAddon;
         session.resizeObserver = new ResizeObserver(() => {
@@ -564,7 +564,8 @@
     }
 
     function connectSocket(session) {
-        clearTimeout(session.reconnectTimer);
+        if (!window.gmsSocketSessionActive()) return;
+        window.gmsCancelSocketReconnect(session.reconnectTimer);
         session.socketGeneration += 1;
         const generation = session.socketGeneration;
         if (session.socket) session.socket.close();
@@ -601,8 +602,8 @@
             session.socket = null;
             setWritable(session, false);
             setSocketStatus(session, event.code === 4404 ? '请先绑定' : '已断开', 'offline');
-            if (![4401, 4403, 4404].includes(event.code)) {
-                session.reconnectTimer = setTimeout(() => connectSocket(session), 2000);
+            if (window.gmsSocketCanReconnect(event.code)) {
+                session.reconnectTimer = window.gmsScheduleSocketReconnect(() => connectSocket(session), 2000);
             }
         };
     }
@@ -715,7 +716,7 @@
         pane.innerHTML = `
             <div class="console-layout ui-workspace-grid ui-workspace-grid--aside ui-workspace-grid--aside-persistent">
                 <div class="terminal-column">
-                    <div class="terminal-output terminal" tabindex="0" aria-label="串口输出"></div>
+                    <div class="terminal-output terminal ui-terminal-content" tabindex="0" aria-label="串口输出"></div>
                     <div class="input-dock">
                         <div class="input-row">
                             <input class="terminal-input" type="text" autocomplete="off" placeholder="输入命令，按 Enter 发送">
@@ -724,31 +725,33 @@
                         </div>
                     </div>
                 </div>
-                <aside class="console-sidebar">
-                    <section class="console-device-info">
-                        <h3>${GmsUi.icon('device')}设备信息</h3>
-                        <dl class="console-info-grid"></dl>
+                <aside class="console-sidebar ui-aside-stack ui-aside-stack--scroll" aria-label="串口辅助信息">
+                    <section class="console-device-info ui-panel-frame ui-aside-card">
+                        <div class="ui-panel-heading ui-panel-heading--table">${GmsUi.icon('device')}<strong>设备信息</strong></div>
+                        <dl class="console-info-grid ui-aside-body"></dl>
                     </section>
-                    <section class="console-operation-history">
-                        <h3>${GmsUi.icon('clock')}本次操作</h3>
-                        <ul class="console-activity"><li class="empty ui-empty-state ui-empty-state--inline">尚无操作</li></ul>
+                    <section class="console-operation-history ui-panel-frame ui-aside-card">
+                        <div class="ui-panel-heading ui-panel-heading--table">${GmsUi.icon('clock')}<strong>本次操作</strong></div>
+                        <ul class="console-activity ui-aside-body"><li class="empty ui-empty-state ui-empty-state--inline">尚无操作</li></ul>
                     </section>
-                    <section class="history-column">
-                    <div class="history-head ui-log-toolbar">
-                        <h3>历史日志</h3>
-                        <button class="reload-log" type="button">${GmsUi.icon('refresh')}刷新</button>
-                    </div>
-                    <label>日期<select class="log-date"><option value="">最新</option></select></label>
-                    <label>尾部行数<select class="log-tail"><option>200</option><option selected>500</option><option>2000</option><option>10000</option></select></label>
-                    <pre class="history-output ui-log-content">暂无日志</pre>
-                    <div class="history-actions ui-log-actions">
-                        <button class="download-log" type="button">${GmsUi.icon('download')}下载</button>
-                        <button class="clear-logs danger" type="button">${GmsUi.icon('trash')}清空日志</button>
-                    </div>
+                    <section class="history-column ui-panel-frame ui-aside-card ui-aside-card--fill">
+                        <div class="history-head ui-log-toolbar ui-panel-heading ui-panel-heading--table">
+                            <strong>历史日志</strong>
+                            <button class="reload-log ui-control ui-control--dense" type="button" data-busy-size="short">刷新</button>
+                        </div>
+                        <div class="history-body ui-aside-body">
+                            <label>日期<select class="log-date ui-control ui-control--dense"><option value="">最新</option></select></label>
+                            <label>尾部行数<select class="log-tail ui-control ui-control--dense"><option>200</option><option selected>500</option><option>2000</option><option>10000</option></select></label>
+                            <pre class="history-output ui-log-content">暂无日志</pre>
+                            <div class="history-actions ui-log-actions">
+                                <button class="download-log ui-control ui-control--dense" type="button">${GmsUi.icon('download')}下载</button>
+                                <button class="clear-logs danger ui-control ui-control--dense" type="button">${GmsUi.icon('trash')}清空日志</button>
+                            </div>
+                        </div>
                     </section>
-                    <section class="console-other-ports">
-                        <h3>${GmsUi.icon('plug')}其他已绑定串口</h3>
-                        <div class="console-other-list"></div>
+                    <section class="console-other-ports ui-panel-frame ui-aside-card">
+                        <div class="ui-panel-heading ui-panel-heading--table">${GmsUi.icon('plug')}<strong>其他已绑定串口</strong></div>
+                        <div class="console-other-list ui-aside-body"></div>
                     </section>
                 </aside>
             </div>`;
@@ -829,7 +832,7 @@
         session.historyGeneration += 1;
         if (session.socket) session.socket.close();
         session.socket = null;
-        clearTimeout(session.reconnectTimer);
+        window.gmsCancelSocketReconnect(session.reconnectTimer);
         session.resizeObserver?.disconnect();
         session.terminal?.dispose();
         session.pane.remove();
@@ -846,8 +849,7 @@
         persistWorkspace();
     }
 
-    function restoreWorkspace() {
-        const workspace = readWorkspace();
+    function restoreWorkspace(workspace = readWorkspace()) {
         workspace.portKeys.forEach(portKey => {
             const port = state.ports.find(item => item.port_key === portKey && item.binding);
             if (port) openConsole(port);
@@ -913,16 +915,12 @@
         window.addEventListener('gms:embedded-visibility', event => {
             syncPortAutoRefresh(event.detail?.visible !== false);
         });
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden) syncPortAutoRefresh(false);
-            else if (!window.GmsEmbeddedWorkspace) syncPortAutoRefresh(true);
-        });
         window.addEventListener('beforeunload', () => {
             syncPortAutoRefresh(false);
             state.sessions.forEach(session => {
                 session.closed = true;
                 if (session.socket) session.socket.close();
-                clearTimeout(session.reconnectTimer);
+                window.gmsCancelSocketReconnect(session.reconnectTimer);
                 session.resizeObserver?.disconnect();
                 session.terminal?.dispose();
             });
@@ -931,13 +929,15 @@
 
     async function initialize() {
         bindEvents();
-        await loadAuthStatus();
-        try {
+        const initialWorkspace = readWorkspace();
+        if (window.gmsForceFirstTab) initialWorkspace.activeView = 'ports';
+        window.GmsEmbeddedWorkspace.markReady();
+        await window.GmsEmbeddedWorkspace.trackInitialData((async () => {
+            await loadAuthStatus();
             await loadPorts();
-            restoreWorkspace();
-        }
-        finally { window.GmsEmbeddedWorkspace?.markReady(); }
-        syncPortAutoRefresh(!document.hidden);
+            if (!state.sessions.length) restoreWorkspace(initialWorkspace);
+        })());
+        syncPortAutoRefresh(window.GmsEmbeddedWorkspace.isVisible());
     }
 
     initialize();

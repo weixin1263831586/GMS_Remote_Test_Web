@@ -73,8 +73,8 @@ def test_calibration_adb_timeout_does_not_block_usb_cleanup(monkeypatch):
 
 
 def test_adb_same_serial_on_wrong_port_does_not_count_as_recovered(monkeypatch):
-    monkeypatch.setattr(aoa_actions.subprocess, "run", lambda *a, **_kw: SimpleNamespace(
-        stdout="List of devices attached\nABC device usb:2-4\n"))
+    monkeypatch.setattr(aoa_actions, "run_checked_command", lambda *a, **_kw: SimpleNamespace(
+        stdout="List of devices attached\nABC device usb:2-4\n", code=0))
     with bind_usb("1-2.3"):
         result = aoa_actions._wait_adb_state("ABC", 0)
     assert result["adb_recovered"] is False

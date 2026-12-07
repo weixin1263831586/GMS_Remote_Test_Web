@@ -24,6 +24,7 @@ from features.auth import (
     require_elevated_admin,
 )
 from foundation.error_model import ApiError
+from foundation.processes import run_checked_command
 
 
 router = APIRouter(prefix="/api/tools/vpn-proxy", tags=["vpn-proxy"])
@@ -74,10 +75,7 @@ def _port(value, default: int) -> int:
 
 def _service_state(unit: str) -> str:
     try:
-        result = subprocess.run(
-            [SYSTEMCTL, "is-active", unit],
-            capture_output=True, text=True, timeout=4, check=False,
-        )
+        result = run_checked_command([SYSTEMCTL, "is-active", unit], timeout=4, check=False)
         state = result.stdout.strip()
         return state if state in ("active", "inactive", "failed", "activating",
                                    "deactivating") else "unknown"
@@ -158,10 +156,8 @@ def _install_scripts(config: dict) -> dict:
 def _run_admin_command(command: list[str]) -> None:
     # None of the command/args comes from the HTTP request.
     try:
-        result = subprocess.run(
-            ["sudo", "-n", SYSTEMCTL, *command],
-            env={**os.environ, "LC_ALL": "C"},
-            capture_output=True, text=True, timeout=20, check=False,
+        result = run_checked_command(
+            ["sudo", "-n", SYSTEMCTL, *command], timeout=20, env={**os.environ, "LC_ALL": "C"}, check=False,
         )
     except subprocess.TimeoutExpired as error:
         raise ApiError.dependency_timeout(
@@ -171,7 +167,7 @@ def _run_admin_command(command: list[str]) -> None:
         raise ApiError.dependency_unavailable(
             "代理控制命令不可用，请检查服务端 sudo 和 systemctl",
         ) from error
-    if result.returncode:
+    if result.code:
         # Never send arbitrary privileged stderr or local paths to the browser.
         if "sudo: a password is required" in result.stderr.splitlines():
             raise ApiError.dependency_unavailable(
@@ -334,13 +330,12 @@ def proxy_client_control(
         raise HTTPException(status_code=409, detail="已有代理控制操作进行中")
     try:
         try:
-            result = subprocess.run(
-                ["sudo", "-n", str(CLIENT_CONTROL_HELPER), body.action, body.client],
-                capture_output=True, text=True, timeout=25, check=False,
+            result = run_checked_command(
+                ["sudo", "-n", str(CLIENT_CONTROL_HELPER), body.action, body.client], timeout=25, check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise HTTPException(status_code=503, detail="客户端访问控制不可用或超时") from error
-        if result.returncode:
+        if result.code:
             raise HTTPException(
                 status_code=503,
                 detail="客户端访问控制失败；检查 sudoers、Squid ACL 和 systemd 日志",

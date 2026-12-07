@@ -5,17 +5,9 @@
     const aliases = {changes: 'all', critical: 'bulletins', patch: 'security_patches'};
     const taskForTab = tab => aliases[tab] || tab;
 
-    async function request(url, method = 'GET') {
-        const response = await fetch(url, {method, cache: 'no-store'});
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok || !body.success) {
-            const detail = body.detail;
-            const error = new Error(body.error || (typeof detail === 'string' ? detail : detail?.message) || body.message || 'HTTP ' + response.status);
-            error.status = response.status;
-            throw error;
-        }
-        return body;
-    }
+    const request = (url, method = 'GET') => window.GmsApi.requestJson(url, {
+        method, cache: 'no-store', requireSuccess: true
+    });
 
     function postScan(url) {
         // Embedded pages share the shell's authenticated API and elevation flow.

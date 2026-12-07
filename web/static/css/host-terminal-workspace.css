@@ -25,10 +25,10 @@ body.workspace-scope-single #page-terminal.page-ui-rework .host-workspace-single
 body.workspace-scope-cluster #page-terminal.page-ui-rework .host-workspace-pane-header .host-terminal-return-button,
 #page-terminal.page-ui-rework .host-workspace-pane-header .host-terminal-return-button {
     align-items: center;
-    gap: 5px;
+    gap: var(--ui-control-icon-gap);
     box-sizing: border-box;
     height: var(--ui-control-height-dense);
-    padding: 2px 9px;
+    padding: 0 var(--ui-button-inset);
     border: 1px solid var(--border-color);
     border-radius: 6px;
     color: var(--text-primary);
@@ -40,6 +40,7 @@ body.workspace-scope-cluster #page-terminal.page-ui-rework .host-workspace-pane-
     display: inline-flex;
 }
 #page-terminal.page-ui-rework .host-terminal-return-button .ui-icon {
+    margin-inline-end: 0;
     width: 14px;
     height: 14px;
 }
@@ -54,5 +55,5 @@ body.workspace-scope-cluster #page-terminal.page-ui-rework .host-workspace-pane-
 }
 @media (max-width: 760px) {
     #page-terminal.page-ui-rework .host-terminal-status { max-width: 90px; }
-    #page-terminal.page-ui-rework .host-terminal-return-button { padding: 2px 5px; }
+    #page-terminal.page-ui-rework .host-terminal-return-button { padding-inline: var(--ui-button-inset-compact); }
 }

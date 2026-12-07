@@ -152,6 +152,8 @@ function initReportAnalysis() {
 
     if (!uploadZone || !fileInput || !folderInput) return;
 
+    if (uploadZone.dataset.analysisBound === 'true') return;
+    uploadZone.dataset.analysisBound = 'true';
     // 初始化时添加上传空状态类（占满屏幕）
     uploadZone.classList.add('upload-empty');
 
@@ -238,7 +240,7 @@ async function handleRedmineAttachment(url, context = {}) {
             if (issueMatch && !attachmentMatch) {
                 setReportAnalysisActivityPhase(activity,
                     '正在获取 Redmine 附件信息', '正在查找问题单关联的测试报告');
-                const extractResponse = await fetch('/api/reports/extract-redmine-attachment', {
+                const extractResponse = await window.GmsApi.requestRaw('/api/reports/extract-redmine-attachment', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ issue_url: url }),
@@ -257,7 +259,7 @@ async function handleRedmineAttachment(url, context = {}) {
 
         setReportAnalysisActivityPhase(activity, '服务器正在下载并解析报告',
             '下载、解压与测试结果统计在服务端执行；大报告可能耗时较长');
-        const response = await fetch('/api/reports/analyze-url', {
+        const response = await window.GmsApi.requestRaw('/api/reports/analyze-url', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(isRedmineUrl
@@ -372,7 +374,7 @@ async function submitRedmineAuth(url) {
     const controller = new AbortController();
     currentRedmineRequest = controller;
     try {
-        const response = await fetch('/api/reports/analyze-url', {
+        const response = await window.GmsApi.requestRaw('/api/reports/analyze-url', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -447,79 +449,45 @@ async function handleReportFile(file) {
     }
 }
 
-function postFormDataWithProgress(url, formData, onProgress, activityToken = null) {
-    return new Promise((resolve, reject) => {
-        const generation = ++reportUploadGeneration;
-        if (currentReportUploadRequest && currentReportUploadRequest.readyState !== 4) {
-            currentReportUploadRequest.abort();
+async function postFormDataWithProgress(url, formData, onProgress, activityToken = null) {
+    const generation = ++reportUploadGeneration;
+    if (currentReportUploadRequest && currentReportUploadRequest.readyState !== 4) {
+        currentReportUploadRequest.abort();
+    }
+
+    const xhr = window.gmsCreateXhr();
+    currentReportUploadRequest = xhr;
+    const isCurrent = () => generation === reportUploadGeneration && currentReportUploadRequest === xhr;
+    const abortError = () => Object.assign(new Error('上传已取消'), {name: 'AbortError'});
+    try {
+        await window.gmsSendXhr(xhr, 'POST', url, formData, {
+            onUploadComplete: () => {
+                if (isCurrent() && activityToken !== null) {
+                    setReportAnalysisActivityPhase(
+                        activityToken, '服务端正在解析测试报告',
+                        '文件上传完成，正在解压并统计测试结果；大报告可能耗时较长'
+                    );
+                }
+            },
+            onUploadProgress: event => {
+                if (isCurrent() && event.lengthComputable && event.total > 0 && onProgress) {
+                    onProgress((event.loaded / event.total) * 100, event.loaded, event.total);
+                }
+            },
+        });
+        if (!isCurrent()) throw abortError();
+
+        let result = null;
+        try {
+            result = JSON.parse(xhr.responseText || '{}');
+        } catch (error) {
+            throw new Error('服务器返回无效JSON');
         }
-
-        const xhr = new XMLHttpRequest();
-        currentReportUploadRequest = xhr;
-        let settled = false;
-
-        const isCurrent = () => (
-            generation === reportUploadGeneration && currentReportUploadRequest === xhr
-        );
-        const cleanup = () => {
-            if (currentReportUploadRequest === xhr) currentReportUploadRequest = null;
-        };
-        const abortError = () => {
-            const error = new Error('上传已取消');
-            error.name = 'AbortError';
-            return error;
-        };
-        const settle = (callback, value) => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            callback(value);
-        };
-
-        xhr.upload.addEventListener('progress', (event) => {
-            if (isCurrent() && event.lengthComputable && event.total > 0 && onProgress) {
-                onProgress((event.loaded / event.total) * 100, event.loaded, event.total);
-            }
-        });
-        xhr.upload.addEventListener('load', () => {
-            if (isCurrent() && activityToken !== null) {
-                setReportAnalysisActivityPhase(
-                    activityToken, '服务端正在解析测试报告',
-                    '文件上传完成，正在解压并统计测试结果；大报告可能耗时较长'
-                );
-            }
-        });
-
-        xhr.addEventListener('load', () => {
-            if (!isCurrent()) {
-                settle(reject, abortError());
-                return;
-            }
-
-            let result = null;
-            try {
-                result = JSON.parse(xhr.responseText || '{}');
-            } catch (error) {
-                settle(reject, new Error('服务器返回无效JSON'));
-                return;
-            }
-
-            if (xhr.status >= 200 && xhr.status < 300) {
-                settle(resolve, { result, generation });
-                return;
-            }
-
-            settle(reject, new Error(result.message || result.error || result.detail || `HTTP ${xhr.status}`));
-        });
-
-        xhr.addEventListener('error', () => {
-            settle(reject, isCurrent() ? new Error('网络错误') : abortError());
-        });
-        xhr.addEventListener('abort', () => settle(reject, abortError()));
-
-        window.gmsOpenApiXhr(xhr, 'POST', url);
-        xhr.send(formData);
-    });
+        if (xhr.status >= 200 && xhr.status < 300) return { result, generation };
+        throw new Error(result.message || result.error || result.detail || `HTTP ${xhr.status}`);
+    } finally {
+        if (currentReportUploadRequest === xhr) currentReportUploadRequest = null;
+    }
 }
 
 async function handleReportFolder(files) {
@@ -601,6 +569,8 @@ function ensureReportAnalysisResultStructure() {
 }
 
 function displayReportAnalysis(data) {
+    reportDiagnosisRequests.cancelAll();
+    window.reportDiagnosis = null;
     if (DEBUG) debugLog('[displayReportAnalysis] Called with data:', data);
 
     // 保存当前报告名称到全局变量，供失败用例卡片使用（使用一次性状态）
@@ -860,8 +830,6 @@ function openReportDiagnosisModal(failureIndex = 0) {
         showToast('诊断弹框未加载', 'error');
         return;
     }
-    const minimized = $('report-diagnosis-minimized');
-    if (minimized) minimized.style.display = 'none';
     modal.dataset.failureIndex = String(failureIndex);
     ModalManager.open('report-diagnosis-modal');
 
@@ -870,34 +838,21 @@ function openReportDiagnosisModal(failureIndex = 0) {
     if (diag.key === diagnosisKey && diag.data) {
         return;
     }
-    window.reportDiagnosis = window.reportDiagnosis || {};
-    window.reportDiagnosis.key = diagnosisKey;
+    window.reportDiagnosis = {key: diagnosisKey, data: null};
     runReportDiagnosis(failureIndex);
 }
 
 function closeReportDiagnosisWorkbench() {
     ModalManager.close('report-diagnosis-modal');
-    const minimized = $('report-diagnosis-minimized');
-    if (minimized) minimized.style.display = 'none';
 }
 
 function minimizeReportDiagnosisWorkbench() {
-    const modal = $('report-diagnosis-modal');
-    if (!modal) return;
-    ModalManager.close('report-diagnosis-modal');
-    const minimized = $('report-diagnosis-minimized');
-    const title = $('report-diagnosis-minimized-title');
-    if (title) {
-        const data = (window.reportDiagnosis || {}).data || {};
-        title.textContent = data.test_name || data.report_name || '诊断工作台';
-    }
-    if (minimized) minimized.style.display = 'flex';
+    const data = (window.reportDiagnosis || {}).data || {};
+    ModalManager.minimize('report-diagnosis-modal', data.test_name || data.report_name || '诊断工作台');
 }
 
 function restoreReportDiagnosisWorkbench() {
-    const minimized = $('report-diagnosis-minimized');
-    if (minimized) minimized.style.display = 'none';
-    ModalManager.open('report-diagnosis-modal');
+    ModalManager.restore('report-diagnosis-modal');
 }
 
 function rerunReportDiagnosis() {
@@ -941,7 +896,9 @@ function renderReportDiagnosisLoading(failure, classNames, errorMessage) {
     }
 }
 
+const reportDiagnosisRequests = window.gmsCreateRequestScope();
 async function runReportDiagnosis(failureIndex = 0) {
+    reportDiagnosisRequests.cancelAll();
     const report = window.currentReportAnalysisData;
     if (!report) {
         showToast('请先加载一份报告', 'warning');
@@ -959,6 +916,8 @@ async function runReportDiagnosis(failureIndex = 0) {
     const moduleName = failure.module || '';
     const classNames = extractClassNames(testName, errorMessage);
     renderReportDiagnosisLoading(failure, classNames, errorMessage);
+    const signal = reportDiagnosisRequests.begin('diagnosis');
+    const current = () => !signal.aborted && window.currentReportAnalysisData === report;
 
     try {
         const result = await apiCall('/api/reports/diagnose', 'POST', {
@@ -968,12 +927,14 @@ async function runReportDiagnosis(failureIndex = 0) {
             module: moduleName,
             class_names: classNames,
             report_name: report.report_name || '',
+            report_id: report.report_id || report.provenance?.report_id || '',
             failure_index: failureIndex,
             test_type: report.details?.test_type || '',
             suite_version: report.details?.suite_version || '',
             android_version: report.details?.android_version || '',
             source_path: failure.source_path || failure.file_path || report.source_path || ''
-        });
+        }, {signal, silentToast: true});
+        if (!current()) return;
         if (!result.success) {
             throw new Error(result.error || result.message || '诊断失败');
         }
@@ -994,12 +955,15 @@ async function runReportDiagnosis(failureIndex = 0) {
             failure_index: failureIndex
         });
     } catch (error) {
+        if (!current() || isApiRequestCancelled(error, signal)) return;
         debugLog('[Report Diagnosis] Error:', error);
         const diagnosticResult = $('report-diagnostic-result');
         if (diagnosticResult) {
             diagnosticResult.innerHTML = `<div class="dx-error">诊断失败: ${escapeHtml(error.message)}</div>`;
         }
         notifyOperationResult('报告诊断失败', error.message, 'error', 'report-diagnosis');
+    } finally {
+        reportDiagnosisRequests.finish('diagnosis', signal);
     }
 }
 
@@ -1550,16 +1514,18 @@ async function openReportDiagnosisApkAnalysis(options = {}) {
         openSourcePath: sourcePath,
         openFallbackSourcePath: fallbackSourcePath,
         openSourceLine: lineNumber,
-        diagnosisTarget: target
+        diagnosisContext: window.reportDiagnosis
     });
 }
 
-async function enhanceReportDiagnosisWithSource(filePath, sourceCode) {
-    const diag = window.reportDiagnosis || {};
+async function enhanceReportDiagnosisWithSource(filePath, sourceCode, diag) {
+    if (!diag || window.reportDiagnosis !== diag) return;
     const data = diag.data || {};
     if (!data.test_name || !sourceCode || diag.enhanceInFlight) return;
 
-    window.reportDiagnosis.enhanceInFlight = true;
+    const report = window.currentReportAnalysisData;
+    const signal = reportDiagnosisRequests.begin('enhancement');
+    diag.enhanceInFlight = true;
     try {
         const result = await apiCall('/api/reports/diagnose', 'POST', {
             test_name: data.test_name || '',
@@ -1568,24 +1534,31 @@ async function enhanceReportDiagnosisWithSource(filePath, sourceCode) {
             module: data.module || '',
             class_names: data.class_names || [],
             report_name: data.report_name || '',
+            report_id: data.report_id || report?.report_id || report?.provenance?.report_id || '',
             failure_index: data.failure_index || 0,
             test_type: data.suite_target?.test_type || '',
             suite_version: data.suite_target?.suite_version || '',
             android_version: data.android_version || '',
             source_path: filePath,
             source_code: sourceCode
-        });
+        }, {signal, silentToast: true});
+        if (signal.aborted || window.reportDiagnosis !== diag || window.currentReportAnalysisData !== report) return;
         if (result.success && result.data) {
             renderReportDiagnosis({
                 ...result.data,
                 suite_target: result.data.suite_target || data.suite_target
             });
-            showToast('已结合反编译源码刷新 AI 诊断', 'success');
+            if (result.data.source_attached) {
+                showToast('已结合反编译源码刷新 AI 诊断', 'success');
+            } else {
+                showToast('诊断已刷新，反编译源码尚未纳入模型分析', 'warning');
+            }
         }
     } catch (error) {
-        debugLog('[Report Diagnosis] Source enhanced diagnosis failed:', error);
+        if (!isApiRequestCancelled(error, signal)) debugLog('[Report Diagnosis] Source enhanced diagnosis failed:', error);
     } finally {
-        window.reportDiagnosis.enhanceInFlight = false;
+        diag.enhanceInFlight = false;
+        reportDiagnosisRequests.finish('enhancement', signal);
     }
 }
 

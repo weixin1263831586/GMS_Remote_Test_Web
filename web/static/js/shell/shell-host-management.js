@@ -46,11 +46,9 @@
                 }
             }
             clusterHostDirectory.promise = (async () => {
-                const response = await fetch('/api/cluster/hosts', {cache: 'no-store'});
-                const payload = await response.json();
-                if (!response.ok || !payload.success || !Array.isArray(payload.hosts)) {
-                    throw new Error(payload.error || '主机目录加载失败');
-                }
+                const payload = await apiCall('/api/cluster/hosts', 'GET', null,
+                    {cache: 'no-store', silentToast: true});
+                if (!Array.isArray(payload.hosts)) throw new Error(payload.error || '主机目录加载失败');
                 clusterHostDirectory.hosts = payload.hosts;
                 clusterHostDirectory.loadedAt = Date.now();
                 return clusterHostDirectory.hosts;

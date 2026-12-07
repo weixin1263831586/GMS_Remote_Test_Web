@@ -25,6 +25,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import uuid4
@@ -32,6 +33,9 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from foundation.log_setup import request_correlation
 
 
 # 错误码表：code → HTTP status。唯一真源，路由不得自造映射。
@@ -41,12 +45,29 @@ API_ERROR_CODES: dict[str, int] = {
     'FORBIDDEN': 403,
     'NOT_FOUND': 404,
     'STATE_CONFLICT': 409,
+    'PAYLOAD_TOO_LARGE': 413,
     'INVALID_SEMANTICS': 422,
+    'RATE_LIMITED': 429,
     'INTERNAL_ERROR': 500,
     'UPSTREAM_FAILURE': 502,
     'DEPENDENCY_UNAVAILABLE': 503,
     'DEPENDENCY_TIMEOUT': 504,
 }
+
+
+# 状态码 → 统一错误码（API_ERROR_CODES 的反向表）。失败 envelope 始终带 code，
+# 调用方按 code 而不是文案分支；同一状态码有多个语义码时取最通用的一个，
+# 路由若需要更精确的语义应直接构造 ApiError。
+_DEFAULT_CODE_BY_STATUS = {status: code for code, status in API_ERROR_CODES.items()}
+assert len(_DEFAULT_CODE_BY_STATUS) == len(API_ERROR_CODES), "several codes share one status"
+
+
+def error_code_for_status(status_code: int) -> str:
+    """Return the shared error code a bare status code maps to."""
+    return _DEFAULT_CODE_BY_STATUS.get(int(status_code)) or (
+        "INTERNAL_ERROR" if status_code >= 500 else "MALFORMED_REQUEST"
+    )
+
 
 
 @dataclass(frozen=True)
@@ -110,8 +131,16 @@ class ApiError(Exception):
         return cls(code='STATE_CONFLICT', message=message, **kwargs)
 
     @classmethod
+    def payload_too_large(cls, message: str, **kwargs: Any) -> ApiError:
+        return cls(code='PAYLOAD_TOO_LARGE', message=message, **kwargs)
+
+    @classmethod
     def invalid_semantics(cls, message: str, **kwargs: Any) -> ApiError:
         return cls(code='INVALID_SEMANTICS', message=message, **kwargs)
+
+    @classmethod
+    def rate_limited(cls, message: str, **kwargs: Any) -> ApiError:
+        return cls(code='RATE_LIMITED', message=message, **kwargs)
 
     @classmethod
     def internal(cls, message: str, **kwargs: Any) -> ApiError:
@@ -147,6 +176,28 @@ def format_validation_errors(errors: list[dict[str, Any]]) -> str:
     return '; '.join(parts) if parts else 'invalid request'
 
 
+def sqlite_dependency_error(exc: Exception) -> ApiError | None:
+    """Map known SQLite availability failures without exposing paths or SQL."""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return None
+    name = getattr(exc, 'sqlite_errorname', '')
+    # Python 3.10 exposes the standard SQLite messages without error names.
+    message = str(exc)
+    if name.startswith(('SQLITE_BUSY', 'SQLITE_LOCKED')) or message.startswith((
+        'database is locked', 'database table is locked', 'database schema is locked',
+    )):
+        return ApiError.dependency_unavailable(
+            'Database is busy', next_actions=({'action': 'retry later'},),
+        )
+    if name.startswith('SQLITE_FULL') or message == 'database or disk is full':
+        return ApiError.dependency_unavailable('Database storage is full')
+    if name.startswith(('SQLITE_CANTOPEN', 'SQLITE_READONLY', 'SQLITE_IOERR')) or message in {
+        'unable to open database file', 'attempt to write a readonly database', 'disk I/O error',
+    }:
+        return ApiError.dependency_unavailable('Database storage is unavailable')
+    return None
+
+
 def register_api_error_handler(app: FastAPI) -> None:
     """把 ApiError 兜底处理器挂到应用上（create_app 统一调用一次）。"""
 
@@ -154,12 +205,36 @@ def register_api_error_handler(app: FastAPI) -> None:
     async def _api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
         return exc.to_response()
 
+    @app.exception_handler(sqlite3.OperationalError)
+    async def _sqlite_error_handler(request: Request, exc: sqlite3.OperationalError) -> JSONResponse:
+        api_error = sqlite_dependency_error(exc)
+        if api_error is None:
+            raise exc
+        return api_error.to_response()
+
     @app.exception_handler(RequestValidationError)
     async def _request_validation_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         """Keep FastAPI's validation status and expose the shared error envelope."""
         return ApiError.invalid_semantics(format_validation_errors(exc.errors())).to_response()
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        """Infrastructure failures raised as HTTPException carry the shared envelope.
+
+        A 5xx raised from a service layer that has no ApiError in scope still
+        has to tell agents 502 (remote Worker/SSH) from 503 (dependency) and
+        504 (timeout); FastAPI's bare ``{"detail"}`` body has no ``code``. A
+        ``detail`` that is already a dict is a structured payload and passes
+        through unchanged, as do 4xx responses.
+        """
+        status, detail = exc.status_code, exc.detail
+        if status < 500 or not isinstance(detail, str):
+            # Client errors and structured payloads keep FastAPI's own shape.
+            return JSONResponse(status_code=status, content={"detail": detail}, headers=exc.headers)
+        payload = {"success": False, "error": detail, "code": error_code_for_status(status), "detail": detail}
+        return JSONResponse(status_code=status, content=payload, headers=exc.headers)
 
 
 
@@ -173,9 +248,11 @@ def internal_error_message(action: str) -> str:
         message = record_internal_error(logger, "烧写固件", "Firmware burn error")
         return ApiError.internal(message).to_response()
     """
+    correlation = request_correlation.get()
+    request_id = correlation[0] if correlation else uuid4().hex[:12]
     return (
         f'{action}失败：服务内部错误'
-        f'（request_id={uuid4().hex[:12]}，已记录日志）'
+        f'（request_id={request_id}，已记录日志）'
     )
 
 
@@ -212,5 +289,8 @@ def record_internal_error(
     suffix = ""
     if context:
         suffix = " " + " ".join(f"{key}={value}" for key, value in context.items())
+    correlation = request_correlation.get()
+    if correlation:
+        suffix += f" trace_id={correlation[1]}"
     logger.error("%s%s: %s", log_context, suffix, message, exc_info=True)
     return message

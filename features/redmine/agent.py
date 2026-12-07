@@ -376,6 +376,7 @@ class RedmineAgent:
         max_issues: int = 20,
         run_id: str | None = None,
         mode: str = "manual",
+        *, scheduled_day: str | None = None,
     ) -> dict[str, Any]:
         """Run one RedmineAgent scan. Cap is configurable via config.json or REDMINE_AGENT_MAX_ISSUES env."""
         _cap = _load_agent_config()["max_issues_per_run"]
@@ -385,8 +386,11 @@ class RedmineAgent:
         window_start_dt = (as_utc(window_end_dt) - timedelta(hours=max(1, int(hours or 24)))).astimezone()
         created_from = window_start_dt.strftime("%Y-%m-%d")
         created_to = window_end_dt.strftime("%Y-%m-%d")
-        self.db.create_run(run_id, mode, utc_iso(window_start_dt, naive_timezone=None),
-                           utc_iso(window_end_dt, naive_timezone=None), max_issues)
+        created = self.db.create_run(run_id, mode, utc_iso(window_start_dt, naive_timezone=None),
+                                     utc_iso(window_end_dt, naive_timezone=None), max_issues,
+                                     scheduled_day=scheduled_day)
+        if mode == "scheduled" and created is False:
+            return {"success": True, "status": "already_scheduled"}
 
         client: RedmineClient | None = None
         try:

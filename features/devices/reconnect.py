@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
+from foundation.processes import run_checked_command
 from foundation.ssh import find_device_host_password
 
 from . import runtime
@@ -563,10 +564,7 @@ def classify_local_usb_attachment(
 def _adb_serial_bus_paths() -> dict[str, str]:
     """Map ADB serial -> local USB bus id (``usb:X-Y``) via ``adb devices -l``."""
     try:
-        result = subprocess.run(
-            ["adb", "devices", "-l"],
-            capture_output=True, text=True, timeout=10,
-        )
+        result = run_checked_command(["adb", "devices", "-l"], timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return {}
     bus_paths: dict[str, str] = {}

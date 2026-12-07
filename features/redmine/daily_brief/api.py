@@ -447,10 +447,7 @@ async def put_daily_brief_config(request: Request, payload: dict):
         )
     saved = service.save_config(manager, normalized)
     if not saved:
-        return JSONResponse(
-            content={"success": False, "error": "failed to persist config"},
-            status_code=500,
-        )
+        return ApiError.dependency_unavailable("failed to persist config").to_response()
     return {"success": True, "data": service.get_config(manager)}
 
 

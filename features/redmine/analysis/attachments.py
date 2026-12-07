@@ -269,12 +269,7 @@ class AttachmentAnalysis:
             return ""
 
     def _analyze_pdf_attachment(self, path: str) -> dict[str, Any]:
-        """Parse a PDF test report (BTS/CTS/VTS). Extracts text via any
-        available library (pdfminer / PyMuPDF / pypdf), then runs the same
-        error-block + certification-rule detection as text logs.
-
-        Returns empty failures (but never raises) if no PDF backend is installed.
-        """
+        """Analyze a PDF report using the shared local document parser."""
         content = self._extract_pdf_text(path)
         error_blocks = self._extract_error_blocks(content)
         cert_detected = detect_certification_errors(content)
@@ -311,35 +306,13 @@ class AttachmentAnalysis:
 
     @staticmethod
     def _extract_pdf_text(path: str) -> str:
-        """Best-effort PDF text extraction. Returns '' if no backend available."""
-        # PyMuPDF (fitz) — fastest, best layout.
-        try:
-            import fitz  # type: ignore
+        """Use the same PDF parser and quality gate as Knowledge Space."""
+        from foundation.document_parser import PdfParseError, parse_pdf_markdown
 
-            text_parts: list[str] = []
-            with fitz.open(path) as doc:
-                for page in doc:
-                    text_parts.append(page.get_text() or "")
-            return "\n".join(text_parts)
-        except Exception:
-            pass
-        # pdfminer.
         try:
-            from pdfminer.high_level import extract_text  # type: ignore
-
-            return str(extract_text(path) or "")
-        except Exception:
-            pass
-        # pypdf / PyPDF2.
-        try:
-            try:
-                from pypdf import PdfReader  # type: ignore
-            except Exception:
-                from PyPDF2 import PdfReader  # type: ignore
-            reader = PdfReader(path)
-            return "\n".join(str(page.extract_text() or "") for page in reader.pages)
-        except Exception as exc:
-            logger.debug("[RedmineAgent] PDF text extraction unavailable for %s: %s", path, exc)
+            return parse_pdf_markdown(path)
+        except PdfParseError as exc:
+            logger.warning("[RedmineAgent] PDF text extraction failed: %s", exc)
             return ""
 
     def _analyze_docx_attachment(self, path: str) -> dict[str, Any]:

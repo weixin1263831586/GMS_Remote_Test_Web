@@ -330,10 +330,10 @@ class EnrollmentRateLimitAndEntropyTests(AgentEnrollmentPublicAccessTests):
         self.assertNotEqual(len(groups[0]), 4)
 
     def _admin_user(self):
-        from features.auth import CurrentUser
-
-        return CurrentUser(
-            id="admin-id", username="admin", role="admin", display_name=""
+        # created_by references platform_users(id) and foreign keys are
+        # enforced, so the creator must be a real stored account.
+        return auth_service.create_user(
+            "entropy-admin", "entropy-pass-123", role="admin", display_name="",
         )
 
 

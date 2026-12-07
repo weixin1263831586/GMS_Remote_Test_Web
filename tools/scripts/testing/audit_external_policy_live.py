@@ -6,13 +6,13 @@ import argparse
 import json
 import sqlite3
 from collections import Counter
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 from features.knowledge.external import web_sources
 from features.knowledge.external.web_sources import WebKnowledgeProvider
 from features.redmine import reference_recall
+from foundation.database import connect_readonly
 
 
 def audit(data_root, scratch):
@@ -30,7 +30,7 @@ def audit(data_root, scratch):
         if len(seen) >= 12:
             break
         try:
-            with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True, timeout=3)) as cn:
+            with connect_readonly(db, timeout=3) as cn:
                 rows = cn.execute(
                     "SELECT snapshot_id,issue_id FROM redmine_evidence_snapshots WHERE status='ready' ORDER BY rowid DESC LIMIT 12"
                 ).fetchall()

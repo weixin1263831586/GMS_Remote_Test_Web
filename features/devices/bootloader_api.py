@@ -16,6 +16,7 @@ from foundation.error_model import ApiError, record_internal_error
 from foundation.fastboot_workflow import FastbootPreparer
 from foundation.responses import error_response, success_response
 from foundation.security import sanitize_device_ids
+from foundation.ssh_connection import open_sftp_channel
 
 from . import runtime
 from .models import DeviceActionRequest, DeviceLockRequest, VerifiedBootState
@@ -163,7 +164,7 @@ def _run_bootloader_lock_block(
                 f"Script file not found: {local_script}", status_code=404
             )
         try:
-            with ssh.open_sftp() as sftp:
+            with open_sftp_channel(ssh) as sftp:
                 sftp.put(local_common, remote_common)
                 sftp.put(local_script, remote_script)
             runtime.ssh_manager.execute_command(

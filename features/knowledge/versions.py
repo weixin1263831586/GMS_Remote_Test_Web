@@ -5,6 +5,7 @@ import sqlite3
 import uuid
 from typing import Any
 
+from foundation.database import sqlite_transaction
 from foundation.timestamps import utc_iso
 
 
@@ -16,7 +17,7 @@ class KnowledgeVersionMixin:
     """Version snapshots for KnowledgeStore, kept separate from its core CRUD."""
 
     def init_version_db(self) -> None:
-        with self._open_connection() as conn:
+        with sqlite_transaction(self._open_connection()) as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS knowledge_doc_versions (
@@ -52,7 +53,7 @@ class KnowledgeVersionMixin:
             conn.execute('CREATE INDEX IF NOT EXISTS idx_knowledge_versions_import_hash ON knowledge_doc_versions(user_id, doc_id, original_sha256)')
 
     def list_versions(self, user_id: str, doc_id: str, limit: int = 100) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             owned = conn.execute(
                 "SELECT 1 FROM knowledge_docs WHERE user_id=? AND doc_id=?", (user_id, doc_id)
             ).fetchone()
@@ -69,7 +70,7 @@ class KnowledgeVersionMixin:
 
     def find_version(self, user_id, doc_id, space_id, revision, revision_of):
         """Resolve a historical citation only when its complete content hash matches."""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 """SELECT v.* FROM knowledge_doc_versions v JOIN knowledge_docs d ON d.doc_id=v.doc_id
                    JOIN knowledge_nodes n ON n.node_id=d.node_id
@@ -84,7 +85,7 @@ class KnowledgeVersionMixin:
         return None
 
     def original_digest(self, user_id: str, doc_id: str, attachment_id: str) -> str:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 """SELECT original_sha256 FROM knowledge_doc_versions
                    WHERE user_id=? AND doc_id=? AND original_attachment_id=?
@@ -93,7 +94,7 @@ class KnowledgeVersionMixin:
             return str(row[0] or "") if row else ""
 
     def get_version(self, user_id: str, doc_id: str, version_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             version = conn.execute(
                 """SELECT v.* FROM knowledge_doc_versions v JOIN knowledge_docs d ON d.doc_id=v.doc_id
                    JOIN knowledge_nodes n ON n.node_id=d.node_id

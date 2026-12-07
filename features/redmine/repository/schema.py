@@ -6,7 +6,9 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from foundation.timestamps import register_sqlite_time_functions, utc_iso
+from foundation.database import open_write_sqlite, sqlite_transaction
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
+from foundation.timestamps import local_clock, register_sqlite_time_functions, utc_iso
 
 from ..users import (
     DB_PATH,
@@ -16,6 +18,18 @@ from ..users import (
 
 logger = logging.getLogger(__name__)
 
+REDMINE_SCAN = register_task_kind(TaskKindContract(
+    kind="redmine_scan",
+    transitions={"running": {"done", "failed", "interrupted"}},
+    phases={
+        "running": TaskPhase.RUNNING,
+        "done": TaskPhase.SUCCEEDED,
+        "failed": TaskPhase.FAILED,
+        "interrupted": TaskPhase.FAILED,
+    },
+    terminal=frozenset({"done", "failed", "interrupted"}),
+))
+
 
 class RepositorySchemaMixin:
     _REQUIRED_TABLES = frozenset({
@@ -24,12 +38,13 @@ class RepositorySchemaMixin:
         "redmine_agent_attachments",
         "redmine_agent_references",
         "redmine_agent_issue_status_history",
+        "redmine_agent_schedule_attempts",
     })
 
     # 当前 schema 版本（PRAGMA user_version）。改动 DDL 后 +1：旧库在下一次
     # 启动时重放迁移。迁移整体在 BEGIN IMMEDIATE 写事务内完成、并在同一事务
     # 内盖章，崩溃回滚后自然重放（见 init_db）。
-    _SCHEMA_VERSION = 1
+    _SCHEMA_VERSION = 2
 
     def __init__(self, db_path: Path = DB_PATH, docs_dir: Path = DOCS_DIR):
         self.db_path = Path(db_path)
@@ -42,19 +57,8 @@ class RepositorySchemaMixin:
     def connect(self, initialize_if_missing: bool = True) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
+        conn = open_write_sqlite(self.db_path)
         register_sqlite_time_functions(conn)
-        # 与 knowledge/schema、daily_brief/repository 同规（仓库硬规则：Web/
-        # Worker/CLI 多进程并发同一库）：WAL 允许读写并行，busy_timeout 把写锁
-        # 竞争从立即 "database is locked" 变成等待重试。PRAGMA 失败只吞并发
-        # 建库窗口里的 locked/busy，磁盘/权限等真实故障照常上抛。
-        try:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=30000")
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
-                raise
         if initialize_if_missing:
             existing_tables = {
                 str(row[0])
@@ -73,7 +77,7 @@ class RepositorySchemaMixin:
     def init_db(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        with self._schema_lock, self.connect(initialize_if_missing=False) as conn:
+        with self._schema_lock, sqlite_transaction(self.connect(initialize_if_missing=False)) as conn:
             # 跨进程 schema 初始化/迁移必须持有 SQLite 写锁：Web 进程、Redmine
             # agent CLI、定时任务会并发打开同一库，进程内的 _schema_lock 覆盖
             # 不了 TOCTOU——两个进程同时读到「列缺失」再同时 ALTER TABLE 会以
@@ -115,6 +119,14 @@ class RepositorySchemaMixin:
                 )
                 """
             )
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS redmine_agent_schedule_attempts (
+                    scan_day TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL,
+                    retry_after REAL NOT NULL,
+                    claimed_run_id TEXT
+                )
+            """)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS redmine_agent_issues (
@@ -305,7 +317,7 @@ class RepositorySchemaMixin:
             VectorIndex(path).clear(namespace)
 
     def _reset_records(self) -> None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             conn.executescript(
                 """
                 DELETE FROM redmine_agent_issue_status_history;
@@ -313,6 +325,7 @@ class RepositorySchemaMixin:
                 DELETE FROM redmine_agent_attachments;
                 DELETE FROM redmine_agent_issues;
                 DELETE FROM redmine_agent_runs;
+                DELETE FROM redmine_agent_schedule_attempts;
                 """
             )
             try:
@@ -324,41 +337,87 @@ class RepositorySchemaMixin:
 
     # Runs
 
-    def create_run(self, run_id: str, mode: str, window_start: str, window_end: str, max_issues: int) -> None:
-        with self.connect() as conn:
+    def reserve_scheduled_attempt(
+        self, scan_day: str, now: float, *, retry_delay: float, max_attempts: int,
+    ) -> bool:
+        """Persist the attempt before startup so competing schedulers share its retry budget."""
+        with sqlite_transaction(self.connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """
+                INSERT INTO redmine_agent_schedule_attempts (scan_day, attempts, retry_after)
+                VALUES (?, 1, ?)
+                ON CONFLICT(scan_day) DO UPDATE SET
+                    attempts = attempts + 1, retry_after = excluded.retry_after
+                WHERE claimed_run_id IS NULL AND attempts < ? AND retry_after <= ?
+                """,
+                (scan_day, now + retry_delay, max_attempts, now),
+            )
+            return cursor.rowcount == 1
+
+    def create_run(
+        self, run_id: str, mode: str, window_start: str, window_end: str, max_issues: int,
+        *, scheduled_day: str | None = None,
+    ) -> bool:
+        started_at = utc_iso()
+        with sqlite_transaction(self.connect()) as conn:
+            if mode == "scheduled":
+                conn.execute("BEGIN IMMEDIATE")
+                cursor = conn.execute(
+                    """
+                    INSERT INTO redmine_agent_schedule_attempts (scan_day, attempts, retry_after, claimed_run_id)
+                    VALUES (?, 0, 0, ?)
+                    ON CONFLICT(scan_day) DO UPDATE SET claimed_run_id = excluded.claimed_run_id
+                    WHERE claimed_run_id IS NULL
+                    """,
+                    (scheduled_day or local_clock().date().isoformat(), run_id),
+                )
+                if cursor.rowcount != 1:
+                    return False
             conn.execute(
                 """
                 INSERT OR REPLACE INTO redmine_agent_runs
                 (run_id, status, mode, window_start, window_end, max_issues, started_at)
                 VALUES (?, 'running', ?, ?, ?, ?, ?)
                 """,
-                (run_id, mode, window_start, window_end, max_issues, utc_iso()),
+                (run_id, mode, window_start, window_end, max_issues, started_at),
             )
+            return True
 
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
         columns = ", ".join(f"{key}=?" for key in fields)
         values = [self._json_value(value) if key.endswith("_json") else value for key, value in fields.items()]
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
+            if "status" in fields:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute(
+                    "SELECT status FROM redmine_agent_runs WHERE run_id=?", (run_id,),
+                ).fetchone()
+                if current is None or not validate_transition("redmine_scan", current["status"], fields["status"]):
+                    return
             conn.execute(f"UPDATE redmine_agent_runs SET {columns} WHERE run_id=?", [*values, run_id])
 
     def mark_stale_running_runs(self) -> int:
-        with self.connect() as conn:
+        eligible = tuple(status for status in REDMINE_SCAN.transitions
+                         if validate_transition("redmine_scan", status, "interrupted"))
+        placeholders = ", ".join("?" for _ in eligible)
+        with sqlite_transaction(self.connect()) as conn:
             cursor = conn.execute(
-                """
+                f"""
                 UPDATE redmine_agent_runs
                 SET status='interrupted',
                     finished_at=?,
                     error='Process restarted before this scan finished'
-                WHERE status='running'
+                WHERE status IN ({placeholders})
                 """,
-                (utc_iso(),),
+                (utc_iso(), *eligible),
             )
             return cursor.rowcount
 
     def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_agent_runs ORDER BY instant_key(started_at) DESC LIMIT ?",
                 (max(1, min(limit, 100)),),
@@ -366,19 +425,19 @@ class RepositorySchemaMixin:
         return [self._decode_row(row) for row in rows]
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             row = conn.execute("SELECT * FROM redmine_agent_runs WHERE run_id=?", (run_id,)).fetchone()
         return self._decode_row(row) if row else None
 
     def get_latest_run(self) -> dict[str, Any] | None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             row = conn.execute(
                 "SELECT * FROM redmine_agent_runs WHERE status='done' ORDER BY instant_key(finished_at) DESC LIMIT 1"
             ).fetchone()
         return self._decode_row(row) if row else None
 
     def list_run_issues(self, run_id: str) -> list[dict[str, Any]]:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM redmine_agent_issues WHERE run_id=? ORDER BY priority_name, issue_id DESC",
                 (run_id,),

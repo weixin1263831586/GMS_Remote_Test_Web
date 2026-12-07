@@ -10,11 +10,13 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import suppress
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import Any
 
 from foundation.config import ConfigManager
+from foundation.outbound import UnsafeOutboundURL, open_outbound, resolve_outbound_target, url_hostname
+from foundation.processes import run_checked_command
 
 from .source_provider_contract import (
     CODESEARCH_MAX_HITS_PER_FILE,
@@ -48,10 +50,8 @@ def run_codesearch_process(
 ) -> subprocess.CompletedProcess | None:
     """Run a bounded CodeSearch subprocess without a shell."""
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=max(0.1, timeout), cwd=cwd,
-        )
-        return result if result.returncode == 0 else None
+        result = run_checked_command(cmd, timeout=max(0.1, timeout), cwd=cwd)
+        return result if result.code == 0 else None
     except subprocess.TimeoutExpired:
         logger.warning("代码搜索超时（%.1f秒预算）", timeout)
         return None
@@ -290,26 +290,31 @@ class CodesearchProvider:
         request.add_header("Authorization", f"Bearer {self.config.token}")
         request.add_header("Accept", "application/json")
         try:
-            with urllib.request.urlopen(
-                request, timeout=CODESEARCH_TIMEOUT_SECONDS
-            ) as response:
+            target = resolve_outbound_target(
+                url, allowed_private_hosts={url_hostname(self.config.base_url)},
+            )
+            with open_outbound(request, target, timeout=CODESEARCH_TIMEOUT_SECONDS) as response:
                 raw = response.read(MAX_BLOB_BYTES + 1)
                 if len(raw) > MAX_BLOB_BYTES:
                     raise SourceProviderError("OpenGrok 响应超过读取上限", status_code=502)
                 return raw
         except urllib.error.HTTPError as exc:
+            with closing(exc):
+                status_code = exc.code
             # 错误模型：上游 5xx/凭据失效 = 依赖故障 → 502（凭据问题
             # 管理员可修，不能让 agent 误判为“文件不存在”而放弃）；
             # 400/422 = 查询非法 → 422；404 保留 404。
-            if exc.code in (400, 422):
+            if status_code in (400, 422):
                 status = 422
-            elif exc.code == 404:
+            elif status_code == 404:
                 status = 404
             else:
                 status = 502
             raise SourceProviderError(
-                f"OpenGrok HTTP {exc.code}: {path}", status_code=status
+                f"OpenGrok HTTP {status_code}: {path}", status_code=status
             ) from exc
+        except UnsafeOutboundURL as exc:
+            raise SourceProviderError("OpenGrok 服务地址不可用", status_code=503) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             # 超时按错误模型映射 504（agents 靠状态码决定 retry vs fix）。
             timed_out = isinstance(exc, TimeoutError) or (

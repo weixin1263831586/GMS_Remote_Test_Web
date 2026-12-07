@@ -4,7 +4,6 @@ import logging
 import os
 import shutil
 import stat
-import subprocess
 import tarfile
 import tempfile
 import zipfile
@@ -17,6 +16,7 @@ from foundation.archives import (
     preflight_system_archive,
     safe_extract_member_path,
 )
+from foundation.processes import run_checked_command
 
 from .host_parser import HostLogParser
 from .models import TestReport
@@ -97,20 +97,12 @@ class ReportFileHandler:
         """
         if archive_path.lower().endswith('.rar') and shutil.which('rar'):
             _preflight_system_archive(archive_path, self.temp_dir, 'rar', timeout=300)
-            subprocess.run(
-                ['rar', 'x', '-y', archive_path, self.temp_dir + os.sep],
-                check=True,
-                capture_output=True,
-                timeout=300,
-            )
+            run_checked_command(
+                ['rar', 'x', '-y', archive_path, self.temp_dir + os.sep], timeout=300, check=True)
         elif shutil.which('7z'):
             _preflight_system_archive(archive_path, self.temp_dir, '7z', timeout=300)
-            subprocess.run(
-                ['7z', 'x', '-y', f'-o{self.temp_dir}', archive_path],
-                check=True,
-                capture_output=True,
-                timeout=300,
-            )
+            run_checked_command(
+                ['7z', 'x', '-y', f'-o{self.temp_dir}', archive_path], timeout=300, check=True)
         else:
             raise RuntimeError('7z command not found, cannot extract RAR archive')
         _enforce_post_extraction_safety(self.temp_dir)

@@ -611,7 +611,7 @@ def test_adb_state_does_not_retain_disconnected_device(monkeypatch):
 
     outputs = iter(["List of devices attached\ns1 unauthorized\n",
                     "List of devices attached\n"])
-    monkeypatch.setattr(aoa_actions.subprocess, "run", lambda *a, **k:
+    monkeypatch.setattr(aoa_actions, "run_checked_command", lambda *a, **k:
                         SimpleNamespace(stdout=next(outputs)))
     ticks = iter([0, 0, 3])
     monkeypatch.setattr(aoa_actions.time, "monotonic", lambda: next(ticks))
@@ -632,9 +632,9 @@ def test_adb_state_accepts_usb_port_with_and_without_prefix(monkeypatch):
     from worker.aoa_usb import bind_usb
 
     monkeypatch.setattr(aoa_actions.time, "sleep", lambda _: None)
-    monkeypatch.setattr(aoa_actions.subprocess, "run", lambda *a, **k: SimpleNamespace(
+    monkeypatch.setattr(aoa_actions, "run_checked_command", lambda *a, **k: SimpleNamespace(
         stdout="List of devices attached\ns1 device 1-6 product:p transport_id:9\n",
-        returncode=0))
+        code=0))
 
     with bind_usb("1-6"):
         ticks = iter([0, 1])
@@ -646,18 +646,18 @@ def test_adb_state_accepts_usb_port_with_and_without_prefix(monkeypatch):
     with bind_usb("1-6"):
         ticks = iter([0, 1])
         monkeypatch.setattr(aoa_actions.time, "monotonic", lambda: next(ticks))
-        monkeypatch.setattr(aoa_actions.subprocess, "run", lambda *a, **k: SimpleNamespace(
+        monkeypatch.setattr(aoa_actions, "run_checked_command", lambda *a, **k: SimpleNamespace(
             stdout="List of devices attached\ns1 device usb:1-6 product:p transport_id:9\n",
-            returncode=0))
+            code=0))
         result = aoa_actions._wait_adb_state("s1", 5)
     assert result["adb_recovered"] is True
 
     with bind_usb("1-6"):
         ticks = iter([0, 1])
         monkeypatch.setattr(aoa_actions.time, "monotonic", lambda: next(ticks))
-        monkeypatch.setattr(aoa_actions.subprocess, "run", lambda *a, **k: SimpleNamespace(
+        monkeypatch.setattr(aoa_actions, "run_checked_command", lambda *a, **k: SimpleNamespace(
             stdout="List of devices attached\ns1 device 2-1 product:p transport_id:9\n",
-            returncode=0))
+            code=0))
         result = aoa_actions._wait_adb_state("s1", 1)
     assert result["adb_recovered"] is False
     assert result["adb_state"] == "identity_mismatch"

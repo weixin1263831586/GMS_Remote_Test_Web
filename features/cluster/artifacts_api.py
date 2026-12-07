@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import shutil
 import uuid
@@ -11,6 +10,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+
+from foundation.private_config import atomic_binary_output
 
 from .api import _authenticate, service
 from .config import configured_max_bytes
@@ -151,24 +152,18 @@ async def upload_artifact_chunk(
     if index == int(upload["chunk_count"]) - 1:
         expected_size = int(upload["size_bytes"]) - index * int(upload["chunk_size"])
     chunk_dir = _artifact_upload_root() / upload_id / "chunks"
-    chunk_dir.mkdir(parents=True, exist_ok=True)
     destination = chunk_dir / f"{index:08d}.part"
-    temporary = chunk_dir / f".{index:08d}.{uuid.uuid4().hex}.tmp"
     digest = hashlib.sha256()
     total = 0
-    try:
-        with temporary.open("wb") as output:
-            async for block in request.stream():
-                total += len(block)
-                if total > expected_size:
-                    raise HTTPException(413, "artifact chunk is too large")
-                digest.update(block)
-                output.write(block)
+    with atomic_binary_output(destination, sync_file=False) as output:
+        async for block in request.stream():
+            total += len(block)
+            if total > expected_size:
+                raise HTTPException(413, 'artifact chunk is too large')
+            digest.update(block)
+            output.write(block)
         if total != expected_size or digest.hexdigest() != chunk_sha256:
             raise HTTPException(409, "artifact chunk checksum or size mismatch")
-        os.replace(temporary, destination)
-    finally:
-        temporary.unlink(missing_ok=True)
     with service().repository.connect() as conn:
         conn.execute("UPDATE cluster_artifact_uploads SET updated_at=? WHERE id=?",
                      (utc_now(), upload_id))
@@ -200,26 +195,18 @@ def complete_artifact_upload(
     if not all(path.is_file() for path in chunks):
         raise HTTPException(409, "artifact chunks are incomplete")
     destination_dir = _artifact_root() / job_id / upload["attempt_id"]
-    destination_dir.mkdir(parents=True, exist_ok=True)
     destination = destination_dir / upload["filename"]
-    temporary = destination_dir / f".{upload['filename']}.{upload_id}.tmp"
     digest = hashlib.sha256()
     total = 0
-    try:
-        with temporary.open("wb") as output:
-            for chunk in chunks:
-                with chunk.open("rb") as source:
-                    while block := source.read(4 * 1024 * 1024):
-                        total += len(block)
-                        digest.update(block)
-                        output.write(block)
-            output.flush()
-            os.fsync(output.fileno())
+    with atomic_binary_output(destination) as output:
+        for chunk in chunks:
+            with chunk.open('rb') as source:
+                while block := source.read(4 * 1024 * 1024):
+                    total += len(block)
+                    digest.update(block)
+                    output.write(block)
         if total != int(upload["size_bytes"]) or digest.hexdigest() != upload["sha256"]:
             raise HTTPException(409, "artifact checksum or size mismatch")
-        os.replace(temporary, destination)
-    finally:
-        temporary.unlink(missing_ok=True)
     artifact = service().repository.record_artifact({
         "job_id": job_id, "attempt_id": upload["attempt_id"],
         "worker_id": worker_id, "filename": upload["filename"],
@@ -262,25 +249,16 @@ async def upload_artifact(
         "GMS_CLUSTER_ARTIFACT_MAX_BYTES", service().config.artifact_max_bytes
     )
     destination_dir = _artifact_root() / job_id / attempt_id
-    destination_dir.mkdir(parents=True, exist_ok=True)
     destination = destination_dir / safe_name
-    temporary = destination_dir / f".{safe_name}.{uuid.uuid4().hex}.tmp"
     digest = hashlib.sha256()
     total = 0
-    try:
-        with temporary.open("wb") as output:
-            async for chunk in request.stream():
-                total += len(chunk)
-                if total > max_bytes:
-                    raise HTTPException(413, "artifact is too large")
-                digest.update(chunk)
-                output.write(chunk)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, destination)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
+    with atomic_binary_output(destination) as output:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(413, 'artifact is too large')
+            digest.update(chunk)
+            output.write(chunk)
     artifact = service().repository.record_artifact({
         "job_id": job_id,
         "attempt_id": attempt_id,

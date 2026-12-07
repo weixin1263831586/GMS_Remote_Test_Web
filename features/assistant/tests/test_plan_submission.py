@@ -93,7 +93,6 @@ async def test_old_monitor_finishing_analysis_keeps_new_run(monkeypatch):
         session["status"] = "monitoring"
 
     monkeypatch.setitem(api._agent_sessions, session["session_id"], session)
-    monkeypatch.setattr(test_runs, "get_or_create_user_state", lambda _: {"running": False})
     monkeypatch.setattr(test_runs, "_latest_report_for_client", lambda *_a, **_kw: {"timestamp": "r1"})
     monkeypatch.setattr(test_runs, "_report_failed", lambda _: True)
     monkeypatch.setattr(test_runs, "_run_failure_analysis_pipeline", finish_analysis)

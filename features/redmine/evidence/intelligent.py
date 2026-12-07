@@ -5,10 +5,10 @@ import hashlib
 import json
 import re
 import sqlite3
-from contextlib import closing
 from pathlib import Path
 
 from features.retrieval import IntelligentSource, RetrievalHit, RetrievalResult
+from foundation.database import connect_readonly
 from foundation.redaction import redact_sensitive_text
 
 from ..users import owner_redmine_root
@@ -85,8 +85,7 @@ class SnapshotCorpus:
         db = self.root / "evidence.sqlite3"
         if not db.is_file():
             raise SnapshotNotFoundError("Snapshot not found")
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
-            conn.row_factory = sqlite3.Row
+        with connect_readonly(db, timeout=3) as conn:
             conn.execute("BEGIN")
             row = conn.execute("SELECT * FROM redmine_evidence_snapshots WHERE snapshot_id=?",
                                (self.snapshot_id,)).fetchone()
@@ -163,3 +162,36 @@ class SnapshotCorpus:
 
         return IntelligentSource("redmine_snapshot", "当前账号固定工单快照：描述、历史回复及可读取附件",
                                  self.search, self.current, self.read, inventory)
+
+
+def collect_linked_issue_evidence(request, report: dict, keywords: list[str]) -> dict:
+    """Read only the current owner's retained, report-linked issue snapshot."""
+    from features.auth import require_agent_scope
+    from features.users import owner_id_from_request
+
+    issue = str(report.get("redmine_issue_id") or "")
+    if not issue.isdigit():
+        return {"entries": [], "coverage_complete": False}
+    require_agent_scope("redmine.read")(request)
+    require_agent_scope("artifacts.read_own")(request)
+    owner = owner_id_from_request(request)
+    if not owner or owner != report.get("owner_id"):
+        return {"entries": [], "coverage_complete": False}
+    db = owner_redmine_root(owner) / "evidence.sqlite3"
+    if not db.is_file():
+        return {"entries": [], "coverage_complete": False}
+    with connect_readonly(db, timeout=3) as conn:
+        row = conn.execute(
+            "SELECT snapshot_id FROM redmine_evidence_snapshots WHERE issue_id=? "
+            "ORDER BY instant_key(created_at) DESC, rowid DESC LIMIT 1", (int(issue),)
+        ).fetchone()
+    if row is None:
+        return {"entries": [], "coverage_complete": False}
+    corpus = SnapshotCorpus(owner, row["snapshot_id"])
+    result = corpus.search(" ".join(keywords[:6]), 8)
+    entries = [
+        {"source": "redmine_snapshot", "reference": hit.reference, "revision": hit.revision,
+         "snapshot_id": corpus.snapshot_id, "issue_id": issue, "offset_basis": "redacted_retained_text"}
+        for hit in result.hits if corpus.current(hit)
+    ]
+    return {"entries": entries, "coverage_complete": False}

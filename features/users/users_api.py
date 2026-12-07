@@ -18,6 +18,7 @@ from features.auth import (
 )
 from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.devices_port import host_local_device_inventory
+from foundation.error_model import ApiError
 from foundation.errors import handle_api_errors
 from foundation.responses import error_response
 from foundation.timestamps import parse_utc, utc_now
@@ -158,7 +159,7 @@ async def set_client_username(
             "display_client_id": display_client_id,
         })
     else:
-        return error_response("保存配置失败", 500)
+        return ApiError.dependency_unavailable("保存配置失败").to_response()
 
 
 @router.delete("/api/users/remove")
@@ -190,7 +191,7 @@ async def remove_configured_user(request: Request, _elevated=Depends(require_ele
                 return error_response(f"用户 {ip} 正在测试中，请等待其测试结束后再移除", 409)
 
     if not runtime.config_manager.remove_client_host(ip):
-        return error_response("保存配置失败", 500)
+        return ApiError.dependency_unavailable("保存配置失败").to_response()
 
     client_manager.client_hosts = runtime.config_manager.get_runtime_config().get("client_hosts", {})
     logger.info(f"[Remove User] removed configured user {ip}")

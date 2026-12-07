@@ -83,42 +83,20 @@ function aoaSessionModeChanged() {
         : '连续回放：整段保持 USB/HID 连接');
 }
 
-function aoaMessage(error) {
-    const detail = error?.detail || error?.error || error;
-    if (typeof detail === 'string') return detail;
-    const text = detail?.message || detail?.detail || '';
-    if (text) return String(text);
-    // 兜底返回空串：调用方回落到 "HTTP <status>"，避免渲染成无意义的 "{}"。
-    return '';
-}
-
 async function aoaApi(path, options = {}) {
-    const {timeoutMs = 0, ...fetchOptions} = options;
-    const request = {...fetchOptions, headers: {...(fetchOptions.headers || {})}};
+    const request = {...options, headers: {...(options.headers || {})}};
     if (request.body && typeof request.body !== 'string') {
         request.headers['Content-Type'] = 'application/json';
         request.body = JSON.stringify(request.body);
     }
-    const controller = timeoutMs ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    if (controller) request.signal = controller.signal;
     try {
-        const response = await fetch(path, request);
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok || payload.success === false) {
-            const error = new Error(aoaMessage(payload) || `HTTP ${response.status}`);
-            error.status = response.status;
-            // 结构化失败标记（如 calibration_app_missing）随错误对象透传，
-            // 调用方据此给出可执行的引导而不是裸错误文案。
-            const detail = payload.detail || payload.error || {};
-            for (const key of ['calibration_app_missing', 'reconcile_required']) {
-                if (detail && typeof detail === 'object' && detail[key]) error[key] = true;
-            }
-            throw error;
-        }
+        const payload = await window.GmsApi.requestJson(path, request);
         return payload.data || payload;
-    } finally {
-        if (timer !== null) clearTimeout(timer);
+    } catch (error) {
+        for (const key of ['calibration_app_missing', 'reconcile_required']) {
+            if (error.details?.[key]) error[key] = true;
+        }
+        throw error;
     }
 }
 
@@ -927,7 +905,7 @@ async function aoaViewToggle(show) {
     aoaEl('devices-list-tab')?.setAttribute('aria-selected', String(!visible));
     aoaEl('aoa-tab')?.setAttribute('aria-selected', String(visible));
     // 页签状态随 F5 刷新恢复（页面初始化经 runPageInitializers 读取）。
-    try { sessionStorage.setItem('gms_devices_view', visible ? 'aoa' : 'list'); } catch (_error) {}
+    try { window.gmsPrivateSessionStorage.setItem('gms_devices_view', visible ? 'aoa' : 'list'); } catch (_error) {}
     if (visible) {
         await aoaLoadPanel();
         // 只读联动：刷新下拉与画面状态，不自动发起投屏（变更请求仅跟随
@@ -945,7 +923,7 @@ async function aoaViewToggle(show) {
             aoaSyncLiveButton();
         }
         if (typeof currentPage === 'undefined' || currentPage === 'devices') {
-            if (typeof loadDevicesManagement === 'function') loadDevicesManagement();
+            if (typeof loadDevicesManagement === 'function') await loadDevicesManagement();
         }
     }
 }

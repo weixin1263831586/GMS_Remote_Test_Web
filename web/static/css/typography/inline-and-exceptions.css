@@ -45,10 +45,7 @@ html[data-ui-type-root="devices"] h2 { font-size: var(--ui-type-size-section); }
 html[data-ui-type-root="devices"] h3 { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="devices"] .port-meta { font-size: var(--ui-type-size-small); }
 html[data-ui-type-root="devices"] .compact { font-size: var(--ui-type-size-small); }
-html[data-ui-type-root="devices"] .terminal,
 html[data-ui-type-root="devices"] .history-output { font: var(--ui-type-size-small)/1.45 var(--ui-type-font-mono); }
-html[data-ui-type-root="devices"] .terminal .xterm-helpers,
-
 html[data-ui-type-root="devices"] .history-column label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="devices"] #binding-form label { font-size: var(--ui-type-size-body); }
 html[data-ui-type-root="devices"] .input-row input { font-family: var(--ui-type-font-mono); }

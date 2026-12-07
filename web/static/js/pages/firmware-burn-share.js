@@ -77,32 +77,14 @@ function closeFirmwareShareModal() {
     ModalManager.close('firmware-share-modal');
 }
 
-async function firmwareShareApi(path, options = {}, elevationRetried = false) {
-    const response = await fetch(path, {
+async function firmwareShareApi(path, options = {}) {
+    return window.GmsApi.requestJson(path, {
+        page: 'devices',
         credentials: 'same-origin',
         headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+        elevation: '管理远端固件分享',
         ...options,
     });
-    const data = await response.json().catch(() => ({}));
-    const detail = data?.detail;
-    if (
-        response.status === 403
-        && !elevationRetried
-        && detail
-        && typeof detail === 'object'
-        && detail.elevation_required
-    ) {
-        const granted = await requestElevatedAccess('管理远端固件分享');
-        if (granted) return firmwareShareApi(path, options, true);
-    }
-    if (!response.ok || data.success === false) {
-        throw new Error(
-            data.error
-            || (typeof detail === 'object' ? detail.message : detail)
-            || `HTTP ${response.status}`
-        );
-    }
-    return data;
 }
 
 // ---- 远端固件主机密码：仅内存缓存（不进 sessionStorage，
@@ -169,66 +151,31 @@ async function firmwareShareApiWithAuth(path, body, host) {
         method: 'POST',
         body: JSON.stringify({ ...body, ...(password ? { password } : {}) }),
     });
-    const send = async (password, elevationRetried = false) => {
-        const response = await fetch(path, {
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            ...buildOptions(password),
-        });
-        const data = await response.json().catch(() => ({}));
-        const detail = data?.detail;
-        if (
-            response.status === 403
-            && !elevationRetried
-            && detail
-            && typeof detail === 'object'
-            && detail.elevation_required
-        ) {
-            const granted = await requestElevatedAccess('访问远端固件主机');
-            if (granted) return send(password, true);
-        }
-        return {response, data};
-    };
-    const cached = getShareFirmwarePassword(host);
-    const initial = await send(cached);
-    const response = initial.response;
-    const data = initial.data;
-
-    // 401 才是认证失败，弹框让用户输入密码重试。
-    // 路径错误仍是 400；连接、超时和权限失败分别是 502/504/403，不再当成缺密码。
-    const isAuthOrConnectionError = response.status === 401;
-    if (isAuthOrConnectionError) {
-        const message = data.error || '连接远端固件主机失败，请输入 SSH 登录密码重试';
-        const password = await promptFirmwareSharePassword(host, message);
-        if (!password) {
-            throw new Error(message);
-        }
+    const send = password => window.GmsApi.requestJson(path, {
+        page: 'devices',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        elevation: '访问远端固件主机',
+        preserveUnauthorizedMessage: true,
+        ...buildOptions(password),
+    });
+    try {
+        return await send(getShareFirmwarePassword(host));
+    } catch (error) {
+        // 只有远端认证失败才重新请求密码；其他错误保留公共结构化契约。
+        if (error.status !== 401) throw error;
+        const password = await promptFirmwareSharePassword(host,
+            error.message || '连接远端固件主机失败，请输入 SSH 登录密码重试');
+        window.GmsApi.requireActiveRequest();
+        if (!password) throw error;
         setShareFirmwarePassword(host, password);
-        const retried = await send(password);
-        const retry = retried.response;
-        const retryData = retried.data;
-        if (!retry.ok || retryData.success === false) {
-            // 密码错误也清除缓存，避免反复用错密码
-            if (retry.status === 401) setShareFirmwarePassword(host, '');
-            const retryDetail = retryData?.detail;
-            throw new Error(
-                retryData.error
-                || (typeof retryDetail === 'object'
-                    ? retryDetail.message : retryDetail)
-                || `HTTP ${retry.status}`
-            );
+        try {
+            return await send(password);
+        } catch (retryError) {
+            if (retryError.status === 401) setShareFirmwarePassword(host, '');
+            throw retryError;
         }
-        return retryData;
     }
-    if (!response.ok || data.success === false) {
-        const detail = data?.detail;
-        throw new Error(
-            data.error
-            || (typeof detail === 'object' ? detail.message : detail)
-            || `HTTP ${response.status}`
-        );
-    }
-    return data;
 }
 
 function firmwareShareRemoteText(record) {

@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from foundation.task_lifecycle import TaskKindContract, TaskPhase, register_task_kind, validate_transition
 from foundation.timestamps import utc_iso_precise as utc_now_iso
 
 
@@ -76,14 +77,55 @@ _RUN_FORWARD_TRANSITIONS = {
 
 
 def validate_run_transition(from_status: str, to_status: str) -> None:
-    if from_status == to_status:
-        return
-    if from_status in TERMINAL_STATUSES:
-        raise ValueError(f"terminal automation run cannot transition: {from_status} -> {to_status}")
-    allowed = set(_RUN_FORWARD_TRANSITIONS.get(from_status, set()))
-    allowed.update({RUN_STATUS_CANCELLED, RUN_STATUS_FAILED})
-    if to_status not in allowed:
+    if not validate_transition("automation_run", from_status, to_status):
         raise ValueError(f"invalid automation run transition: {from_status} -> {to_status}")
+
+
+# Registered after the forward table and terminal set it mirrors: the run kind
+# keeps cancel/fail as allowed anywhere, so its cancellable set is the
+# non-terminal statuses rather than a hand-written list.
+AUTOMATION_RUN = register_task_kind(TaskKindContract(
+    kind="automation_run",
+    idempotent_updates=True,
+    transitions=_RUN_FORWARD_TRANSITIONS,
+    phases={
+        RUN_STATUS_QUEUED: TaskPhase.QUEUED,
+        RUN_STATUS_JENKINS_QUEUED: TaskPhase.QUEUED,
+        RUN_STATUS_ARTIFACT_FETCHING: TaskPhase.RUNNING,
+        RUN_STATUS_JENKINS_BUILDING: TaskPhase.RUNNING,
+        RUN_STATUS_ARTIFACT_READY: TaskPhase.RUNNING,
+        RUN_STATUS_WAITING_DEVICE: TaskPhase.QUEUED,
+        RUN_STATUS_DEVICE_LOCKED: TaskPhase.RUNNING,
+        RUN_STATUS_FLASHING: TaskPhase.RUNNING,
+        RUN_STATUS_FLASH_COMPLETED: TaskPhase.RUNNING,
+        RUN_STATUS_POST_FLASH_VERIFYING: TaskPhase.RUNNING,
+        RUN_STATUS_FLASH_VERIFIED: TaskPhase.RUNNING,
+        RUN_STATUS_AOA_RECOVERING: TaskPhase.RUNNING,
+        RUN_STATUS_TESTING: TaskPhase.RUNNING,
+        RUN_STATUS_TEST_RUNNING: TaskPhase.RUNNING,
+        RUN_STATUS_REPORT_COLLECTING: TaskPhase.RUNNING,
+        RUN_STATUS_ANALYZING: TaskPhase.RUNNING,
+        RUN_STATUS_REPORTING: TaskPhase.RUNNING,
+        RUN_STATUS_COMPLETED: TaskPhase.SUCCEEDED,
+        RUN_STATUS_CANCELLED: TaskPhase.CANCELLED,
+        RUN_STATUS_FAILED: TaskPhase.FAILED,
+        RUN_STATUS_JENKINS_FAILED: TaskPhase.FAILED,
+        RUN_STATUS_ARTIFACT_MISSING: TaskPhase.FAILED,
+        RUN_STATUS_FLASH_FAILED: TaskPhase.FAILED,
+        RUN_STATUS_AOA_FAILED: TaskPhase.FAILED,
+        RUN_STATUS_TEST_FAILED: TaskPhase.FAILED,
+        RUN_STATUS_ANALYSIS_FAILED: TaskPhase.FAILED,
+        RUN_STATUS_REPORTING_FAILED: TaskPhase.FAILED,
+    },
+    terminal=frozenset(TERMINAL_STATUSES),
+    # A run can fail or be cancelled from any stage, so those two are global
+    # targets of the forward table rather than rows repeated per status.
+    global_targets=frozenset({RUN_STATUS_CANCELLED, RUN_STATUS_FAILED}),
+    # A run's stages hold Jenkins, device and flash resources, so a restarted
+    # process resumes from the recorded stage instead of re-running the run.
+    resumable=frozenset(set(_RUN_FORWARD_TRANSITIONS) - TERMINAL_STATUSES),
+    cancellable=frozenset(set(_RUN_FORWARD_TRANSITIONS) - TERMINAL_STATUSES),
+))
 
 
 def normalize_devices(devices: list[Any]) -> list[dict[str, Any]]:

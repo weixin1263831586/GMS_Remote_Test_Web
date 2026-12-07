@@ -16,7 +16,7 @@ from fastapi import HTTPException
 
 from features.assistant.tools import AgentTool, registry
 from features.auth import require_authenticated_user
-from features.devices import device_lock_manager, device_manager, get_or_create_user_state
+from features.devices import device_lock_manager, device_manager
 from features.redmine import (
     bounded_stale_days,
     display_names_from_mapping,
@@ -24,6 +24,8 @@ from features.redmine import (
     name_keys,
     norm_name,
 )
+from features.test_execution import read_test_status
+from features.users import owner_id_from_request
 from foundation.config import config_manager
 from foundation.redaction import redact_sensitive_text
 from foundation.timestamps import local_calendar_date
@@ -527,22 +529,22 @@ class ActionExecutor:
         )
 
     async def _query_test_status(self, session, request, params) -> ToolResult:
-        client_id = session.get("client_id", "")
-        user_state = get_or_create_user_state(client_id)
-        running = user_state.get("running", False)
-        devices = user_state.get("devices", [])
-        logs = user_state.get("logs", [])
-        tail = [str(item)[-120:] for item in list(logs)[-5:]]
+        owner_id = owner_id_from_request(request)
+        status = await asyncio.to_thread(read_test_status, owner_id, limit=5, tail=True)
+        running = status["running"]
+        devices = status["devices"]
+        log_count = status["log_count"]
+        tail = [str(item["msg"])[-120:] for item in status["logs"]]
 
         text = (
             f"测试状态：{'🔴 运行中' if running else '⚪ 未运行'}\n"
             f"占用设备：{', '.join(devices) or '无'}\n"
-            f"日志条数：{len(logs)}\n"
+            f"日志条数：{log_count}\n"
             + ("\n最近日志：\n" + "\n".join(f"- {line}" for line in tail) if tail else "")
         )
         return ToolResult(
             success=True, tool_name="test_status",
-            data={"running": running, "devices": devices, "log_count": len(logs)},
+            data={"running": running, "devices": devices, "log_count": log_count},
             formatted_text=text, kind="status", page="test",
             quick_actions=[
                 {"label": "查看测试界面", "page": "test"},
@@ -803,8 +805,6 @@ class ActionExecutor:
 
     async def _query_gerrit_dashboard_config(self, session, request, params) -> ToolResult:
         from features.gerrit import gerrit_config_manager
-        from features.users import owner_id_from_request
-
         cfg = gerrit_config_manager.for_owner(
             owner_id_from_request(request)
         ).get_gerrit_dashboard_config()
@@ -940,8 +940,6 @@ class ActionExecutor:
             load_redmine_user_map_for_owner,
             resolve_owner_names,
         )
-        from features.users import owner_id_from_request
-
         redmine_service = get_redmine_service_for_request(request)
         owner_config = get_redmine_config_for_request(request)
 

@@ -48,6 +48,7 @@ from features.retrieval import (
     summarize_evidence,
 )
 from foundation.redaction import redact_sensitive_data
+from foundation.tasks import cancel_keyed_task, finish_keyed_task, start_keyed_task
 
 
 MAX_ROUNDS = 8
@@ -228,7 +229,17 @@ async def start_project_turn(session: dict, request, req) -> bool:
     session["status"] = "thinking"
     session["agent_backend"] = {"mode": "kkagent", "state": "connecting"}
 
+    started = False
+
+    def restore_status():
+        if session.get("status") == "thinking":
+            session["status"] = ("planning" if session.get("pending_plan") else
+                                 prior_status if prior_status in {"running", "monitoring"} and session.get("active_run") else "idle")
+        _persist_transcript(session)
+
     async def run():
+        nonlocal started
+        started = True
         try:
             message = req.message or ""
             handled = not (is_partner_policy_question(message) or is_policy_comparison(message)) and await run_knowledge_turn(
@@ -247,22 +258,20 @@ async def start_project_turn(session: dict, request, req) -> bool:
             session["agent_backend"] = {"mode": "kkagent", "state": "failed", "detail": "Agent 处理失败"}
             _append_message(session, "assistant", "Agent 本轮处理失败，请重试；未提交新的执行计划。")
         finally:
-            if _project_tasks.get(sid) is asyncio.current_task():
-                _project_tasks.pop(sid, None)
-            if session.get("status") == "thinking":
-                session["status"] = ("planning" if session.get("pending_plan") else
-                                     prior_status if prior_status in {"running", "monitoring"} and session.get("active_run") else "idle")
-            _persist_transcript(session)
+            finish_keyed_task(_project_tasks, sid, asyncio.current_task())
+            restore_status()
 
-    _project_tasks[sid] = asyncio.create_task(run())
+    def before_start_cancelled(done):
+        if not started and done.cancelled() and sid not in _project_tasks:
+            restore_status()
+
+    start_keyed_task(_project_tasks, sid, run(), on_done=before_start_cancelled)
     return True
 
 
 def cancel_project_turn(session_id: str) -> None:
     recovery.discard(session_id)
-    task = _project_tasks.get(session_id)
-    if task and not task.done():
-        task.cancel()
+    cancel_keyed_task(_project_tasks, session_id, detach=False)
 
 
 def _make_workflow(

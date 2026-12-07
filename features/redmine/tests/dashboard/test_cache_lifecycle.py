@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from features.redmine import client as client_module
-from features.redmine.api import _check_ttl_cache, _update_ttl_cache
+from features.redmine.api import _TTL_CACHE_MAX_ENTRIES, _load_stats
+from features.redmine.dashboard import MAX_CACHE_TTL_SECONDS
+from foundation.cache import TTLCache
 
 
 @pytest.fixture(autouse=True)
@@ -19,31 +21,32 @@ def clear_assignee_caches():
     client_module.clear_historical_trend_cache()
 
 
-def test_each_owner_retains_its_own_ttl_and_returned_values_are_isolated():
-    cache = {}
-    data = {'rows': [{'count': 1}]}
-    _update_ttl_cache(cache, 'long', 1000, data, ttl=3600)
-    data['rows'][0]['count'] = 99
-    _update_ttl_cache(cache, 'short', 1002, {}, ttl=1)
-    result = _check_ttl_cache(cache, 'long', 3600, 1003)
-    assert result == {'rows': [{'count': 1}]}
-    result['rows'][0]['count'] = 77
-    assert _check_ttl_cache(cache, 'long', 3600, 1003)['rows'][0]['count'] == 1
-    assert _check_ttl_cache(cache, 'short', 1, 1003) is None
-    _update_ttl_cache(cache, 'disabled', 1004, {}, ttl=0)
-    assert 'disabled' not in cache
-    assert 'short' not in cache
-    assert 'long' in cache
-    assert _check_ttl_cache(cache, 'long', 1, 1004) is None
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr('foundation.cache.time.monotonic', lambda: now[0])
+    return now
 
 
-def test_stats_cache_capacity_keeps_newest_entries():
-    cache = {}
-    for index in range(300):
-        _update_ttl_cache(cache, str(index), index, {}, ttl=3600)
-    assert len(cache) == 256
-    assert '0' not in cache
-    assert '299' in cache
+def test_each_owner_retains_its_own_ttl_and_returned_values_are_isolated(clock):
+    cache = TTLCache(MAX_CACHE_TTL_SECONDS, max_entries=_TTL_CACHE_MAX_ENTRIES)
+
+    async def load():
+        return {"success": True, "data": {"rows": [{"count": 1}]}}
+
+    async def scenario():
+        result = await _load_stats(cache, "long", 3600, False, load)
+        result["data"]["rows"][0]["count"] = 99
+        clock[0] = 1002
+        await _load_stats(cache, "short", 1, False, load)
+        clock[0] = 1003
+        assert "short" not in cache
+        hit = await _load_stats(cache, "long", 3600, False, load)
+        assert hit["data"] == {"rows": [{"count": 1}], "cache_hit": True}
+        assert cache.get("long", max_age_seconds=1) is None
+        assert "cache_hit" not in (await _load_stats(cache, "long", 3600, True, load))["data"]
+
+    asyncio.run(scenario())
 
 
 def fake_client(owner='review'):

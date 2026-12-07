@@ -49,7 +49,7 @@
     function bumpGeneration() {
         state.generation += 1;
         if (state.reconnectTimer) {
-            clearTimeout(state.reconnectTimer);
+            window.gmsCancelSocketReconnect(state.reconnectTimer);
             state.reconnectTimer = null;
         }
     }
@@ -62,7 +62,7 @@
     function releaseServerStream(target) {
         if (!target) return;
         const generation = state.generation;
-        fetch(
+        window.GmsApi.requestRaw(
             `/api/devices/aoa/record/stream/${encodeURIComponent(target.serial)}/stop`,
             {method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({worker_id: target.workerId, generation})}
@@ -231,22 +231,18 @@
         const canvas = el('aoa-screen-canvas');
         if (canvas) canvas.hidden = true;
         stopScreenshotPolling();
-        if (typeof window.aoaRefreshScreen !== 'function') return;
-        window.aoaRefreshScreen();
-        // 不依赖 state.active：实时流启动失败的回退路径里 active 已复位，
-        // 但画面仍需轮询（stop() 统一负责停止）。
-        state.pollTimer = setInterval(() => {
-            if (typeof window.aoaRefreshScreen !== 'function') return;
-            window.aoaRefreshScreen();
-        }, 1200);
+        state.pollTimer = window.gmsStartPolling(signal => window.aoaRefreshScreen?.({signal}), {
+            interval: 1200, immediate: true,
+        });
     }
 
     function stopScreenshotPolling() {
-        if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+        state.pollTimer?.stop();
+        state.pollTimer = null;
     }
 
     function handleStreamFailure(message) {
-        if (!state.active || state.failing) return;
+        if (!window.gmsSocketSessionActive() || !state.active || state.failing) return;
         state.failing = true;   // onerror/onclose 可能双触发，只走一次
         teardownStream();
         // 失败诊断（审核要求）：E2E 失败时需要能对出启动状态、代次与帧
@@ -267,7 +263,7 @@
             // 代次防护（审核 P1）：回调触发时若用户已停止/切换设备
             // （generation 变化），立即丢弃，不得覆盖新会话。
             const generation = state.generation;
-            state.reconnectTimer = setTimeout(() => {
+            state.reconnectTimer = window.gmsScheduleSocketReconnect(() => {
                 state.reconnectTimer = null;
                 if (state.generation !== generation || !state.active || state.ws) return;
                 state.failing = false;
@@ -329,7 +325,7 @@
         setStatus('正在建立实时投屏…');
         let hello;
         try {
-            const response = await fetch(
+            const response = await window.GmsApi.requestRaw(
                 `/api/devices/aoa/record/stream/${encodeURIComponent(serial)}/start`,
                 {method: 'POST', headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({worker_id: workerId})});
@@ -379,9 +375,9 @@
             if (!socketAlive()) return;
             handleStreamFailure('实时流连接失败，已回退截图模式');
         };
-        socket.onclose = () => {
+        socket.onclose = event => {
             // 过期会话的 close（stop/切换/重连替换）不触发失败处理。
-            if (socketAlive() && !state.stopWs) handleStreamFailure('实时流已断开，已回退截图模式');
+            if (window.gmsSocketCanReconnect(event.code) && socketAlive() && !state.stopWs) handleStreamFailure('实时流已断开，已回退截图模式');
         };
         socket.onopen = () => {
             if (!socketAlive()) { try { socket.close(); } catch (_) { /* closing */ } return; }

@@ -1,4 +1,20 @@
 // Automation page state chunk; loaded by page.html in dependency order.
+const atsReads = window.gmsCreateRequestScope();
+
+async function withAtsRead(key, parentSignal, operation) {
+    const signal = atsReads.begin(key, parentSignal);
+    try {
+        signal.throwIfAborted();
+        const value = await operation(signal);
+        return signal.aborted ? false : value;
+    } catch (error) {
+        if (!signal.aborted) throw error;
+        return false;
+    } finally {
+        atsReads.finish(key, signal);
+    }
+}
+
 const AUTOMATION_WORKFLOW_STORAGE_KEY = 'gms_automation_workflow_pane';
 const AUTOMATION_STATUS_STORAGE_KEY = 'gms_automation_status_filter';
 const AUTOMATION_WORKFLOW_PANES = new Set(['create', 'runs', 'plans', 'build', 'events', 'ops']);
@@ -25,9 +41,11 @@ let buildPasswordCache = {};
 let testSuites = [];
 let connectedDevices = [];
 let selectedBuildJobId = '';
-let activeWorkflowPane = restoreAutomationViewValue(
+// tab-boot.js resolved the same URL/storage precedence on the parsed header;
+// keep the expression as the fallback when that script did not run.
+let activeWorkflowPane = window.__automationInitialPane || (window.gmsForceFirstTab ? 'runs' : restoreAutomationViewValue(
     'tab', AUTOMATION_WORKFLOW_STORAGE_KEY, AUTOMATION_WORKFLOW_PANES, 'runs'
-);
+));
 if (activeWorkflowPane === 'events') activeWorkflowPane = 'runs';
 let toastTimer = null;
 let atsWorkspaceContext = {};
@@ -49,9 +67,7 @@ let lastPreflightData = null;
 let atsTestPlans = [];
 let atsPlanDraft = [];
 let atsEditingPlan = null;
-let atsPlanRequest = 0;
 let atsPreparationOrder = [];
-let atsHistoryRequest = 0;
 const atsHistoryViews = {};
 for (const view of ['runs']) {
     let stored = {};

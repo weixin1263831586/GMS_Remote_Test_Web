@@ -20,14 +20,15 @@ from features.apk.service import (
     _get_apk_upload_lock,
     _read_manifest_xml,
     _score_apk_symbol_candidate,
+    can_start_apk_analysis,
     cleanup_files,
     create_apk_task,
     get_apk_task,
     normalize_apk_filename,
     normalize_apk_task_id,
-    persist_apk_task_locked,
     run_jadx_analysis,
     safe_join,
+    transition_apk_task_locked,
 )
 from features.auth import require_agent_scope, require_authenticated_user
 from features.users import owner_id_from_request
@@ -237,18 +238,12 @@ async def analyze_apk(task_id: str, request: Request):
                 "progress": current.get("progress", 100),
                 "already_completed": True,
             })
-        if status not in ("uploaded", "error"):
+        if not can_start_apk_analysis(status):
             return ApiResponse.error(
                 f"Current status {status} does not allow starting analysis",
                 status_code=400,
             )
-        current.update({
-            "status": "analyzing",
-            "progress": 5,
-            "output_dir": output_dir,
-            "error": None,
-        })
-        persist_apk_task_locked(task_id)
+        transition_apk_task_locked(task_id, 'analyzing', progress=5, output_dir=output_dir, error=None)
 
     task = asyncio.create_task(run_jadx_analysis(task_id, apk_path, output_dir))
     runtime.global_state.background_tasks.add(task)

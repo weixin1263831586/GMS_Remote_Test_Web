@@ -384,10 +384,10 @@ def capture_knowledge(page) -> None:
     page.locator('#kb-tree [data-click="kbOpenDoc"][data-a0="guide-doc"]').wait_for()
     page.locator('#kb-tree [data-click="kbOpenDoc"][data-a0="guide-doc"]').click()
     page.wait_for_function("document.querySelector('#kb-doc-title').value.includes('CTS')")
-    page.locator('#page-notes [data-kb-info-toggle]').wait_for(state='visible')
+    page.locator('#page-notes [data-kb-more-trigger]').wait_for(state='visible')
     annotate(page, [
         ('1', '#kb-space-list'), ('2', '#kb-search-input'),
-        ('3', '#kb-editor'), ('4', '#page-notes [data-kb-info-toggle]'),
+        ('3', '#kb-editor'), ('4', '#page-notes [data-kb-more-trigger]'),
     ])
     capture(page, 'knowledge-space.png')
     clear_annotations(page)
@@ -467,8 +467,8 @@ def capture_cluster(page) -> None:
     )
     child.evaluate("""
         () => {
-          const originalFetch = window.fetch.bind(window);
-          window.fetch = (input, init) => String(input).includes('/api/cluster/')
+          const originalFetch = window.GmsApi.requestRaw;
+          window.GmsApi.requestRaw = (input, init) => String(input).includes('/api/cluster/')
             ? new Promise(() => {}) : originalFetch(input, init);
           document.querySelector('#refresh').click();
         }
@@ -571,7 +571,7 @@ def capture_ats(page) -> None:
     clear_annotations(page)
     page.evaluate("switchPage('automation', null)")
     frame = page.frame_locator('#automation-frame')
-    frame.locator('body[data-automation-ready="true"]').wait_for()
+    frame.locator('html[data-initial-data-state="settled"]').wait_for()
     frame.locator('[data-workflow="create"]').click()
     frame.locator('#automation-flash-mode').select_option('build')
     frame.locator('#task-wizard-next').click()

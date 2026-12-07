@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from features.devices.manager import _blocked_adb_from_ps, has_blocked_adb_process
+from foundation.command_result import CommandResult
 
 
 def _ps(*rows: str) -> str:
@@ -52,20 +52,16 @@ class BlockedAdbFromPsTests(unittest.TestCase):
         self.assertFalse(_blocked_adb_from_ps(output))
 
     def test_has_blocked_adb_process_reads_ps(self):
-        healthy = SimpleNamespace(
-            stdout=_ps("S 11568 adb track-devices --proto-text"),
-            stderr="",
-            returncode=0,
-        )
-        with patch("features.devices.manager.subprocess.run", return_value=healthy):
+        healthy = CommandResult(stdout=_ps('S 11568 adb track-devices --proto-text'))
+        with patch('features.devices.manager.run_local_command', return_value=healthy):
             self.assertFalse(has_blocked_adb_process())
 
-        blocked = SimpleNamespace(stdout=_ps("D 120 adb devices"), stderr="", returncode=0)
-        with patch("features.devices.manager.subprocess.run", return_value=blocked):
+        blocked = CommandResult(stdout=_ps('D 120 adb devices'))
+        with patch('features.devices.manager.run_local_command', return_value=blocked):
             self.assertTrue(has_blocked_adb_process())
 
     def test_ps_failure_degrades_to_healthy(self):
-        with patch("features.devices.manager.subprocess.run", side_effect=OSError):
+        with patch('features.devices.manager.run_local_command', return_value=CommandResult(code=-1)):
             self.assertFalse(has_blocked_adb_process())
 
 

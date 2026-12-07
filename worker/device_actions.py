@@ -9,7 +9,6 @@ import logging
 import os
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import threading
@@ -19,11 +18,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from foundation.cache import TTLCache
+from foundation.command_result import CommandResult
 from foundation.device_action_spec import WAKE_SCREEN_SHELL_COMMAND, wake_screen_result
 from foundation.fastboot_workflow import FastbootPreparer, subprocess_runner, vendor_partition
 from foundation.host_metrics import collect_host_metrics
 from foundation.native_tools import resolve_native_tool
+from foundation.processes import run_checked_command, run_local_command, run_local_stream, start_detached_process
 from foundation.security import has_control_chars, quote_device_shell_arg
+from foundation.tasks import run_periodic_sync
 from foundation.transport_contract import execute_external_transport
 
 from .adb_suppression import adb_daemon_suppressed as _adb_daemon_suppressed
@@ -38,17 +41,7 @@ def _run(
     timeout: int = 10,
     env: dict[str, str] | None = None,
 ) -> str:
-    try:
-        return subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-            env=env,
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
+    return run_local_command(argv, timeout=timeout, env=env).stdout
 
 
 def _adb_environment(adb_server_socket: str | None) -> dict[str, str] | None:
@@ -69,18 +62,7 @@ def _adb_transport_alive(serial: str, adb_env: dict[str, str] | None = None) -> 
     server 缓存，无法识别这种半死传输，必须做一次真实往返；
     ``shell true`` 是最轻的探测，正常设备毫秒级返回，超时 2s 封顶。
     """
-    try:
-        completed = subprocess.run(
-            ["adb", "-s", serial, "shell", "true"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
-            env=adb_env,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return completed.returncode == 0
+    return run_local_command(["adb", "-s", serial, "shell", "true"], timeout=2, env=adb_env).ok
 
 
 def _adb_reconnect(serial: str) -> bool:
@@ -93,17 +75,7 @@ def _adb_reconnect(serial: str) -> bool:
     设备无副作用。是否调用、频率与次数由 firmware_recovery.wait_for_boot
     限流（非就绪满 30s 首踢，间隔 45s，最多 3 次）。
     """
-    try:
-        completed = subprocess.run(
-            ["adb", "-s", serial, "reconnect"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return completed.returncode == 0
+    return run_local_command(["adb", "-s", serial, "reconnect"], timeout=5).ok
 
 
 def _post_flash_boot_kick() -> Callable[[str], bool] | None:
@@ -120,8 +92,11 @@ def _post_flash_boot_kick() -> Callable[[str], bool] | None:
 #   next_refresh_at（错峰，避免 cache stampede 同时过期）；
 # - heartbeat/probe_devices 只读缓存快照，永远不做同步 ADB 往返；
 #   缓存未就绪时对应字段为空，最坏情况是详情晚到一轮 heartbeat。
-_DEVICE_DETAILS_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 _DEVICE_DETAILS_TTL_SECONDS = 60.0
+_DeviceDetailsKey = tuple[str | None, str]
+_DEVICE_DETAILS_CACHE = TTLCache[_DeviceDetailsKey, dict[str, Any]](
+    _DEVICE_DETAILS_TTL_SECONDS, max_entries=1024, retain_expired=True,
+)
 _DEVICE_DETAILS_ENRICH_CONCURRENCY = 4
 # 设备从清单消失后超过该时长即从缓存/刷新计划中淘汰：
 # 不淘汰会让后台线程对大量历史 serial 持续做无效 ADB 探测
@@ -129,11 +104,10 @@ _DEVICE_DETAILS_ENRICH_CONCURRENCY = 4
 _DEVICE_DETAILS_EVICTION_SECONDS = 180.0
 _ENRICH_MIN_INTERVAL_SECONDS = 15.0
 _details_enrich_lock = threading.Lock()
-_details_refresh_at: dict[str, float] = {}
-_details_last_seen_at: dict[str, float] = {}
+_details_refresh_at: dict[_DeviceDetailsKey, float] = {}
+_details_last_seen_at: dict[_DeviceDetailsKey, float] = {}
 _details_enrich_thread: threading.Thread | None = None
 _details_enrich_stop = threading.Event()
-_adb_socket_for_enrich: list[str | None] = [None]
 
 
 def _probe_device_details_uncached(
@@ -192,50 +166,46 @@ def _enrich_details_worker() -> None:
     """后台刷新详情：有界并发（4）+ 每台独立错峰刷新周期 + stale 淘汰。"""
     from concurrent.futures import ThreadPoolExecutor
 
-    while not _details_enrich_stop.is_set():
+    def tick() -> float:
         if _adb_daemon_suppressed():
             # AOA 会话期不跑 adb 详情探测（守护进程被抑制，见
             # adb_suppression）；缓存保持原值，会话结束自动恢复刷新。
-            _details_enrich_stop.wait(2.0)
-            continue
+            return 2.0
         now = time.monotonic()
-        # 淘汰长期未出现在 probe_devices 清单中的设备。
-        for serial in [
-            serial for serial, last_seen in list(_details_last_seen_at.items())
-            if now - last_seen > _DEVICE_DETAILS_EVICTION_SECONDS
-        ]:
-            _DEVICE_DETAILS_CACHE.pop(serial, None)
-            _details_refresh_at.pop(serial, None)
-            _details_last_seen_at.pop(serial, None)
-        due = [
-            serial
-            for serial, (_, _) in list(_DEVICE_DETAILS_CACHE.items())
-            if _details_refresh_at.get(serial, 0.0) <= now
-        ]
+        # 探测调度跟随当前设备清单，缓存只持有探测结果。
+        with _details_enrich_lock:
+            expired = [
+                key for key, last_seen in _details_last_seen_at.items()
+                if now - last_seen > _DEVICE_DETAILS_EVICTION_SECONDS
+            ]
+            for key in expired:
+                _DEVICE_DETAILS_CACHE.invalidate(key)
+                _details_refresh_at.pop(key, None)
+                del _details_last_seen_at[key]
+            due = [key for key in _details_last_seen_at if _details_refresh_at.get(key, 0) <= now]
         if not due:
-            _details_enrich_stop.wait(2.0)
-            continue
+            return 2.0
         # 错峰：把 next_refresh_at 展开到 TTL 区间内，避免所有设备
         # 同一时刻集体过期（cache stampede）。探测本身以并发 4 执行。
         stagger = _DEVICE_DETAILS_TTL_SECONDS / max(len(due), 1)
 
-        def _refresh(serial: str, index: int, stagger_step: float = stagger) -> None:
-            details = _probe_device_details_uncached(
-                serial, _adb_socket_for_enrich[0])
-            _DEVICE_DETAILS_CACHE[serial] = (time.monotonic(), details)
-            _details_refresh_at[serial] = (
-                time.monotonic()
-                + min(_DEVICE_DETAILS_TTL_SECONDS,
-                      _ENRICH_MIN_INTERVAL_SECONDS + index * stagger_step)
-            )
+        def _refresh(key: _DeviceDetailsKey, index: int, stagger_step: float = stagger) -> None:
+            socket, serial = key
+            details = _probe_device_details_uncached(serial, socket)
+            with _details_enrich_lock:
+                _DEVICE_DETAILS_CACHE.set(key, details)
+                _details_refresh_at[key] = time.monotonic() + min(
+                    _DEVICE_DETAILS_TTL_SECONDS,
+                    _ENRICH_MIN_INTERVAL_SECONDS + index * stagger_step,
+                )
 
         with ThreadPoolExecutor(
             max_workers=_DEVICE_DETAILS_ENRICH_CONCURRENCY,
             thread_name_prefix="device-details",
         ) as executor:
             futures = [
-                executor.submit(_refresh, serial, index)
-                for index, serial in enumerate(due)
+                executor.submit(_refresh, key, index)
+                for index, key in enumerate(due)
             ]
             # 不设整体死线：设备多时排在其后的 future 等待时间 =
             # (N/并发-1) × 3s，固定 timeout 会让最后一台必然超时并
@@ -249,42 +219,25 @@ def _enrich_details_worker() -> None:
                         "device detail enrichment failed for a batch",
                         exc_info=True,
                     )
-        _details_enrich_stop.wait(0.5)
+        return 0.5
+
+    run_periodic_sync(tick, interval=2.0, stop_event=_details_enrich_stop,
+                      logger=logger, name='Device detail enrichment')
 
 
-def ensure_details_enrichment_started(adb_server_socket: str | None = None) -> None:
-    """启动（幂等）后台详情探测线程。"""
+def _cached_device_details(serial: str, adb_server_socket: str | None) -> dict[str, Any]:
+    """Track inventory and return the last background observation for this ADB server."""
     global _details_enrich_thread
+    key = (adb_server_socket, serial)
     with _details_enrich_lock:
-        _adb_socket_for_enrich[0] = adb_server_socket
+        _details_last_seen_at[key] = time.monotonic()
         if _details_enrich_thread is None or not _details_enrich_thread.is_alive():
             _details_enrich_stop.clear()
             _details_enrich_thread = threading.Thread(
                 target=_enrich_details_worker,
                 name="device-details-enrich", daemon=True)
             _details_enrich_thread.start()
-
-
-def seed_device_details(serial: str) -> None:
-    """设备出现时注册/续期：纳入刷新计划并记录 last_seen（供淘汰）。"""
-    _details_last_seen_at[serial] = time.monotonic()
-    if serial not in _DEVICE_DETAILS_CACHE:
-        _DEVICE_DETAILS_CACHE[serial] = (0.0, {})
-        _details_refresh_at[serial] = 0.0
-    ensure_details_enrichment_started(_adb_socket_for_enrich[0])
-
-
-def _probe_device_details(
-    serial: str,
-    adb_server_socket: str | None = None,
-) -> dict[str, str]:
-    """只读缓存快照（探测由后台线程完成，绝不同步阻塞调用方）。"""
-    _adb_socket_for_enrich[0] = adb_server_socket or _adb_socket_for_enrich[0]
-    cached = _DEVICE_DETAILS_CACHE.get(serial)
-    if cached and cached[1]:
-        return cached[1]
-    seed_device_details(serial)
-    return {}
+    return _DEVICE_DETAILS_CACHE.get(key, allow_expired=True) or {}
 
 
 # 已知 USB-UART 桥接芯片厂商（FTDI/Prolific/SiLabs/WCH）。它们的接口类
@@ -423,10 +376,7 @@ def probe_devices(
             # 避免同物理口的 usb_only 探测重复列出）。
             adb_state = "unresponsive"
         if include_details and adb_state == "device":
-            seed_device_details(serial)
-            properties.update(
-                _probe_device_details(serial, adb_server_socket)
-            )
+            properties.update(_cached_device_details(serial, adb_server_socket))
         devices.append({
             "serial": serial,
             "transport": "adb_proxy" if proxy_source else "local_usb",
@@ -501,9 +451,9 @@ FACTORY_RESET_FASTBOOTD_WAIT_SECONDS = 90
 FACTORY_RESET_FORMAT_TIMEOUT_SECONDS = 420
 
 
-def _fastboot_lists_serial(listing: subprocess.CompletedProcess[str], serial: str) -> bool:
+def _fastboot_lists_serial(listing: CommandResult, serial: str) -> bool:
     """Match a fastboot devices row, not a substring of another serial or the word fastboot."""
-    if listing.returncode != 0:
+    if not listing.ok:
         return False
     for line in (listing.stdout or "").splitlines():
         tokens = line.split()
@@ -516,14 +466,9 @@ def _wait_fastboot_serial(serial: str, wait_seconds: int) -> bool:
     """轮询 fastboot devices 直到目标序列号出现（bootloader/fastbootd 通用）。"""
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
-        try:
-            listing = subprocess.run(
-                ["fastboot", "devices"], capture_output=True, text=True,
-                timeout=10, check=False)
-            if _fastboot_lists_serial(listing, serial):
-                return True
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        listing = run_local_command(["fastboot", "devices"], timeout=10)
+        if _fastboot_lists_serial(listing, serial):
+            return True
         time.sleep(2)
     return False
 
@@ -536,14 +481,9 @@ def _wait_fastbootd(serial: str, wait_seconds: int) -> bool:
     """
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
-        try:
-            completed = subprocess.run(
-                ["fastboot", "-s", serial, "getvar", "is-userspace"],
-                capture_output=True, text=True, timeout=10, check=False)
-            if "is-userspace: yes" in ((completed.stdout or "") + (completed.stderr or "")):
-                return True
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        completed = run_local_command(["fastboot", "-s", serial, "getvar", "is-userspace"], timeout=10)
+        if completed.ok and "is-userspace: yes" in completed.output:
+            return True
         time.sleep(2)
     return False
 
@@ -561,15 +501,10 @@ def _factory_reset_via_fastboot(serial: str) -> dict[str, Any]:
     output: list[str] = []
 
     def run(argv: list[str], timeout: int) -> tuple[bool, str]:
-        try:
-            completed = subprocess.run(
-                argv, capture_output=True, text=True, timeout=timeout, check=False)
-            text = (completed.stdout or completed.stderr or "").strip()
-            output.append(text)
-            return completed.returncode == 0, text
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            output.append(str(exc))
-            return False, str(exc)
+        completed = run_local_command(argv, timeout=timeout)
+        text = (completed.stdout or completed.stderr).strip()
+        output.append(text)
+        return completed.ok, text
 
     def fail(reason: str) -> dict[str, Any]:
         output.append(reason)
@@ -599,16 +534,11 @@ def _factory_reset_via_fastboot(serial: str) -> dict[str, Any]:
     for _ in range(3):
         run(["fastboot", "-s", serial, "reboot"], 30)
         for _ in range(6):
-            try:
-                listing = subprocess.run(
-                    ["fastboot", "devices"], capture_output=True, text=True,
-                    timeout=10, check=False)
-                # 命令失败或超时不能当成“设备已经离开 fastboot”。
-                if listing.returncode == 0 and not _fastboot_lists_serial(listing, serial):
-                    return {"device": serial, "success": True,
-                            "output": "\n".join(output)}
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+            listing = run_local_command(["fastboot", "devices"], timeout=10)
+            # 命令失败或超时不能当成“设备已经离开 fastboot”。
+            if listing.ok and not _fastboot_lists_serial(listing, serial):
+                return {"device": serial, "success": True,
+                        "output": "\n".join(output)}
             time.sleep(3)
     return fail("擦除完成，但设备多次 reboot 请求后仍停留在 fastboot，请手动重启")
 
@@ -653,15 +583,9 @@ def execute_device_action(
                 continue
             if callable(options.get("_validate_fencing")):
                 options["_validate_fencing"]()
-            try:
-                completed = subprocess.run(
-                    ["adb", "-s", serial, "shell", WAKE_SCREEN_SHELL_COMMAND],
-                    capture_output=True, text=True, timeout=25, check=False,
-                )
-                results.append(wake_screen_result(serial, completed.returncode == 0,
-                                                  (completed.stdout or completed.stderr or "").strip()))
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                results.append(wake_screen_result(serial, False, str(exc)))
+            completed = run_local_command(
+                ["adb", "-s", serial, "shell", WAKE_SCREEN_SHELL_COMMAND], timeout=25)
+            results.append(wake_screen_result(serial, completed.ok, (completed.stdout or completed.stderr or "").strip()))
         return {"results": results, "summary": {"total": len(results),
                 "success": sum(bool(item["success"]) for item in results),
                 "failed": sum(not item["success"] for item in results)}}
@@ -739,7 +663,7 @@ def execute_device_action(
             env = dict(os.environ)
             env["DISPLAY"] = display
             x_offset = start_x + index * (window_width + gap)
-            process = subprocess.Popen(
+            process = start_detached_process(
                 # argv 列表启动 Worker 本机解析出的 scrcpy 可执行文件，
                 # 无 shell；serial 来自主机侧已登记设备清单。
                 [executable, "-s", serial, "--window-title", f"GMS {serial}",  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
@@ -747,7 +671,7 @@ def execute_device_action(
                  "--window-width", str(window_width), "--window-height", str(window_height),
                  "--max-size", "800", "--no-audio"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                start_new_session=True, env=env,
+                env=env,
             )
             results.append({"device": serial, "success": True, "pid": process.pid,
                             "already_running": False, "display": display})
@@ -756,24 +680,22 @@ def execute_device_action(
     if action == "screenshot":
         if len(serials) != 1:
             raise ValueError("screenshot requires exactly one device")
-        completed = subprocess.run(["adb", "-s", serials[0], "exec-out", "screencap", "-p"],
-                                   capture_output=True, timeout=30, check=False)
-        if completed.returncode != 0 or not completed.stdout:
-            raise RuntimeError((completed.stderr or b"screenshot failed").decode(errors="replace"))
+        # PNG bytes must stay byte-exact for the data URL.
+        completed = run_checked_command(
+            ["adb", "-s", serials[0], "exec-out", "screencap", "-p"], timeout=30, text=False)
+        if completed.code != 0 or not completed.stdout_bytes:
+            raise RuntimeError((completed.stderr_bytes or b"screenshot failed").decode(errors="replace"))
         return {"serial": serials[0], "image": "data:image/png;base64," +
-                base64.b64encode(completed.stdout).decode("ascii")}
+                base64.b64encode(completed.stdout_bytes).decode("ascii")}
     if action == "layout":
         if len(serials) != 1:
             raise ValueError("layout requires exactly one device")
         serial = serials[0]
         remote = f"/data/local/tmp/gms-layout-{os.getpid()}.xml"
-        dump = subprocess.run(["adb", "-s", serial, "shell", "uiautomator", "dump", remote],
-                              capture_output=True, text=True, timeout=30, check=False)
-        read = subprocess.run(["adb", "-s", serial, "exec-out", "cat", remote],
-                              capture_output=True, text=True, timeout=30, check=False)
-        subprocess.run(["adb", "-s", serial, "shell", "rm", "-f", remote],
-                       capture_output=True, timeout=10, check=False)
-        if dump.returncode != 0 or read.returncode != 0 or not read.stdout.strip():
+        dump = run_local_command(["adb", "-s", serial, "shell", "uiautomator", "dump", remote], timeout=30)
+        read = run_local_command(["adb", "-s", serial, "exec-out", "cat", remote], timeout=30)
+        run_local_command(["adb", "-s", serial, "shell", "rm", "-f", remote], timeout=10)
+        if not dump.ok or not read.ok or not read.stdout.strip():
             raise RuntimeError((dump.stderr or read.stderr or "layout failed").strip())
         elements = []
         for node in ET.fromstring(read.stdout).iter("node"):
@@ -884,9 +806,8 @@ def execute_device_action(
         x, y = int(options["x"]), int(options["y"])
         if not 0 <= x <= 10000 or not 0 <= y <= 10000:
             raise ValueError("tap coordinates out of range")
-        completed = subprocess.run(["adb", "-s", serials[0], "shell", "input", "tap", str(x), str(y)],
-                                   capture_output=True, text=True, timeout=15, check=False)
-        return {"serial": serials[0], "x": x, "y": y, "success": completed.returncode == 0,
+        completed = run_local_command(["adb", "-s", serials[0], "shell", "input", "tap", str(x), str(y)], timeout=15)
+        return {"serial": serials[0], "x": x, "y": y, "success": completed.ok,
                 "output": (completed.stdout or completed.stderr).strip()}
     if action == "wifi":
         ssid = str(options.get("ssid") or "")
@@ -897,10 +818,8 @@ def execute_device_action(
             raise ValueError("wifi ssid/password must not contain control characters")
         results = []
         for serial in serials:
-            enabled = subprocess.run(
-                ["adb", "-s", serial, "shell", "cmd", "wifi", "set-wifi-enabled", "enabled"],
-                capture_output=True, text=True, timeout=20, check=False,
-            )
+            enabled = run_local_command(
+                ["adb", "-s", serial, "shell", "cmd", "wifi", "set-wifi-enabled", "enabled"], timeout=20)
             # `adb shell` 会把后续参数拼成一行交给设备端 shell 二次解析，
             # 因此对 SSID/密码逐个单引号包裹，杜绝元字符注入设备 shell。
             remote_cmd = "cmd wifi connect-network " + quote_device_shell_arg(ssid)
@@ -908,12 +827,11 @@ def execute_device_action(
                 remote_cmd += " wpa2 " + quote_device_shell_arg(password)
             else:
                 remote_cmd += " open"
-            connected = subprocess.run(
-                ["adb", "-s", serial, "shell"], input=remote_cmd + "\n",
-                capture_output=True, text=True, timeout=30, check=False,
+            connected = run_local_command(
+                ["adb", "-s", serial, "shell"], input_text=remote_cmd + "\n", timeout=30,
             )
             results.append({"device": serial,
-                "success": enabled.returncode == 0 and connected.returncode == 0,
+                "success": enabled.ok and connected.ok,
                 "output": "\n".join(filter(None, [enabled.stdout, enabled.stderr,
                                                     connected.stdout, connected.stderr])).strip()})
         return {"results": results, "summary": {"total": len(results),
@@ -939,8 +857,11 @@ def execute_device_action(
             commands = [["adb", "-s", serial, "shell", "getprop", "ro.boot.verifiedbootstate"]]
         elif action in {"bootloader_lock", "bootloader_unlock"}:
             # ADB 到 Fastboot 的整个过程始终锁定指定序列号。
-            subprocess.run(["adb", "-s", serial, "reboot", "bootloader"],
-                           capture_output=True, text=True, timeout=30, check=False)
+            if attached[serial].get("state") != "fastboot":
+                reboot = run_local_command(["adb", "-s", serial, "reboot", "bootloader"], timeout=30)
+                if not reboot.ok:
+                    results.append({"device": serial, "success": False, "output": reboot.output})
+                    continue
             verb = "lock" if action == "bootloader_lock" else "unlock"
             commands = [["fastboot", "-s", serial, "flashing", verb]]
         else:
@@ -948,15 +869,9 @@ def execute_device_action(
         output = []
         success = True
         for argv in commands:
-            try:
-                completed = subprocess.run(argv, capture_output=True, text=True,
-                                           timeout=30, check=False)
-                output.append((completed.stdout or completed.stderr).strip())
-                if completed.returncode != 0:
-                    success = False
-                    break
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                output.append(str(exc))
+            completed = run_local_command(argv, timeout=30)
+            output.append((completed.stdout or completed.stderr).strip())
+            if not completed.ok:
                 success = False
                 break
         results.append({"device": serial, "success": success, "output": "\n".join(output)})
@@ -966,79 +881,11 @@ def execute_device_action(
 
 
 def _run_with_output_stream(
-    argv: list[str],
-    timeout: int = 1800,
-    on_output=None,
-) -> dict[str, Any]:
-    """运行长命令并逐行流式回调输出（实时日志通道）。
-
-    ``on_output(line, is_stderr)`` 由调用方提供（可为 None，退化为
-    subprocess.run 行为）。返回 stdout/stderr/returncode 与既有
-    subprocess.run 兼容的结构，便于 flash_* 继续复用解析逻辑。
-    """
+    argv: list[str], *, timeout: int, on_output: Callable[[str, bool], None] | None,
+) -> CommandResult:
     if on_output is None:
-        completed = subprocess.run(argv, capture_output=True, text=True,
-                                   timeout=timeout, check=False)
-        return {"stdout": completed.stdout or "", "stderr": completed.stderr or "",
-                "returncode": completed.returncode}
-    process = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    lines: list[str] = []
-    try:
-        deadline = time.monotonic() + timeout
-        import select
-        fd = process.stdout.fileno()
-        # 行缓冲在用户态维护：select 就绪后用 os.read 取"当前可用"字节，
-        # 绝不使用文本流 readline()——缓冲里只有不完整行（无换行符）时
-        # readline 会阻塞等待剩余数据，select 的超时保护被击穿，烧写
-        # 卡死时超时杀进程不再生效。
-        pending = b""
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                # Popen 用 start_new_session=True 建立独立进程组；超时必须
-                # 杀整个进程组，否则 fastboot/升级工具等孙进程残留并继续
-                # 占用 stdout 管道与 USB 设备。
-                os.killpg(process.pid, signal.SIGKILL)
-                raise subprocess.TimeoutExpired(argv, timeout)
-            ready, _f, _e = select.select([fd], [], [], min(remaining, 1.0))
-            if not ready:
-                if process.poll() is not None:
-                    break
-                continue
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                if process.poll() is not None:
-                    break
-                continue
-            pending += chunk
-            while True:
-                newline = pending.find(b"\n")
-                if newline < 0:
-                    break
-                raw, pending = pending[:newline], pending[newline + 1:]
-                line = raw.decode("utf-8", errors="replace")
-                lines.append(line)
-                try:
-                    on_output(line.rstrip("\r"), False)
-                except Exception:
-                    pass
-        if pending:
-            line = pending.decode("utf-8", errors="replace")
-            lines.append(line)
-            try:
-                on_output(line.rstrip("\r"), False)
-            except Exception:
-                pass
-        process.wait(timeout=30)
-    finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=10)
-    return {"stdout": "\n".join(lines), "stderr": "",
-            "returncode": process.returncode}
+        return run_local_command(argv, timeout=timeout)
+    return run_local_stream(argv, timeout=timeout, on_line=lambda line: on_output(line, False))
 
 
 def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
@@ -1061,50 +908,36 @@ def flash_firmware(config: WorkerConfig, firmware: Path, device_ids: list[str],
     if not tool.is_file() or not os.access(tool, os.X_OK):
         raise RuntimeError("upgrade_tool is not installed on this Worker")
     if attached[serial].get("state") == "fastboot":
-        subprocess.run(
-            ["fastboot", "-s", serial, "reboot"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
+        run_local_command(["fastboot", "-s", serial, "reboot"], timeout=30)
         deadline = time.monotonic() + 120
         while True:
-            adb_devices = subprocess.run(
-                ["adb", "devices"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
+            adb_devices = run_local_command(["adb", "devices"], timeout=10)
             states = {
                 parts[0]: parts[1]
                 for line in (adb_devices.stdout or "").splitlines()[1:]
                 if len(parts := line.split()) >= 2
             }
-            if states.get(serial) == "device":
+            if adb_devices.ok and states.get(serial) == "device":
                 break
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     "Fastboot device did not return to ADB; enter Loader/MaskROM manually"
                 )
             time.sleep(2)
-    reboot = subprocess.run(["adb", "-s", serial, "reboot", "loader"], capture_output=True,
-                            text=True, timeout=30, check=False)
-    if reboot.returncode != 0:
+    reboot = run_local_command(["adb", "-s", serial, "reboot", "loader"], timeout=30)
+    if not reboot.ok:
         raise RuntimeError((reboot.stderr or reboot.stdout or "failed to enter loader").strip())
     time.sleep(8)
     # 固定 argv 调用 Worker 本机 rkdeveloptool，无 shell；tool 为服务端
     # 解析的本地工具路径，非用户自由输入。
-    listed = subprocess.run([str(tool), "ld"], capture_output=True, text=True, timeout=20, check=False)  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+    listed = run_local_command([str(tool), "ld"], timeout=20)
     match = re.search(r"List of rockusb connected\((\d+)\)", listed.stdout or "")
-    if listed.returncode != 0 or not match or int(match.group(1)) != 1:
+    if not listed.ok or not match or int(match.group(1)) != 1:
         raise RuntimeError("expected exactly one RockUSB loader device on Worker")
     completed = _run_with_output_stream([str(tool), "uf", str(firmware)], timeout=1800,
                                         on_output=on_output)
-    output = "\n".join(filter(None, [completed["stdout"], completed["stderr"]])).strip()
-    return {"device": serial, "success": completed["returncode"] == 0,
-            "exit_code": completed["returncode"], "output": output[-20000:]}
+    return {"device": serial, "success": completed.ok,
+            "exit_code": completed.code, "output": completed.output[-20000:]}
 
 
 def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | None,
@@ -1141,9 +974,8 @@ def flash_gsi(config: WorkerConfig, system_img: Path | None, vendor_img: Path | 
     if vendor_img:
         argv.extend([vendor_partition(str(vendor_img)), str(vendor_img)])
     completed = _run_with_output_stream(argv, timeout=1800, on_output=on_output)
-    output = "\n".join(filter(None, [completed["stdout"], completed["stderr"]])).strip()
-    return {"device": serial, "success": completed["returncode"] == 0,
-            "exit_code": completed["returncode"], "output": output[-20000:]}
+    return {"device": serial, "success": completed.ok,
+            "exit_code": completed.code, "output": completed.output[-20000:]}
 
 
 def host_metrics(config: WorkerConfig) -> dict[str, float | int | None]:

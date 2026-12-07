@@ -134,7 +134,8 @@ def personal_source(store, owner, *, space_id="", approved_only=False, catalog_h
                     # Preserve the actual retrieved passage; explicit reads can expand it.
                     rows.append(RetrievalHit(
                         hit.source, hit.reference, hit.revision, snippet, hit.evidence_level,
-                        {**hit.metadata, "end": end, "heading_path": context.get("heading_path", "")},
+                        {**hit.metadata, "end": end, "heading_path": context.get("heading_path", ""),
+                         **({"pdf_locations": context["pdf_locations"]} if context.get("pdf_locations") else {})},
                     ))
         index = personal_insight_index(store, owner, approved_only=approved_only)
         hints = index.search(re.findall(r"[\w.-]{2,}", query), resolve, limit=limit)

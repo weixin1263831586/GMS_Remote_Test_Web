@@ -19,7 +19,7 @@ AUDIT_SKIP_PREFIXES = (
     '/api/security-audit/export',
     '/api/notifications',
 )
-AUDIT_SKIP_PATHS = {'/favicon.ico'}
+AUDIT_SKIP_PATHS = {'/favicon.ico', '/api/system/health/live'}
 AUDIT_WEB_READONLY_NOISE_PATHS = {
     '/',
     '/templates/architecture.html',

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
-import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,6 +12,7 @@ from starlette.requests import Request
 from features.auth import CurrentUser
 from features.devices import api as devices_api
 from features.devices import device_lock_manager
+from foundation.cache import TTLCache
 
 
 def _request(username: str) -> Request:
@@ -38,8 +39,7 @@ def _request(username: str) -> Request:
 class DeviceListIsolationTests(unittest.IsolatedAsyncioTestCase):
     async def test_shared_scan_cache_rejoins_owner_and_groups_per_request(self):
         global_state = SimpleNamespace(
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
             user_states={},
@@ -97,8 +97,6 @@ class DeviceListIsolationTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(devices_api, "local_usb_only_inventory", return_value={}),
                 patch.object(devices_api, "_prune_inactive_usbip_sources", return_value={}),
             ):
-                with global_state.device_cache_lock:
-                    global_state.device_cache = {"devices": [], "timestamp": 0}
                 alice_response = await devices_api.get_connected_devices(
                     _request("alice"),
                     force_refresh=True,
@@ -123,16 +121,15 @@ class DeviceListIsolationTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(fastboot["status"], "fastboot")
             self.assertEqual(fastboot["protocol"], "fastboot")
-            self.assertGreaterEqual(global_state.device_cache["timestamp"], time.time() - 5)
-            self.assertNotIn("groups", global_state.device_cache["devices"][0])
-            self.assertNotIn("locked_by_self", global_state.device_cache["devices"][0])
+            self.assertIn(None, global_state.device_cache)
+            self.assertNotIn("groups", global_state.device_cache.get(None, allow_expired=True)[0])
+            self.assertNotIn("locked_by_self", global_state.device_cache.get(None, allow_expired=True)[0])
         finally:
             device_lock_manager.force_unlock_device("CACHE-DEVICE")
 
     async def test_empty_inventory_is_cached_and_protocol_scans_run_concurrently(self):
         global_state = SimpleNamespace(
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
             user_states={},
@@ -181,26 +178,25 @@ class DeviceListIsolationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(devices_api, "local_usb_only_inventory", return_value={}),
             patch.object(devices_api, "_prune_inactive_usbip_sources", return_value={}),
         ):
-            first = await devices_api.get_connected_devices(
-                _request("alice"),
-                force_refresh=False,
-            )
+            first = await asyncio.gather(*(
+                devices_api.get_connected_devices(_request('alice'), force_refresh=False)
+                for _ in range(100)
+            ))
             second = await devices_api.get_connected_devices(
                 _request("alice"),
                 force_refresh=False,
             )
 
-        self.assertEqual(json.loads(first.body), [])
+        self.assertEqual([json.loads(response.body) for response in first], [[]] * 100)
         self.assertEqual(json.loads(second.body), [])
         self.assertEqual(adb_scan.call_count, 1)
         self.assertEqual(fastboot_scan.call_count, 1)
-        self.assertGreater(global_state.device_cache["timestamp"], 0)
+        self.assertIn(None, global_state.device_cache)
 
     async def test_firmware_lock_survives_adb_fastboot_protocol_transition(self):
         serial = "FIRMWARE-TRANSITION"
         global_state = SimpleNamespace(
-            device_cache={"devices": [], "timestamp": 0},
-            device_cache_lock=threading.RLock(),
+            device_cache=TTLCache(3, max_entries=1, retain_expired=True),
             usbip_devices_source={},
             usbip_devices_source_lock=threading.RLock(),
             user_states={},

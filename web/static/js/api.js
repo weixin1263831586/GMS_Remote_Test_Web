@@ -1,7 +1,7 @@
 // Shared API helpers.
 
 function isApiRequestCancelled(error, signal) {
-    return signal?.aborted === true || error?.name === 'AbortError';
+    return error?.name === 'AbortError' || (signal?.aborted === true && signal.reason?.name !== 'TimeoutError');
 }
 
 const AnalysisMode = {
@@ -53,9 +53,11 @@ function normalizeApiErrorMessage(message, status) {
 }
 
 async function apiCall(url, method = 'GET', data = null, opts = {}) {
-    return _apiCallOnce(url, method, data, {
-        _elevationRetried: false, signal: window.GmsDocumentAbort.signal, ...opts
-    });
+    let signal = opts.signal ?? window.GmsDocumentAbort.signal;
+    if (opts.timeoutMs !== undefined) {
+        signal = AbortSignal.any([signal, AbortSignal.timeout(opts.timeoutMs)]);
+    }
+    return _apiCallOnce(url, method, data, {...opts, _elevationRetried: false, signal});
 }
 
 async function _apiCallOnce(url, method, data, opts) {
@@ -77,7 +79,7 @@ async function _apiCallOnce(url, method, data, opts) {
 
         options.credentials = 'same-origin';
         if (opts.cache) options.cache = opts.cache;
-        const response = await fetch(url, options);
+        const response = await window.GmsApi.requestRaw(url, options);
         const contentType = response.headers.get('content-type') || '';
         let result = null;
 
@@ -85,6 +87,8 @@ async function _apiCallOnce(url, method, data, opts) {
             try {
                 result = await response.json();
             } catch (jsonError) {
+                window.GmsApi.requireActiveRequest(opts.signal);
+                if (!(jsonError instanceof SyntaxError)) throw jsonError;
                 result = { success: response.ok, error: '响应 JSON 解析失败' };
             }
         } else {
@@ -92,6 +96,7 @@ async function _apiCallOnce(url, method, data, opts) {
             result = text ? { success: response.ok, message: normalizeApiTextError(text) } : { success: response.ok };
         }
 
+        window.GmsApi.requireActiveRequest(opts.signal);
         if (!result || typeof result !== 'object') {
             result = { success: response.ok };
         }
@@ -108,7 +113,7 @@ async function _apiCallOnce(url, method, data, opts) {
                     debugLog('[apiCall] Showing username detect modal for:', result.ip);
 
                     setTimeout(() => {
-                        showUsernameDetectModal(result.ip);
+                        if (!window.GmsDocumentAbort.signal.aborted) showUsernameDetectModal(result.ip);
                     }, 500);
                 }
             } else if (oldClientId !== result.client_id) {
@@ -133,42 +138,14 @@ async function _apiCallOnce(url, method, data, opts) {
                 const granted = await (window.requestElevatedAccess
                     ? window.requestElevatedAccess('需要管理员权限执行此操作')
                     : Promise.resolve(false));
+                window.GmsApi.requireActiveRequest(opts.signal);
                 if (granted && (opts.shouldRetry?.() ?? true)) {
                     // 保留调用方 opts（如 silentToast），仅标记已重试一次。
                     return _apiCallOnce(url, method, data, { ...opts, _elevationRetried: true });
                 }
             }
-            const rawMessage = (
-                (typeof detail === 'string'
-                    ? detail
-                    : detail && (detail.message || detail.detail))
-                || result.error
-                || result.message
-                || 'Request failed'
-            );
-            // 后端某些校验错误（如 FastAPI 422）的 detail 是数组/对象；
-            // 直接 String() 会变成 "[object Object]"，必须先做结构化提取。
-            const friendlyMessage = typeof rawMessage === 'string'
-                ? rawMessage
-                : (() => {
-                    try {
-                        if (Array.isArray(rawMessage)) {
-                            return rawMessage.map(item => item?.msg || JSON.stringify(item)).join('; ');
-                        }
-                        return rawMessage?.message || JSON.stringify(rawMessage);
-                    } catch (e) {
-                        return 'Request failed';
-                    }
-                })();
-            const error = new Error(
-                normalizeApiErrorMessage(friendlyMessage, response.status)
-            );
-            error.status = response.status;
-            const structured = detail && typeof detail === 'object' ? detail : result;
-            error.code = structured?.code || structured?.error_code || '';
-            error.retryable = structured?.retryable === true;
-            error.remediation = structured?.next_actions || structured?.remediation || '';
-            error.details = structured?.details || structured?.error_details || structured?.network_quality || {};
+            const error = window.GmsApi.responseError(response, result);
+            error.message = normalizeApiErrorMessage(error.message, response.status);
             if (response.status === 401) {
                 error.suppressToast = true;
                 // 用户主动发起的请求失败才重新弹出登录层；后台轮询
@@ -200,12 +177,6 @@ async function _apiCallOnce(url, method, data, opts) {
         return result;
     } catch (error) {
         if (isApiRequestCancelled(error, opts.signal)) throw error;
-        // fetch 自身抛错（连接被拒/断网/超时）没有 HTTP 状态：标记为网络层
-        // 失败，让后台轮询把它当预期的瞬态现象处理，而不是程序错误。
-        // 服务重启、笔记本休眠唤醒都会短暂命中这里。
-        if (!error.status && error instanceof TypeError) {
-            error.network = true;
-        }
         debugLog('API Error:', error);
         if (!error.suppressToast && !opts.silentToast) {
             showToast(error.message, 'error');
@@ -215,7 +186,7 @@ async function _apiCallOnce(url, method, data, opts) {
 }
 
 async function fetchAuthStatus() {
-    const response = await fetch('/api/auth/status', { credentials: 'same-origin' });
+    const response = await window.GmsApi.requestRaw('/api/auth/status', { credentials: 'same-origin' });
     if (!response.ok) {
         throw new Error('认证状态检查失败');
     }
@@ -368,7 +339,7 @@ async function prefillAuthUsernameFromClient() {
         return;
     }
     try {
-        const response = await fetch('/api/users/current', { credentials: 'same-origin' });
+        const response = await window.GmsApi.requestRaw('/api/users/current', { credentials: 'same-origin' });
         if (!response.ok) return;
         const client = await response.json();
         // A delayed login prefill must not overwrite setup or typed input.
@@ -469,7 +440,7 @@ async function checkClientSshAtGate() {
     const generation = ++clientSshCheckGeneration;
     let result = null;
     try {
-        const response = await fetch('/api/auth/client-ssh-status', { credentials: 'same-origin' });
+        const response = await window.GmsApi.requestRaw('/api/auth/client-ssh-status', { credentials: 'same-origin' });
         if (response.ok) result = await response.json();
     } catch (error) {
         debugLog('[Auth] client SSH probe failed:', error);
@@ -536,7 +507,7 @@ async function submitAuthForm() {
         if (setupRequired && bootstrapToken) {
             headers['X-GMS-Bootstrap-Token'] = bootstrapToken;
         }
-        const response = await fetch(setupRequired ? '/api/auth/setup' : '/api/auth/login', {
+        const response = await window.GmsApi.requestRaw(setupRequired ? '/api/auth/setup' : '/api/auth/login', {
             method: 'POST',
             credentials: 'same-origin',
             headers,
@@ -566,7 +537,7 @@ async function submitAuthForm() {
 }
 
 async function logoutCurrentUser() {
-    const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    const response = await window.GmsApi.requestRaw('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     if (!response.ok) throw new Error('退出登录失败');
     gmsPublishIdentityChange();
 }
@@ -608,7 +579,7 @@ async function resolveClientAccountIdentity() {
     const displayed = clientAccountIdentity();
     if (isClientAccountIdentity(displayed)) return displayed;
     try {
-        const response = await fetch('/api/users/current', {credentials: 'same-origin'});
+        const response = await window.GmsApi.requestRaw('/api/users/current', {credentials: 'same-origin'});
         if (!response.ok) return '';
         const client = await response.json();
         const ip = String(client.ip || '').trim();

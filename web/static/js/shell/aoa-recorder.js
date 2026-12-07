@@ -14,7 +14,7 @@ function aoaRecorderTarget() {
     return {workerId, device};
 }
 
-async function aoaRefreshScreen({force = false} = {}) {
+async function aoaRefreshScreen({force = false, signal} = {}) {
     // 实时投屏激活期间画面由流自更新：截图刷新（手动按钮/回退轮询残留）
     // 一律跳过，避免「正在获取…/已连接」状态在实时状态上反复跳动。
     if (window.aoaLiveScreen?.isActive()) return;
@@ -48,8 +48,9 @@ async function aoaRefreshScreen({force = false} = {}) {
     try {
         const result = await executeClusterCommandAndWait({
             worker_id: target.workerId, devices: [target.device], action: 'screenshot',
-        }, () => refreshId === aoaPanelState.screenRefreshId && aoaViewIsOpen());
-        if (refreshId !== aoaPanelState.screenRefreshId) return;
+        }, () => refreshId === aoaPanelState.screenRefreshId && aoaViewIsOpen(),
+        {signal, background: !force, silentToast: true});
+        if (signal?.aborted || refreshId !== aoaPanelState.screenRefreshId) return;
         if (!result?.image) throw new Error(result?.error || '截图为空');
         aoaPanelState.screenFailures = 0;
         aoaPanelState.screenNextAttemptAt = 0;
@@ -57,7 +58,7 @@ async function aoaRefreshScreen({force = false} = {}) {
         aoaEl('aoa-screen-empty').hidden = true;
         if (status) status.textContent = `已连接 ${target.device} · 单击、长按或拖动操作`;
     } catch (error) {
-        if (refreshId !== aoaPanelState.screenRefreshId) return;
+        if (signal?.aborted || error.name === 'AbortError' || refreshId !== aoaPanelState.screenRefreshId) return;
         aoaEl('aoa-screen-image').hidden = true;
         const empty = aoaEl('aoa-screen-empty'); empty.hidden = false;
         const message = error?.message || '';

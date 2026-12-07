@@ -30,10 +30,10 @@ async function saveWorkerConfig(){
  if(!configWorkerId)return;const modal=document.querySelector('#worker-config-modal');const workerId=configWorkerId;const token=ModalLifecycle.requestToken(modal);const input=document.querySelector('#config-max-jobs');const btn=document.querySelector('#save-worker-config');const errEl=document.querySelector('#config-error');
  if(input.disabled||btn.disabled||!ModalLifecycle.isCurrentRequest(modal,token))return;
  const maxJobs=parseInt(input.value,10);if(!maxJobs||maxJobs<1||maxJobs>32){errEl.hidden=false;errEl.textContent='max_jobs 必须是 1-32 的整数';return}
- errEl.hidden=true;errEl.textContent='';btn.disabled=true;btn.textContent='保存中…';
+ errEl.hidden=true;errEl.textContent='';setActionButtonBusy(btn,true,'保存中…');
  try{await api(`/api/cluster/workers/${encodeURIComponent(workerId)}/config`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({max_jobs:maxJobs})});toast(`${workerId} 配置已保存并生效`);if(ModalLifecycle.isCurrentRequest(modal,token))modal.hidden=true;await refresh()}
  catch(e){if(ModalLifecycle.isCurrentRequest(modal,token)){errEl.hidden=false;errEl.textContent=e.message}toast(e.message)}
- finally{btn.disabled=false;btn.textContent='保存配置'}
+ finally{setActionButtonBusy(btn,false)}
 }
 function normalizedWorkerId(value){return String(value||'').trim().toLowerCase().replace(/[^a-z0-9._-]+/g,'-').replace(/^-+|-+$/g,'')}
 function updateDeployCommand(){
@@ -50,14 +50,14 @@ async function autoDeployWorker(){
  const button=document.querySelector('#auto-deploy'),errorBox=document.querySelector('#deploy-error');
  const body={worker_id:normalizedWorkerId(document.querySelector('#new-worker-id').value),ssh_host:document.querySelector('#new-worker-host').value.trim(),controller_url:document.querySelector('#controller-url').value.trim(),suite_root:document.querySelector('#suite-root').value.trim(),token:document.querySelector('#worker-token').value,password:document.querySelector('#worker-password').value,save_password:Boolean(document.querySelector('#save-worker-password')?.checked)};
  if(!body.worker_id||!body.ssh_host||!body.token){toast('请填写 Worker 名称、SSH 主机和 Worker Token');return}
- document.querySelector('#new-worker-id').value=body.worker_id;if(errorBox){errorBox.hidden=true;errorBox.textContent=''}button.disabled=true;button.textContent='校验 SSH 主机指纹…';
+ document.querySelector('#new-worker-id').value=body.worker_id;if(errorBox){errorBox.hidden=true;errorBox.textContent=''}setActionButtonBusy(button,true,'校验 SSH 主机指纹…');
  try{
   const scan=await api('/api/cluster/workers/ssh-host-key/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssh_host:body.ssh_host})});
   const fingerprints=(scan.keys||[]).map(key=>`${key.key_type}  ${key.fingerprint}`).join('\n');
   if(!await confirmAction('确认 SSH 主机指纹',`请通过目标主机控制台或运维目录核对以下 SSH 指纹：\n\n${fingerprints}\n\n确认这些指纹属于 ${scan.host}:${scan.port} 后继续。`))throw new Error('管理员取消了 SSH 主机指纹确认');
   await api('/api/cluster/workers/ssh-host-key/trust',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssh_host:body.ssh_host,keys:scan.keys})});
-  button.textContent='安装并等待注册…';
+  setActionButtonBusy(button,true,'安装并等待注册…');
   await api('/api/cluster/workers/deploy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   toast(`Worker 已安装并成功注册：${body.worker_id}（${body.ssh_host}）`);document.querySelector('#worker-password').value='';document.querySelector('#onboarding').hidden=true;await refresh()
- }catch(e){if(errorBox){errorBox.hidden=false;errorBox.textContent=`自动部署失败\n${e.message}\n\n可复制上方命令到终端手动执行。`}toast('自动部署失败，请查看详细信息')}finally{button.disabled=false;button.textContent='自动部署'}
+ }catch(e){if(errorBox){errorBox.hidden=false;errorBox.textContent=`自动部署失败\n${e.message}\n\n可复制上方命令到终端手动执行。`}toast('自动部署失败，请查看详细信息')}finally{setActionButtonBusy(button,false)}
 }

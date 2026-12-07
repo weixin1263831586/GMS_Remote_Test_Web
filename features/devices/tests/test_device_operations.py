@@ -13,6 +13,7 @@ from features.devices import device_lock_manager, management_api
 from features.devices.models import DeviceActionRequest, WifiConnectRequest
 from features.devices.operations import api as operations_api
 from features.devices.utils import DeviceUtils
+from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 
 
@@ -162,8 +163,7 @@ class DeviceOperationsTests(unittest.TestCase):
                 management_api.runtime.get_runtime(),
                 "global_state",
                 SimpleNamespace(
-                    device_cache={"devices": [], "timestamp": 0},
-                    device_cache_lock=threading.RLock(),
+                    device_cache=TTLCache(3, max_entries=1, retain_expired=True),
                     usbip_devices_source={},
                     usbip_devices_source_lock=threading.RLock(),
                 ),

@@ -6,6 +6,48 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeReportWorkbenchTests(RuntimeUiHarness):
+    def test_report_diagnosis_replacement_cancels_and_discards_old_response(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""async () => {
+                window.currentReportAnalysisData = {
+                    report_name: 'fixture', failures: [{name: 'first'}, {name: 'second'}]
+                };
+                const original = window.apiCall;
+                const originalRender = window.renderReportDiagnosis;
+                const originalNotify = window.notifyOperationResult;
+                const requests = [];
+                const rendered = [];
+                window.apiCall = (url, method, body, options) => {
+                    if (url !== '/api/reports/diagnose') return original(url, method, body, options);
+                    return new Promise(resolve => requests.push({resolve, signal: options.signal}));
+                };
+                window.renderReportDiagnosis = data => rendered.push(data.test_name);
+                window.notifyOperationResult = () => {};
+                try {
+                    const first = runReportDiagnosis(0);
+                    const second = runReportDiagnosis(1);
+                    requests[1].resolve({success: true, data: {test_name: 'second'}});
+                    await second;
+                    requests[0].resolve({success: true, data: {test_name: 'first'}});
+                    await first;
+                    const third = runReportDiagnosis(0);
+                    clearReportAnalysisActivity();
+                    requests[2].resolve({success: true, data: {test_name: 'cleared'}});
+                    await third;
+                    return {replaced: requests[0].signal.aborted,
+                            cleared: requests[2].signal.aborted, rendered};
+                } finally {
+                    window.apiCall = original;
+                    window.renderReportDiagnosis = originalRender;
+                    window.notifyOperationResult = originalNotify;
+                }
+            }""")
+            self.assertEqual(result, {"replaced": True, "cleared": True, "rendered": ["second"]})
+        finally:
+            page.close()
+
     def test_report_failure_selection_and_reentry(self):
         page = self.new_page()
         page_errors = []

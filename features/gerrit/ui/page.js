@@ -9,6 +9,8 @@ let currentTab = 'personal';
 let currentPersonalProfileId = '';
 let currentDepartmentProfileId = '';
 let requestedOwner = '';
+let gerritConfigLoading = true;
+let gerritInitPromise = null;
 // 趋势明细点击上下文：当前看板作用的 owner（个人）或 owners（部门）
 let trendOwner = '';
 let trendOwners = [];
@@ -21,37 +23,38 @@ let pendingWorkspaceChangeId = '';
 const gerritDashboardRequestGeneration = {personal: 0, department: 0, query: 0};
 const esc = window.escapeHtml;
 async function api(url, options) {
-  const r = await fetch(url, {credentials: 'same-origin', cache: 'no-store', ...(options || {})});
-  const text = await r.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch (e) {
-    throw Object.assign(new Error((r.status ? 'HTTP ' + r.status + ': ' : '') + (text || e.message).slice(0, 180)), {status: r.status});
-  }
-  if (!r.ok) {
-    const detail = data.error || data.detail || ('HTTP ' + r.status);
-    throw Object.assign(new Error(r.status === 401 ? '登录状态已失效，请刷新后重新登录' : detail), {status: r.status});
-  }
-  if (!data.success) throw new Error(data.error || data.detail || '请求失败');
-  return data.data || data;
+  const result = await window.GmsApi.requestJson(url, {
+    credentials: 'same-origin', cache: 'no-store', ...options, requireSuccess: true
+  });
+  return result.data || result;
 }
 async function init() {
   config = await api('/api/gerrit-dashboard/config');
   fillSelect('profile', config.dashboard_profiles || []);
   fillSelect('personalProfile', config.personal_profiles || []);
   fillSelect('departmentProfile', config.department_profiles || []);
+  const selectedTab = currentTab;
   restoreGerritProfileState();
-  var validTabs = {'personal':1,'department':1,'query':1};
-  if (!validTabs[currentTab]) currentTab = 'personal';
+  currentTab = selectedTab;
   renderGerritTabSelection();
+  renderHeaderTabControls();
   const first = (config.dashboard_profiles || [])[0] || {};
   var queryInput = document.getElementById('query');
   if (queryInput && !queryInput.value) queryInput.value = first.query || 'status:open';
-  // 深链恢复到非第一条 profile 时，避免标题姓名与 owner 邮箱首次绘制错位。
-  const person = findPersonalProfile(currentPersonalProfileId) || (config.personal_profiles || [])[0] || {};
+  // 深链恢复到非第一条 profile 时，避免标题姓名与 owner 邮箱首次绘制错位；
+  // 没有选定 profile 时使用配置的默认 owner，最后才回落到第一条 profile。
+  const person = findPersonalProfile(currentPersonalProfileId) || {};
+  const firstPerson = (config.personal_profiles || [])[0] || {};
   const ownerInput = document.getElementById('owner');
-  if (ownerInput) ownerInput.value = person.owner || config.default_owner || '';
+  if (ownerInput) {
+    ownerInput.value = person.owner || config.default_owner || firstPerson.owner || '';
+  }
+  const personalSelect = document.getElementById('personalProfile');
+  if (personalSelect && person.id) personalSelect.value = person.id;
+  gerritConfigLoading = false;
+  document.querySelectorAll('[data-gerrit-config-retry]').forEach(button => button.remove());
+  const actions = document.querySelector('.workspace-actions');
+  if (actions) actions.inert = false;
   if (currentTab === 'personal') await loadPersonal(false);
   else if (currentTab === 'department') await loadDepartment(false);
   else {
@@ -101,7 +104,12 @@ async function saveSettings() {
 function fillSelect(id, items) {
   const select = document.getElementById(id);
   if (!select) return;
-  select.innerHTML = (items || []).map(p => '<option value="' + esc(p.id) + '">' + esc(p.name || p.owner || p.id) + '</option>').join('');
+  // 保留模板里的空值占位项：没有它，第一个 profile 会被隐式选中，
+  // 配置的默认 owner 就永远无法生效（恢复的 profile 另由调用方设置）。
+  const placeholder = select.querySelector('option[value=""]');
+  select.innerHTML = (placeholder ? placeholder.outerHTML : '')
+    + (items || []).map(p => '<option value="' + esc(p.id) + '">' + esc(p.name || p.owner || p.id) + '</option>').join('');
+  if (placeholder) select.value = '';
 }
 function scrollToSection(id) {
   const el = document.getElementById(id);
@@ -120,21 +128,11 @@ function hideModal(id) {
   window.EmbeddedModalController.close(id);
 }
 function notifyUser(title, message, level) {
-  level = level || 'info';
-  try {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({type:'gms-dashboard-notification', title:title, message:message, level:level}, window.location.origin);
-    }
-  } catch (_) {}
-  var old = document.getElementById('gerrit-local-toast');
-  if (old) old.remove();
-  var toast = document.createElement('div');
-  toast.id = 'gerrit-local-toast';
-  toast.textContent = title + (message ? ': ' + message : '');
-  toast.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:20000;max-width:min(460px,calc(100vw - 32px));padding:10px 12px;border-radius:6px;background:#111827;color:#f8fafc;border:1px solid #334155;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:var(--ui-type-size-small);overflow-wrap:anywhere;pointer-events:none;';
-  document.body.appendChild(toast);
-  setTimeout(function(){ if (toast.parentNode) toast.remove(); }, 3600);
+  window.showDashboardToast(title, message, level || 'info', {
+    id: 'gerrit-local-toast', notificationType: 'gms-dashboard-notification',
+  });
 }
+
 async function confirmUserAction(title, message) {
   if (typeof window.parent?.showConfirmDialog === 'function') {
     return window.parent.showConfirmDialog(title, message);
@@ -196,11 +194,13 @@ function renderGerritTabSelection() {
   }
 }
 function switchTab(tab, force) {
+  window.GmsEmbeddedWorkspace.activateView(tab);
   currentTab = tab;
   renderGerritTabSelection();
   // 顶部 Tab 行控件跟随（Redmine 同构）：显隐与内容统一由
   // renderHeaderTabControls 管理，异步加载完成后也会重进这里。
   renderHeaderTabControls();
+  if (gerritConfigLoading) return startGerritInitialization();
   saveGerritProfileState();
   // force=true 供成员跳转等场景绕过缓存直达目标数据；返回加载
   // promise 供调用方（act-bridge / viewMemberInPersonal）跟踪完成。
@@ -316,6 +316,7 @@ function withRefreshButtonBusy(task) {
 }
 
 async function refreshCurrentTab() {
+  if (gerritConfigLoading) return startGerritInitialization();
   if (currentTab === 'query') return loadChanges();
   await withRefreshButtonBusy(async function() {
     if (currentTab === 'personal') await loadPersonal(true);
@@ -345,6 +346,7 @@ async function loadPersonal(refresh) {
   if (currentTab !== 'personal') return;
   const content = document.getElementById('personalContent');
   const requestGeneration = ++gerritDashboardRequestGeneration.personal;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('personal');
   const hadRenderedDashboard = content.dataset.loaded === 'true';
   content.setAttribute('aria-busy', 'true');
   const ownerInput = document.getElementById('owner');
@@ -370,13 +372,13 @@ async function loadPersonal(refresh) {
       return;
     }
     if (!hadRenderedDashboard) setLoadingOrbit(content, '正在统计个人 Gerrit 提交...', true);
-    const data = await api('/api/gerrit-dashboard/statistics/personal?profile_id=' + encodeURIComponent(profileId) + '&owner=' + encodeURIComponent(owner) + '&refresh=' + (refresh ? 'true' : 'false'));
-    if (requestGeneration !== gerritDashboardRequestGeneration.personal) return;
+    const data = await api('/api/gerrit-dashboard/statistics/personal?profile_id=' + encodeURIComponent(profileId) + '&owner=' + encodeURIComponent(owner) + '&refresh=' + (refresh ? 'true' : 'false'), {signal});
+    if (signal.aborted || requestGeneration !== gerritDashboardRequestGeneration.personal) return;
     // owner 跳转后按返回的 profile 回填下拉选项。
     const resolvedProfile = (data.profile || {}).id || '';
     const resolvedOwner = String(data.owner || (data.profile || {}).owner || owner).trim();
-    const reviewQueue = await loadPendingReviewQueue(resolvedOwner, refresh);
-    if (requestGeneration !== gerritDashboardRequestGeneration.personal) return;
+    const reviewQueue = await loadPendingReviewQueue(resolvedOwner, refresh, signal);
+    if (signal.aborted || requestGeneration !== gerritDashboardRequestGeneration.personal) return;
     currentPersonalProfileId = resolvedProfile;
     saveGerritProfileState();
     content.innerHTML = renderDashboard(data, reviewQueue);
@@ -389,12 +391,13 @@ async function loadPersonal(refresh) {
     trendProfileId = resolvedProfile || profileId;
     requestedOwner = '';
   } catch (e) {
-    if (requestGeneration !== gerritDashboardRequestGeneration.personal) return;
+    if (signal.aborted || requestGeneration !== gerritDashboardRequestGeneration.personal) return;
     requestedOwner = '';
     if (!hadRenderedDashboard) content.innerHTML = personalPlaceholderHtml('<span class="error">' + esc(e.message) + '</span>');
     notifyUser('Gerrit 个人统计失败', e.message, 'error');
     refreshConnBanner({error: e.message, source: ''});
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('personal', signal);
     if (requestGeneration === gerritDashboardRequestGeneration.personal) {
       content.setAttribute('aria-busy', 'false');
       renderHeaderTabControls();
@@ -405,6 +408,7 @@ async function loadDepartment(refresh) {
   if (currentTab !== 'department') return;
   const content = document.getElementById('departmentContent');
   const requestGeneration = ++gerritDashboardRequestGeneration.department;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('department');
   const hadRenderedDashboard = content.dataset.loaded === 'true';
   content.setAttribute('aria-busy', 'true');
   const profileSelect = document.getElementById('departmentProfile');
@@ -414,8 +418,8 @@ async function loadDepartment(refresh) {
   document.getElementById('departmentStatus').textContent = '';
   if (!hadRenderedDashboard) setLoadingOrbit(content, '正在统计部门 Gerrit 提交...', true);
   try {
-    const data = await api('/api/gerrit-dashboard/statistics/department?profile_id=' + encodeURIComponent(profileId) + '&refresh=' + (refresh ? 'true' : 'false'));
-    if (requestGeneration !== gerritDashboardRequestGeneration.department) return;
+    const data = await api('/api/gerrit-dashboard/statistics/department?profile_id=' + encodeURIComponent(profileId) + '&refresh=' + (refresh ? 'true' : 'false'), {signal});
+    if (signal.aborted || requestGeneration !== gerritDashboardRequestGeneration.department) return;
     content.innerHTML = renderDepartmentDashboard(data);
     content.dataset.loaded = 'true';
     trendOwners = (data.users || []).map(function(u) { return u.owner; }).filter(Boolean);
@@ -423,10 +427,11 @@ async function loadDepartment(refresh) {
     trendScope = 'department';
     trendProfileId = profileId;
   } catch (e) {
-    if (requestGeneration !== gerritDashboardRequestGeneration.department) return;
+    if (signal.aborted || requestGeneration !== gerritDashboardRequestGeneration.department) return;
     if (!hadRenderedDashboard) content.innerHTML = placeholderHtml('<span class="error">' + esc(e.message) + '</span>');
     notifyUser('Gerrit 部门统计失败', e.message, 'error');
   } finally {
+    window.GmsEmbeddedWorkspace.finishViewRequest('department', signal);
     if (requestGeneration === gerritDashboardRequestGeneration.department) {
       content.setAttribute('aria-busy', 'false');
       renderHeaderTabControls();
@@ -437,18 +442,19 @@ let renderedGerritQueryScope = '';
 async function loadChanges() {
   if (currentTab !== 'query') return;
   const requestGeneration = ++gerritDashboardRequestGeneration.query;
+  const signal = window.GmsEmbeddedWorkspace.beginViewRequest('query');
   const profileId = document.getElementById('profile').value || '';
   const query = document.getElementById('query').value || '';
   const scope = JSON.stringify([profileId, query]);
   const button = document.getElementById('queryBtn');
   const rows = document.getElementById('rows');
   const panel = document.getElementById('tab-query');
-  const isLatest = () => requestGeneration === gerritDashboardRequestGeneration.query;
+  const isLatest = () => !signal.aborted && requestGeneration === gerritDashboardRequestGeneration.query;
   saveGerritProfileState();
   setActionButtonBusy(button, true, '查询中');
   panel.setAttribute('aria-busy', 'true');
   try {
-    const data = await api('/api/gerrit-dashboard/changes?profile_id=' + encodeURIComponent(profileId) + '&query=' + encodeURIComponent(query));
+    const data = await api('/api/gerrit-dashboard/changes?profile_id=' + encodeURIComponent(profileId) + '&query=' + encodeURIComponent(query), {signal});
     if (!isLatest()) return;
     const items = data.items || [];
     if (data.error) {
@@ -468,7 +474,8 @@ async function loadChanges() {
       renderedGerritQueryScope = '';
     }
   } finally {
-    if (isLatest()) {
+    window.GmsEmbeddedWorkspace.finishViewRequest('query', signal);
+    if (requestGeneration === gerritDashboardRequestGeneration.query) {
       setActionButtonBusy(button, false);
       panel.setAttribute('aria-busy', 'false');
     }
@@ -549,8 +556,54 @@ async function checkGerritRoute() {
     if (msg) msg.textContent = '⚠️ 探测失败: ' + e.message;
   }
 }
-const gerritInitPromise = init().finally(function() {
-  window.GmsEmbeddedWorkspace && window.GmsEmbeddedWorkspace.markReady();
+restoreGerritProfileState();
+if (window.gmsForceFirstTab) {
+  currentTab = 'department';
+  saveGerritProfileState();
+}
+// tab-boot.js already resolved and painted this tab on the header before
+// the frame was revealed; the render calls below make the panels follow.
+if (window.__gerritInitialTab) currentTab = window.__gerritInitialTab;
+if (!['personal', 'department', 'query'].includes(currentTab)) currentTab = 'personal';
+renderGerritTabSelection();
+renderHeaderTabControls();
+// The active classes have moved; drop the first-paint override so a later
+// tab switch is not pinned to the initial panel.
+delete document.documentElement.dataset.gerritInitialTab;
+const gerritActions = document.querySelector('.workspace-actions');
+if (gerritActions) gerritActions.inert = true;
+window.GmsEmbeddedWorkspace.activateView(currentTab);
+window.GmsEmbeddedWorkspace.markReady();
+function startGerritInitialization() {
+  if (gerritInitPromise) return gerritInitPromise;
+  const pending = window.GmsEmbeddedWorkspace.trackInitialData(init());
+  gerritInitPromise = pending;
+  pending.catch(error => {
+    if (gerritInitPromise === pending) gerritInitPromise = null;
+    const panel = document.getElementById('tab-' + currentTab);
+    if (panel && gerritConfigLoading) {
+      let retry = panel.querySelector('[data-gerrit-config-retry]');
+      if (!retry) {
+        retry = document.createElement('button');
+        retry.className = 'secondary';
+        retry.dataset.gerritConfigRetry = 'true';
+        retry.textContent = '重新加载配置';
+        retry.addEventListener('click', () => {
+          startGerritInitialization().then(() => retry.remove()).catch(() => {});
+        });
+        panel.prepend(retry);
+      }
+    }
+    notifyUser('Gerrit 初始化失败', error.message, 'error');
+  });
+  return pending;
+}
+startGerritInitialization();
+let gerritWasVisible = window.GmsEmbeddedWorkspace.isVisible();
+window.addEventListener('gms:embedded-visibility', event => {
+  const visible = event.detail.visible;
+  if (visible && !gerritWasVisible) Promise.resolve(switchTab(currentTab)).catch(() => {});
+  gerritWasVisible = visible;
 });
 resolveGerritEntryReady();
 async function saveChangeToWiki(changeId) {

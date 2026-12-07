@@ -20,6 +20,7 @@ from features.automation.run_history import (
     encode_run_cursor,
     history_predicate,
 )
+from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.timestamps import utc_iso, utc_now
 
 
@@ -67,9 +68,7 @@ class AutomationStore:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
+        return open_write_sqlite(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         conn = self._open_connection()
@@ -88,7 +87,7 @@ class AutomationStore:
     def _init_schema(self) -> None:
         # 进程安全（硬规则 7）：跨进程串行化建表/ALTER TABLE 迁移，
         # 与 claim_* 的写锁方案保持一致；语句本身幂等。
-        with self._schema_lock, self._open_connection() as conn:
+        with self._schema_lock, sqlite_transaction(self._open_connection()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS automation_runs (
@@ -241,7 +240,7 @@ class AutomationStore:
         values = {column: str(run.get(column, "")) for column in RUN_COLUMNS}
         placeholders = ", ".join("?" for _ in RUN_COLUMNS)
         columns_sql = ", ".join(RUN_COLUMNS)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute(
                 f"INSERT INTO automation_runs ({columns_sql}) VALUES ({placeholders})",
                 [values[column] for column in RUN_COLUMNS],
@@ -261,7 +260,7 @@ class AutomationStore:
         return self.get_run(values["id"])
 
     def get_run_secret(self, run_id: str, name: str) -> str:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute(
                 """SELECT encrypted_value FROM automation_run_secrets
                    WHERE run_id = ? AND name = ?""",
@@ -270,14 +269,14 @@ class AutomationStore:
         return str(row["encrypted_value"]) if row else ""
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute("SELECT * FROM automation_runs WHERE id = ?", (run_id,)).fetchone()
         return self._row_to_dict(row)
 
     def get_run_by_source_key(self, source_key: str) -> dict[str, Any] | None:
         if not source_key:
             return None
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             row = conn.execute("SELECT * FROM automation_runs WHERE source_key = ?", (source_key,)).fetchone()
         return self._row_to_dict(row)
 
@@ -294,7 +293,7 @@ class AutomationStore:
             where.append("created_by = ?")
             params.append(created_by)
         where_sql = f" WHERE {' AND '.join(where)}" if where else ""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 f"SELECT * FROM automation_runs{where_sql} "
                 "ORDER BY created_at DESC, id DESC LIMIT ?",
@@ -304,7 +303,7 @@ class AutomationStore:
 
     def completed_cleanup_candidates(self, limit: int = 100) -> list[str]:
         """Include legacy completed runs without a recent-history window."""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 """SELECT id FROM automation_runs WHERE status='completed'
                    AND device_reservation_id!=''
@@ -325,7 +324,7 @@ class AutomationStore:
         """
         statuses = sorted(TERMINAL_STATUSES)
         placeholders = ", ".join("?" for _ in statuses)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 f"SELECT id FROM automation_runs WHERE status NOT IN ({placeholders})",
                 statuses,
@@ -347,7 +346,7 @@ class AutomationStore:
             where.append("created_by = ?")
             params.append(created_by)
         where_sql = f" WHERE {' AND '.join(where)}" if where else ""
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 f"SELECT {columns} FROM automation_runs{where_sql} "
                 "ORDER BY created_at DESC, id DESC LIMIT ?",
@@ -371,7 +370,7 @@ class AutomationStore:
             " AS artifact_progress_json"
             f", json_extract({result}, '$.resource_cleanup.state') AS resource_cleanup_state"
         )
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 f'SELECT {columns} FROM automation_runs{where_sql} '
                 'ORDER BY created_at DESC, id DESC LIMIT ?', [*params, limit + 1],
@@ -395,7 +394,7 @@ class AutomationStore:
         clean = {key: str(value) for key, value in updates.items() if key in allowed}
         clean["updated_at"] = utc_now_iso()
         assignments = ", ".join(f"{key} = ?" for key in clean)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute(
                 f"UPDATE automation_runs SET {assignments} WHERE id = ?",
                 [*clean.values(), run_id],
@@ -404,7 +403,9 @@ class AutomationStore:
 
     def update_run_if_status(
         self, run_id: str, expected_status: str, *,
-        expected_lease_owner: str | None = None, **updates: Any,
+        expected_lease_owner: str | None = None,
+        transition_event: tuple[str, str, dict[str, Any]] | None = None,
+        **updates: Any,
     ) -> tuple[dict[str, Any], bool]:
         """Compare-and-swap a transition so cancel and worker races cannot revive a run."""
         allowed = set(RUN_COLUMNS) - {
@@ -422,14 +423,24 @@ class AutomationStore:
         if expected_lease_owner is not None:
             condition += " AND lease_owner = ?"
             parameters.append(expected_lease_owner)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             cursor = conn.execute(
                 f"UPDATE automation_runs SET {assignments} WHERE {condition}", parameters,
             )
-        current = self.get_run(run_id)
-        if current is None:
-            raise ValueError(f"automation run not found: {run_id}")
-        return current, cursor.rowcount == 1
+            applied = cursor.rowcount == 1
+            row = conn.execute('SELECT * FROM automation_runs WHERE id = ?', (run_id,)).fetchone()
+            current = self._row_to_dict(row)
+            if current is None:
+                raise ValueError(f'automation run not found: {run_id}')
+            if applied and target_status != expected_status and transition_event is not None:
+                level, message, payload = transition_event
+                self._insert_event(
+                    conn, run_id, target_status, level, message, payload,
+                    trace_id=str(current.get('trace_id') or run_id), event_type='run.transition',
+                    operation_id=f"{run_id}:transition:{current['state_version']}",
+                    from_status=expected_status, to_status=target_status,
+                )
+            return current, applied
 
     @staticmethod
     def _lease_expiry(seconds: int) -> str:
@@ -440,7 +451,7 @@ class AutomationStore:
         placeholders = ", ".join("?" for _ in terminal)
         now = utc_now_iso()
         expiry = self._lease_expiry(lease_seconds)
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 f"""
@@ -479,7 +490,7 @@ class AutomationStore:
 
     def claim_run(self, run_id: str, owner: str, lease_seconds: int = 120) -> bool:
         now = utc_now_iso()
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = conn.execute(
                 "SELECT lease_owner FROM automation_runs WHERE id=?", (run_id,)
@@ -509,14 +520,14 @@ class AutomationStore:
         return cursor.rowcount == 1
 
     def release_claim(self, run_id: str, owner: str) -> None:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             conn.execute(
                 "UPDATE automation_runs SET lease_owner='',lease_expires_at='' WHERE id=? AND lease_owner=?",
                 (run_id, owner),
             )
 
     def renew_claim(self, run_id: str, owner: str, lease_seconds: int = 120) -> bool:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             cursor = conn.execute(
                 """UPDATE automation_runs SET lease_expires_at=?
                    WHERE id=? AND lease_owner=?""",
@@ -537,35 +548,44 @@ class AutomationStore:
         from_status: str = "",
         to_status: str = "",
     ) -> dict[str, Any]:
+        with sqlite_transaction(self._connect()) as conn:
+            row = conn.execute('SELECT trace_id FROM automation_runs WHERE id = ?', (run_id,)).fetchone()
+            return self._insert_event(
+                conn, run_id, stage, level, message, payload,
+                trace_id=str(row['trace_id'] or run_id) if row else run_id,
+                event_type=event_type, operation_id=operation_id, from_status=from_status, to_status=to_status,
+            )
+
+    @staticmethod
+    def _insert_event(
+        conn: sqlite3.Connection, run_id: str, stage: str, level: str, message: str, payload: dict[str, Any] | None,
+        *, trace_id: str, event_type: str, operation_id: str, from_status: str, to_status: str,
+    ) -> dict[str, Any]:
         created_at = utc_now_iso()
-        run = self.get_run(run_id) or {}
-        trace_id = str(run.get("trace_id") or run_id)
         structured_payload = {
+            **(payload or {}),
             "run_id": run_id,
             "trace_id": trace_id,
             "operation_id": operation_id,
-            **(payload or {}),
         }
         payload_json = json.dumps(
             structured_payload, ensure_ascii=False, separators=(",", ":")
         )
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO automation_run_events
-                    (run_id,stage,level,message,payload_json,trace_id,event_type,
-                     operation_id,from_status,to_status,created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (run_id, stage, level, message, payload_json, trace_id, event_type,
-                 operation_id, from_status, to_status, created_at),
-            )
-            event_id = cur.lastrowid
-            row = conn.execute("SELECT * FROM automation_run_events WHERE id = ?", (event_id,)).fetchone()
+        cur = conn.execute(
+            """
+            INSERT INTO automation_run_events
+                (run_id,stage,level,message,payload_json,trace_id,event_type,
+                 operation_id,from_status,to_status,created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (run_id, stage, level, message, payload_json, trace_id, event_type,
+             operation_id, from_status, to_status, created_at),
+        )
+        row = conn.execute('SELECT * FROM automation_run_events WHERE id = ?', (cur.lastrowid,)).fetchone()
         return dict(row)
 
     def list_events(self, run_id: str) -> list[dict[str, Any]]:
-        with self._connect() as conn:
+        with sqlite_transaction(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT * FROM automation_run_events WHERE run_id = ? ORDER BY id ASC",
                 (run_id,),

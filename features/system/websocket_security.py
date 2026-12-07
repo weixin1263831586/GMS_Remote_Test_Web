@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import WebSocket
@@ -55,7 +56,7 @@ async def authorize_websocket_identity(
 ) -> tuple[str, str, str] | None:
     """Validate the handshake and resolve identity, closing rejected clients."""
 
-    current_user, close_code = validate_websocket_request(websocket)
+    current_user, close_code = await asyncio.to_thread(validate_websocket_request, websocket)
     if close_code:
         await websocket.close(code=close_code)
         return None
@@ -63,7 +64,7 @@ async def authorize_websocket_identity(
     if (
         path_client_id.startswith("terminal_")
         and current_user is not None
-        and not is_elevated(websocket, revalidate_session=True)
+        and not await asyncio.to_thread(is_elevated, websocket, revalidate_session=True)
     ):
         await websocket.close(code=4403)
         return None

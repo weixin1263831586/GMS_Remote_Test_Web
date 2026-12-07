@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass
 
 from foundation.networking import parse_host_address, split_host_port
-from foundation.ssh_security import configure_strict_host_keys
+from foundation.ssh_connection import open_sftp_channel, open_ssh_connection
 
 from . import runtime
 
@@ -116,13 +116,8 @@ def open_windows_ssh(device_host: str):
             f"未找到 Windows 源主机 {host} 的 SSH 凭据",
             status_code=409, stage="SSH",
         )
-    import paramiko
-
-    client = paramiko.SSHClient()
-    # 固件烧写是高风险链路，必须走严格主机密钥校验（known_hosts + Reject）。
-    configure_strict_host_keys(client)
     try:
-        client.connect(
+        client = open_ssh_connection(
             hostname, port=port, username=username or "", password=password, timeout=15,
         )
     except Exception as exc:
@@ -162,7 +157,7 @@ def sftp_mkdir_chain(sftp, remote_dir: str) -> None:
 
 def sftp_upload(ssh, local_path: str, remote_path: str,
                 remote_dir: str) -> None:
-    sftp = ssh.open_sftp()
+    sftp = open_sftp_channel(ssh)
     try:
         sftp_mkdir_chain(sftp, remote_dir)
         sftp.put(local_path, remote_path)
@@ -172,7 +167,7 @@ def sftp_upload(ssh, local_path: str, remote_path: str,
 
 def enqueue_task(ssh, queue_dir: str, task_id: str, firmware: str,
                  device: str = "") -> None:
-    sftp = ssh.open_sftp()
+    sftp = open_sftp_channel(ssh)
     try:
         try:
             sftp.stat(queue_dir)

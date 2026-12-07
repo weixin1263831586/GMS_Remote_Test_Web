@@ -5,6 +5,7 @@ touch the module-level singletons.
 """
 
 import asyncio
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -328,6 +329,27 @@ class RunTickSyncTests(unittest.TestCase):
 
 
 class WorkerLifecycleTests(unittest.TestCase):
+    def test_shutdown_signal_stops_claiming_after_the_current_stage(self):
+        from features.automation import worker
+
+        requested = threading.Event()
+        service = MagicMock()
+
+        def finish_current_stage(_executor):
+            requested.set()
+            return {'id': 'run-1', 'status': 'waiting_device'}
+
+        service.worker_tick.side_effect = finish_current_stage
+        with patch('foundation.automation_port.advancement_paused', return_value=False):
+            result = worker.advance_runs_sync({'executor': 'stub'}, automation_service=service, stop_requested=requested)
+            self.assertEqual(result, {'advanced_runs': 1})
+            service.worker_tick.assert_called_once_with('stub')
+            service.reset_mock()
+            result = worker.advance_runs_sync({'executor': 'stub'}, automation_service=service, stop_requested=requested)
+            self.assertEqual(result, {'advanced_runs': 0})
+            service.schedule_tick.assert_not_called()
+            service.worker_tick.assert_not_called()
+
     def test_start_resets_stale_sweep_guard(self):
         from features.automation import worker
 
@@ -359,7 +381,7 @@ class WorkerLifecycleTests(unittest.TestCase):
         maintenance_calls = []
         release = asyncio.Event()
 
-        async def fake_to_thread(function, _cfg):
+        async def fake_to_thread(function, _cfg, **_kwargs):
             if function is worker.run_maintenance_sync:
                 maintenance_calls.append("maintenance")
                 return {"polled_builds": 1}

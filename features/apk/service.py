@@ -12,6 +12,13 @@ from typing import Any
 
 from foundation.errors import TaskCapacityError
 from foundation.responses import ApiResponse
+from foundation.task_lifecycle import (
+    TaskKindContract,
+    TaskPhase,
+    register_task_kind,
+    task_identity,
+    validate_transition,
+)
 from foundation.uploads import safe_upload_target_path
 
 from . import runtime
@@ -32,14 +39,41 @@ JAVA_LOCAL_DEF_RE = re.compile(
 JAVA_CONTROL_WORDS = {'if', 'for', 'while', 'switch', 'catch', 'return', 'throw', 'new', 'case', 'do', 'else', 'try', 'finally'}
 APK_SYMBOL_INDEX_MAX_FILE_SIZE = 2 * 1024 * 1024
 
+# The contract is the single source of truth for this kind's lifecycle:
+# transitions, phases, terminal/recovery handling and the progress field.
+APK_ANALYSIS = register_task_kind(TaskKindContract(
+    kind='apk_analysis',
+    owner_required=True,
+    transitions={
+        'uploaded': {'analyzing'},
+        'analyzing': {'analyzing', 'uploaded', 'completed', 'error'},
+        'error': {'analyzing'},
+        'completed': set(),
+    },
+    phases={
+        'uploaded': TaskPhase.QUEUED,
+        'analyzing': TaskPhase.RUNNING,
+        'error': TaskPhase.FAILED,
+        'completed': TaskPhase.SUCCEEDED,
+    },
+    terminal=frozenset({'completed'}),
+    # An "error" task is retryable and an upload can still be analysed after a
+    # restart, so both stay resumable; only a completed analysis is final.
+    resumable=frozenset({'uploaded', 'analyzing', 'error'}),
+    cancellable=frozenset({'uploaded', 'analyzing'}),
+    progress_field='progress',
+))
+
 
 def create_apk_task(task_id, apk_path, filename, owner_id: str):
     """Create an owner-scoped APK task and enforce that account's task quota."""
-    owner_id = str(owner_id or '').strip()
-    if not owner_id:
-        raise ValueError('APK analysis owner is required')
+    identity = task_identity('apk_analysis', {'task_id': task_id, 'owner_id': owner_id})
+    task_id, owner_id = identity.task_id, identity.owner_id
     os.makedirs(runtime.apk_upload_dir, exist_ok=True)
     with runtime.global_state.apk_analysis_tasks_lock:
+        if task_id in runtime.global_state.apk_analysis_tasks:
+            raise ValueError('Task ID already exists')
+        replace_task_id = None
         owned_tasks = [
             item for item in runtime.global_state.apk_analysis_tasks.items()
             if item[1].get('owner_id') == owner_id
@@ -54,19 +88,19 @@ def create_apk_task(task_id, apk_path, filename, owner_id: str):
             ]
             if not removable:
                 raise TaskCapacityError('APK analysis capacity for this account is full; retry later')
-            oldest = min(removable, key=lambda t: t[1].get('timestamp', 0))
-            old_dir = safe_join(runtime.apk_upload_dir, oldest[0])
-            shutil.rmtree(old_dir, ignore_errors=True)
-            del runtime.global_state.apk_analysis_tasks[oldest[0]]
-            if runtime.apk_task_store is not None:
-                runtime.apk_task_store.delete(oldest[0])
-        runtime.global_state.apk_analysis_tasks[task_id] = {
+            replace_task_id, _ = min(removable, key=lambda t: t[1].get('timestamp', 0))
+        task = {
             'status': 'uploaded', 'progress': 0,
             'apk_path': apk_path, 'output_dir': None,
             'filename': filename, 'timestamp': time.time(), 'error': None,
             'owner_id': owner_id,
         }
-        persist_apk_task_locked(task_id)
+        if runtime.apk_task_store is not None:
+            runtime.apk_task_store.upsert(task_id, task, replace_task_id=replace_task_id)
+        runtime.global_state.apk_analysis_tasks[task_id] = task
+        if replace_task_id is not None:
+            del runtime.global_state.apk_analysis_tasks[replace_task_id]
+            shutil.rmtree(safe_join(runtime.apk_upload_dir, replace_task_id), ignore_errors=True)
 
 
 def persist_apk_task_locked(task_id: str) -> None:
@@ -75,6 +109,22 @@ def persist_apk_task_locked(task_id: str) -> None:
     task = runtime.global_state.apk_analysis_tasks.get(task_id)
     if task is not None:
         runtime.apk_task_store.upsert(task_id, task)
+
+
+def can_start_apk_analysis(status: str) -> bool:
+    return status != 'analyzing' and validate_transition("apk_analysis", status, 'analyzing')
+
+
+def transition_apk_task_locked(task_id: str, status: str, **fields) -> bool:
+    """Publish a durable change before exposing it through the in-memory task view."""
+    task = runtime.global_state.apk_analysis_tasks.get(task_id)
+    if task is None or not validate_transition("apk_analysis", task['status'], status):
+        return False
+    updated = {**task, **fields, 'status': status}
+    if runtime.apk_task_store is not None:
+        runtime.apk_task_store.upsert(task_id, updated)
+    task.update(updated)
+    return True
 
 
 def _get_apk_upload_lock(task_id: str) -> asyncio.Lock:
@@ -347,16 +397,11 @@ async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str):
     tmp_output = _jadx_tmp_output_dir(output_dir)
     try:
         with runtime.global_state.apk_analysis_tasks_lock:
-            if task_id in runtime.global_state.apk_analysis_tasks:
-                runtime.global_state.apk_analysis_tasks[task_id].update({
-                    'status': 'analyzing',
-                    'progress': 10,
-                    'error': None,
-                    'partial': False,
-                    'jadx_exit_code': None,
-                    'jadx_error_count': None,
-                })
-                persist_apk_task_locked(task_id)
+            current = runtime.global_state.apk_analysis_tasks.get(task_id)
+            if current is None or current.get('status') != 'analyzing' or current.get('apk_path') != apk_path:
+                return
+            transition_apk_task_locked(task_id, 'analyzing', progress=10, error=None,
+                                       partial=False, jadx_exit_code=None, jadx_error_count=None)
         # 上次中断遗留的临时目录先清掉，避免旧产物混入本次判定。
         shutil.rmtree(tmp_output, ignore_errors=True)
 
@@ -392,99 +437,48 @@ async def run_jadx_analysis(task_id: str, apk_path: str, output_dir: str):
             await _stop_jadx_process(process)
             shutil.rmtree(tmp_output, ignore_errors=True)
             with runtime.global_state.apk_analysis_tasks_lock:
-                if task_id in runtime.global_state.apk_analysis_tasks:
-                    runtime.global_state.apk_analysis_tasks[task_id].update({
-                        'status': 'uploaded',
-                        'progress': 0,
-                        'error': 'Analysis interrupted by Controller shutdown',
-                    })
-                    persist_apk_task_locked(task_id)
+                transition_apk_task_locked(task_id, 'uploaded', progress=0,
+                                           error='Analysis interrupted by Controller shutdown')
             raise
 
-        if process.returncode != 0:
-            decoded_error = stderr.decode('utf-8', errors='replace')
-            # jadx 对真实 APK 的逐方法代码生成失败是常态（Kotlin 协程、
-            # protobuf 等代码在 simple 模式下常见 19/2897 级别的失败），
-            # "finished with errors"（rc=3）时其余类的源码和
-            # resources/AndroidManifest.xml 已正常写出：保留产物但标记
-            # partial，页面据此显示警告。判定只针对本次临时目录——旧目录
-            # 残留的 .java 不能把一次失败的分析冒充成成功。
-            if _jadx_output_has_sources(tmp_output):
-                error_count = _count_jadx_errors(decoded_error)
-                _swap_jadx_output(tmp_output, output_dir)
-                logger.warning(
-                    "jadx analysis task %s finished with errors (rc=%s, count=%s); kept partial output: %s",
-                    task_id,
-                    process.returncode,
-                    error_count,
-                    decoded_error[-300:],
-                )
-                with runtime.global_state.apk_analysis_tasks_lock:
-                    if task_id in runtime.global_state.apk_analysis_tasks:
-                        runtime.global_state.apk_analysis_tasks[task_id].update({
-                            'status': 'completed',
-                            'progress': 100,
-                            'output_dir': output_dir,
-                            'error': None,
-                            'partial': True,
-                            'jadx_exit_code': process.returncode,
-                            'jadx_error_count': error_count,
-                        })
-                        persist_apk_task_locked(task_id)
-                return
+        code = process.returncode
+        decoded_error = stderr.decode('utf-8', errors='replace') if code else ''
+        partial = bool(code) and _jadx_output_has_sources(tmp_output)
+        if code and not partial:
             shutil.rmtree(tmp_output, ignore_errors=True)
             with runtime.global_state.apk_analysis_tasks_lock:
-                if task_id in runtime.global_state.apk_analysis_tasks:
-                    runtime.global_state.apk_analysis_tasks[task_id].update({
-                        'status': 'error',
-                        'error': decoded_error[-500:] if decoded_error else 'jadx 反编译失败',
-                        'partial': False,
-                        'jadx_exit_code': process.returncode,
-                        'jadx_error_count': None,
-                    })
-                    persist_apk_task_locked(task_id)
+                transition_apk_task_locked(task_id, 'error', partial=False, jadx_exit_code=code,
+                                           jadx_error_count=None,
+                                           error=decoded_error[-500:] or 'jadx 反编译失败')
             return
 
-        _swap_jadx_output(tmp_output, output_dir)
+        error_count = _count_jadx_errors(decoded_error) if partial else None
         with runtime.global_state.apk_analysis_tasks_lock:
-            if task_id in runtime.global_state.apk_analysis_tasks:
-                runtime.global_state.apk_analysis_tasks[task_id].update({
-                    'status': 'completed',
-                    'progress': 100,
-                    'output_dir': output_dir,
-                    'error': None,
-                    'partial': False,
-                    'jadx_exit_code': 0,
-                    'jadx_error_count': None,
-                })
-                persist_apk_task_locked(task_id)
+            current = runtime.global_state.apk_analysis_tasks.get(task_id)
+            if current is None or current.get('status') != 'analyzing' or current.get('apk_path') != apk_path:
+                shutil.rmtree(tmp_output, ignore_errors=True)
+                return
+            _swap_jadx_output(tmp_output, output_dir)
+            transition_apk_task_locked(task_id, 'completed', progress=100, output_dir=output_dir,
+                                       error=None, partial=partial, jadx_exit_code=code,
+                                       jadx_error_count=error_count)
+        if partial:
+            logger.warning(
+                "jadx analysis task %s kept partial output (rc=%s, count=%s)",
+                task_id, code, error_count,
+            )
     except subprocess.TimeoutExpired:
         shutil.rmtree(tmp_output, ignore_errors=True)
         with runtime.global_state.apk_analysis_tasks_lock:
-            if task_id in runtime.global_state.apk_analysis_tasks:
-                runtime.global_state.apk_analysis_tasks[task_id].update({
-                    'status': 'error',
-                    'error': f'jadx 反编译超时（超过{runtime.jadx_timeout}秒）',
-                    'partial': False,
-                    'jadx_exit_code': None,
-                    'jadx_error_count': None,
-                })
-                persist_apk_task_locked(task_id)
-    except Exception as e:
-        # 任务 error 字段会随所有者查询接口回传：异常原文（可能含本地路径）
-        # 只进日志，任务里存策划文案。
-        logger.error("jadx analysis task %s failed: %s", task_id, e, exc_info=True)
+            transition_apk_task_locked(task_id, 'error', partial=False, jadx_exit_code=None,
+                                       jadx_error_count=None,
+                                       error=f'jadx 反编译超时（超过{runtime.jadx_timeout}秒）')
+    except Exception:
+        logger.exception("jadx analysis task %s failed", task_id)
         shutil.rmtree(tmp_output, ignore_errors=True)
         with runtime.global_state.apk_analysis_tasks_lock:
-            if task_id in runtime.global_state.apk_analysis_tasks:
-                runtime.global_state.apk_analysis_tasks[task_id].update({
-                    'status': 'error',
-                    'error': 'APK 分析失败：内部错误（详见服务端日志）',
-                    'partial': False,
-                    'jadx_exit_code': None,
-                    'jadx_error_count': None,
-                })
-                persist_apk_task_locked(task_id)
+            transition_apk_task_locked(task_id, 'error', partial=False, jadx_exit_code=None,
+                                       jadx_error_count=None, error='APK 分析失败：内部错误（详见服务端日志）')
 
 
 def recover_apk_analysis_tasks() -> list[asyncio.Task]:
@@ -521,13 +515,9 @@ def recover_apk_analysis_tasks() -> list[asyncio.Task]:
             or os.path.realpath(output_dir) != os.path.realpath(safe_output)
         ):
             with runtime.global_state.apk_analysis_tasks_lock:
-                current = runtime.global_state.apk_analysis_tasks.get(task_id)
-                if current is not None:
-                    current.update({
-                        'status': 'error',
-                        'error': 'Interrupted analysis files failed integrity validation',
-                    })
-                    persist_apk_task_locked(task_id)
+                transition_apk_task_locked(
+                    task_id, 'error', error='Interrupted analysis files failed integrity validation'
+                )
             continue
         shutil.rmtree(safe_output, ignore_errors=True)
         task_handle = asyncio.create_task(

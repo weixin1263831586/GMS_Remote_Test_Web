@@ -14,11 +14,23 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
+from contextlib import closing
 from typing import Any
+from urllib.error import HTTPError
+from urllib.parse import urlparse
+from urllib.request import Request
 
 from foundation.error_model import record_internal_error
+from foundation.outbound import (
+    ResolvedOutboundTarget,
+    UnsafeOutboundURL,
+    open_outbound,
+    resolve_outbound_target,
+)
+from foundation.transport_policy import WEBHOOK_ONESHOT
 
 
 logger = logging.getLogger(__name__)
@@ -127,36 +139,31 @@ def _load_webhook_token(token_file: str) -> bytes:
         return b""
 
 
-def _validate_webhook_url(url: str) -> str | None:
-    """Basic outbound guard: only https (or http for local test rigs).
-
-    返回 None 表示合法；否则返回拒绝原因。仓库其余出站访问同样只允许
-    https/受限 http；告警 webhook 不做内网豁免，避免配置把告警引流到
-    未预期的端点。
-    """
-    from urllib.parse import urlparse
-
+def _resolve_webhook_target(url: str) -> ResolvedOutboundTarget:
     try:
         parsed = urlparse(url)
-    except ValueError:
-        return "unparsable webhook_url"
-    if parsed.scheme not in ("https", "http"):
-        return f"unsupported scheme: {parsed.scheme!r}"
-    if not parsed.hostname:
-        return "webhook_url has no host"
-    if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1"):
-        return "plain http is only allowed for localhost"
-    return None
+    except ValueError as exc:
+        raise UnsafeOutboundURL("unparsable webhook_url") from exc
+    local_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
+    if parsed.scheme == "http" and not local_http:
+        raise UnsafeOutboundURL("plain http is only allowed for localhost")
+    target = resolve_outbound_target(
+        url, allowed_private_hosts={"localhost", "127.0.0.1"} if local_http else None,
+    )
+    if local_http and any(not ipaddress.ip_address(address).is_loopback for address in target.addresses):
+        raise UnsafeOutboundURL("localhost webhook must resolve only to loopback")
+    return target
 
 
 def send_webhook(incident: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     url = str(cfg.get("webhook_url") or "")
     if not url:
         return {"transport": "webhook", "sent": False, "reason": "no webhook_url"}
-    rejected = _validate_webhook_url(url)
-    if rejected:
-        logger.warning("ops webhook_url rejected: %s", rejected)
-        return {"transport": "webhook", "sent": False, "reason": rejected}
+    try:
+        target = _resolve_webhook_target(url)
+    except UnsafeOutboundURL as exc:
+        logger.warning("ops webhook_url rejected: %s", exc)
+        return {"transport": "webhook", "sent": False, "reason": str(exc)}
     fmt = str(cfg.get("webhook_format") or "generic")
     if fmt not in WEBHOOK_FORMATS:
         fmt = "generic"
@@ -167,21 +174,14 @@ def send_webhook(incident: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any
         digest = hmac.new(token.strip(), body, hashlib.sha256).hexdigest()
         headers["X-GMS-Ops-Signature"] = f"sha256={digest}"
     try:
-        import httpx
-
-        # follow_redirects=False：告警端点不应被 3xx 引流到其他主机。
-        response = httpx.post(
-            url, content=body, headers=headers,
-            timeout=WEBHOOK_TIMEOUT_SECONDS, follow_redirects=False,
-        )
-        # 3xx 在禁用重定向时意味着告警没有真正送达接收端（跳转未被跟随），
-        # 只把 2xx 视为已送达，否则失败投递会被标记 sent 而不再重试。
-        sent = 200 <= response.status_code < 300
-        return {
-            "transport": "webhook",
-            "sent": sent,
-            "status_code": response.status_code,
-        }
+        request = Request(target.url, data=body, headers=headers, method="POST")
+        try:
+            with open_outbound(request, target, timeout=WEBHOOK_ONESHOT.total_budget or WEBHOOK_TIMEOUT_SECONDS) as response:
+                status_code = response.status
+        except HTTPError as exc:
+            with closing(exc):
+                status_code = exc.code
+        return {"transport": "webhook", "sent": 200 <= status_code < 300, "status_code": status_code}
     except Exception:
         message = record_internal_error(
             logger, "运维告警 webhook 发送", "ops webhook notification failed"

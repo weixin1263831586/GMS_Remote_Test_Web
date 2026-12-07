@@ -42,6 +42,16 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
             reference_active = None
             for width, height in ((1440, 960), (1920, 1080), (900, 700), (390, 844)):
                 page.set_viewport_size({'width': width, 'height': height})
+                reference_height = 36
+                if width >= 1440:
+                    page.evaluate("switchPage('agent', null)")
+                    toolbar = page.locator('#page-agent .agent-conversation-heading')
+                    expect(toolbar).to_be_visible()
+                    agent_box = toolbar.bounding_box()
+                    self.assertEqual(agent_box['height'], reference_height)
+                    check = page.locator('#agent-model-check').bounding_box()
+                    self.assertEqual(check['height'], 28)
+                    self.assertEqual(check['y'] - agent_box['y'], 4)
                 frame_origin = None
                 for name, frame_id in WORKSPACES:
                     with self.subTest(page=name, width=width):
@@ -53,12 +63,38 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                         origin = page.locator('#' + frame_id).bounding_box()
                         frame_origin = frame_origin or origin
                         for axis in ('x', 'y'):
-                            self.assertAlmostEqual(origin[axis], frame_origin[axis], delta=0.5)
+                            self.assertEqual(origin[axis], frame_origin[axis])
+                        child = self.frame_for(page, '#' + frame_id)
+                        child.wait_for_function("""() =>
+                            document.documentElement.classList.contains('ui-embedded-workspace')""")
+                        edges = child.evaluate("""() => [...document.querySelectorAll('.ui-page-edge')]
+                            .filter(el => el.getClientRects().length).map(el => {
+                                const css = getComputedStyle(el);
+                                return {left: css.paddingLeft, right: css.paddingRight,
+                                    top: css.paddingTop, bottom: css.paddingBottom,
+                                    marginLeft: css.marginLeft, marginRight: css.marginRight};
+                            })""")
+                        self.assertTrue(edges, name)
+                        for edge in edges:
+                            self.assertEqual(edge, {'left': '0px', 'right': '0px', 'top': '8px',
+                                'bottom': '0px', 'marginLeft': '0px', 'marginRight': '0px'}, name)
                         geometry = tablist.evaluate(GEOMETRY)
-                        self.assertAlmostEqual(geometry['header']['y'], 0, delta=0.5)
-                        self.assertAlmostEqual(geometry['list']['x'], 8, delta=0.5)
-                        self.assertAlmostEqual(geometry['list']['y'], 0, delta=0.5)
-                        self.assertAlmostEqual(geometry['list']['height'], 42, delta=0.5)
+                        self.assertEqual(geometry['header']['y'], 0)
+                        self.assertEqual(geometry['list']['x'], 8)
+                        self.assertEqual(geometry['list']['y'], 0)
+                        self.assertEqual(geometry['list']['height'], reference_height)
+                        if width >= 1440:
+                            self.assertEqual(geometry['header']['height'], reference_height)
+                            if name == 'redmine-agent':
+                                tab_box = tablist.bounding_box()
+                                self.assertEqual(tab_box['y'], agent_box['y'])
+                                self.assertEqual(tab_box['y'] + tab_box['height'],
+                                                       agent_box['y'] + agent_box['height'])
+                                refresh = page.frame_locator('#' + frame_id).locator('#refreshBtn')
+                                expect(refresh).to_be_visible()
+                                button = refresh.bounding_box()
+                                self.assertEqual(button['height'], 28)
+                                self.assertEqual(button['y'] - tab_box['y'], 4)
                         self.assertLessEqual(geometry['overflow'], 1)
                         if width >= 1440:
                             last = geometry['tabs'][-1]
@@ -68,10 +104,10 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                                 'desktop actions must not clip the last tab',
                             )
                         for index, tab in enumerate(geometry['tabs']):
-                            self.assertAlmostEqual(tab['width'], 110, delta=0.5)
-                            self.assertAlmostEqual(tab['height'], 42, delta=0.5)
-                            self.assertAlmostEqual(tab['x'], 8 + index * 110, delta=0.5)
-                            self.assertAlmostEqual(tab['y'], 0, delta=0.5)
+                            self.assertEqual(tab['width'], 110)
+                            self.assertEqual(tab['height'], reference_height)
+                            self.assertEqual(tab['x'], 8 + index * 110)
+                            self.assertEqual(tab['y'], 0)
                             reference_font = reference_font or tab['font']
                             self.assertEqual(tab['font'], reference_font)
                             if tab['line']:
@@ -112,5 +148,81 @@ class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
                 }"""))
                 self.assertEqual(page.locator('.workspace-tabs .workspace-actions').count(), 0)
                 page.locator('.ats-more-btn').click()
+        finally:
+            page.close()
+
+
+    def test_global_hard_refresh_resets_each_lazy_workspace_once(self):
+        """A reset issued in architecture must also invalidate Redmine and all other lazy tabs."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.set_viewport_size({'width': 1440, 'height': 960})
+
+            def open_tabs(name, frame_id):
+                page.evaluate('name => switchPage(name, null)', name)
+                bar = page.frame_locator('#' + frame_id).locator('.workspace-tabs')
+                expect(bar).to_be_visible()
+                expect(page.locator('#' + frame_id)).to_be_visible(timeout=15000)
+                return bar.get_by_role('tab')
+
+            # All fixed secondary tabs are selected using their real UI; serial
+            # has dynamic port tabs and its first-tab state is checked below.
+            for name, frame_id in WORKSPACES:
+                tabs = open_tabs(name, frame_id)
+                if name != 'devices-console':
+                    tabs.nth(1).click()
+                    expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+            architecture = open_tabs('architecture', 'architecture-iframe')
+            expect(architecture.nth(1)).to_have_attribute('aria-selected', 'true')
+            page.reload(wait_until='domcontentloaded')
+            for name, frame_id in WORKSPACES:
+                tabs = open_tabs(name, frame_id)
+                expect(tabs.nth(0 if name == 'devices-console' else 1)).to_have_attribute('aria-selected', 'true')
+
+            open_tabs('architecture', 'architecture-iframe')
+            page.evaluate("""() => {
+                gmsPrivateSessionStorage.setItem('gms_apk_analysis_tab', 'source');
+                gmsPrivateSessionStorage.setItem('gms_knowledge_view', 'external');
+                gmsPrivateSessionStorage.setItem('gms_refresh_test_sentinel', 'preserve');
+            }""")
+            child = self.frame_for(page, '#architecture-iframe')
+            child.evaluate("""() => window.dispatchEvent(new KeyboardEvent('keydown',
+                {key:'R', ctrlKey:true, shiftKey:true, bubbles:true}))""")
+            generation = page.evaluate('() => GmsPageRefresh.generation()')
+            self.assertTrue(generation)
+            session = page.context.new_cdp_session(page)
+            try:
+                with page.expect_navigation(wait_until='domcontentloaded'):
+                    session.send('Page.reload', {'ignoreCache': True})
+            finally:
+                session.detach()
+            self.assertEqual(page.evaluate("""() => [
+                gmsPrivateSessionStorage.getItem('gms_apk_analysis_tab'),
+                gmsPrivateSessionStorage.getItem('gms_knowledge_view'),
+                gmsPrivateSessionStorage.getItem('gms_refresh_test_sentinel')
+            ]"""), [None, None, 'preserve'])
+
+            # Verify the user's exact architecture -> Redmine scenario first.
+            ordered = sorted(WORKSPACES, key=lambda pair: {
+                'architecture': 0, 'redmine-agent': 1
+            }.get(pair[0], 2))
+            for name, frame_id in ordered:
+                with self.subTest(workspace=name):
+                    tabs = open_tabs(name, frame_id)
+                    expect(tabs.first).to_have_attribute('aria-selected', 'true')
+                    self.assertEqual(page.evaluate("""name =>
+                        gmsPrivateSessionStorage.getItem('gms_page_refresh_seen:' + name)
+                    """, name), generation)
+                    if name != 'devices-console':
+                        tabs.nth(1).click()
+                        expect(tabs.nth(1)).to_have_attribute('aria-selected', 'true')
+
+            # A later ordinary F5 must not consume the old generation again.
+            page.reload(wait_until='domcontentloaded')
+            for name, frame_id in ordered:
+                tabs = open_tabs(name, frame_id)
+                expect(tabs.nth(0 if name == 'devices-console' else 1)).to_have_attribute('aria-selected', 'true')
+            self.assertEqual(page.evaluate('() => GmsPageRefresh.generation()'), generation)
         finally:
             page.close()

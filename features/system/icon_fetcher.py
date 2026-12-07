@@ -30,6 +30,7 @@ from foundation.outbound import (
     resolve_outbound_target,
     validate_outbound_url,
 )
+from foundation.outbound_aiohttp import create_async_http_session
 from foundation.timestamps import instant_order_key, parse_utc, utc_iso, utc_now
 
 
@@ -156,7 +157,7 @@ class IconFetcher:
                 resolver=FaviconResolver(),
                 use_dns_cache=False,
             )
-            self.session = aiohttp.ClientSession(
+            self.session = create_async_http_session(
                 timeout=timeout,
                 headers=headers,
                 connector=connector,

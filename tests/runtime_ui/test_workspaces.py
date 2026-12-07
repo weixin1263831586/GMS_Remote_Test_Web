@@ -8,6 +8,28 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeWorkspacesTests(RuntimeUiHarness):
+    def test_workspace_boot_retries_read_after_temporary_dependency_failure(self):
+        page = self.new_page()
+        methods = []
+
+        def workspace_context(route):
+            # Boot may only read the context. Restoring a page, a suite or a
+            # recovered job is local state until the user changes something, so
+            # any PATCH during initialization is a regression.
+            methods.append(route.request.method)
+            if len(methods) == 1:
+                route.fulfill(status=503, json={"success": False, "code": "DEPENDENCY_UNAVAILABLE"})
+            else:
+                route.continue_()
+
+        try:
+            page.route("**/api/users/workspace-context", workspace_context)
+            self.goto_shell(page)
+            self.assertTrue(page.evaluate("async () => { await GmsWorkspace.ready; return GmsWorkspace.initialized; }"))
+            self.assertEqual(methods, ["GET", "GET"])
+        finally:
+            page.close()
+
     def test_knowledge_upload_opens_native_chooser_and_accepts_drop(self):
         page = self.new_page()
         uploads = []
@@ -31,21 +53,55 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 self.assertEqual(chooser.value.element.get_attribute("id"), "kb-upload-input")
                 self.assertTrue(chooser.value.is_multiple())
 
+            held = []
+
             def capture_upload(route):
                 uploads.append(route.request.post_data or "")
+                if len(uploads) == 1:
+                    held.append(route)
+                    return
                 route.fulfill(
                     status=400, content_type="application/json",
                     body=json.dumps({"error": f"UI upload fixture {len(uploads)}"}),
                 )
 
             page.route("**/api/knowledge/upload", capture_upload)
+            page.route("**/api/knowledge/upload/progress/*", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"success": True, "data": {"phase": "parsing", "percent": 30}}),
+            ))
             with page.expect_file_chooser() as chooser:
                 zone.locator("svg").click()
             chooser.value.set_files({
                 "name": "picker.txt", "mimeType": "text/plain", "buffer": b"picker",
             })
             status = page.locator("#kb-upload-status")
+            label = status.locator(".kb-upload-label")
+            percent = status.locator(".kb-upload-percent")
+            # A phase without measured page progress shows the running elapsed
+            # time; the server's aggregate percent is not a stage percentage.
+            expect(label).to_have_text("准备解析 · 1/1: picker.txt")
+            expect(percent).to_have_text(re.compile(r"^耗时 \d+:\d{2}$"))
+            geometry = status.evaluate("""el => {
+                const label = el.querySelector('.kb-upload-label');
+                const value = el.querySelector('.kb-upload-percent');
+                const style = getComputedStyle(el);
+                return {
+                    gap: value.getBoundingClientRect().left - label.getBoundingClientRect().right,
+                    right: el.getBoundingClientRect().right - value.getBoundingClientRect().right,
+                    inset: parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth),
+                    align: getComputedStyle(value).textAlign,
+                };
+            }""")
+            self.assertGreaterEqual(geometry["gap"], 0)
+            self.assertAlmostEqual(geometry["right"], geometry["inset"], delta=1)
+            self.assertEqual(geometry["align"], "right")
+            self.assertEqual(len(held), 1)
+            self.assertEqual(len(held[0].request.headers["x-gms-upload-id"]), 32)
+            held[0].fulfill(status=400, content_type="application/json",
+                            body=json.dumps({"error": "UI upload fixture 1"}))
             expect(status).to_have_text("UI upload fixture 1")
+            expect(percent).to_have_count(0)
             self.assertEqual(len(uploads), 1)
             self.assertIn("picker.txt", uploads[0])
 
@@ -343,24 +399,24 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             ),
         )
         try:
+            auth = f'{self.base_url}/api/auth'
+            ordinary = {'username': 'desktop-fixture', 'password': 'Fixture-Desktop-2026!'}
+            created = page.request.post(f'{auth}/users', data={**ordinary, 'role': 'user'})
+            self.assertTrue(created.ok, created.text())
+            login = page.request.post(f'{auth}/login', data=ordinary)
+            self.assertTrue(login.ok, login.text())
             self.goto_shell(page)
-            # The signed-in administrator is already privileged by design.
-            # Exercise an ordinary session, with an explicit unelevated server status.
-            page.route("**/api/auth/status", lambda route: route.fulfill(json={
-                "authenticated": True, "elevated": False, "auth_required": True,
-                "default_admin_username": "ui-smoke-admin",
-            }))
-            page.evaluate("""() => {
-                state.currentUser = {...state.currentUser, role: 'user'};
-                state.elevated = false; state.elevatedUntil = null;
-            }""")
             page.evaluate("switchPage('desktop', null)")
             expect(page.locator("#elevate-modal")).to_have_class(re.compile(r"show"))
+            self.assertEqual(protected_responses, [])
             page.locator("#elevate-password").fill("UiSmokeAdmin-2026!")
             page.locator("#elevate-modal .btn-primary").click()
             expect(page.locator("#host-workspace-grid iframe")).to_have_count(1)
             self.assertTrue(protected_responses)
             self.assertNotIn(403, protected_responses)
+            status = page.request.get(f'{auth}/status').json()
+            self.assertTrue(status['elevated'])
+            self.assertEqual(status['user']['id'], login.json()['user']['id'])
         finally:
             page.close()
 
@@ -407,12 +463,12 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             page.wait_for_function("window.GmsWorkspace && window.state")
             result = page.evaluate(
                 """async () => {
-                    const originalFetch = window.fetch.bind(window);
+                    const originalFetch = window.GmsApi.requestRaw;
                     const jsonResponse = value => new Response(JSON.stringify(value), {
                         status: 200,
                         headers: {'Content-Type': 'application/json'}
                     });
-                    window.fetch = (input, options = {}) => {
+                    window.GmsApi.requestRaw = (input, options = {}) => {
                         const url = String(input);
                         if (url.includes('/api/cluster/devices?worker_id=')) {
                             const worker = new URL(url, location.origin).searchParams.get('worker_id');
@@ -558,7 +614,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             """
             window.__desktopHostDirectoryRequested = false;
             window.__desktopHostDirectoryResolved = false;
-            const nativeFetch = window.fetch.bind(window);
+            const nativeFetch = window.fetch;
             window.fetch = (input, options = {}) => {
               const request = nativeFetch(input, options);
               if (!String(input).includes('/api/cluster/hosts')) return request;
@@ -960,7 +1016,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                       record();
                       new MutationObserver(record).observe(document.body,{attributes:true,attributeFilter:['class']});
                     });
-                    const nativeFetch=window.fetch.bind(window);
+                    const nativeFetch=window.fetch;
                     window.fetch=(input,options={})=>{
                       const request=nativeFetch(input,options);
                       const url=String(input);
@@ -1159,7 +1215,7 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                 page.add_init_script(
                     """
                     localStorage.setItem('gms_current_page','test-suites');
-                    const nativeFetch=window.fetch.bind(window);
+                    const nativeFetch=window.fetch;
                     window.fetch=(input,options={})=>{
                       const request=nativeFetch(input,options);
                       const url=String(input);
@@ -1450,10 +1506,14 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
                         max(centers), min(centers), delta=1.5,
                         msg=f"{name} 页右上角 {group['group']} 组竖直中线不一致: {boxes}",
                     )
-                    # 同组控件之间不留空隙：相邻控件左边缘 = 前一个右边缘。
+                    # 同组控件之间不留空隙；只有右端共享主机字段与其前面的
+                    # 筛选项之间保留公共 8px 间距（不受前面控件增减影响）。
                     for left, right in itertools.pairwise(boxes):
+                        allowed_gap = 8 if (
+                            name == "apk-analysis" or right["text"].startswith("主机")
+                        ) else 0
                         self.assertAlmostEqual(
-                            left["x"] + left["w"] + (8 if name == "apk-analysis" else 0),
+                            left["x"] + left["w"] + allowed_gap,
                             right["x"], delta=1,
                             msg=f"{name} 页右上角 {group['group']} 组内"
                                 f"「{left['text']}」与「{right['text']}」之间存在空隙",
@@ -1468,12 +1528,14 @@ class RuntimeWorkspacesTests(RuntimeUiHarness):
             for selector, _label in (
                 ('#page-notes [data-click="kbNewDoc"]', "新文档"),
                 ('#page-notes #kb-search-input', "全库搜索输入框"),
-                ('#page-notes [data-click="kbSearch"]', "搜索按钮"),
                 ('#page-notes [data-click="kbOpenUpload"]', "上传文件入库"),
             ):
                 locator = page.locator(selector)
                 expect(locator).to_have_count(1)
                 expect(locator).to_be_visible()
+            # 全库搜索是原生搜索框（输入即检索），不再提供单独的搜索按钮。
+            expect(page.locator('#page-notes #kb-search-input')).to_have_attribute('type', 'search')
+            expect(page.locator('#page-notes [data-click="kbSearch"]')).to_have_count(0)
             # Save is intentionally hidden until a manual document enters edit mode.
             expect(page.locator('#page-notes [data-click="kbSaveDoc"]')).to_have_count(1)
             # desktop/terminal 单机状态条：先按项目约定初始化工作区，再等

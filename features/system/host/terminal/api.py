@@ -19,6 +19,7 @@ from foundation.config import config_manager
 from foundation.error_model import ApiError, record_internal_error
 from foundation.private_config import read_json_object, write_private_json
 from foundation.responses import error_response
+from foundation.ssh_connection import open_sftp_channel
 from foundation.uploads import (
     merge_files_to_path,
     remote_home_file_path,
@@ -393,7 +394,7 @@ def upload_binding(config, path, filename, total_chunks, file_size):
 def push_terminal_upload(ssh, local_path, directory, username, optimize):
     """An explicit destination failure must not fall back to another directory."""
     filename = Path(local_path).name
-    with ssh.open_sftp() as sftp:
+    with open_sftp_channel(ssh) as sftp:
         optimize(sftp)
         if directory and directory.strip():
             target = directory.strip().rstrip("/") or "/"

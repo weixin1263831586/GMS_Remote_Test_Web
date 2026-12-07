@@ -14,6 +14,7 @@ from features.devices.tests.usbip_runtime_fixture import (
     _authenticated_request,
     global_state,
 )
+from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 
 
@@ -402,12 +403,9 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
                     "adb_ready": ["rk3572test"],
                 },
             }
-        with global_state.device_cache_lock:
-            old_cache = dict(global_state.device_cache)
-            global_state.device_cache = {
-                "devices": [{"device_id": "rk3572test"}],
-                "timestamp": 1,
-            }
+        old_cache = global_state.device_cache
+        global_state.device_cache = TTLCache(3, max_entries=1, retain_expired=True)
+        global_state.device_cache.set(None, [{"device_id": "rk3572test"}], ttl_seconds=0)
         try:
             with patch.object(
                 integrations.runtime.get_runtime(), "config_manager", FakeConfigManager()
@@ -437,8 +435,7 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
             with global_state.usbip_states_lock:
                 global_state.usbip_states.clear()
                 global_state.usbip_states.update(old_states)
-            with global_state.device_cache_lock:
-                global_state.device_cache = old_cache
+            global_state.device_cache = old_cache
 
         body = json.loads(response.body.decode("utf-8"))
         self.assertTrue(body["connected"])
@@ -1042,7 +1039,7 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
         import features.devices.api as devices_router
 
         old_sources = dict(global_state.usbip_devices_source)
-        old_cache = dict(global_state.device_cache)
+        old_cache = global_state.device_cache
         try:
             with global_state.usbip_devices_source_lock:
                 global_state.usbip_devices_source.clear()
@@ -1050,8 +1047,7 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
                     "source": "hcq@172.16.14.66",
                     "timestamp": 1,
                 }
-            with global_state.device_cache_lock:
-                global_state.device_cache = {"devices": [], "timestamp": 0}
+            global_state.device_cache = TTLCache(3, max_entries=1, retain_expired=True)
 
             request = _authenticated_request()
             with patch.object(devices_router.device_manager, "get_connected_devices", return_value=["LOCAL001"]), \
@@ -1066,17 +1062,15 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
             with global_state.usbip_devices_source_lock:
                 global_state.usbip_devices_source.clear()
                 global_state.usbip_devices_source.update(old_sources)
-            with global_state.device_cache_lock:
-                global_state.device_cache = old_cache
+            global_state.device_cache = old_cache
 
     def test_device_list_hides_manually_disconnected_usbip_device(self):
         import features.devices.api as devices_router
         import features.devices.reconnect as reconnect
 
-        old_cache = dict(global_state.device_cache)
+        old_cache = global_state.device_cache
         try:
-            with global_state.device_cache_lock:
-                global_state.device_cache = {"devices": [], "timestamp": 0}
+            global_state.device_cache = TTLCache(3, max_entries=1, retain_expired=True)
             reconnect.suppress_usbip_reconnect("hcq@172.16.14.66", ["USBIP001"])
             request = _authenticated_request()
             with patch.object(devices_router.device_manager, "get_connected_devices", return_value=["LOCAL001", "USBIP001"]), \
@@ -1090,19 +1084,17 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
             self.assertEqual([item["device_id"] for item in body], ["LOCAL001"])
         finally:
             reconnect.clear_usbip_reconnect_suppression("hcq@172.16.14.66", ["USBIP001"])
-            with global_state.device_cache_lock:
-                global_state.device_cache = old_cache
+            global_state.device_cache = old_cache
 
     def test_device_list_marks_persisted_usbip_source_when_memory_empty(self):
         import features.devices.api as devices_router
 
         old_sources = dict(global_state.usbip_devices_source)
-        old_cache = dict(global_state.device_cache)
+        old_cache = global_state.device_cache
         try:
             with global_state.usbip_devices_source_lock:
                 global_state.usbip_devices_source.clear()
-            with global_state.device_cache_lock:
-                global_state.device_cache = {"devices": [], "timestamp": 0}
+            global_state.device_cache = TTLCache(3, max_entries=1, retain_expired=True)
 
             request = _authenticated_request()
             with patch.object(devices_router.device_manager, "get_connected_devices", return_value=["LOCAL001", "USBIP001"]), \
@@ -1127,8 +1119,7 @@ class UsbipReconciliationTests(UsbipRuntimeTestCase):
             with global_state.usbip_devices_source_lock:
                 global_state.usbip_devices_source.clear()
                 global_state.usbip_devices_source.update(old_sources)
-            with global_state.device_cache_lock:
-                global_state.device_cache = old_cache
+            global_state.device_cache = old_cache
 
     def test_usbip_reboot_returns_without_waiting_for_adb_online(self):
         import features.devices.operations.api as operations

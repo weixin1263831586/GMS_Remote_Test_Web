@@ -7,6 +7,7 @@ import re
 import sqlite3
 from typing import Any
 
+from foundation.database import sqlite_transaction
 from foundation.private_config import write_atomic_text
 from foundation.timestamps import calendar_boundary_key, instant_order_key, instant_time_key, utc_iso
 
@@ -24,7 +25,7 @@ class RepositoryStorageMixin:
         query = (query or "").strip()
         if not query:
             return []
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             try:
                 rows = conn.execute(
                     """
@@ -69,7 +70,7 @@ class RepositoryStorageMixin:
         owner_keys = set()
         for name in owner_names or []:
             owner_keys.update(name_keys(name))
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM redmine_agent_issues
@@ -100,7 +101,7 @@ class RepositoryStorageMixin:
         query = (query or "").strip()
         if not query:
             return []
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             try:
                 rows = conn.execute(
                     """
@@ -155,7 +156,7 @@ class RepositoryStorageMixin:
         """
         try:
             if conn is None:
-                with self.connect() as own:
+                with sqlite_transaction(self.connect()) as own:
                     return self.corpus_token_stats(tokens, conn=own)
             total = conn.execute("SELECT count(*) FROM redmine_agent_issue_fts").fetchone()[0]
             if total <= 0:
@@ -218,7 +219,7 @@ class RepositoryStorageMixin:
         limit = max(1, min(int(limit or 8), 20))
         resolved_filter = " AND i.is_resolved = 1" if resolved_only else ""
         query_tokens = search_query_tokens(query)
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             try:
                 stats = self.corpus_token_stats(query_tokens, conn=conn)
                 rows = conn.execute(
@@ -282,7 +283,7 @@ class RepositoryStorageMixin:
     def record_status_change(self, issue_id: int, old_status: str, new_status: str) -> None:
         if old_status == new_status:
             return
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             conn.execute(
                 "INSERT INTO redmine_agent_issue_status_history (issue_id, old_status, new_status, detected_at) VALUES (?, ?, ?, ?)",
                 (issue_id, old_status, new_status, utc_iso()),
@@ -291,7 +292,7 @@ class RepositoryStorageMixin:
     # Attachments
 
     def insert_attachment(self, item: dict[str, Any]) -> None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             conn.execute(
                 """
                 INSERT INTO redmine_agent_attachments
@@ -314,7 +315,7 @@ class RepositoryStorageMixin:
     # References
 
     def replace_references(self, issue_id: int, references: list[dict[str, Any]]) -> None:
-        with self.connect() as conn:
+        with sqlite_transaction(self.connect()) as conn:
             conn.execute("DELETE FROM redmine_agent_references WHERE issue_id=?", (issue_id,))
             conn.executemany(
                 """

@@ -15,9 +15,6 @@
 .page-ui-rework :is(.entry-field, .combo-box, .suite-browser-filter, .suite-file-search, .apk-search-input):focus-visible {
     outline: 2px solid var(--primary-color); outline-offset: 1px;
 }
-.page-ui-rework .pane-label {
-    background: var(--light-bg); border-bottom-color: var(--border-color);
-}
 .page-ui-rework :is(.pane-title, .suite-browser-title, .report-section-head) {
     color: var(--text-primary);
 }
@@ -28,7 +25,6 @@
 }
 .page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) thead th {
     position: sticky; top: 0; z-index: 1;
-     border-bottom: 1px solid var(--border-color);
 
 }
 .page-ui-rework :is(.list-table, .users-table, .audit-table, .agent-access-table) tbody td {
@@ -111,7 +107,7 @@
 /* ADB/VNC 动作按钮的宽度、内距与间距统一在 ui-foundations.css 定义，
    这里不再覆盖它们的 .btn-xxs，避免后加载的规则把两行宽度拆散。 */
 #page-test.page-ui-rework .vpn-btn-frame .btn-xxs {
-    min-width: 0; min-height: var(--ui-control-height-dense); padding: 4px 8px;
+    min-width: 0; min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
 }
 #page-test.page-ui-rework .test-btn-frame {
     display: flex; flex-wrap: wrap; align-items: center;
@@ -124,9 +120,9 @@
     width: 90px;
     min-width: 90px;
     min-height: var(--ui-control-height-dialog);
-    padding: 6px 14px;
+    padding: 0 var(--ui-button-inset);
     white-space: nowrap;
-    line-height: 20px;
+    line-height: var(--ui-control-line-height);
 }
 /* 主机桌面/终端：不干预 noVNC、xterm 节点尺寸与连接逻辑。 */
 #page-desktop.page-ui-rework .host-workspace-title-state,
@@ -158,7 +154,7 @@
 }
 #page-apk-analysis.page-ui-rework .apk-source-tree { border-right: 1px solid var(--border-color); }
 /* 套件浏览器：左目录右文件，沿用原筛选和文件操作。 */
-#page-test-suites.page-ui-rework :is(.suite-suite-item, .suite-file-row).active {
+#page-test-suites.page-ui-rework .suite-file-row.active {
     border-color: var(--primary-color);
     background: color-mix(in srgb, var(--primary-color) 9%, var(--card-bg));
 }
@@ -180,14 +176,15 @@
 #page-notes .kb-source-table :is(th, td):nth-child(-n+2) { text-align: left; }
 #page-notes .kb-source-table td:last-child { text-align: right; }
 #page-notes .kb-source-actions > button { flex-shrink: 0; }
-#page-notes :is(.kb-layout, [data-kb-reset], .kb-layout .ui-workspace-footer > [hidden])[hidden] { display: none; }
+#page-notes :is(.kb-layout, [data-kb-reset], .kb-directory-heading > [hidden])[hidden] { display: none; }
 
 /* 知识空间目录和搜索结果共用单行导航。 */
-#page-notes .kb-nav-button { display: flex; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; margin-bottom: var(--ui-spacing-xs); justify-content: flex-start; text-align: left; }
-#page-notes .kb-nav-node { padding-left: min(var(--kb-indent, 6px), 48px); }
-#page-notes .kb-directory-heading { display:flex; align-items:center; justify-content:space-between; gap:var(--ui-spacing-sm); box-sizing:border-box; flex:0 0 32px; padding:1px var(--ui-spacing-sm); }
-#page-notes .kb-tree-row { display:flex; align-items:center; gap:var(--ui-spacing-xs); margin-inline-start:var(--kb-indent); margin-block-end:var(--ui-spacing-xs); position:relative; }
-#page-notes .kb-tree-row .kb-nav-node { flex:1 1 0; min-width:0; margin:0; padding-inline-start:6px; }
+#page-notes .kb-directory-heading { gap:var(--ui-spacing-xs); }
+#page-notes .kb-directory-heading > .pane-title { flex:1 0 auto; white-space:nowrap; }
+#page-notes .kb-directory-heading > [data-click],
+#page-notes .kb-directory-heading > .ui-icon-select { flex:0 0 auto; white-space:nowrap; }
+#page-notes .kb-directory-heading > [data-kb-space-readonly] { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#page-notes .kb-tree-row { margin-inline-start:var(--kb-indent); position:relative; }
 #page-notes .kb-folder-toggle, #page-notes .kb-folder-delete { flex:0 0 auto; }
 #page-notes .kb-folder-toggle .ui-icon { width:14px; height:14px; }
 #page-notes .kb-folder-toggle[aria-expanded="true"] .ui-icon { transform:rotate(90deg); }
@@ -196,19 +193,17 @@
 #page-notes .kb-tree-row.kb-drop-before::before, #page-notes .kb-tree-row.kb-drop-after::after { content:""; position:absolute; inset-inline:0; height:2px; background:var(--primary-color); pointer-events:none; z-index:1; }
 #page-notes .kb-tree-row.kb-drop-before::before { top:-2px; }
 #page-notes .kb-tree-row.kb-drop-after::after { bottom:-2px; }
-#page-notes .kb-nav-label { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Keep the real extension visible when a long imported filename is clipped. */
+#page-notes .kb-file-name { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: top; }
+#page-notes .kb-file-stem { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-notes .kb-file-suffix { flex: 0 0 auto; white-space: nowrap; }
 #page-notes .kb-nav-count { flex: 0 0 auto; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
-#page-notes .kb-nav-button.is-selected { border-color: var(--primary-color); }
-#page-notes .kb-nav-button[data-click="kbOpenDoc"].is-selected {
-    background: color-mix(in srgb, var(--primary-color) 15%, var(--card-bg));
-    color: var(--text-primary);
-}
 #page-notes .kb-nav-button[data-click="kbOpenDoc"].is-loading::after {
     content: "…";
     flex: 0 0 auto;
     color: var(--primary-light);
 }
-#page-notes #kb-space-list { overflow-x: hidden; }
+#page-notes .kb-space-row .kb-nav-count { min-width:5ch; text-align:right; }
 
 /* 知识空间编辑区。 */
 #page-notes.page-ui-rework #kb-doc-content {
@@ -272,8 +267,7 @@
 }
 #page-security-audit .audit-stat-card .page-stat-label { order:0; }
 #page-security-audit .audit-stat-note {  line-height:1.2; color:var(--text-muted); white-space:nowrap; }
-#page-security-audit .audit-log-panel,
-#page-security-audit .audit-side-card {
+#page-security-audit .audit-log-panel {
     min-width: 0; border: 1px solid var(--audit-edge); border-radius: var(--ui-radius-card);
     background: var(--card-bg); overflow: hidden;
 }
@@ -289,7 +283,7 @@
 #page-security-audit .audit-log-table { table-layout: fixed; min-width: 780px; }
 #page-security-audit .audit-log-table thead th {
     position: sticky; top: 0; z-index: 2;
-    text-align: left;  border-bottom: 1px solid var(--border-color);
+    text-align: left;
 
 }
 #page-security-audit .audit-log-table :is(th:nth-child(2),th:nth-child(3),th:nth-child(6)),
@@ -308,8 +302,6 @@
     justify-content: center;
     min-width: 42px;
 }
-#page-security-audit .audit-side-panels { display:flex; flex-direction:column; gap:var(--ui-spacing-sm); min-width:0; min-height:0; }
-#page-security-audit .audit-side-panels > .audit-notes-card { flex:1 1 auto; }
 #page-security-audit .audit-source-donut:not([data-empty="true"]) {
     --audit-web-end: 0deg; --audit-cli-end: 0deg;
     background: conic-gradient(var(--audit-web) 0deg var(--audit-web-end), var(--audit-cli) var(--audit-web-end) var(--audit-cli-end), var(--audit-other) var(--audit-cli-end) 360deg);
@@ -370,7 +362,6 @@
 #page-security-audit .audit-mail-table thead th {
     position:sticky; top:0; z-index:2;
     text-align:left;
-    border-bottom:1px solid var(--border-color);
 }
 #page-security-audit .audit-mail-table th:last-child,
 #page-security-audit .audit-mail-table td:last-child { text-align:center; }
@@ -399,17 +390,8 @@
 #page-security-audit .audit-mail-table-wrap .table-load-more:empty { display:none; }
 
 @media (max-width: 1150px) {
-    #page-security-audit .audit-side-panels { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
     #page-security-audit .audit-stats.page-stat-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
     #page-security-audit .audit-panel-caption { display: none; }
-    #page-security-audit .audit-side-panels > .audit-notes-card { flex:0 1 auto; }
-}
-@media (max-width: 800px) {
-    /* Match the desktop selector specificity so narrow screens can wrap controls. */
-    #page-security-audit .audit-side-panels { grid-template-columns: minmax(0,1fr); }
-
-
-
 }
 @media (max-width: 560px) {
     #page-security-audit .audit-mail-scope { display:none; }
@@ -439,42 +421,11 @@
 #page-test-suites .suite-download-label small {
      color: var(--text-muted);
 }
-#page-test-suites .suite-sidebar-heading {
-    display: inline-flex; align-items: center; gap: var(--ui-spacing-sm);
-    white-space: nowrap;
-}
-#page-test-suites .suite-browser-count {
-    min-width: 22px; border-radius: var(--ui-radius-control); padding: 2px 6px;
-    background: color-mix(in srgb, var(--primary-color) 23%, transparent);
-    color: var(--primary-light); text-align: center;
-}
-#page-test-suites .suite-browser-filter { display: block; width: 100%; min-width: 0; }
-#page-test-suites .suite-browser-list { padding: 6px 8px 8px; }
-#page-test-suites.page-ui-rework .suite-suite-item {
-    display: flex; min-height: 61px; gap: var(--ui-spacing-sm); margin: 3px 0;
-    padding: var(--ui-spacing-sm); border: 1px solid transparent; border-radius: var(--ui-radius-card);
-    background: var(--light-bg); cursor: pointer;
-}
-#page-test-suites.page-ui-rework .suite-suite-item:hover {
-    background: var(--lighter-bg); border-color: var(--border-color);
-}
-#page-test-suites.page-ui-rework .suite-suite-item.active {
-    background: color-mix(in srgb, var(--primary-color) 16%, var(--card-bg));
-    border-color: color-mix(in srgb, var(--primary-color) 60%, var(--border-color));
-    box-shadow: inset 3px 0 0 var(--primary-color);
-}
-#page-test-suites .suite-suite-main { min-width: 0; }
-#page-test-suites .suite-suite-name,
-#page-test-suites .suite-suite-path {
-    display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; word-break: normal;
-}
-#page-test-suites .suite-suite-path { margin-top: 3px; }
+#page-test-suites .suite-suite-item { cursor: pointer; }
 #page-test-suites .suite-type-badge {
-    padding: 4px 7px; min-width: 46px; border: 0; border-radius: var(--ui-radius-control);
+    min-width: 46px; border: 0;
 }
-#page-test-suites .suite-online-dot {
-    width: 6px; height: 6px; border-radius: 50%; background: var(--success-color);
-}
+
 #page-test-suites .suite-browser-main { container-type: inline-size; container-name: suite-panel; }
 #page-test-suites.page-ui-rework .suite-browser-header { flex-wrap: nowrap; }
 #page-test-suites .suite-browser-identity {
@@ -519,7 +470,7 @@
 #page-test-suites .suite-browser-breadcrumb > button {
     flex: 0 0 auto; max-width: 210px; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
-    min-height: var(--ui-control-height-dense); padding: 3px 7px;
+    min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
 }
 #page-test-suites .suite-browser-breadcrumb:empty { display: none; }
 #page-test-suites .suite-search-field {
@@ -551,10 +502,6 @@
     color: var(--primary-light);
     background: color-mix(in srgb, var(--primary-color) 22%, var(--card-bg));
     border-color: color-mix(in srgb, var(--primary-color) 50%, var(--border-color));
-}
-#page-test-suites .suite-search-submit {
-    color: var(--text-on-accent); background: var(--primary-color);
-    border-color: var(--primary-color);
 }
 #page-test-suites .suite-file-table {
     display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
@@ -613,7 +560,7 @@
     min-width: 0; white-space: nowrap;
 }
 #page-test-suites .suite-file-actions .btn-xs {
-    flex: 0 0 auto; min-height: var(--ui-control-height-dense); padding: 3px 7px;
+    flex: 0 0 auto; min-height: var(--ui-control-height-dense); padding: 0 var(--ui-button-inset-compact);
 }
 @container suite-panel (max-width: 960px) {
     #page-test-suites.page-ui-rework .suite-browser-header {
@@ -676,20 +623,14 @@
 #page-users :is(.agent-token-table,.sdk-source-table) .agent-access-empty {
     white-space:normal;overflow:visible;text-overflow:clip;
 }
-/* At the 1470px floor, keep 340px for categories and compact status/count/actions.
-   Distribute every extra pixel across seven identity, scope and time columns
-   (12/14/14/12/24/10/14 percent), not just one text column. */
+/* Leave the remaining columns flexible after reserving space for identifiers,
+   categories and compact status/count/actions. */
 #page-users .agent-token-table {width:100%;min-width:1470px;table-layout:fixed}
-#page-users .agent-token-table th:nth-child(1) {width:calc(12% - 56.4px)}
-#page-users .agent-token-table th:nth-child(2) {width:calc(14% - 25.8px)}
+#page-users .agent-token-table th:nth-child(2) {width:180px}
 #page-users .agent-token-table th:nth-child(3) {width:76px}
 #page-users .agent-token-table th:nth-child(4) {width:88px}
 #page-users .agent-token-table th:nth-child(5) {width:340px}
-#page-users .agent-token-table th:nth-child(6) {width:calc(14% - 95.8px)}
-#page-users .agent-token-table th:nth-child(7) {width:calc(12% - 76.4px)}
-#page-users .agent-token-table th:nth-child(8) {width:calc(24% - 202.8px)}
-#page-users .agent-token-table th:nth-child(9) {width:calc(10% - 47px)}
-#page-users .agent-token-table th:nth-child(10) {width:calc(14% - 93.8px)}
+#page-users .agent-token-table th:nth-child(8) {width:152px}
 #page-users .agent-token-table th:nth-child(11) {width:94px}
 #page-users .agent-token-table :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(9),:nth-child(10)) {text-align:center}
 #page-users .agent-token-id,#page-users .agent-token-cell-name strong {

@@ -9,15 +9,18 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+import sys
 from collections import Counter
-from contextlib import closing
 from pathlib import Path
 
 
-def connect_readonly(path: Path):
-    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
-    conn.execute("PRAGMA query_only = ON")
-    return conn
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from _common import find_repo_root
+
+    sys.path.insert(0, str(find_repo_root()))
+
+from foundation.database import connect_readonly
 
 
 def ident(name: str) -> str:
@@ -42,7 +45,7 @@ def category(value, accounts, *, allow_public=False):
 def audit(data_root: Path) -> dict:
     root = data_root.resolve(strict=True)
     auth_db = root / "platform_auth.sqlite3"
-    with closing(connect_readonly(auth_db)) as conn:
+    with connect_readonly(auth_db) as conn:
         accounts = {str(row[0]): str(row[1]) for row in
                     conn.execute("SELECT id, username FROM platform_users")}
     result = {
@@ -62,7 +65,7 @@ def audit(data_root: Path) -> dict:
     for index, path in enumerate(paths):
         rows = []
         try:
-            with closing(connect_readonly(path)) as conn:
+            with connect_readonly(path) as conn:
                 tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()
                 for (table,) in tables:
                     columns = {row[1] for row in conn.execute(f"PRAGMA table_info({ident(table)})")}

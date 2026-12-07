@@ -22,6 +22,7 @@ from ..adb.api import (
 from ..adb.api import (
     stop_adb_forward as stop_adb_forward,
 )
+from ..monitor import invalidate_device_cache
 from ..utils import DeviceUtils
 from .access import usbip_request_user
 from .assignments import (
@@ -351,8 +352,7 @@ def _invalidate_device_cache() -> None:
     USB/IP disconnect must invalidate it, otherwise the stale cache still
     returns the just-disconnected device (with its is_usbip flag) within TTL.
     """
-    with runtime.global_state.device_cache_lock:
-        runtime.global_state.device_cache = {"devices": [], "timestamp": 0}
+    invalidate_device_cache(runtime.global_state)
 
 def _mark_usbip_source_disconnected(
     device_host: str, *, has_remaining_assignments: bool,

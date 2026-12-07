@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket
 
+from foundation.cache import TTLCache
 from foundation.command_result import CommandResult
 
 
@@ -48,8 +49,7 @@ class ControllerStateContract(UserStateContract, ApkStateContract, Protocol):
     test_logs: dict[str, list[Any]]
     test_logs_lock: AbstractContextManager[bool]
     last_saved_log_file: dict[str, str]
-    device_cache: dict[str, Any]
-    device_cache_lock: AbstractContextManager[bool]
+    device_cache: TTLCache[None, list[dict[str, Any]]]
     websocket_connections: dict[str, WebSocket | set[WebSocket]]
     websocket_connections_lock: AbstractContextManager[bool]
     firmware_upload_progress: dict[str, Any]
@@ -60,7 +60,7 @@ class ControllerStateContract(UserStateContract, ApkStateContract, Protocol):
     usbip_devices_source_lock: AbstractContextManager[bool]
 
     def device_ssh_pool_get(
-        self, pool_key: str, config: dict[str, Any], pool_size: int = 3,
+        self, pool_key: str, config: dict[str, Any],
     ) -> SSHClient | None: ...
 
     def device_ssh_pool_return(self, pool_key: str, ssh: SSHClient) -> None: ...
@@ -72,6 +72,8 @@ class SSHManagerContract(Protocol):
     ) -> SSHClient | None: ...
 
     def get_connection(self, config: dict[str, Any]) -> SSHClient | None: ...
+
+    def connection_cache_key(self, config: dict[str, Any]) -> tuple | None: ...
 
     def return_connection(self, ssh: SSHClient) -> None: ...
 

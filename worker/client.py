@@ -11,6 +11,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from foundation.outbound import (
+    UnsafeOutboundURL,
+    open_outbound,
+    resolve_outbound_target,
+    same_http_origin,
+    url_hostname,
+)
+
 from .config import WorkerConfig
 
 
@@ -24,24 +32,38 @@ class ControllerClient:
             cafile=config.controller_ca or None
         )
 
-    def request(self, method: str, path: str, payload: dict[str, Any] | None = None,
-                timeout: int = 35) -> dict[str, Any]:
-        body = None if payload is None else json.dumps(payload, separators=(",", ":")).encode()
-        headers = {"Authorization": f"Bearer {self.config.token}",
-                   "Content-Type": "application/json"}
+    def _headers(self) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {self.config.token}"}
         if self.session_id:
             headers["X-GMS-Worker-Session"] = self.session_id
             headers["X-GMS-Worker-Generation"] = str(self.connection_generation)
-        request = urllib.request.Request(
-            f"{self.config.controller_url}{path}", data=body, method=method,
-            headers=headers,
+        return headers
+
+    def _open(self, request: urllib.request.Request, timeout: int):
+        if not same_http_origin(self.config.controller_url, request.full_url):
+            raise UnsafeOutboundURL("Worker request is outside the configured Controller origin")
+        target = resolve_outbound_target(
+            request.full_url, allowed_private_hosts={url_hostname(self.config.controller_url)},
         )
+        return open_outbound(request, target, timeout=timeout, context=self.ssl_context)
+
+    def _read_json(self, request: urllib.request.Request, timeout: int) -> dict[str, Any]:
         try:
-            with urllib.request.urlopen(request, timeout=timeout, context=self.ssl_context) as response:
+            with self._open(request, timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
+            with contextlib.closing(exc):
+                detail = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"controller HTTP {exc.code}: {detail}") from exc
+
+    def request(self, method: str, path: str, payload: dict[str, Any] | None = None,
+                timeout: int = 35) -> dict[str, Any]:
+        body = None if payload is None else json.dumps(payload, separators=(",", ":")).encode()
+        request = urllib.request.Request(
+            f"{self.config.controller_url}{path}", data=body, method=method,
+            headers={**self._headers(), "Content-Type": "application/json"},
+        )
+        return self._read_json(request, timeout)
 
     def register(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self.request("POST", "/api/cluster/workers/register", payload)
@@ -50,17 +72,13 @@ class ControllerClient:
         return result
 
     def download(self, path: str, destination: Path, max_bytes: int | None = None) -> None:
-        headers = {"Authorization": f"Bearer {self.config.token}"}
-        if self.session_id:
-            headers["X-GMS-Worker-Session"] = self.session_id
-            headers["X-GMS-Worker-Generation"] = str(self.connection_generation)
         request = urllib.request.Request(
-            f"{self.config.controller_url}{path}", headers=headers
+            f"{self.config.controller_url}{path}", headers=self._headers()
         )
         # 边下边限：半可信 Controller 返回超大响应时在写盘过程中截断，
         # 避免下载完成后才校验大小导致磁盘先被填满。
         written = 0
-        with urllib.request.urlopen(request, timeout=3600, context=self.ssl_context) as response, destination.open("wb") as output:
+        with self._open(request, timeout=3600) as response, destination.open("wb") as output:
             while block := response.read(4 * 1024 * 1024):
                 written += len(block)
                 if max_bytes is not None and written > max_bytes:
@@ -211,24 +229,14 @@ class ControllerClient:
         timeout: int = 60,
         extra_headers: dict[str, str] | None = None,
     ):
-        headers = {"Authorization": f"Bearer {self.config.token}",
-                   "X-GMS-Worker-ID": self.config.worker_id,
-                   "Content-Type": content_type}
-        if self.session_id:
-            headers["X-GMS-Worker-Session"] = self.session_id
-            headers["X-GMS-Worker-Generation"] = str(self.connection_generation)
-        headers.update(extra_headers or {})
+        headers = {
+            **self._headers(),
+            "X-GMS-Worker-ID": self.config.worker_id,
+            "Content-Type": content_type,
+            **(extra_headers or {}),
+        }
         request = urllib.request.Request(
             f"{self.config.controller_url}{path}", data=body, method=method,
             headers=headers,
         )
-        try:
-            with urllib.request.urlopen(
-                request,
-                timeout=timeout,
-                context=self.ssl_context,
-            ) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"controller HTTP {exc.code}: {detail}") from exc
+        return self._read_json(request, timeout)

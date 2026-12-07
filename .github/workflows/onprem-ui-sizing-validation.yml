@@ -110,6 +110,7 @@ jobs:
             tests/runtime_ui/test_aoa_workbench.py::RuntimeAoaWorkbenchTests::test_three_column_top_toolbars_share_compact_geometry \
             tests/runtime_ui/test_aoa_calibrate_locate.py \
             tests/runtime_ui/test_ui_sizing_rendered.py \
+            tests/runtime_ui/test_workspace_first_row_geometry.py \
             tests/runtime_ui/test_typography_rendered.py \
             tests/runtime_ui/test_cluster.py::RuntimeClusterTests::test_cluster_worker_row_distinguishes_hidden_external_test \
             tests/runtime_ui/test_knowledge_source_status.py \

@@ -50,6 +50,13 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "get_cluster_service", lambda: cluster)
     auth = AuthService(tmp_path / "auth.sqlite3")
     auth.initialize()
+    # The approval store enforces the actual platform-user foreign key.
+    # Use stable fixture IDs expected by the ownership assertions.
+    for owner in ("owner", "other"):
+        account = auth.create_user(owner, "Fixture-password-2026!")
+        with auth._connect() as conn:
+            conn.execute("UPDATE platform_users SET id=? WHERE id=?", (owner, account.id))
+            conn.commit()
     monkeypatch.setattr(service, "auth_service", auth)
     monkeypatch.setattr(service, "ssh_config", lambda _worker: {})
     monkeypatch.setattr(service, "connection", lambda *_args: contextlib.nullcontext(object()))

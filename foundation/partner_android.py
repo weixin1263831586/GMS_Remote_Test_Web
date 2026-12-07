@@ -17,6 +17,8 @@ from urllib.parse import urlparse
 
 import requests
 
+from foundation.outbound import create_http_session
+
 
 DEFAULT_URL = os.getenv(
     'GMS_PARTNER_ANDROID_URL',
@@ -408,7 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    session = requests.Session()
+    session = create_http_session()
     session.headers.update(
         {
             'User-Agent': USER_AGENT,

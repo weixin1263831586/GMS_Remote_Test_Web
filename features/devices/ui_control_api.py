@@ -24,6 +24,7 @@ from foundation.command_result import CommandResult
 from foundation.error_model import ApiError, record_internal_error
 from foundation.networking import is_local_host
 from foundation.responses import error_response
+from foundation.ssh_connection import open_sftp_channel
 
 from . import runtime
 from .support import (
@@ -260,7 +261,7 @@ async def ui_screenshot(req: UiControlRequest, request: Request):
 def _scp_read(ssh, remote_path: str) -> bytes:
     """通过 SFTP 读取远程文件内容到内存。"""
     with contextlib.suppress(Exception):
-        sftp = ssh.open_sftp()
+        sftp = open_sftp_channel(ssh)
         try:
             with sftp.open(remote_path, "rb") as handle:
                 return handle.read()

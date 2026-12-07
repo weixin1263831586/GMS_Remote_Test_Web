@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 
 from features.retrieval import (
     PASSAGE_LAYOUT,
@@ -17,6 +18,7 @@ from features.retrieval import (
 from foundation.process_sync import release_sync_lock, try_acquire_sync_lock
 from foundation.redaction import redact_sensitive_text
 
+from .pdf_evidence import load_pdf_evidence, pdf_locations
 from .policy_imports import policy_import_filter
 from .storage import search_terms
 
@@ -47,6 +49,10 @@ def _chunk_token(doc_id, revision, start, end):
     return f"{doc_id}:{revision}:{start}:{end}:{PASSAGE_LAYOUT}"
 
 
+def _embedding_input(title, heading, text):
+    return "\n".join((title, heading, text))
+
+
 class PersonalSemantic:
     """The authenticated owner is supplied by the existing personal knowledge boundary."""
 
@@ -73,10 +79,15 @@ class PersonalSemantic:
             from .structure_index import current_structure
 
             structure = current_structure(self.store, self.owner, doc, revision, full, persist=build_structure)
+            title = redact_sensitive_text(str(doc.get("title") or ""))
+            occurrences = Counter()
             for passage in (span for span in structure if span.kind == "passage"):
                 if len(manifest) >= MAX_CHUNKS:
                     return manifest, False
-                token = _chunk_token(doc["doc_id"], revision, passage.start, passage.end)
+                text = _embedding_input(title, passage.heading, full[passage.start:passage.end])
+                fingerprint = hashlib.sha256(text.encode()).hexdigest()
+                occurrences[fingerprint] += 1
+                token = f"{doc['doc_id']}:{PASSAGE_LAYOUT}:{fingerprint}:{occurrences[fingerprint]}"
                 manifest[token] = (doc["doc_id"], revision, passage.start, passage.end, passage.heading)
         return manifest, complete
 
@@ -104,12 +115,14 @@ class PersonalSemantic:
             for token in self.index.pending_tokens(self.namespace, self.embedder.identity, manifest):
                 doc_id, revision, start, end, heading = manifest[token]
                 if doc_id not in cache:
-                    cache[doc_id] = self.store.get_doc(self.owner, doc_id)
-                doc = cache[doc_id]
-                if doc and not exclude(doc) and _revision(doc) == revision:
-                    # Redact before slicing; credentials may cross chunk boundaries.
-                    text = redact_sensitive_text(str(doc.get("title") or "")) + "\n"
-                    documents[token] = text + heading + "\n" + _redacted_body(doc)[start:end]
+                    doc = self.store.get_doc(self.owner, doc_id)
+                    cache[doc_id] = None if not doc or exclude(doc) else (
+                        _revision(doc), redact_sensitive_text(str(doc.get("title") or "")), _redacted_body(doc)
+                    )
+                current = cache[doc_id]
+                if current is not None and current[0] == revision:
+                    _, title, body = current
+                    documents[token] = _embedding_input(title, heading, body[start:end])
                 if len(documents) >= max(1, min(batch_size, 128)):
                     break
             self.index.upsert(self.namespace, self.embedder.identity, documents, self.embedder)
@@ -151,7 +164,7 @@ class PersonalSemantic:
                             "snippet": snippet, "heading_path": heading,
                             "matched_terms": matched, "exact_match": exact,
                             "tags": doc.get("tags") or [], "updated_at": doc.get("updated_at") or "",
-                            "source_revision": revision, "reference": token,
+                            "source_revision": revision, "reference": _chunk_token(doc_id, revision, start, end),
                             "start_char": start, "end_char": start + len(snippet),
                             "offset_basis": "redacted_document",
                             "retrieval_channels": ["semantic"]})
@@ -228,6 +241,7 @@ def retrieve_personal_contexts(store, owner, query, *, space_id="", limit=8, exc
             status["reranker_detail"] = type(exc).__name__
     result = []
     per_doc = {}
+    pdf_cache = {}
     fresh_exclude = policy_import_filter(owner)
     for key in ordered:
         hit = pool[key]
@@ -242,7 +256,10 @@ def retrieve_personal_contexts(store, owner, query, *, space_id="", limit=8, exc
             continue
         if _redacted_body(doc)[hit["start_char"]:hit["end_char"]] != hit["snippet"]:
             continue
-        result.append(hit)
+        if doc_id not in pdf_cache:
+            pdf_cache[doc_id] = load_pdf_evidence(store, owner, doc, _redacted_body(doc))
+        locations = pdf_locations(pdf_cache[doc_id], _redacted_body(doc), hit["start_char"], hit["end_char"])
+        result.append({**hit, "pdf_locations": locations} if locations else hit)
         per_doc[doc_id] = per_doc.get(doc_id, 0) + 1
         if len(result) >= limit:
             break
@@ -272,6 +289,8 @@ def read_personal_reference(store, owner, query, *, space_id="", exclude_documen
     if not 0 <= start < end <= len(body) or end - start > 2000:
         return {"items": [], "count": 0, "status": "invalid_reference"}
 
+    artifact = load_pdf_evidence(store, owner, doc, body)
+
     def row(first, last, heading, *, include_text):
         token = _chunk_token(doc_id, revision, first, last)
         result = {
@@ -280,6 +299,9 @@ def read_personal_reference(store, owner, query, *, space_id="", exclude_documen
             "start_char": first, "end_char": last, "offset_basis": "redacted_document",
             "read_query": "read:" + token,
         }
+        locations = pdf_locations(artifact, body, first, last)
+        if locations:
+            result["pdf_locations"] = locations
         if include_text:
             result["snippet"] = body[first:last]
         return result

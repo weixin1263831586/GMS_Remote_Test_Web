@@ -26,6 +26,7 @@ from features.build.repository import BuildStore
 from features.build.service import BuildService
 from features.cluster import api as cluster
 from features.cluster import get_cluster_service
+from features.cluster.diagnosis_evidence import collect_report_artifacts
 from features.cluster.jobs.cluster_test_execution import start_cluster_test
 from features.devices import api as devices
 from features.devices import integrations_api as device_integrations
@@ -63,6 +64,7 @@ from features.redmine.dashboard import (
 )
 from features.redmine.evidence import api as redmine_evidence
 from features.redmine.evidence import search_api as redmine_evidence_search
+from features.redmine.evidence.intelligent import collect_linked_issue_evidence
 from features.redmine.knowledge import api as redmine_knowledge
 from features.redmine.reply import api as redmine_reply
 from features.reports import api as reports
@@ -101,7 +103,6 @@ from foundation.config import (
     APK_MAX_SOURCE_FILE_SIZE,
     APK_MAX_TASKS,
     APK_UPLOAD_DIR,
-    DEVICE_CACHE_TTL,
     FIRMWARE_TRANSFER_TIMEOUT,
     JADX_PATH,
     JADX_TIMEOUT,
@@ -247,7 +248,6 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
             client_manager=client_manager,
             run_local_shell_command=run_local_shell_command,
             project_root=PROJECT_ROOT,
-            device_cache_ttl=DEVICE_CACHE_TTL,
         )
         device_config_explorer.configure_config_explorer_dependencies(
             generate_help_or_continue=generate_help_or_continue,
@@ -261,6 +261,8 @@ def include_routes(app: FastAPI, templates, services=None) -> None:
             universal_analyzer_factory=_report_failure_analyzer_factory,
             resolve_suite_target=resolve_suite_diagnosis_target,
             make_empty_suite_target=make_empty_suite_target,
+            collect_device_evidence=collect_report_artifacts,
+            collect_issue_evidence=collect_linked_issue_evidence,
         )
         configure_test_execution_dependencies(
             config_manager=config_manager,

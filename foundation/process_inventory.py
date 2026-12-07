@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shlex
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -14,6 +13,7 @@ from foundation.native_tools import (
     NativeToolUnavailableError,
     resolve_native_tool,
 )
+from foundation.processes import run_checked_command
 
 
 PROCESS_INVENTORY_SCHEMA_VERSION = 1
@@ -117,18 +117,15 @@ def discover_tradefed_processes(
         1,
         min(int(os.getenv("GMS_PROCESS_INVENTORY_TIMEOUT_SECONDS", "10")), 60),
     )
-    completed = subprocess.run(
+    completed = run_checked_command(
         shlex.split(command),
-        input=json.dumps(request, separators=(",", ":")),
-        capture_output=True,
-        text=True,
+        input_text=json.dumps(request, separators=(",", ":")),
         timeout=timeout,
-        check=False,
     )
-    if completed.returncode:
+    if completed.code:
         detail = (completed.stderr or "").strip()[-2000:]
         raise RuntimeError(
-            f"process inventory exited with code {completed.returncode}"
+            f"process inventory exited with code {completed.code}"
             + (f": {detail}" if detail else "")
         )
     try:

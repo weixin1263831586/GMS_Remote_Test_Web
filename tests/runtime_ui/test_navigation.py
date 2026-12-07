@@ -1,7 +1,9 @@
 """Shell startup, page navigation and refresh lifecycle."""
 
 import json
+import os
 import re
+from pathlib import Path
 
 from tests.runtime_ui.harness import REPO_ROOT, RuntimeUiHarness, expect
 
@@ -15,6 +17,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             calls = []
             deny = [False]
             submitted = []
+            coverage_calls = []
 
             def sources(route):
                 calls.append(route.request.method)
@@ -34,7 +37,12 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                         'revision': 'revision16', 'synced_at': '', 'error': '',
                     }]}})
 
+            def coverage(route):
+                coverage_calls.append(route.request.url)
+                route.fulfill(json={'success': True, 'data': {}})
+
             page.route('**/api/knowledge/external/web-sources', sources)
+            page.route('**/api/gms-update-center/requirements/coverage', coverage)
             page.evaluate("switchPage('notes', null)")
             page.wait_for_function('kbState.initialized')
             root = page.locator('#page-notes')
@@ -59,6 +67,24 @@ class RuntimeNavigationTests(RuntimeUiHarness):
                 self.assertAlmostEqual(bounds["height"], 28, delta=1)
                 self.assertTrue(bounds["aligned"] and bounds["ordered"] and bounds["contained"], bounds)
             assert_tabs_geometry()
+            page.evaluate("""() => {
+                window.originalElevation = requestElevatedAccess;
+                window.originalUser = state.currentUser;
+                window.originalElevated = state.elevated;
+                state.currentUser = {...state.currentUser, role: 'user'};
+                state.elevated = false;
+                window.requestElevatedAccess = async () => false;
+            }""")
+            external.click()
+            expect(page.locator('#toast')).to_contain_text('已取消管理员验证')
+            self.assertEqual(calls, [])
+            self.assertEqual(coverage_calls, [])
+            personal.click()
+            page.evaluate("""() => {
+                state.currentUser = originalUser;
+                state.elevated = originalElevated;
+                window.requestElevatedAccess = originalElevation;
+            }""")
             external.click()
             assert_tabs_geometry()
             self.assertGreaterEqual(panel.locator('[data-kb-source-form]').bounding_box()['y'],
@@ -112,6 +138,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             expect(form.locator('[name="url"]')).to_have_value('')
             expect(form.locator('[data-kb-submit]')).to_be_enabled()
             self.assertEqual(submitted[-1], {'url': url, 'name': '手写名称'})
+            authorized_coverage_calls = len(coverage_calls)
             deny[0] = True
             page.evaluate('window.requestElevatedAccess = async () => false')
             panel.locator('[data-kb-refresh]').click()
@@ -119,6 +146,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             expect(panel.locator('[data-kb-sources]')).to_contain_text('Android 16 CDD')
             expect(panel).not_to_contain_text('HTTP 403')
             expect(panel.locator('[data-kb-refresh]')).to_be_enabled()
+            self.assertEqual(len(coverage_calls), authorized_coverage_calls)
             deny[0] = False
             panel.locator('[data-kb-refresh]').click()
             expect(panel.locator('[data-kb-refresh]')).to_be_enabled()
@@ -423,6 +451,128 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             }""")
             self.assertEqual(sorted(result), ['dragend', 'dragover', 'dragstart', 'drop'])
         finally:
+            page.close()
+
+    def test_hard_reload_layout_and_knowledge_requests_do_not_wait_for_client_config(self):
+        page = self.new_page()
+        pending_config = []
+        knowledge_requests = []
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('notes')")
+            page.route("**/api/config/client", lambda route: pending_config.append(route))
+            def load_spaces(route):
+                knowledge_requests.append(route.request.url)
+                route.fulfill(json={"success": True, "data": {"spaces": []}})
+            page.route("**/api/knowledge/spaces", load_spaces)
+            cdp = page.context.new_cdp_session(page)
+            with page.expect_event("domcontentloaded"):
+                cdp.send("Page.reload", {"ignoreCache": True})
+            expect(page.locator("#page-notes")).to_have_class(re.compile(r"active"))
+            expect(page.locator("#page-notes")).to_have_attribute("data-layout-state", "ready")
+            for _ in range(100):
+                if pending_config and knowledge_requests:
+                    break
+                page.wait_for_timeout(100)
+            self.assertTrue(pending_config, "Client configuration must still be blocked")
+            self.assertTrue(knowledge_requests, "Knowledge initialization must start before configuration returns")
+            page.wait_for_function("state.authReady === true")
+            for route in pending_config:
+                route.continue_()
+        finally:
+            page.close()
+
+    def test_all_shell_layouts_use_the_same_activation_and_dispose_contract(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            result = page.evaluate("""() => {
+                const pages = Object.keys(PAGE_TITLES).filter(name =>
+                    !document.getElementById('page-' + name).querySelector('.embedded-frame-shell'));
+                const signals = [];
+                let disposed = 0;
+                for (let cycle = 0; cycle < 100; cycle++) {
+                    const name = pages[cycle % pages.length];
+                    switchPage(name);
+                    const root = document.getElementById('page-' + name);
+                    if (root.dataset.layoutState !== 'ready') throw Error('layout not ready: ' + name);
+                    const signal = GmsPageLifecycle.signalFor(name);
+                    if (signal.aborted) throw Error('active scope aborted');
+                    GmsPageLifecycle.onDispose(name, () => disposed++);
+                    signals.push(signal);
+                }
+                GmsPageLifecycle.cancel();
+                return {pages: pages.length, scopes: new Set(signals).size,
+                        disposed, allCancelled: signals.every(signal => signal.aborted)};
+            }""")
+            self.assertEqual(result, {"pages": 15, "scopes": 100, "disposed": 100, "allCancelled": True})
+        finally:
+            page.close()
+
+    def test_all_22_pages_hard_reload_layout_measurements(self):
+        """Record real Chromium cold-cache layout timing, without inventing LAN results."""
+        page = self.new_page()
+        evidence = []
+        try:
+            self.goto_shell(page)
+            pages = self.visible_sidebar_pages(page)
+            self.assertEqual(len(set(pages)), 22)
+            cdp = page.context.new_cdp_session(page)
+            page.add_init_script("""(() => {
+                const record = () => {
+                    const root = document.querySelector('.page-content.active[data-layout-state="ready"]');
+                    if (!root || window.__layoutMeasurement) return;
+                    requestAnimationFrame(() => {
+                        if (window.__layoutMeasurement || !root.classList.contains('active')) return;
+                        const rect = (root.querySelector('.page-header-row') || root).getBoundingClientRect();
+                        if (!rect.width || !rect.height) return;
+                        window.__layoutMeasurement = {page: root.id.slice(5),
+                            elapsedMs: performance.now(),
+                            fixed: {x: rect.x, y: rect.y, width: rect.width, height: rect.height}};
+                    });
+                };
+                const observer = new MutationObserver(record);
+                observer.observe(document, {subtree: true, childList: true,
+                    attributes: true, attributeFilter: ['class', 'data-layout-state']});
+                document.addEventListener('DOMContentLoaded', record, {once: true});
+            })();""")
+            for name in pages:
+                with self.subTest(page=name):
+                    self.show_all_sidebar_pages(page)
+                    page.evaluate("name => switchPage(name)", name)
+                    with page.expect_event("domcontentloaded"):
+                        cdp.send("Page.reload", {"ignoreCache": True})
+                    page.wait_for_function(
+                        "name => window.__layoutMeasurement?.page === name", arg=name
+                    )
+                    sample = page.evaluate("window.__layoutMeasurement")
+                    sample["targetMs"] = 500
+                    sample["withinTarget"] = sample["elapsedMs"] <= sample["targetMs"]
+                    self.close_initial_modals(page)
+                    page.wait_for_timeout(500)
+                    sample["after"] = page.evaluate("""name => {
+                        const root = document.getElementById('page-' + name);
+                        const rect = (root.querySelector('.page-header-row') || root).getBoundingClientRect();
+                        return {x: rect.x, y: rect.y, width: rect.width, height: rect.height};
+                    }""", name)
+                    sample["initState"] = page.locator("#page-" + name).get_attribute("data-init-state")
+                    sample["fixedDeltaPx"] = max(
+                        abs(sample["fixed"][key] - sample["after"][key])
+                        for key in ("x", "y", "width", "height")
+                    )
+                    evidence.append(sample)
+                    self.assertGreater(sample["fixed"]["width"], 0)
+                    self.assertLessEqual(sample["fixedDeltaPx"], 1, sample)
+            self.assertEqual(len(evidence), 22)
+        finally:
+            print("PAGE_LAYOUT_MEASUREMENTS=" + json.dumps(evidence, ensure_ascii=False))
+            target = os.environ.get("GMS_UI_PREVIEW_DIR")
+            if target:
+                folder = Path(target)
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "page-load-lifecycle.json").write_text(
+                    json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
             page.close()
 
     def test_sidebar_pages_switch_without_runtime_errors(self):
@@ -795,7 +945,7 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             )
             self.assertEqual(page.evaluate("tab"), "artifacts")
             self.assertEqual(
-                page.evaluate("sessionStorage.getItem('gms_update_center_tab')"),
+                page.evaluate("window.gmsReadPrivateStorage('gms_update_center_tab', true)"),
                 "artifacts",
             )
             self.assertIn("tab=artifacts", page.url)
@@ -1136,16 +1286,6 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.add_init_script(
                 """
                 localStorage.setItem('gms_current_page', 'users');
-                window.__usersAutoRefreshIntervals = [];
-                const originalSetInterval = window.setInterval.bind(window);
-                window.setInterval = (handler, delay, ...args) => {
-                  const id = originalSetInterval(handler, delay, ...args);
-                  const source = Function.prototype.toString.call(handler);
-                  if (delay === 10000 && source.includes('loadUsersList')) {
-                    window.__usersAutoRefreshIntervals.push(delay);
-                  }
-                  return id;
-                };
                 """
             )
             page.goto(self.base_url, wait_until="load")
@@ -1154,8 +1294,56 @@ class RuntimeNavigationTests(RuntimeUiHarness):
             page.wait_for_function("typeof window.switchPage === 'function'")
             expect(page.locator("#page-users")).to_have_class(re.compile(r"active"))
             page.wait_for_function(
-                "window.__usersAutoRefreshIntervals && window.__usersAutoRefreshIntervals.length > 0"
+                "usersPolling && !usersPolling.signal.aborted"
             )
+            self.assert_no_page_errors(page_errors)
+        finally:
+            page.close()
+
+    def test_repeated_user_page_navigation_releases_prior_polling_scope(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.route("**/api/users/list", lambda route: route.fulfill(json={"users": []}))
+            result = page.evaluate("""async () => {
+                const retired = [];
+                for (let cycle = 0; cycle < 50; cycle++) {
+                    switchPage('users');
+                    await GmsPageLifecycle.ready;
+                    if (!usersPolling || usersPolling.signal.aborted) throw new Error('missing user polling');
+                    retired.push(usersPolling.signal);
+                    switchPage('websites');
+                    await GmsPageLifecycle.ready;
+                    if (!retired.at(-1).aborted) throw new Error('polling outlived its page');
+                }
+                return {scopes: new Set(retired).size, aborted: retired.every(signal => signal.aborted)};
+            }""")
+            self.assertEqual(result, {"scopes": 50, "aborted": True})
+        finally:
+            page.close()
+
+    def test_sidebar_arrow_cancels_background_user_initialization_without_rejection(self):
+        page = self.new_page()
+        page_errors = []
+        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+        try:
+            self.goto_shell(page)
+            page.wait_for_function("state.authReady")
+            page.evaluate("""() => {
+                loadUsersList = (_retried, {signal} = {}) => new Promise((resolve, reject) => {
+                    window.userLoadStarted = true;
+                    signal.addEventListener('abort', () => {
+                        window.userLoadCancelled = true;
+                        reject(signal.reason);
+                    }, {once: true});
+                });
+                switchPage('users');
+            }""")
+            page.wait_for_function("window.userLoadStarted")
+            page.evaluate("document.activeElement?.blur()")
+            page.keyboard.press("ArrowDown")
+            page.wait_for_function("window.userLoadCancelled && currentPage !== 'users'")
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")
             self.assert_no_page_errors(page_errors)
         finally:
             page.close()

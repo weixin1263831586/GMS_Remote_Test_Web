@@ -23,6 +23,9 @@ class WorkerAdbProxyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state_root = Path(tmp)
             log_path = state_root / "logs" / "hub.log"
+            log_path.parent.mkdir()
+            log_path.write_text("stale hub startup log\n", encoding="utf-8")
+            prior_log_size = log_path.stat().st_size
 
             def fake_popen(command, **kwargs):
                 log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -34,6 +37,7 @@ class WorkerAdbProxyTests(unittest.TestCase):
             with (
                 patch.object(adb_proxy, "_state_root", return_value=state_root),
                 patch.object(adb_proxy, "_stop_managed"),
+                patch.object(adb_proxy, "_force_kill_adb_port"),
                 patch.object(adb_proxy, "_binary", return_value="/opt/adb-hub"),
                 patch.object(
                     adb_proxy,
@@ -68,9 +72,7 @@ class WorkerAdbProxyTests(unittest.TestCase):
         self.assertEqual(command[0], "/opt/adb-hub")
         self.assertIn("--daemon", command)
         self.assertIn("--single-user", command)
-        # log_offset is the pre-boot log size (0: no log yet) — the fresh
-        # marker written by the fake daemon must be visible after it.
-        wait_adb.assert_called_once_with(process, timeout=45.0, log_offset=0)
+        wait_adb.assert_called_once_with(process, timeout=45.0, log_offset=prior_log_size)
 
     def test_wait_adb_server_retries_transient_connection_refused(self):
         process = SimpleNamespace(poll=lambda: None)

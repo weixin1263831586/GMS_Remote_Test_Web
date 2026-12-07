@@ -1,16 +1,49 @@
-"""Shared GMS_LOG_LEVEL parsing for Controller and Worker processes."""
+"""Logging configuration and correlation for Controller and Worker processes."""
 
 from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 
 _ALIASES = {
     'WARN': 'WARNING',
     'FATAL': 'CRITICAL',
 }
+
+request_correlation: ContextVar[tuple[str, str] | None] = ContextVar('request_correlation', default=None)
+_LOG_ID = re.compile(r'[A-Za-z0-9_.:-]{1,128}')
+
+
+@contextmanager
+def correlated_logs(request_id: str, trace_id: str):
+    """Attach validated identifiers for the duration of a request or queued command."""
+    request_id = request_id if _LOG_ID.fullmatch(request_id) else ''
+    trace_id = trace_id if _LOG_ID.fullmatch(trace_id) else request_id
+    token = request_correlation.set((request_id, trace_id) if trace_id else None)
+    try:
+        yield
+    finally:
+        request_correlation.reset(token)
+
+
+class _CorrelatedFormatter(logging.Formatter):
+    def __init__(self, formatter: logging.Formatter):
+        super().__init__()
+        self._formatter = formatter
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = self._formatter.format(record)
+        correlation = request_correlation.get()
+        if not correlation:
+            return line
+        request_id, trace_id = correlation
+        first, newline, continuation = line.partition('\n')
+        return f'{first} [request_id={request_id} trace_id={trace_id}]{newline}{continuation}'
 
 
 def resolve_log_level(raw: str | None, *, default: int = logging.INFO) -> int:
@@ -53,5 +86,11 @@ def configure_stderr_logging(raw: str | None = None) -> int:
         stream=sys.stderr,
         format='%(asctime)s %(levelname)s %(name)s %(message)s',
     )
-    logging.getLogger().setLevel(level)
+    root = logging.getLogger()
+    root.setLevel(level)
+    for handler in root.handlers:
+        if type(handler) is logging.StreamHandler and handler.stream is sys.stderr and (
+            handler.formatter is None or type(handler.formatter) is logging.Formatter
+        ):
+            handler.setFormatter(_CorrelatedFormatter(handler.formatter or logging.Formatter()))
     return level

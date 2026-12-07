@@ -16,6 +16,7 @@ from pathlib import Path
 
 from foundation.error_model import ApiError
 from foundation.processes import run_local_command
+from foundation.ssh_connection import open_sftp_channel
 
 from ..deployment.execution import run, verify_artifact
 
@@ -169,7 +170,7 @@ def installed_identity(ssh, serial, package, check=lambda: None):
         run(ssh, ["adb", "-s", serial, "pull", path, directory + "/base.apk"], 180)
         with tempfile.TemporaryDirectory(prefix="gms-identity-") as local:
             artifact = Path(local) / "base.apk"
-            with ssh.open_sftp() as sftp:
+            with open_sftp_channel(ssh) as sftp:
                 sftp.get_channel().settimeout(180)
                 if sftp.stat(directory + "/base.apk").st_size != int(size):
                     raise ApiError.conflict("身份校验期间 APK 已变化")

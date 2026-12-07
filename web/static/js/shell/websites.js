@@ -24,12 +24,12 @@ const commonEmojis = [
     '🔒', '🔓', '🔑', '🗝️', '🔐', '🔎', '🔍', '🔬'
 ];
 
-async function loadToolsList() {
+async function loadToolsList(signal = window.GmsPageLifecycle.signalFor('websites')) {
     if (!window.gmsPrivateStorageKey(CATEGORIES_STORAGE_KEY)) return;
     initToolsPageBody('websites');
-    await loadToolsFromServer();
-    if (!window.gmsPrivateStorageKey(CATEGORIES_STORAGE_KEY)) return;
     continueLoadingLocalData();
+    await loadToolsFromServer(signal);
+    signal?.throwIfAborted();
 }
 
 function continueLoadingLocalData() {

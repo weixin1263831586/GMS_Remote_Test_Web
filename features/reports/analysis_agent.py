@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 import tarfile
 import tempfile
 import zipfile
@@ -20,6 +19,8 @@ from foundation.archives import (
     copy_archive_member,
     safe_extract_member_path,
 )
+from foundation.processes import run_checked_command
+from foundation.task_lifecycle import TaskResourceScope
 
 from .host_parser import HostLogParser
 from .models import TestReport
@@ -72,6 +73,8 @@ class ReportAnalysisAgent:
         self._incomplete_reason = ""
         workspace_parent = self.temp_dir if os.path.isdir(self.temp_dir) else tempfile.gettempdir()
         workspace = tempfile.mkdtemp(prefix="report_agent_", dir=workspace_parent)
+        cleanup = TaskResourceScope("report-analysis")
+        cleanup.defer("report workspace", lambda: shutil.rmtree(workspace))
         try:
             files: list[str] = []
             seen_archives: set[str] = set()
@@ -86,10 +89,10 @@ class ReportAnalysisAgent:
                 return None
             return self._analyze_expanded_files(files)
         finally:
-            try:
-                shutil.rmtree(workspace)
-            except Exception:
-                logger.debug("Failed to remove report agent workspace: %s", workspace, exc_info=True)
+            for step, error in cleanup.release():
+                if not isinstance(error, Exception):
+                    raise error
+                logger.debug("Report cleanup failed (%s): %s", step, type(error).__name__)
 
     def _expand_entry(
         self,
@@ -209,7 +212,7 @@ class ReportAnalysisAgent:
             f"-o{target_dir}",
             archive_path,
         ]
-        subprocess.run(args, check=True, capture_output=True, timeout=120)
+        run_checked_command(args, timeout=120, check=True)
         # System rar/7z bypass the zip/tar safety layer; enforce the same
         # constraints post-extraction (symlinks, path traversal, bombs).
         from foundation.archives import enforce_post_extraction_safety as _enforce_post_extraction_safety

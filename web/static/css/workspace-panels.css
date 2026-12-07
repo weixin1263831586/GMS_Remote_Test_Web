@@ -1,20 +1,12 @@
-.agent-layout { grid-template-columns: minmax(0, 4fr) minmax(0, 1fr); }
+.agent-layout:not(.agent-layout-with-sessions) { grid-template-columns: minmax(0, 4fr) minmax(0, 1fr); }
 /* 会话、对话和执行步骤三栏。 */
-.agent-layout.agent-layout-with-sessions { grid-template-columns: var(--ui-workspace-navigation-width) minmax(0, 5fr) minmax(0, 1fr); }
+.agent-layout.agent-layout-with-sessions { --ui-workspace-detail-columns: minmax(0, 5fr) minmax(0, 1fr); }
 
 .agent-heading-status { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px 12px; }
-.agent-session-search .entry-field { width: 100%; min-width: 0; }
-#agent-session-list { display: flex; flex-direction: column; gap: 6px; padding: var(--ui-spacing-sm); }
-.agent-session-empty { margin: auto; }
-.agent-session-item { display: flex; align-items: stretch; flex: none; border: 1px solid var(--border-color); border-radius: var(--ui-radius-card); background: var(--card-bg); overflow: hidden; }
-.agent-session-item.active { border-color: color-mix(in srgb, var(--primary-color) 55%, var(--border-color)); background: color-mix(in srgb, var(--primary-color) 8%, var(--card-bg)); }
 .agent-session-item.live .agent-session-status { color: var(--success-color); }
-.agent-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 7px 10px; border: 0; background: transparent; color: inherit;  text-align: left; cursor: pointer; }
-.agent-session-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis;   }
-.agent-session-meta { display: flex; justify-content: space-between; gap: 6px; min-width: 0; color: var(--text-muted);  }
 .agent-session-status { flex: none; white-space: nowrap; }
 .agent-session-time { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.agent-session-delete { flex: none; width: 30px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-left: 1px solid var(--border-light); background: transparent; color: var(--text-muted); cursor: pointer; }
+.agent-session-delete { border: 0; border-left: 1px solid var(--border-light); background: transparent; color: var(--text-muted); cursor: pointer; }
 .agent-session-delete:hover { color: var(--danger-color); background: color-mix(in srgb, var(--danger-color) 10%, transparent); }
 #agent-chat-messages { gap: 18px; padding: 18px 16px; background: var(--card-bg); min-height: 0; }
 .agent-message-row { justify-content: flex-start; align-items: flex-start; gap: 10px; }
@@ -47,7 +39,7 @@
    显式 height:100% 跟随按钮列撑满（70px），多行内容在框内滚动。 */
 #agent-input { flex: 1; height: 100%; min-height: 0; max-height: 220px; resize: none; line-height: 1.6; padding: var(--ui-spacing-sm); }
 .agent-send-actions { display: flex; flex-direction: column; gap: 6px; justify-content: flex-end; }
-.agent-send-actions :is(.btn-primary, .btn-xs) { width: var(--ui-action-width-plain); min-width: var(--ui-action-width-plain); min-height: var(--ui-control-height); padding: 6px 12px; white-space: nowrap; }
+.agent-send-actions :is(.btn-primary, .btn-xs) { width: var(--ui-action-width-plain); min-width: var(--ui-action-width-plain); min-height: var(--ui-control-height); padding: 0 var(--ui-button-inset); white-space: nowrap; }
 .agent-execute-action { border-color: color-mix(in srgb, var(--success-color) 55%, transparent); color: var(--success-color); }
 /* The execution timeline shares the workspace's compact spacing. */
 .agent-run-header { background: var(--card-bg); }
@@ -88,7 +80,7 @@
 
 @media (max-width: 900px) {
     #page-agent { overflow-y: auto; }
-    .agent-layout, .agent-layout.agent-layout-with-sessions { grid-template-columns: 1fr; min-height: 0; flex: none; }
+    .agent-layout, .agent-layout.agent-layout-with-sessions { grid-template-columns: 1fr; grid-template-rows: none; min-height: 0; flex: none; }
     .agent-sessions-pane { max-height: 300px; }
     .agent-conversation-pane { height: min(75dvh, 700px); min-height: 420px; }
     .agent-execution-pane { min-height: 300px; max-height: 70dvh; }

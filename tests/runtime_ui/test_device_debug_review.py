@@ -2,9 +2,7 @@
 
 import json
 import time
-from unittest.mock import patch
 
-from features.devices.debug.api import review_session
 from tests.runtime_ui.harness import RuntimeUiHarness
 
 
@@ -17,13 +15,10 @@ class DebugReviewBrowserTests(RuntimeUiHarness):
         state = {"status": "pending", "baseline_source": "upload"}
         mutations = []
         page.on("request", lambda request: mutations.append(request.url) if request.method == "POST" else None)
-        with patch("features.devices.debug.api.service.read"):
-            html = review_session(None, "a" * 32).body.decode()
-
         def handle(route):
             request = route.request
             if request.url.endswith("/review"):
-                route.fulfill(content_type="text/html", body=html)
+                route.continue_()
                 return
             if request.url.endswith("/approve"):
                 self.assertEqual(request.method, "POST")

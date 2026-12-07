@@ -1,11 +1,12 @@
         // ===== 设备分组：交互与渲染（绑定设备管理页 allDevices / 表格）=====
 
         // 拉取分组定义，刷新筛选下拉与开关按钮态
-        async function mgmtLoadGroups() {
+        async function mgmtLoadGroups(signal) {
             try {
-                const res = await apiCall('/api/device-groups', 'GET');
+                const res = await apiCall('/api/device-groups', 'GET', null, {signal});
                 state.deviceGroups = res?.data?.groups || [];
             } catch (e) {
+                if (isApiRequestCancelled(e, signal)) return;
                 console.error('[mgmtLoadGroups] error:', e);
                 state.deviceGroups = [];
             }

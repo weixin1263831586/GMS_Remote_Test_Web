@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from features.retrieval import VectorIndex
+from foundation.database import open_write_sqlite
 from foundation.process_sync import hold_sync_lock
 
 
@@ -45,14 +46,12 @@ class KnowledgeSchemaMixin:
 
     def _open_connection(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
+        conn = open_write_sqlite(self.db_path)
         # 与 daily_brief/repository 同规（仓库硬规则：多进程 Web/Worker/CLI
         # 并发）：WAL 允许读写并行，busy_timeout 把写锁竞争从立即
         # "database is locked" 变成等待重试。
         try:
             conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=30000")
         except sqlite3.OperationalError as exc:
             # 只吞 "locked/busy"（多进程并发建库时的竞争窗口），其余
             # OperationalError（磁盘/权限/corruption）照常上抛，避免

@@ -24,6 +24,8 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from foundation.database import connect_readonly
+
 from ..analysis.kkagent.trace import source_evidence_result
 
 
@@ -223,7 +225,7 @@ def session_exists(session_id: str) -> bool:
     if not db_path.is_file():
         return False
     try:
-        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10) as conn:
+        with connect_readonly(db_path, timeout=10) as conn:
             row = conn.execute(
                 "SELECT 1 FROM messages WHERE session_id = ? LIMIT 1",
                 (str(session_id or ""),),
@@ -250,7 +252,7 @@ def session_transcript(
     requested_offset = max(0, int(offset))
     page_limit = max(1, min(int(limit), MAX_PAGE_SIZE))
     try:
-        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10) as conn:
+        with connect_readonly(db_path, timeout=10) as conn:
             total_row = conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE session_id = ?",
                 (str(session_id or ""),),
@@ -308,7 +310,7 @@ def session_raw_messages(
     requested_offset = max(0, int(offset))
     page_limit = max(1, min(int(limit), MAX_PAGE_SIZE))
     try:
-        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10) as conn:
+        with connect_readonly(db_path, timeout=10) as conn:
             total_row = conn.execute(
                 "SELECT COUNT(*) FROM messages WHERE session_id = ?",
                 (str(session_id or ""),),

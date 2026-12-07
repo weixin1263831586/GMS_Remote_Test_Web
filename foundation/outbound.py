@@ -7,7 +7,12 @@ import ipaddress
 import socket
 import urllib.request
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
+
+
+if TYPE_CHECKING:
+    import requests
 
 
 class UnsafeOutboundURLError(ValueError):
@@ -155,8 +160,15 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def open_outbound(request, target, *, timeout=60, context=None):
-    """Connect to a prevalidated address while retaining Host and TLS SNI."""
+def open_outbound(request, target, *, timeout=60, connect_timeout=None, context=None):
+    """Connect to a prevalidated address while retaining Host and TLS SNI.
+
+    ``timeout`` bounds a socket read once connected; ``connect_timeout``
+    bounds reaching each authorized address so a dead address cannot consume
+    the whole read deadline.
+    """
+    connect_limit = timeout if connect_timeout is None else connect_timeout
+
     def connection(host, *, secure=False, **kwargs):
         if secure:
             conn = http.client.HTTPSConnection(host, context=context, **kwargs)
@@ -165,11 +177,13 @@ def open_outbound(request, target, *, timeout=60, context=None):
         if normalized_hostname(conn.host) != normalized_hostname(target.hostname) or conn.port != target.port:
             raise UnsafeOutboundURL("Connection differs from the authorized target")
 
-        def connect(_address, connect_timeout=timeout, source_address=None):
+        def connect(_address, _socket_timeout=None, source_address=None):
             last_error = None
             for ip in target.addresses:
                 try:
-                    return socket.create_connection((ip, target.port), connect_timeout, source_address)
+                    sock = socket.create_connection((ip, target.port), connect_limit, source_address)
+                    sock.settimeout(timeout)
+                    return sock
                 except OSError as exc:
                     last_error = exc
             raise last_error or UnsafeOutboundURL("Authorized target has no addresses")
@@ -189,3 +203,51 @@ def open_outbound(request, target, *, timeout=60, context=None):
         urllib.request.ProxyHandler({}), _NoRedirects(), HTTPHandler(), HTTPSHandler(),
     )
     return opener.open(request, timeout=timeout)
+
+def create_http_session(*, trust_env: bool = True, policy=None) -> requests.Session:
+    """Create a caller-owned synchronous HTTP pool.
+
+    Pass a ``foundation.transport_policy`` preset to get the shared execution
+    policy (connect/read budget, retry eligibility, max response size) attached
+    to the session; credentials, TLS trust roots and origin policy stay with the
+    configured service adapter. The caller closes the pool (or uses its context
+    manager). Do not share mutable sessions across identities.
+    """
+    # Worker imports the stdlib transport without installing web dependencies.
+    import requests
+
+    session = requests.Session()
+    session.trust_env = trust_env
+    if policy is not None:
+        adapter = _policy_adapter(policy)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        session.max_redirects = 0 if not policy.allow_redirects else requests.models.DEFAULT_REDIRECT_LIMIT
+    return session
+
+
+def _policy_adapter(policy):
+    """Attach the policy's retries and response cap to the session's adapter."""
+    import requests
+    from requests.adapters import HTTPAdapter
+
+    class PolicyAdapter(HTTPAdapter):
+        def send(self, request, **kwargs):
+            kwargs.setdefault("timeout", (policy.connect_timeout, policy.read_timeout or policy.timeout))
+            if not policy.allow_redirects:
+                kwargs["allow_redirects"] = False
+            return super().send(request, **kwargs)
+
+        def build_response(self, req, resp):
+            response = super().build_response(req, resp)
+            if policy.is_retryable_status(response.status_code):
+                response.headers["X-GMS-Retryable"] = "1"
+            return response
+
+    adapter = PolicyAdapter(
+        max_retries=requests.adapters.Retry(
+            total=policy.retries, status_forcelist=sorted(policy.retry_statuses),
+            allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}), backoff_factor=0.3,
+        ),
+    )
+    return adapter

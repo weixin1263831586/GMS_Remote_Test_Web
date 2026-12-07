@@ -75,8 +75,8 @@
                         </div>
                     </section>
 
-                    <aside class="audit-side-panels" aria-label="审计摘要与完整性">
-                        <section class="audit-side-card audit-source-card">
+                    <aside class="audit-side-panels ui-aside-stack ui-aside-stack--tiles" aria-label="审计摘要与完整性">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-source-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>访问来源分布</strong></div>
                             <div class="audit-source-body ui-distribution-chart">
                                 <div class="audit-source-donut ui-distribution-ring" data-empty="true" role="img" aria-label="等待审计统计数据">
@@ -90,7 +90,7 @@
                             </div>
                             <div class="audit-side-footnote">来源分类与统计按当前保留日志计算，不随筛选变化</div>
                         </section>
-                        <section class="audit-side-card audit-integrity-card">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-integrity-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>日志完整性</strong></div>
                             <div class="audit-integrity-content">
                                 <div class="audit-integrity-copy">
@@ -101,7 +101,7 @@
                             </div>
                             <div class="audit-integrity-count" aria-live="polite">校验结果仅代表执行时的日志状态</div>
                         </section>
-                        <section class="audit-side-card audit-notes-card">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card ui-aside-card--fill audit-notes-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#warning"></use></svg><strong>审计说明</strong></div>
                             <ul class="audit-notes-list">
                                 <li>记录 Web、CLI 来源的页面访问与接口操作</li>
@@ -176,8 +176,8 @@
                             <div id="email-outbox-load-more-wrapper" class="table-load-more"></div>
                         </div>
                     </section>
-                    <aside class="audit-side-panels" aria-label="邮件台账摘要与说明">
-                        <section class="audit-side-card audit-source-card">
+                    <aside class="audit-side-panels ui-aside-stack ui-aside-stack--tiles" aria-label="邮件台账摘要与说明">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-source-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#chart"></use></svg><strong>邮件结果分布</strong></div>
                             <div class="audit-source-body ui-distribution-chart">
                                 <div class="audit-source-donut ui-distribution-ring audit-mail-donut" data-empty="true" role="img" aria-label="等待邮件统计数据">
@@ -190,7 +190,7 @@
                             </div>
                             <div class="audit-side-footnote">统计范围：当前筛选条件下的全部邮件记录</div>
                         </section>
-                        <section class="audit-side-card audit-integrity-card">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-integrity-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#clock"></use></svg><strong>台账状态</strong></div>
                             <div class="audit-mail-facts">
                                 <div><span>最新记录（UTC）</span><strong id="audit-mail-status-latest">-</strong></div>
@@ -199,7 +199,7 @@
                             </div>
                             <div class="audit-integrity-count">刷新仅重新读取台账，不会重发邮件</div>
                         </section>
-                        <section class="audit-side-card audit-notes-card">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card ui-aside-card--fill audit-notes-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>邮件说明</strong></div>
                             <ul class="audit-notes-list">
                                 <li>记录系统发送邮件的通道、收件人、主题及结果</li>
@@ -272,15 +272,15 @@
                             </table>
                         </div>
                     </section>
-                    <aside class="audit-side-panels" aria-label="产物范围和审计说明">
-                        <section class="audit-side-card audit-integrity-card">
+                    <aside class="audit-side-panels ui-aside-stack ui-aside-stack--tiles ui-aside-stack--scroll" aria-label="产物范围和审计说明">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-integrity-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg><strong>分类详情</strong></div>
                             <div class="audit-mail-facts" id="audit-disk-detail" aria-live="polite">
                                 <div><span>提示</span><strong>选择左侧分类查看详情</strong></div>
                             </div>
                             <div class="audit-side-footnote">参考超龄文件不能直接判定为垃圾文件</div>
                         </section>
-                        <section class="audit-side-card audit-source-card">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-source-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#monitor"></use></svg><strong>扫描范围</strong></div>
                             <div class="audit-mail-facts">
                                 <div><span>已接入</span><strong>Controller 数据目录 + 本机 Worker jobs</strong></div>
@@ -295,7 +295,7 @@
                             </div>
                             <div class="audit-side-footnote">系统盘已用空间包含 SDK、固件、套件及系统数据，不等于已统计产物；远端套件未接入</div>
                         </section>
-                        <section class="audit-side-card audit-notes-card">
+                        <section class="audit-side-card ui-panel-frame ui-aside-card audit-notes-card">
                             <div class="audit-side-heading ui-panel-heading ui-panel-heading--table"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#shield"></use></svg><strong>只读审计说明</strong></div>
                             <ul class="audit-notes-list">
                                 <li>仅扫描服务端预定义目录，不支持输入任意服务器路径</li>

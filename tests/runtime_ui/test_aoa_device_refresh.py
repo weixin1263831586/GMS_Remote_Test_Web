@@ -42,7 +42,7 @@ class RuntimeAoaDeviceRefreshTests(RuntimeUiHarness):
             page.clock.install()
             reads, writes = self.prepare(page, inventory)
             page.locator('#aoa-record-device').evaluate("node => {node.value = 'RK3576GMS1';}")
-            assert page.evaluate('devicesRefreshInterval !== null')
+            assert page.evaluate('devicesPolling && !devicesPolling.signal.aborted')
             inventory[:] = [self.device('OTHER')]
             count = len(reads)
             page.clock.fast_forward(10010)
@@ -61,7 +61,7 @@ class RuntimeAoaDeviceRefreshTests(RuntimeUiHarness):
             page.wait_for_function("selectedTargetOption === aoaEl('aoa-replay-device').selectedOptions[0]")
             assert writes == []
             page.evaluate("switchPage('reports')")
-            page.wait_for_function('devicesRefreshInterval === null')
+            page.wait_for_function('devicesPolling === null')
         finally:
             page.close()
 

@@ -109,18 +109,10 @@
         const persistedContext = {...context, device_ids: [...context.device_ids]};
         persistPromise = (async () => {
             try {
-                const response = await fetch('/api/users/workspace-context', {
-                    method: 'PATCH',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify(persistedContext)
+                const payload = await window.GmsApi.requestJson('/api/users/workspace-context', {
+                    page: 'main', method: 'PATCH', cache: 'no-store',
+                    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(persistedContext),
                 });
-                if (!response.ok) {
-                    if (response.status === 401 && typeof window.showAuthGate === 'function') {
-                        window.showAuthGate(false);
-                    }
-                    throw new Error(`HTTP ${response.status}`);
-                }
-                const payload = await response.json();
                 const serverContext = payload?.data?.context;
                 // A response for an older host selection is only an ACK. It
                 // must never roll the browser context back after another
@@ -192,9 +184,7 @@
     async function loadClusterStatus() {
         const status = await clusterStatusReady;
         if (status) return status;
-        const response = await fetch('/api/cluster/status', {cache: 'no-store'});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
+        return window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store', page: 'main'});
     }
 
     async function loadClusterWorkers(forceRefresh = false) {
@@ -203,25 +193,10 @@
                 && Date.now() - Number(cached.loadedAt || 0) < 5000) {
             return cached.workers;
         }
-        const response = await fetch('/api/cluster/workers', {cache: 'no-store'});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = await response.json();
+        const payload = await window.GmsApi.requestJson('/api/cluster/workers', {cache: 'no-store', page: 'main'});
         const workers = Array.isArray(payload.workers) ? payload.workers : [];
         window.clusterWorkersSnapshot = {workers, loadedAt: Date.now()};
         return workers;
-    }
-
-    async function loadInitialTestData(clusterModeReady) {
-        try {
-            await Promise.all([clusterModeReady, ready]);
-        } catch (error) {
-            debugLog('工作区初始化失败，设备请求保持阻止:', error);
-            return [];
-        }
-        return Promise.allSettled([
-            window.loadClusterWorkers(),
-            window.loadDevices(false),
-        ]);
     }
 
     async function initialize() {
@@ -230,18 +205,30 @@
         return initializePromise;
     }
 
+    async function readInitialContext() {
+        const read = () => window.GmsApi.requestJson('/api/users/workspace-context', {
+            page: 'main', cache: 'no-store', timeoutMs: 10000,
+        });
+        try {
+            return await read();
+        } catch (error) {
+            if (!window.GmsApi.isTemporarilyUnavailable(error)) throw error;
+            return read();
+        }
+    }
+
     async function initializeFromServer() {
         let clusterStatus = null;
         if (window.state?.authRequired && !window.state?.authReady) {
             await new Promise(resolve => window.addEventListener('gms:auth-ready', resolve, {once: true}));
         }
         try {
-            const [response, clusterResponse] = await Promise.all([
-                fetch('/api/users/workspace-context', {cache: 'no-store'}),
-                fetch('/api/cluster/status', {cache: 'no-store'}).catch(() => null)
+            let payload;
+            [payload, clusterStatus] = await Promise.all([
+                readInitialContext(),
+                window.GmsApi.requestJson('/api/cluster/status', {cache: 'no-store', timeoutMs: 10000, page: 'main'}).catch(() => null),
             ]);
-            if (clusterResponse?.ok) {
-                clusterStatus = await clusterResponse.json();
+            if (clusterStatus) {
                 localWorkerId = String(clusterStatus.local_worker_id || localWorkerId);
                 knownWorkerIds.clear();
                 knownWorkerIds.add(localWorkerId);
@@ -256,14 +243,15 @@
                     };
                 }
             }
-            if (!response.ok && response.status === 401 && typeof window.showAuthGate === 'function') {
-                window.showAuthGate(false);
-            }
-            if (!response.ok) throw new Error(`读取已保存的工作区模式失败 (HTTP ${response.status})`);
-            const payload = await response.json();
             if (!payload?.data?.context) throw new Error('服务端未返回已保存的工作区模式');
             context = normalize(payload.data.context);
         } catch (error) {
+            // The context load is what decides whether a 401 is a lapsed
+            // session: surface the login layer before the mode is reported
+            // unavailable, so the page does not settle on the error label.
+            if (error?.status === 401 && typeof window.showAuthGate === 'function') {
+                window.showAuthGate(false);
+            }
             rejectReady(error);
             const label = document.getElementById('cluster-mode-label');
             if (label) label.textContent = '模式读取失败，请刷新';
@@ -287,9 +275,20 @@
 
     window.addEventListener('message', event => {
         if (event.origin !== window.location.origin || !event.data || typeof event.data !== 'object') return;
+        // Static architecture and the external Assistant boot shell only
+        // report layout readiness; do not expose private business context.
+        const layoutOnlyFrame = ['architecture-iframe', 'gms-assistant-frame']
+            .map(id => document.getElementById(id))
+            .find(frame => frame && frame.contentWindow === event.source);
+        if (layoutOnlyFrame) {
+            if (event.data.type === 'embedded-surface-ready') window.markLazyFrameReady?.(layoutOnlyFrame);
+            return;
+        }
         const page = sourcePageForWindow(event.source);
         if (!page) return;
-        if (event.data.type === 'embedded-surface-ready') {
+        if (event.data.type === 'embedded-header-painted') {
+            window.markLazyFrameHeaderPainted?.(frameForPage(page));
+        } else if (event.data.type === 'embedded-surface-ready') {
             window.markLazyFrameReady?.(frameForPage(page));
         } else if (event.data.type === 'workspace-context-request') {
             postToFrame(page);
@@ -314,7 +313,7 @@
         ready, get: snapshot, update, navigate, postToFrame,
         get initialized() { return initialized; },
         initialize, setActivePage, loadClusterStatus,
-        loadClusterWorkers, loadInitialTestData,
+        loadClusterWorkers,
         localWorkerId: () => localWorkerId,
         // 供 Cluster Status 加载方在拿到真实 local_worker_id 后回填；
         // 传入空值时保留当前值（初始默认仅作为 Cluster Status 加载前的

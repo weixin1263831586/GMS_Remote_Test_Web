@@ -45,7 +45,7 @@ Web「系统架构」除平台总览外提供七个专项拓扑。设备连接�
 
 基础机制专题：
 
-- [统一身份与资源归属](identity-topology.mmd)：`features/auth/access.py` 的 IdentityContext 区分 user_id、actor_id、owner_id、host_id；`features/users/clients.py` 提供公共解析接口。Host 仅按需解析用于主机路由，机器主体使用显式账号归属。Shell、工作区和设备审批页共享浏览器会话层，旧页面的同源请求按文档 Actor 校验。公共知识使用独立属主，后台任务保留原始归属和授权。
+- [统一身份与资源归属](identity-topology.mmd)：`features/auth/access.py` 的 IdentityContext 区分 user_id、actor_id、owner_id、host_id；`features/users/clients.py` 提供公共解析接口。Host 仅按需解析用于主机路由，机器主体使用显式账号归属。Shell、工作区和设备审批页共享浏览器会话层，旧页面的同源请求按文档 Actor 校验。报告、设备、用户管理和 VPN 状态刷新使用共享轮询，按页面、弹框或账号会话释放。公共知识使用独立属主，后台任务保留原始归属和授权。
 - [知识空间与私人助理](knowledge-assistant-topology.mmd)：Knowledge 负责文档、版本及权限；Retrieval 负责结构化索引、混合检索和证据召回；Assistant 经知识路由核验原文引用并输出回答。公共知识库管理员可维护、登录用户可读，私有知识按 Owner 隔离；授权规范仍受来源、版本及模型授权约束。此图描述当前机制，不代表全仓库隔离和实机验收已经完成。
 
 USB/IP 数据面中设备**物理连接在 Source 主机**，Worker 使用 `vhci_hcd` 虚拟 USB 总线访问设备；[USB/IP 拓扑](usbip-topology.mmd) 不应画成设备重新物理连接 Worker。本地 USB 烧写与 Windows Source-side Flash 是两条不同的路径，见 [固件烧写拓扑](firmware-topology.mmd) 和 ADR 0005；Linux Source 的整包固件烧写尚未实现，拒绝而不是跨 USB/IP 勉强继续。
@@ -54,7 +54,7 @@ USB/IP 数据面中设备**物理连接在 Source 主机**，Worker 使用 `vhci
 
 USB/IP 的 Source 端 bind 经受审计 SSH（ADR 0004）；远端 Worker 的 attach 经认证命令队列（ADR 0001），命令随 Poll 响应返回。测试与烧写图同时展示下发和 ACK / 状态回报，原生测试结果仍保留来源边界。
 
-Web「系统架构」的八个默认视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。桌面按可用宽度和高度等比缩放，宽屏可有限横向扩展；窄屏保留最小可读比例和图内滚动。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
+Web「系统架构」的八个默认视图由 `web/static/js/pages/architecture-scene-data.js` 提供静态场景节点与连线，`web/static/js/pages/architecture-scenes.js` 负责绘制；`web/static/css/architecture-scenes.css` 统一视觉样式。页面仅解释逻辑关系，不提供实时服务健康或成功率数据。`docs/architecture/*.mmd` 仍是协议角色与消息方向的规范源；`features/system/topology_layouts.py` 与 `features/system/topology_view.py` 负责由规范 Mermaid 生成独立 SVG，供架构契约与文本路由验证。场景变更应同时校对对应的 Mermaid 节点、箭头方向和设备资源归属。桌面按可用宽度和高度等比缩放，宽屏可有限横向扩展；窄屏保留最小可读比例和图内滚动。 **独立规范 SVG 渲染器**仍使用统一 14px 节点字体、12px 箭头标签；这些尺寸是 `features/system/topology_view.py` 的渲染常量，不代表 Web 默认交互视图的 CSS 字号。
 
 ## 四个主要角色
 
@@ -92,6 +92,7 @@ Worker 与 Controller 之间通过带 Token 的 HTTP(S) API 进行注册、Heart
 - `features.knowledge` 提供公共联邦检索：Android Internals Wiki、CDD 与 Web 文档经 Provider 索引、RRF 排序及来源状态返回；命中为 `background`，不构成已验证根因。Wiki 的源码锚点可引导匹配版本的 SDK / CodeSearch 验证。
 - Redmine 从证据快照解析标识符和 Android 版本，召回官方引用及 Web 规范。账号授权导入的 PDF / HTML 仅在工单分析启动或继续模型调用前校验账号、文档版本和实际模型目录后使用。Partner 扫描使用共享来源身份，其认证政策不进入模型；有权使用的规范可通过账号文件导入。规范引用可以说明要求和适用条件，根因仍须结合工单证据。
 - 外部网页索引每个来源保留最近八个修订（包括当前修订），版本对比使用当前修订，精确引用可查询仍在保留期内的条款。
+- 私有文档按 Owner、模型和片段内容复用向量。编辑导致偏移变化时，查询按照当前文档重新定位证据，证据引用绑定当前版本。旧引用在文档版本更新后返回失效。
 - 分析 Worker 使用只读证据工具、证据门禁与逐段结论复核；缺失证据须显式说明。设备验证是独立受控动作，报告或修复建议不意味着自动执行、提交 Gerrit 或回写工单。诊断状态与报告是权威结果，Web / Agent 通过读模型与 run_id 消费。
 
 ## 代码组织
@@ -105,7 +106,7 @@ Infrastructure
 ```
 
 - `features/`：业务 Feature（auth、cluster、devices、firmware、build、test_execution、gms、sdk 等），Feature 之间不互相 import 内部模块，共享逻辑下沉 `foundation/`（见 [ADR-0002](adr/0002-feature-foundation-boundary.md)）。
-- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界等）；`runtime_contracts.py` 定义运行时类型契约。
+- `foundation/`：公共基础设施与跨 Feature Port（配置、响应、安全、SSH 执行器、进程边界等）；`foundation/runtime_contracts.py` 定义运行时类型契约。
 - `bootstrap/`：组合根、服务组装与运行时依赖注入；Port 是调用契约，不是另一个独立部署服务。
 - `agent/gms-remote-test/`：Agent Package 唯一手工维护源码树；`plugins/gms-remote-test/` 是生成结果。
 - `worker/`：Worker 侧执行与 Controller 通信。

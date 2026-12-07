@@ -84,9 +84,9 @@ class ReadModelFromReportDiagnosisTests(unittest.TestCase):
         self.assertEqual(model["background"][0]["anchor_status"], "path_matched")
         self.assertEqual(model["background"][0]["license"], "CC BY-NC-SA 4.0")
 
-    def test_ai_success_marks_likely(self):
+    def test_ai_success_without_verification_marks_possible(self):
         model = read_model_from_report_diagnosis(_diagnosis())
-        self.assertEqual(model["conclusion"]["status"], "likely")
+        self.assertEqual(model["conclusion"]["status"], "possible")
         self.assertEqual(model["conclusion"]["provider"]["provider"], "local")
 
     def test_rule_fallback_marks_possible_not_likely(self):
@@ -136,12 +136,12 @@ class FailureIdentityDerivationTests(unittest.TestCase):
         self.assertTrue(identity["fingerprint"])
         self.assertEqual(model["failure_cluster"]["fingerprint"], identity["fingerprint"])
 
-    def test_identity_import_failure_degrades_to_none(self):
+    def test_identity_does_not_depend_on_redmine_import(self):
         with unittest.mock.patch.dict(
             "sys.modules", {"features.redmine": None, "features": None},
         ):
             model = read_model_from_report_diagnosis(_diagnosis())
-        self.assertIsNone(model["failure_identity"])
+        self.assertTrue(model["failure_identity"]["fingerprint"])
 
 
 if __name__ == "__main__":

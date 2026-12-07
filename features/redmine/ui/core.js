@@ -54,58 +54,20 @@ let _statsConfigCacheTs = 0;
 async function loadStatsConfig() {
   if (statsConfig.stale_days && Date.now() - _statsConfigCacheTs < 60000) return;
   try {
-    statsConfig = await api('/api/redmine-agent/config/stats');
+    statsConfig = await api('/api/redmine-agent/config/stats', {timeoutMs: 10000});
     _statsConfigCacheTs = Date.now();
   } catch (_) {}
 }
 
 // ---- API helper ----
 async function api(url, options) {
-  const r = await fetch(url, {credentials: 'same-origin', cache: 'no-store', ...(options || {})});
-  const text = await r.text();
-  let data = {};
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch (e) {
-    throw new Error((r.status ? 'HTTP ' + r.status + ': ' : '') + (text || e.message).slice(0, 180));
-  }
-  if (!r.ok) {
-    const detail = data.error || data.detail || ('HTTP ' + r.status);
-    const error = new Error(r.status === 401 ? '登录状态已失效，请刷新后重新登录' : detail);
-    error.status = r.status;
-    throw error;
-  }
-  if (!data.success) throw new Error(data.error || '请求失败');
-  return data.data || data;
+  const result = await window.GmsApi.requestJson(url, {
+    credentials: 'same-origin', cache: 'no-store', ...options, requireSuccess: true
+  });
+  return result.data || result;
 }
 function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-// 数据区加载占位：超新星动画（.loading-orbit 舞台，样式见 loading-orbit.css）。
-// stage=true 启用视口锚定舞台（.loading-orbit--stage，fixed 居中）。
-function loadingOrbitHtml(text, stage) {
-  return '<div class="loading-orbit' + (stage ? ' loading-orbit--stage' : '') + '" role="status" aria-label="' + esc(text) + '">'
-    + '<div class="loading-orbit-bar" aria-hidden="true"></div>'
-    + '<div class="loading-orbit-cards" aria-hidden="true">'
-    + '<div class="loading-orbit-card"></div><div class="loading-orbit-card"></div>'
-    + '<div class="loading-orbit-card"></div><div class="loading-orbit-card"></div></div>'
-    + '<div class="loading-orbit-panels" aria-hidden="true">'
-    + '<div class="loading-orbit-panel"></div><div class="loading-orbit-panel"></div></div>'
-    + '<span class="loading-orbit-text">' + esc(text) + '</span></div>';
-}
-// 幂等写入：容器已渲染动画时只改文案、不重建 DOM（重复加载不重播动画）。
-function setLoadingOrbit(box, text, stage) {
-  if (!box) return false;
-  var existing = box.querySelector(':scope > .loading-orbit');
-  if (existing) {
-    existing.classList.toggle('loading-orbit--stage', Boolean(stage));
-    existing.setAttribute('aria-label', text);
-    var label = existing.querySelector('.loading-orbit-text');
-    if (label) label.textContent = text;
-    return false;
-  }
-  box.innerHTML = loadingOrbitHtml(text, stage);
-  return true;
+  return escapeHtml(s);
 }
 function trunc(s, n) {
   s = String(s || '');
@@ -211,10 +173,11 @@ function syncDailyBriefStickyTop() {
 
 function switchTab(tab, force) {
   var target = document.getElementById('tab-' + tab) ? tab : 'stats';
+  window.GmsEmbeddedWorkspace.activateView(target);
   currentTab = target;
   updateRedmineToolbar();
   if (target === 'daily-brief') syncDailyBriefStickyTop();
-  try { window.sessionStorage.setItem('redmineLastTab', target); } catch(_) {}
+  try { window.gmsPrivateSessionStorage.setItem('redmineLastTab', target); } catch(_) {}
   var url = new URL(window.location.href);
   if (target === 'stats') url.searchParams.delete('tab');
   else url.searchParams.set('tab', target);
@@ -421,20 +384,9 @@ function showDailyBriefAnalysisModal(modal) {
   });
 }
 function notifyUser(title, message, level) {
-  level = level || 'info';
-  try {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({type:'redmine-agent-notification', title:title, message:message, level:level}, window.location.origin);
-    }
-  } catch (_) {}
-  var old = document.getElementById('redmine-local-toast');
-  if (old) old.remove();
-  var toast = document.createElement('div');
-  toast.id = 'redmine-local-toast';
-  toast.textContent = title + (message ? ': ' + message : '');
-  toast.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:20000;max-width:min(460px,calc(100vw - 32px));padding:10px 12px;border-radius:6px;background:#111827;color:#f8fafc;border:1px solid #334155;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:var(--ui-type-size-small);overflow-wrap:anywhere;pointer-events:none;';
-  document.body.appendChild(toast);
-  setTimeout(function(){ if (toast.parentNode) toast.remove(); }, 3600);
+  window.showDashboardToast(title, message, level || 'info', {
+    id: 'redmine-local-toast', notificationType: 'redmine-agent-notification',
+  });
 }
 
 async function confirmUserAction(title, message) {

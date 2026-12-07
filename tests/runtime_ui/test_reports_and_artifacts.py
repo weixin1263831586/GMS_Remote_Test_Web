@@ -7,6 +7,88 @@ from tests.runtime_ui.harness import RuntimeUiHarness, expect
 
 
 class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
+    def test_apk_status_error_from_previous_selection_cannot_stop_current_polling(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('apk-analysis')")
+            self.assertEqual(page.evaluate("""async () => {
+                const original = window.apiCall;
+                let rejectPrior;
+                window.apiCall = (url, ...args) => {
+                    if (url === '/api/apk/status/previous') {
+                        return new Promise((_, reject) => { rejectPrior = reject; });
+                    }
+                    if (url === '/api/apk/status/current') {
+                        return Promise.resolve({success: true, data: {status: 'analyzing', progress: 42}});
+                    }
+                    return original(url, ...args);
+                };
+                try {
+                    stopApkPolling();
+                    window.apkCurrentTaskId = 'previous';
+                    const previous = pollApkStatus();
+                    stopApkPolling();
+                    window.apkCurrentTaskId = 'current';
+                    await pollApkStatus();
+                    startApkPolling();
+                    rejectPrior(new Error('late response from previous task'));
+                    await previous;
+                    return {
+                        active: apkPolling && !apkPolling.signal.aborted,
+                        state: document.getElementById('apk-analysis-state').textContent,
+                    };
+                } finally {
+                    stopApkPolling();
+                    window.apiCall = original;
+                }
+            }"""), {"active": True, "state": "正在反编译... (42%)"})
+        finally:
+            page.close()
+
+    def test_apk_search_cancels_previous_query_and_retired_tab(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('apk-analysis')")
+            result = page.evaluate("""async () => {
+                await GmsPageLifecycle.ready;
+                window.apkCurrentTaskId = 'fixture';
+                document.querySelector('#apk-source-tree').dataset.loaded = 'true';
+                switchApkTab('source');
+                const original = window.apiCall;
+                const requests = [];
+                window.apiCall = (url, method, body, options) => {
+                    if (!url.startsWith('/api/apk/search/')) return original(url, method, body, options);
+                    return new Promise(resolve => requests.push({resolve, signal: options.signal}));
+                };
+                const input = document.querySelector('#apk-file-search');
+                try {
+                    input.value = 'first';
+                    const first = filterApkFiles();
+                    input.value = 'second';
+                    const second = filterApkFiles();
+                    requests[1].resolve({success: true, data: {items: [{name: 'new', path: 'new.java'}]}});
+                    await second;
+                    requests[0].resolve({success: true, data: {items: [{name: 'old', path: 'old.java'}]}});
+                    await first;
+                    input.value = 'third';
+                    const third = filterApkFiles();
+                    switchApkTab('manifest');
+                    const cancelledOnTab = requests[2].signal.aborted;
+                    requests[2].resolve({success: true, data: {items: [{name: 'wrong', path: 'wrong.java'}]}});
+                    await third;
+                    return {oldCancelled: requests[0].signal.aborted, cancelledOnTab,
+                            match: window.apkLastSearchMatches[0]?.name};
+                } finally {
+                    window.apiCall = original;
+                    resetApkAnalysis();
+                }
+            }""")
+            self.assertEqual(result, {"oldCancelled": True, "cancelledOnTab": True, "match": "new"})
+        finally:
+            page.close()
+
     def test_suite_type_palette_matches_reports_and_suite_list(self):
         page = self.new_page()
         try:
@@ -448,9 +530,9 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             result = page.evaluate("""async () => {
-                const originalFetch = window.fetch;
+                const originalFetch = window.GmsApi.requestRaw;
                 const requests = [];
-                window.fetch = (url, opts) => {
+                window.GmsApi.requestRaw = (url, opts) => {
                     if (String(url) !== '/api/reports/analyze') {
                         return originalFetch(url, opts);
                     }
@@ -472,16 +554,15 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                     const immediately = status();
                     await new Promise(resolve => setTimeout(resolve, 370));
                     const waiting = status();
-                    requests[0].resolve({
-                        ok: true,
-                        json: async () => ({success: true, data: {
+                    requests[0].resolve(new Response(JSON.stringify({success: true, data: {
                             report_name: '2026.10.14_15.28.47.806_5426',
                             summary: {total: 3038784, pass: 3036568, fail: 2216,
                                 pass_rate: '99.93%'},
                             details: {suite_version: '17_r2'}, failures: []
-                        }})
-                    });
-                    await new Promise(resolve => setTimeout(resolve, 80));
+                        }}), {status: 200, headers: {'Content-Type': 'application/json'}}));
+                    for (let i = 0; i < 100 && status().visible; i++) {
+                        await new Promise(resolve => setTimeout(resolve, 20));
+                    }
                     const finished = status();
 
                     await analyzeReport('2026.10.15_15.28.47.806_5426');
@@ -495,7 +576,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                         cancelled: requests[1].signal.aborted
                     };
                 } finally {
-                    window.fetch = originalFetch;
+                    window.GmsApi.requestRaw = originalFetch;
                     resetReportAnalysis();
                 }
             }""")
@@ -520,11 +601,11 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
         try:
             self.goto_shell(page)
             result = page.evaluate("""async () => {
-                const originalFetch = window.fetch;
+                const originalFetch = window.GmsApi.requestRaw;
                 const oldPath = state.suiteBrowser.selectedSuitePath;
                 const requests = [];
                 state.suiteBrowser.selectedSuitePath = 'fixture-cts-suite';
-                window.fetch = (url, opts) => {
+                window.GmsApi.requestRaw = (url, opts) => {
                     if (String(url) !== '/api/reports/analyze-log-dir') {
                         return originalFetch(url, opts);
                     }
@@ -553,7 +634,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                     };
                     return {immediately, waiting, failed, requests: requests.length};
                 } finally {
-                    window.fetch = originalFetch;
+                    window.GmsApi.requestRaw = originalFetch;
                     state.suiteBrowser.selectedSuitePath = oldPath;
                     resetReportAnalysis();
                 }
@@ -1039,7 +1120,7 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
                 "display", "none"
             )
             self.assertEqual(
-                page.evaluate("sessionStorage.getItem('gms_apk_analysis_tab')"),
+                page.evaluate("window.gmsReadPrivateStorage('gms_apk_analysis_tab', true)"),
                 "permissions",
             )
         finally:
@@ -1083,9 +1164,9 @@ class RuntimeReportsAndArtifactsTests(RuntimeUiHarness):
             page.evaluate("startApkAnalysis()")
             page.evaluate(
                 """Promise.all([
-                    fetch('/api/burn/firmware', {method:'POST'}),
-                    fetch('/api/apk/download/apk-task'),
-                    fetch('/api/apk/task/apk-task', {method:'DELETE'})
+                    window.GmsApi.requestRaw('/api/burn/firmware', {method:'POST'}),
+                    window.GmsApi.requestRaw('/api/apk/download/apk-task'),
+                    window.GmsApi.requestRaw('/api/apk/task/apk-task', {method:'DELETE'})
                 ])"""
             )
 

@@ -920,10 +920,10 @@ class RuntimeDevicesTests(RuntimeUiHarness):
             page.evaluate(
                 """
                 () => {
-                    window.__dcfgOriginalFetch = window.fetch.bind(window);
+                    window.__dcfgOriginalFetch = window.GmsApi.requestRaw;
                     window.__dcfgPendingProps = {};
                     window.__dcfgConfigUrls = [];
-                    window.fetch = (input, init) => {
+                    window.GmsApi.requestRaw = (input, init) => {
                         const url = String(input);
                         const parsed = new URL(url, location.origin);
                         const jsonResponse = payload => Promise.resolve(new Response(
@@ -1006,7 +1006,7 @@ class RuntimeDevicesTests(RuntimeUiHarness):
                 """
                 () => {
                     if (typeof closeDeviceConfigExplorer === 'function') closeDeviceConfigExplorer();
-                    if (window.__dcfgOriginalFetch) window.fetch = window.__dcfgOriginalFetch;
+                    if (window.__dcfgOriginalFetch) window.GmsApi.requestRaw = window.__dcfgOriginalFetch;
                 }
                 """
             )
@@ -1095,13 +1095,13 @@ class RuntimeDevicesTests(RuntimeUiHarness):
             result = page.evaluate(
                 """
                 async () => {
-                    const originalFetch = window.fetch.bind(window);
+                    const originalFetch = window.GmsApi.requestRaw;
                     let resolveManagement;
                     const jsonResponse = payload => new Response(JSON.stringify(payload), {
                         status: 200,
                         headers: {'Content-Type': 'application/json'}
                     });
-                    window.fetch = (input, options) => {
+                    window.GmsApi.requestRaw = (input, options) => {
                         const path = new URL(String(input), location.origin).pathname;
                         if (path === '/api/devices/management') {
                             return new Promise(resolve => { resolveManagement = resolve; });
@@ -1154,7 +1154,7 @@ class RuntimeDevicesTests(RuntimeUiHarness):
                         }]
                     }));
                     await staleLoad;
-                    window.fetch = originalFetch;
+                    window.GmsApi.requestRaw = originalFetch;
                     return {
                         ids: allDevices.map(device => device.device_id),
                         clusterMode: devicesManagementClusterMode,

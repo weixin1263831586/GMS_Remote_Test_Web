@@ -203,22 +203,27 @@
 
     {% include 'dialogs/device-config.html' %}
     <div class="modal-minimized-dock" aria-label="已缩小窗口">
-    <div id="test-results-minimized" class="modal-minimized-chip" style="display:none;">
+    <div id="test-results-minimized" class="modal-minimized-chip" data-modal-for="test-results-modal" style="display:none;">
         <button type="button" class="btn-xs btn-primary" data-click="restoreTestResultsModal"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 测试结果列表</button>
         <div id="test-results-minimized-title" class="modal-minimized-title"></div>
         <button type="button" class="btn-xxs" data-click="closeTestResultsModal">关闭</button>
     </div>
-    <div id="device-config-minimized" class="modal-minimized-chip" style="display:none;">
+    <div id="device-config-minimized" class="modal-minimized-chip" data-modal-for="device-config-modal" style="display:none;">
         <button type="button" class="btn-xs btn-primary" data-click="restoreDeviceConfigExplorer"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#info"></use></svg> 设备配置</button>
         <div id="device-config-minimized-title" class="modal-minimized-title"></div>
         <button type="button" class="btn-xxs" data-click="closeDeviceConfigExplorer">关闭</button>
     </div>
-        <div id="ui-control-minimized" class="modal-minimized-chip" style="display:none;">
+        <div id="ui-control-minimized" class="modal-minimized-chip" data-modal-for="ui-control-modal" style="display:none;">
             <button type="button" class="btn-xs btn-primary" data-click="restoreUiControl">智能 UI 操控</button>
             <div id="ui-control-minimized-title" class="modal-minimized-title"></div>
             <button type="button" class="btn-xxs" data-click="closeUiControl">关闭</button>
         </div>
-        <div id="report-diagnosis-minimized" class="modal-minimized-chip" style="display:none;">
+        <div id="kb-upload-minimized" class="modal-minimized-chip" data-modal-for="kb-upload-modal" style="display:none;">
+            <button type="button" class="btn-xs btn-primary" data-click="kbRestoreUpload"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#upload"></use></svg> 知识库上传</button>
+            <div id="kb-upload-minimized-title" class="modal-minimized-title"></div>
+            <button type="button" class="btn-xxs" data-click="kbCloseUpload">关闭</button>
+        </div>
+        <div id="report-diagnosis-minimized" class="modal-minimized-chip" data-modal-for="report-diagnosis-modal" style="display:none;">
             <button type="button" class="btn-xs btn-primary" data-click="restoreReportDiagnosisWorkbench"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#bot"></use></svg> 报错诊断</button>
             <div id="report-diagnosis-minimized-title" class="modal-minimized-title" data-ui-type-size="small"></div>
             <button type="button" class="btn-xxs" data-click="closeReportDiagnosisWorkbench">关闭</button>

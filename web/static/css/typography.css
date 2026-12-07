@@ -1,11 +1,11 @@
 /* Canonical typography tokens: ONLY defined here; text-role rules are imported from typography/.
    All UI roots load this entrypoint; terminal character grids and SVG icons remain exempt. */
 
-@import url("/static/css/typography/roles-and-pages.css?v=20261203-markdown-reader");
-@import url("/static/css/typography/shell-layout.css?v=20261203-markdown-reader");
-@import url("/static/css/typography/shell-workspaces.css?v=20261203-markdown-reader");
-@import url("/static/css/typography/shared-diagrams.css?v=20261203-markdown-reader");
-@import url("/static/css/typography/inline-and-exceptions.css?v=20261203-markdown-reader");
+@import url("/static/css/typography/roles-and-pages.css?v=a384b3666e28");
+@import url("/static/css/typography/shell-layout.css?v=a384b3666e28");
+@import url("/static/css/typography/shell-workspaces.css?v=a384b3666e28");
+@import url("/static/css/typography/shared-diagrams.css?v=a384b3666e28");
+@import url("/static/css/typography/inline-and-exceptions.css?v=a384b3666e28");
 /* Normal UI: buttons/tables/forms/body/descriptions 12px. Only compact
    status/diagram glyphs, serial/xterm grids, code and icons are approved exceptions.
    Role selectors belong exclusively to the five imported rule files. */
@@ -13,6 +13,8 @@
   --ui-type-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif;
   --ui-type-font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  /* xterm measures and renders cells with this same explicit monospace stack. */
+  --ui-type-font-terminal: "DejaVu Sans Mono", "Liberation Mono", Consolas, "Courier New", monospace;
   --ui-type-size-compact: 11px; /* compact status / diagram annotations */
   --ui-type-size-small: 12px;   /* actions, tables, forms, auxiliary copy */
   --ui-type-size-body: var(--ui-type-size-small); /* body and dialog descriptions */
