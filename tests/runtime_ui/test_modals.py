@@ -822,7 +822,7 @@ class RuntimeModalsTests(RuntimeUiHarness):
                     expect(page.locator('#wifi-ssid')).to_be_focused()
                     page.keyboard.press('Tab')
                     for selector in ('.modal-close', '.password-visibility-toggle',
-                                     'button[data-click="closeWifiModal"]', 'button[type="submit"]'):
+                                     '.modal-buttons button[data-click="closeWifiModal"]', 'button[type="submit"]'):
                         button = page.locator('#wifi-modal ' + selector)
                         expect(button).to_be_visible()
                         before = button.bounding_box()
