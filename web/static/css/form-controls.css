@@ -437,6 +437,8 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
         inline-size: anchor-size(width);
         min-inline-size: 0;
         max-block-size: min(320px, 60dvh);
+        /* Prefer below when the menu fits; retain the UA viewport fallbacks. */
+        position-try-order: normal;
         overflow: auto;
     }
     /* Long-label menus may grow independently of the closed trigger. Ordinary
