@@ -171,6 +171,59 @@ class SuiteBrowserSearchRaceTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_file_type_badges_stay_in_their_column(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            page.evaluate("switchPage('test-suites', null)")
+            page.locator('#suite-file-list').wait_for(state='visible')
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    rows = page.evaluate("""() => {
+                        const list = document.getElementById('suite-file-list');
+                        const names = ['test-report.properties', 'art_libnativeloader_cts_test32',
+                            '.gitignore', 'trailing.', 'a.' + 'longextension'.repeat(8),
+                            'Sample.APK', 'archive.tar.gz', 'folder.name'];
+                        list.replaceChildren(...names.map((name, i) => createSuiteFileRow({
+                            name, path: name, type: i === 7 ? 'directory' : 'file',
+                            is_apk: i === 5, size: 141
+                        })));
+                        const head = list.closest('.suite-file-table').querySelector('.suite-file-table-head');
+                        const typeCol = [...head.children].find(el => el.textContent.trim() === '类型');
+                        const sizeCol = [...head.children].find(el => el.textContent.trim() === '大小');
+                        const bounds = typeCol.getBoundingClientRect();
+                        return [...list.children].map(row => {
+                            const badge = row.querySelector('.suite-file-type');
+                            const size = row.querySelector('.suite-file-size');
+                            const rect = badge.getBoundingClientRect();
+                            const css = getComputedStyle(badge);
+                            const sizeVisible = size.getClientRects().length > 0;
+                            return {label: badge.textContent, title: badge.title,
+                                contained: rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1,
+                                aligned: Math.abs(rect.left - bounds.left) <= 1,
+                                sizeAligned: !sizeVisible || Math.abs(size.getBoundingClientRect().left
+                                    - sizeCol.getBoundingClientRect().left) <= 1,
+                                nonoverlap: !sizeVisible || rect.right <= size.getBoundingClientRect().left,
+                                overflow: css.overflow, ellipsis: css.textOverflow,
+                                clipped: badge.scrollWidth > badge.clientWidth + 1};
+                        });
+                    }""")
+                    expected = ['PROPERTIES', '文件', '文件', '文件', 'LONGEXTENSION' * 8,
+                                'APK', 'GZ', '目录']
+                    self.assertEqual([row['label'] for row in rows], expected)
+                    self.assertEqual([row['title'] for row in rows], expected)
+                    for row in rows:
+                        self.assertTrue(row['contained'] and row['aligned'], row)
+                        self.assertTrue(row['sizeAligned'] and row['nonoverlap'], row)
+                        self.assertEqual(row['overflow'], 'hidden', row)
+                        self.assertEqual(row['ellipsis'], 'ellipsis', row)
+                    self.assertTrue(rows[4]['clipped'], rows[4])
+                    if width == 1920:
+                        self.assertFalse(rows[0]['clipped'], rows[0])
+        finally:
+            page.close()
+
     def test_suite_file_actions_keep_full_labels_and_align_at_narrow_widths(self):
         page = self.new_page()
         try:

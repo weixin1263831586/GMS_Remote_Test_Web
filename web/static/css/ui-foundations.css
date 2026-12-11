@@ -190,6 +190,15 @@ button > .ui-icon:last-child:first-child { margin-inline-end: 0; }
     padding-block: 0;
     align-self: center;
 }
+/* Opt-in for text-only status labels in a constrained table column.
+   Keep icon-bearing and intrinsic status chips on their existing layout. */
+.ui-status.ui-status--bounded {
+    display: inline-block;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .ui-status.is-success { --status-color: var(--success-color); }
 .ui-status.is-warning { --status-color: var(--warning-color); }
 .ui-status.is-danger { --status-color: var(--danger-color); }

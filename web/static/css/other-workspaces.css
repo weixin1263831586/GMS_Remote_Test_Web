@@ -362,8 +362,8 @@
 #page-test-suites.page-ui-rework {
     --suite-action-width: calc(2 * var(--ui-action-width-short) + 2 * var(--ui-action-width-plain) + 3 * var(--ui-spacing-xs));
     --suite-row-gap: var(--ui-spacing-md);
-    --suite-table-cols: minmax(195px, 2fr) minmax(130px, 1.15fr) 65px 75px minmax(var(--suite-action-width), 1.4fr);
-    --suite-table-min-width: calc(465px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
+    --suite-table-cols: minmax(195px, 2fr) minmax(130px, 1.15fr) 100px 80px minmax(var(--suite-action-width), 1.4fr);
+    --suite-table-min-width: calc(505px + var(--suite-action-width) + 4 * var(--suite-row-gap) + 2 * var(--ui-table-cell-padding-inline));
 }
 #page-test-suites .suite-download-label {
     flex: 0 0 116px; display: flex; align-items: center; gap: 8px;
@@ -402,7 +402,7 @@
     display: flex; align-items: center; gap: var(--ui-spacing-sm);
     flex: 0 0 auto; max-width: 100%; margin-inline-start: auto; flex-wrap: wrap;
 }
-.ui-file-toolbar-search { flex: 0 1 240px; width: 240px; min-width: min(180px, 100%); max-width: 100%; }
+.ui-file-toolbar-search { flex: 0 1 240px; width: 240px; min-width: min(180px, 100%); max-width: min(240px, 100%); }
 .ui-file-toolbar-actions { flex: 0 0 auto; max-width: 100%; white-space: nowrap; }
 .ui-file-toolbar-context { flex: 0 1 auto; max-width: 100%; }
 .ui-file-toolbar-context:has(> :empty) { display: none; }
@@ -488,7 +488,7 @@
 }
 #page-test-suites .suite-file-type.ui-status {
     --status-color: var(--primary-light);
-    justify-self: start; justify-content: center; min-width: 39px;
+    justify-self: start; text-align: center; min-width: min(39px, 100%);
 }
 #page-test-suites .suite-file-type[data-type="directory"] {
     --status-color: var(--ui-icon-blue);

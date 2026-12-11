@@ -226,7 +226,11 @@ function createSuiteFileRow(item) {
     // the suite directory API currently supplies type and size only.
     const description = document.createElement('span');
     description.className = 'suite-file-description';
-    const extension = (item.name || '').split('.').pop().toLowerCase();
+    const filename = String(item.name || '');
+    const dot = filename.lastIndexOf('.');
+    // A bare filename, leading-dot file or trailing dot is not an extension.
+    const extension = dot > 0 && dot < filename.length - 1
+        ? filename.slice(dot + 1).toLowerCase() : '';
     const descriptionMap = {
         xml: 'XML 配置文件',
         html: 'HTML 测试报告', htm: 'HTML 测试报告',
@@ -242,9 +246,10 @@ function createSuiteFileRow(item) {
     description.title = description.textContent;
 
     const type = document.createElement('span');
-    type.className = 'suite-file-type ui-status';
+    type.className = 'suite-file-type ui-status ui-status--bounded';
     type.textContent = item.type === 'directory' ? '目录'
         : item.is_apk ? 'APK' : item.is_jar ? 'JAR' : (extension || '文件').toUpperCase();
+    type.title = type.textContent;
     type.dataset.type = item.type === 'directory' ? 'directory'
         : item.is_apk ? 'apk' : item.is_jar ? 'jar' : 'file';
 
