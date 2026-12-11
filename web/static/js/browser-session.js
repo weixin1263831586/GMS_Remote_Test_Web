@@ -515,7 +515,10 @@
                 onUploadComplete?.();
             };
             try {
-                signal?.throwIfAborted();
+                requireActiveRequest(signal);
+                const local = sameOriginApi(new URL(url, location.href));
+                if (local && !service.available()) throw unavailableError();
+                const generation = service.generation();
                 trackApiXhr(xhr, method, url);
                 for (const [name, value] of Object.entries(headers || {})) {
                     if (value !== undefined && value !== null) xhr.setRequestHeader(name, value);
@@ -540,7 +543,10 @@
                     cleanup();
                     resolve(xhr);
                 });
-                xhr.addEventListener('error', () => fail(new Error('网络错误')));
+                xhr.addEventListener('error', () => {
+                    if (local && !lifetime.signal.aborted && !signal?.aborted && generation === service.generation()) service.transportFailed();
+                    fail(Object.assign(new Error('网络错误'), {network: true}));
+                });
                 xhr.addEventListener('abort', () => fail(new DOMException(
                     timedOut ? (phase === 'upload' ? '上传长时间无进展' : '等待响应超时') : '请求已取消',
                     timedOut ? 'TimeoutError' : 'AbortError',
