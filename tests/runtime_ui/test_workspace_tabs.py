@@ -35,7 +35,77 @@ GEOMETRY = """list => {
 }"""
 
 
+BUTTON_FOCUS_GEOMETRY = """selector => {
+    const root = selector ? document.querySelector(selector) : document.body;
+    const candidates = Array.from(root.querySelectorAll(
+        'button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image])'
+    )).filter(node => node.tabIndex >= 0 && !node.disabled
+        && node.getAttribute('aria-disabled') !== 'true'
+        && !node.closest('[hidden], [inert], [aria-hidden="true"]')
+        && !node.matches('.workspace-tabs > .workspace-tab')
+        && node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+    const probe = document.createElement('button');
+    probe.type = 'button';
+    probe.textContent = 'Focus probe';
+    root.appendChild(probe);
+    const measure = node => {
+        const before = node.getBoundingClientRect();
+        node.focus({preventScroll: true});
+        const after = node.getBoundingClientRect();
+        const css = getComputedStyle(node);
+        return {label: node.id || node.getAttribute('aria-label') || node.textContent.trim().slice(0, 60),
+            focused: document.activeElement === node && node.matches(':focus-visible'),
+            outline: css.outlineStyle, width: parseFloat(css.outlineWidth),
+            offset: parseFloat(css.outlineOffset),
+            stable: Math.abs(before.width - after.width) < .1 && Math.abs(before.height - after.height) < .1};
+    };
+    try {
+        const measured = candidates.map(measure);
+        return {count: measured.length, probe: measure(probe), measured};
+    } finally { probe.remove(); }
+}"""
+
+
 class RuntimeWorkspaceTabsTests(RuntimeUiHarness):
+    def test_shared_physical_button_focus_geometry_across_shell_and_embedded_pages(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            self.show_all_sidebar_pages(page)
+            page.evaluate("""async () => {
+                await GmsWorkspace.ready;
+                state.elevated = true;
+                state.elevatedUntil = Date.now() + 120000;
+            }""")
+            embedded = dict(WORKSPACES)
+            names = self.visible_sidebar_pages(page)
+            self.assertEqual(len(set(names)), 22)
+            for width, height in ((1920, 1080), (1280, 720)):
+                page.set_viewport_size({'width': width, 'height': height})
+                for name in names:
+                    with self.subTest(width=width, workspace=name):
+                        page.locator('#sidebar-nav [data-page="' + name + '"]').click()
+                        root = page.locator('#page-' + name)
+                        expect(root).to_be_visible()
+                        if name in embedded:
+                            document = self.frame_for(page, '#' + embedded[name])
+                            document.wait_for_function("document.documentElement.dataset.layoutState === 'ready'")
+                            selector = None
+                        else:
+                            document = page
+                            selector = '#page-' + name
+                        # Establish keyboard modality without executing any action.
+                        page.keyboard.press('Tab')
+                        samples = document.evaluate(BUTTON_FOCUS_GEOMETRY, selector)
+                        for item in [samples['probe'], *samples['measured']]:
+                            self.assertTrue(item['focused'], item)
+                            self.assertEqual(item['outline'], 'solid', item)
+                            self.assertEqual(item['width'], 2, item)
+                            self.assertEqual(item['offset'], -2, item)
+                            self.assertTrue(item['stable'], item)
+        finally:
+            page.close()
+
     def test_six_tab_bars_share_geometry_after_resize_and_navigation(self):
         page = self.new_page()
         try:

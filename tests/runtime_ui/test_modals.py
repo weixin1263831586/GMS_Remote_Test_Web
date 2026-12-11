@@ -811,6 +811,37 @@ class RuntimeModalsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_dialog_physical_button_roles_share_inset_focus_indicator(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    page.evaluate("ModalManager.open('wifi-modal')")
+                    expect(page.locator('#wifi-ssid')).to_be_focused()
+                    page.keyboard.press('Tab')
+                    for selector in ('.modal-close', '.password-visibility-toggle',
+                                     'button[data-click="closeWifiModal"]', 'button[type="submit"]'):
+                        button = page.locator('#wifi-modal ' + selector)
+                        expect(button).to_be_visible()
+                        before = button.bounding_box()
+                        button.focus()
+                        expect(button).to_be_focused()
+                        focus = button.evaluate("""node => {
+                            const css = getComputedStyle(node);
+                            return {visible: node.matches(':focus-visible'), style: css.outlineStyle,
+                                    width: parseFloat(css.outlineWidth), offset: parseFloat(css.outlineOffset)};
+                        }""")
+                        self.assertEqual(focus, {'visible': True, 'style': 'solid', 'width': 2, 'offset': -2})
+                        after = button.bounding_box()
+                        self.assertAlmostEqual(before['width'], after['width'], delta=.1)
+                        self.assertAlmostEqual(before['height'], after['height'], delta=.1)
+                    page.keyboard.press('Escape')
+                    expect(page.locator('#wifi-modal')).to_be_hidden()
+        finally:
+            page.close()
+
     def test_wifi_trigger_focus_ring_stays_inside_public_button_perimeter(self):
         """Dialog focus restoration must not draw a second border over adjacent actions."""
         page = self.new_page()

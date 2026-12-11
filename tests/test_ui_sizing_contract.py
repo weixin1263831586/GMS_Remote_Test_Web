@@ -1759,3 +1759,43 @@ def test_embedded_primary_tabs_have_one_shared_keyboard_owner():
     assert "function handlePrimaryKeydown(" in shared
     assert "function activePrimaryTab(" in shared
     assert "function reconcileSelection(" in shared
+
+
+def test_shared_button_focus_ring_has_one_visual_owner():
+    """Reject local button focus outlines; retain non-button and tab behavior."""
+    selector = ':where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))'
+    theme = (CSS / "theme.css").read_text(encoding="utf-8")
+    match = re.search(re.escape(selector) + r":focus-visible\s*\{([^}]*)\}", theme)
+    assert match, "Missing shared button focus ring"
+    assert "outline: 2px solid var(--primary-light);" in match[1]
+    assert "outline-offset: -2px;" in match[1]
+    assert theme.count(selector + ":focus-visible") == 1
+    guard = ":not(" + selector + ")"
+    sources = list(CSS.rglob("*.css")) + list((ROOT / "features").glob("**/ui/*.css"))
+    sources += list((ROOT / "features").glob("**/ui/*.html"))
+    sources += list((ROOT / "web").glob("**/*.html"))
+    physical_button = re.compile(
+        r'(?<![\w-])button(?![\w-])|\[role\s*=\s*["\']?button|'
+        r'\[type\s*=\s*["\']?(?:button|submit|reset|image)\b|'
+        r'\.(?:btn-[\w-]+|[\w-]*-button|modal-close|password-visibility-toggle|'
+        r'notification-item|ui-ctrl-el|report-failure-select|audit-integrity-check|'
+        r'audit-disk-stat-action|table-detail-link|tech-upload-zone)\b'
+    )
+    for path in sources:
+        if path == CSS / "theme.css":
+            continue
+        content = path.read_text(encoding="utf-8")
+        if path.suffix == ".html":
+            content = "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style>", content, re.S | re.I))
+        content = re.sub(r"/\*.*?\*/", "", content, flags=re.S)
+        for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", content):
+            if ":focus" not in selectors or not re.search(r"\boutline(?:-offset|-width|-style|-color)?\s*:", declarations):
+                continue
+            if guard in selectors:
+                # Explicitly excluded physical button roles retain their own
+                # non-button focus indicator.
+                continue
+            assert not physical_button.search(selectors), (str(path), selectors.strip())
+    # A workspace tab uses the existing selected underline instead of a second frame.
+    tabs = (CSS / "workspace-tabs.css").read_text(encoding="utf-8")
+    assert re.search(r"\.workspace-tabs > \.workspace-tab:focus-visible\s*\{[^}]*outline:\s*none", tabs)

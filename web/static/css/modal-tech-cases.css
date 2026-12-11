@@ -446,9 +446,6 @@ dialog.gms-native-dialog::backdrop { background: var(--ui-modal-backdrop); backd
 }
 .tech-dialog--ui-control .ui-ctrl-el[role="button"] { cursor: pointer; }
 .tech-dialog--ui-control .ui-ctrl-el.is-inert { opacity: .75; }
-.tech-dialog--ui-control .ui-ctrl-el:focus-visible {
-  outline: 2px solid var(--tech-bright); outline-offset: -2px;
-}
 .tech-dialog--ui-control .ui-ctrl-el-main { display: flex; align-items: flex-start; gap: 6px; }
 .tech-dialog--ui-control .ui-ctrl-el-main > .ui-icon {
   flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--tech-bright);
