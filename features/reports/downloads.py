@@ -8,14 +8,12 @@ import logging
 import os
 import shutil
 import tempfile
-import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from foundation import cluster_port
-from foundation.cluster_port import worker_record
 
 from .display import report_display_name, tradefed_result_folder_name
 
@@ -214,100 +212,29 @@ async def create_remote_report_bundle(
     """
     if not str(actor_id or "").strip():
         raise ValueError("Report bundle export requires an explicit acting principal")
-    from foundation.cluster_port import cluster_data_root
-
     cluster = cluster_port.get_cluster_service()
     worker_id = str(report.get("worker_id") or "")
     if not worker_id or worker_id == cluster.config.local_worker_id:
         return None
-    worker = worker_record(cluster, worker_id)
-    if not worker or worker.get("status") not in {"online", "busy"}:
-        raise RuntimeError("Report Worker is not online")
-    if not cluster.has_command_agent(worker_id):
-        raise RuntimeError("Report download requires an online Worker agent")
 
     _suite_root, run_folder = report_suite_location(report)
-    pending: dict[str, tuple[str, str]] = {}
-    for kind in ("results", "logs"):
-        relative_path = f"{kind}/{run_folder}"
-        transfer = cluster.repository.create_transfer(
-            worker_id,
-            owner_id=owner_id,
-            metadata={
-                "suite_path": str(report.get("suite_path") or ""),
-                "path": relative_path,
-                "directory": True,
-                "report_id": str(report.get("report_id") or ""),
-            },
-        )
-        command = cluster.repository.create_command({
-            "worker_id": worker_id,
-            "command_type": "suite_export",
-            "actor_id": actor_id,
-            "payload": {
-                "transfer_id": transfer["id"],
-                "owner_id": owner_id,
-                "suite_path": str(report.get("suite_path") or ""),
-                "path": relative_path,
-                "directory": True,
-            },
-        })
-        pending[kind] = (transfer["id"], command["id"])
+    paths = [f"{kind}/{run_folder}" for kind in ("results", "logs")]
+    archives = await cluster.fetch_suite_exports(
+        worker_id, str(report.get("suite_path") or ""), paths,
+        owner_id=owner_id, actor_id=actor_id, timeout_seconds=timeout_seconds,
+        report_id=str(report.get("report_id") or ""),
+    )
+    exports = {name.split("/", 1)[0]: path for name, path in archives.items()}
 
-    exports: dict[str, Path] = {}
-    errors: list[str] = []
-    deadline = time.monotonic() + max(1, timeout_seconds)
-    while pending and time.monotonic() < deadline:
-        for kind, (transfer_id, command_id) in list(pending.items()):
-            transfer = cluster.repository.get_transfer(transfer_id) or {}
-            command = cluster.repository.get_command(command_id) or {}
-            if transfer.get("status") == "completed":
-                path = (
-                    cluster_data_root(cluster)
-                    / "transfers"
-                    / str(transfer.get("relative_path") or "")
-                ).resolve()
-                transfer_root = (cluster_data_root(cluster) / "transfers").resolve()
-                if not path.is_relative_to(transfer_root) or not path.is_file():
-                    errors.append(f"{kind}: transferred archive is missing")
-                else:
-                    exports[kind] = path
-                pending.pop(kind, None)
-            elif command.get("status") in {"failed", "cancelled"}:
-                error = str(command.get("error") or f"{kind} export failed")
-                cluster.repository.update_transfer(
-                    transfer_id,
-                    status="failed",
-                    error=error,
-                )
-                errors.append(f"{kind}: {error}")
-                pending.pop(kind, None)
-        if pending:
-            await asyncio.sleep(0.25)
+    def merge_and_release_exports():
+        try:
+            return merge_remote_report_exports(exports)
+        finally:
+            for archive_path in exports.values():
+                with contextlib.suppress(OSError):
+                    archive_path.unlink(missing_ok=True)
 
-    if pending:
-        for kind, (transfer_id, _command_id) in pending.items():
-            cluster.repository.update_transfer(
-                transfer_id,
-                status="failed",
-                error="report export timed out",
-            )
-            errors.append(f"{kind}: export timed out")
-    if not exports:
-        message = "; ".join(errors) or "Report results and logs are unavailable"
-        # 全部为超时时抛 TimeoutError：files_api 据此映射 504（可重试），
-        # 与 Worker 离线等 502 故障区分开。
-        if errors and all("timed out" in error for error in errors):
-            raise TimeoutError(message)
-        raise RuntimeError(message)
-    bundle = await asyncio.to_thread(merge_remote_report_exports, exports)
-    # Clean up the individual Worker transfer archives now that they have been
-    # merged into the final bundle.  Leaving them on disk leaks a temp zip per
-    # partial-success download.
-    for archive_path in exports.values():
-        with contextlib.suppress(OSError):
-            archive_path.unlink(missing_ok=True)
-    return bundle
+    return await asyncio.to_thread(merge_and_release_exports)
 
 
 def remove_report_bundle(path: Path | str) -> None:

@@ -6,11 +6,11 @@ import sqlite3
 import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from typing_extensions import Unpack
 
-from foundation.cluster_port import ACTIVE_JOB_STATUSES, TransferUpdate
+from foundation.cluster_port import ACTIVE_JOB_STATUSES
 from foundation.database import open_write_sqlite, sqlite_transaction
 from foundation.device_claims import DeviceClaimRegistry
 from foundation.task_mirror import (
@@ -35,6 +35,18 @@ from .reservations import ClusterReservationRepositoryMixin
 
 
 register_task_outbox_path("cluster/cluster.sqlite3")
+
+
+class TransferUpdate(TypedDict, total=False):
+    status: str
+    filename: str
+    relative_path: str
+    size_bytes: int
+    sha256: str
+    error: str
+    completed_at: str
+    owner_id: str
+    metadata_json: str
 
 
 class ClusterRepository(
@@ -820,3 +832,12 @@ class ClusterRepository(
                             parameters,
                         )
         return self.get_transfer(transfer_id)
+
+    def fail_pending_transfer(self, transfer_id: str, error: str) -> None:
+        """Record a failed export while the Worker transfer is still incomplete."""
+        with self.connect() as conn:
+            conn.execute(
+                """UPDATE cluster_transfers SET status='failed',error=?,updated_at=?
+                   WHERE id=? AND status IN ('created','uploading')""",
+                (error, utc_now(), transfer_id),
+            )

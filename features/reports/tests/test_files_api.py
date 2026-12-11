@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from features.auth import CurrentUser
-from features.cluster import index_cluster_report
+from features.cluster import ClusterService, index_cluster_report
 from features.reports import files_api
 from features.reports.downloads import (
     create_remote_report_bundle,
@@ -204,6 +204,8 @@ class ReportFilesApiTests(unittest.TestCase):
                     archive.writestr(f"{run_folder}/{filename}", kind)
 
             class FakeRepository:
+                db_path = root / "cluster.sqlite3"
+
                 @staticmethod
                 def get_worker(_worker_id):
                     return {"status": "online"}
@@ -234,12 +236,7 @@ class ReportFilesApiTests(unittest.TestCase):
                 def update_transfer(*_args, **_kwargs):
                     return None
 
-            cluster = SimpleNamespace(
-                config=SimpleNamespace(local_worker_id="ats-worker-controller"),
-                data_root=root,
-                repository=FakeRepository(),
-                has_command_agent=lambda _worker_id: True,
-            )
+            cluster = ClusterService(FakeRepository())
             report = {
                 "report_id": "cluster:job-1:attempt-1",
                 "timestamp": "cluster-job-1",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -245,3 +246,73 @@ class ClusterService:
             worker_id == self.config.local_worker_id
             and str(worker.get("agent_version", "")).startswith("controller-")
         )
+
+    def enqueue_suite_export(
+        self, worker_id: str, suite_path: str, path: str, *, directory: bool,
+        owner_id: str, actor_id: str, report_id: str = '',
+    ) -> tuple[dict[str, Any], str]:
+        """Queue one suite export from an authorized principal."""
+        if not owner_id.strip() or not actor_id.strip():
+            raise ValueError("Suite export requires explicit Owner and Actor")
+        source = {"suite_path": suite_path, "path": path, "directory": directory}
+        metadata = {**source, "report_id": report_id} if report_id else source
+        transfer = self.repository.create_transfer(worker_id, owner_id=owner_id, metadata=metadata)
+        try:
+            command = self.repository.create_command({
+                "worker_id": worker_id,
+                "command_type": "suite_export",
+                "actor_id": actor_id,
+                "payload": {**source, "transfer_id": transfer["id"], "owner_id": owner_id},
+            })
+        except Exception:
+            self.repository.fail_pending_transfer(transfer["id"], "suite export command could not be queued")
+            raise
+        return transfer, command["id"]
+
+    async def fetch_suite_exports(
+        self, worker_id: str, suite_path: str, paths: list[str], *,
+        owner_id: str, actor_id: str, timeout_seconds: float, report_id: str = '',
+    ) -> dict[str, Path]:
+        """Collect the available Worker archives for the requested suite directories."""
+        if not self.has_command_agent(worker_id):
+            raise RuntimeError("Report download requires an online Worker agent")
+        pending = {}
+        for path in paths:
+            transfer, command_id = self.enqueue_suite_export(
+                worker_id, suite_path, path, directory=True,
+                owner_id=owner_id, actor_id=actor_id, report_id=report_id,
+            )
+            pending[path] = (transfer["id"], command_id)
+
+        exports: dict[str, Path] = {}
+        errors = []
+        root = (self.data_root / "transfers").resolve()
+        deadline = time.monotonic() + max(1, timeout_seconds)
+        while pending and time.monotonic() < deadline:
+            for name, (transfer_id, command_id) in list(pending.items()):
+                transfer = self.repository.get_transfer(transfer_id) or {}
+                command = self.repository.get_command(command_id) or {}
+                if transfer.get("status") == "completed":
+                    path = (root / str(transfer.get("relative_path") or "")).resolve()
+                    if path.is_relative_to(root) and path.is_file():
+                        exports[name] = path
+                    else:
+                        errors.append(f"{name}: transferred archive is missing")
+                    del pending[name]
+                elif command.get("status") in {"failed", "cancelled"}:
+                    error = str(command.get("error") or "export failed")
+                    self.repository.fail_pending_transfer(transfer_id, error)
+                    errors.append(f"{name}: {error}")
+                    del pending[name]
+            if pending:
+                await asyncio.sleep(0.25)
+
+        for name, (transfer_id, _) in pending.items():
+            self.repository.fail_pending_transfer(transfer_id, "report export timed out")
+            errors.append(f"{name}: export timed out")
+        if exports:
+            return exports
+        message = "; ".join(errors) or "Report results and logs are unavailable"
+        if errors and all("timed out" in error for error in errors):
+            raise TimeoutError(message)
+        raise RuntimeError(message)

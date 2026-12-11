@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any, Protocol, TypedDict
 
 from starlette.requests import Request
-from typing_extensions import Unpack
 
 from foundation.device_claims import DeviceClaimRegistry
 
@@ -26,18 +25,6 @@ class ClusterConfigContract(Protocol):
 
     @property
     def remote_dispatch_enabled(self) -> bool: ...
-
-
-class TransferUpdate(TypedDict, total=False):
-    status: str
-    filename: str
-    relative_path: str
-    size_bytes: int
-    sha256: str
-    error: str
-    completed_at: str
-    owner_id: str
-    metadata_json: str
 
 
 class ClusterRepositoryContract(Protocol):
@@ -75,12 +62,6 @@ class ClusterRepositoryContract(Protocol):
     def find_correlated_command(
         self, worker_id: str, command_type: str, key: str, value: str,
     ) -> dict[str, Any] | None: ...
-    def create_transfer(
-        self, worker_id: str, transfer_type: str = 'suite_export', owner_id: str = '',
-        metadata: dict[str, Any] | None = None,
-    ) -> dict[str, Any]: ...
-    def get_transfer(self, transfer_id: str) -> dict[str, Any] | None: ...
-    def update_transfer(self, transfer_id: str, **values: Unpack[TransferUpdate]) -> dict[str, Any] | None: ...
 
 
 class ClusterServiceContract(Protocol):
@@ -104,6 +85,11 @@ class ClusterServiceContract(Protocol):
 
     def list_workers(self) -> list[dict[str, Any]]: ...
     def has_command_agent(self, worker_id: str) -> bool: ...
+
+    async def fetch_suite_exports(
+        self, worker_id: str, suite_path: str, paths: list[str], *,
+        owner_id: str, actor_id: str, timeout_seconds: float, report_id: str = '',
+    ) -> dict[str, Path]: ...
 
 
 class FrozenFirmwareRecovery(TypedDict):
