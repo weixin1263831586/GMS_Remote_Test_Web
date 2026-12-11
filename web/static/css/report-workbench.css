@@ -29,82 +29,10 @@
     box-shadow: none;
     transform: none;
 }
-#page-report-analysis .report-overview-actions > button:hover,
 #page-report-analysis .report-failure-action:hover {
     background: var(--report-hover);
     border-color: var(--report-accent-line);
     transform: none;
-}
-/* Inline state is intentionally not a toast: backend parsing of multi-GB CTS
-   archives can continue for minutes after upload reaches 100%. */
-#page-report-analysis #report-upload-zone.report-analysis-busy .report-upload-content,
-#page-report-analysis #report-upload-zone.report-analysis-error .report-upload-content {
-    display: none;
-}
-#page-report-analysis #report-analysis-activity[hidden] { display: none; }
-#page-report-analysis #report-analysis-activity {
-    box-sizing: border-box;
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    min-width: 0;
-    max-width: 100%;
-}
-#page-report-analysis .report-analysis-spinner {
-    flex: 0 0 22px;
-    width: 22px;
-    height: 22px;
-    border: 2px solid var(--report-edge);
-    border-top-color: var(--report-accent);
-    border-radius: 50%;
-    animation: report-analysis-spin 900ms linear infinite;
-}
-#page-report-analysis .report-analysis-activity-copy {
-    min-width: 0;
-    max-width: 65ch;
-}
-#page-report-analysis .report-analysis-activity-title {
-    color: var(--text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#page-report-analysis .report-analysis-activity-detail {
-    margin-top: 4px;
-    color: var(--report-muted);
-    overflow-wrap: anywhere;
-}
-#page-report-analysis .report-analysis-activity-time {
-    margin-top: 4px;
-    color: var(--report-accent);
-    font-variant-numeric: tabular-nums;
-}
-#page-report-analysis .report-analysis-cancel {
-    flex: 0 0 auto;
-    height: var(--ui-control-height);
-    min-height: var(--ui-control-height);
-    padding: 0 10px;
-    margin: 0 0 0 8px;
-    color: var(--text-primary);
-    border: 1px solid var(--border-light);
-    border-radius: 6px;
-    background: var(--lighter-bg);
-}
-#page-report-analysis #report-upload-zone.report-analysis-error .report-analysis-spinner {
-    display: none;
-}
-#page-report-analysis #report-upload-zone.report-analysis-error .report-analysis-activity-time {
-    color: var(--danger-color);
-}
-@keyframes report-analysis-spin { to { transform: rotate(360deg); } }
-@media (max-width: 700px) {
-    #page-report-analysis #report-analysis-activity { flex-wrap: wrap; gap: 8px; }
-    #page-report-analysis .report-analysis-activity-title { white-space: normal; }
-}
-@media (prefers-reduced-motion: reduce) {
-    #page-report-analysis .report-analysis-spinner { animation: none; border-top-color: var(--report-accent); }
 }
 #page-report-analysis #report-analysis-result {
     flex: 1 1 0;
@@ -150,12 +78,7 @@
 #page-report-analysis #report-summary .summary-value.pass { color: var(--success-color); }
 #page-report-analysis #report-summary .summary-value.fail { color: var(--danger-color); }
 #page-report-analysis #report-summary .summary-value.rate { color: var(--report-accent); }
-#page-report-analysis .report-overview-line,
-#page-report-analysis .report-overview-actions { flex-wrap: nowrap; }
-#page-report-analysis .report-overview-actions > button {
-    flex: 0 0 auto;
-    color: var(--report-accent);
-}
+#page-report-analysis .report-overview-line { flex-wrap: nowrap; }
 #page-report-analysis .report-section-head {
     justify-content: space-between;
     background: var(--report-raised);
