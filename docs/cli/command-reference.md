@@ -27,7 +27,7 @@
 | `gms-rt-apk-resolve` | Resolve a test module keyword to its APK/JAR artifact in the latest suites | gms-rt-apk-resolve <module_query> [--types cts,cts-v,vts,gts,sts] [--prefer apk\|jar] [--suite-path PATH] |
 | `gms-rt-apk-search` | Search decompiled sources by filename (name), file content (content), or Java symbol definition (symbol) | gms-rt-apk-search <task_id> <query> [--mode name\|content\|symbol] [--limit N] [--path FILTER] [--line N] |
 | `gms-rt-apk-source` | Browse the decompiled source tree (read file windows with gms-rt-apk-source-read) | gms-rt-apk-source <task_id> [path] |
-| `gms-rt-apk-source-read` | Read a window of one decompiled source file by task-relative path | gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N] |
+| `gms-rt-apk-source-read` | Read a window of one decompiled source file by task-relative path | gms-rt-apk-source-read <task_id> <path> [--offset N] [--limit N] [--unit lines\|bytes] [--expected-sha256 SHA256] |
 | `gms-rt-apk-status` | Get one APK analysis task status, or list all tasks when no task id is given | gms-rt-apk-status [task_id] |
 | `gms-rt-approval-create` | Create a one-shot approval token (human terminal: auto-login/session reuse; scripts: GMS_RT_HUMAN_SESSION=1) | gms-rt-approval-create --tool <gms_rt_burn_firmware\|gms_rt_shell_exec> --device <serial>[,<serial>...] [--command <command>\|--firmware-sha256 <sha256> [--wipe-data true\|false] [--burn-mode auto\|uf]] |
 | `gms-rt-artifact-read` | Read a text/log artifact derived text by char window (--offset N, negative = count from tail; --limit) | gms-rt-artifact-read <artifact_id> [--offset N\|-N] [--limit N] |
@@ -97,13 +97,13 @@
 | `gms-rt-knowledge-ask` | Ask a question within the authorized knowledge space | gms-rt-knowledge-ask <question> [space_id] --yes [--dry-run] |
 | `gms-rt-knowledge-documents` | List accessible knowledge documents | gms-rt-knowledge-documents [space_id] [limit] |
 | `gms-rt-knowledge-import` | Import a local document into an explicit authorized space | gms-rt-knowledge-import <file> <space_id> [parent_id] --yes |
-| `gms-rt-knowledge-read` | Read an accessible knowledge document or cited revision | gms-rt-knowledge-read <doc_id> [revision] |
+| `gms-rt-knowledge-read` | Read an accessible knowledge document or cited revision | gms-rt-knowledge-read <doc_id> [revision] [--byte-offset N] [--byte-limit N] |
 | `gms-rt-knowledge-search` | Search Android Wiki and public policy documents, or read retained POL- citations (read-only, ADR 0014) | gms-rt-knowledge-search QUERY [--limit N] [--android-api-level N] |
 | `gms-rt-knowledge-sources` | List configured web knowledge sources | gms-rt-knowledge-sources |
 | `gms-rt-knowledge-spaces` | List personal and shared knowledge spaces visible to the human principal | gms-rt-knowledge-spaces |
 | `gms-rt-knowledge-sync` | Synchronize an authorized configured web knowledge source | gms-rt-knowledge-sync <source_id> --yes [--dry-run] |
 | `gms-rt-knowledge-versions` | List accessible document revisions | gms-rt-knowledge-versions <doc_id> [limit] |
-| `gms-rt-redmine-artifact-failures` | Parse test_result.xml / summary HTML / zip archive into a structured failure-case table (module/test/result/message/first stack line/source) | gms-rt-redmine-artifact-failures <artifact_id> |
+| `gms-rt-redmine-artifact-failures` | Parse test_result.xml / summary HTML / zip archive into a structured failure-case table (module/test/result/message/first stack line/source) | gms-rt-redmine-artifact-failures <artifact_id> [--offset N] [--limit N] |
 | `gms-rt-redmine-artifact-image` | Return an image artifact as JSON with base64 payload and metadata (for MCP image tooling) | gms-rt-redmine-artifact-image <artifact_id> |
 | `gms-rt-redmine-attachment-download` | Stream one evidence artifact original to a client path (reports saved path/bytes/sha256) | gms-rt-redmine-attachment-download <artifact_id> [output_path] |
 | `gms-rt-redmine-attachments` | List evidence artifacts with kind, size, sha256, and per-attachment status | gms-rt-redmine-attachments <snapshot_id> |
@@ -120,8 +120,8 @@
 | `gms-rt-reports-diagnosis-show` | Read a saved diagnosis receipt and its evidence | gms-rt-reports-diagnosis-show <diagnosis_id> |
 | `gms-rt-reports-download` | Download a saved report tree into a local output directory | gms-rt-reports-download <report_timestamp> [output_dir] |
 | `gms-rt-reports-list` | List test reports visible to the current principal | gms-rt-reports-list |
-| `gms-rt-sdk-read` | Read a commit-pinned SDK source window by signed result id (returns commit and blob sha256) | gms-rt-sdk-read SDK_RESULT_ID [--offset N] [--limit N] |
-| `gms-rt-sdk-revision` | Read provider revision metadata (not a build-to-source resolver) | gms-rt-sdk-revision <source> [revision] |
+| `gms-rt-sdk-read` | Read a commit-pinned SDK source window by signed result id (returns commit and blob sha256) | gms-rt-sdk-read SDK_RESULT_ID [--offset N] [--limit N] [--unit lines\|bytes] [--expected-sha256 SHA256] |
+| `gms-rt-sdk-revision` | Resolve a configured source revision or the commit of one Android SDK child repository | gms-rt-sdk-revision <source> [revision] [--repo-scope PATH] |
 | `gms-rt-sdk-search` | Search an SDK source at a pinned revision; matches carry commit-bound result ids | gms-rt-sdk-search --source ID [--revision REV] --query TEXT [--path FILTER] [--repo-scope SUBREPO] [--exact-path] [--budget-seconds N] [--limit N] |
 | `gms-rt-sdk-sources` | List admin-configured SDK source providers and default revisions | gms-rt-sdk-sources |
 | `gms-rt-ssh-ping` | Test network reachability between a test host and client address | gms-rt-ssh-ping <test_host_ip> <client_ip> |
@@ -136,12 +136,12 @@
 | `gms-rt-suites-verify` | Compare a Controller suite archive with a trusted SHA-256 | gms-rt-suites-verify <filename> <sha256> |
 | `gms-rt-system-capabilities` | Print the CLI contract, global options, and exit codes | gms-rt-system-capabilities |
 | `gms-rt-system-command-describe` | Describe one CLI command for machine execution | gms-rt-system-command-describe <command> |
-| `gms-rt-system-commands` | Print the machine-readable command inventory | gms-rt-system-commands |
+| `gms-rt-system-commands` | Print the machine-readable command inventory | gms-rt-system-commands [--group CATEGORY] [--query KEYWORDS] |
 | `gms-rt-system-docs` | Read the Controller API documentation catalog | gms-rt-system-docs |
 | `gms-rt-system-doctor` | Check controller, session, tools, devices, and suites for an operation scope | gms-rt-system-doctor [read\|device\|firmware\|gsi\|test] |
 | `gms-rt-system-health` | Check Controller service liveness and version | gms-rt-system-health |
 | `gms-rt-system-help` | Show the human-readable CLI command list | gms-rt-system-help |
-| `gms-rt-system-selfcheck` | One-shot read-only agent environment report (auth, health, devices, suites, hints) | gms-rt-system-selfcheck |
+| `gms-rt-system-selfcheck` | One-shot read-only agent environment report (auth, health, devices, suites, hints) | gms-rt-system-selfcheck [--minimal] |
 | `gms-rt-system-skills` | Download a Controller-hosted Skill archive to the current directory | gms-rt-system-skills [skill_name] |
 | `gms-rt-system-update` | Reinstall the latest Skill and CLI command links | gms-rt-system-update |
 | `gms-rt-system-version` | Print the local CLI version | gms-rt-system-version |
