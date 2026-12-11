@@ -184,6 +184,15 @@ class NoVNCAccessBoundaryTests(unittest.TestCase):
             with self.subTest(blocked=blocked), self.assertRaises(ValueError):
                 pin_novnc_host(blocked, 6080)
 
+    def test_worker_offline_uses_shared_dependency_error(self):
+        from features.system.host.desktop import _NovncWorkerUnavailable
+
+        with patch("features.system.host.desktop._cluster_novnc_upstream",
+                   side_effect=_NovncWorkerUnavailable("Worker 不在线")):
+            response = self.client.get("/cluster/novnc/offline-worker/vnc.html")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["code"], "DEPENDENCY_UNAVAILABLE")
+
     def test_access_grant_supports_registered_vpn_worker(self):
         cluster = SimpleNamespace(
             effective_enabled=True,
