@@ -4,7 +4,7 @@
     <meta name="gms-document-actor" content="{{ document_actor | default('anonymous') }}">
     <title>{{ initial_title | default('测试界面 - GMS远程测试') }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-    <link rel="preload" as="script" href="/static/js/browser-session.js?v=6a54c39fba91">
+    <link rel="preload" as="script" href="/static/js/browser-session.js?v=21ff1fd78980">
     <link rel="preload" as="script" href="/static/js/shell/shell-early-boot.js" fetchpriority="high">
     <link rel="stylesheet" href="/static/css/common.css?v=9c5a38b58cb3" data-shell-styles>
     <link rel="stylesheet" href="/static/css/markdown.css?v=dbb923c3b85a" data-shell-styles>
@@ -51,7 +51,7 @@
     }</script>
     <script src="/static/js/shell/shell-config.js?v=e80be0083f99" defer></script>
     <!-- 资源作用域必须先于任何登记定时器/监听器的脚本。 -->
-    <script src="/static/js/embedded-ui/resource-registry.js" defer></script>
+    <script src="/static/js/embedded-ui/resource-registry.js?v=10dc54b1e1be" defer></script>
     <script src="/static/vendor/markdown/markdown-it.min.js?v=4c647a9d66ef" defer></script>
     <script src="/static/vendor/markdown/purify.min.js?v=8053ee2a6a09" defer></script>
     <script src="/static/vendor/markdown/highlight.min.js?v=8ab71eb09c51" defer></script>
@@ -67,7 +67,7 @@
     <script src="/static/js/terminal-runtime.js?v=3881639f6257" defer></script>
     <script src="/static/js/shell/shell-client-identity.js?v=e4ef0d6d8086" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-host-management.js?v=b4f4eb68c9eb" defer data-shell-runtime></script>
-    <script src="/static/js/shell/host-workspace-runtime.js?v=3cc121f07c5c" defer data-shell-runtime></script>
+    <script src="/static/js/shell/host-workspace-runtime.js?v=615343180bd4" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-workspace.js?v=494de438c698" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-terminal-workspace.js?v=1158dc9339c3" defer data-shell-runtime></script>
     <script src="/static/js/shell/shell-user-management.js?v=ceea92c7b43d" defer data-shell-runtime></script>
@@ -102,7 +102,7 @@
          依赖 state.js 与 api.js，必须在 navigation.js 之前加载 -->
     <script src="/static/js/shell/act-bridge.js?v=84bafd3a1bda" defer></script>
     <script src="/static/js/shell/logging.js?v=565bf7e7cef1" defer></script>
-    <script src="/static/js/shell/status-polling.js?v=f8667fee9259" defer></script>
+    <script src="/static/js/shell/status-polling.js?v=d537507e0b64" defer></script>
     <script src="/static/js/toast.js" defer></script>
     <script src="/static/js/shell/ui-feedback.js?v=208228d26157" defer></script>
     <!-- 加载通用弹框管理 - 页面脚本依赖，须先于其执行 -->
@@ -113,8 +113,8 @@
     <link rel="stylesheet" href="/static/css/update-radar-settings.css?v=84181d808b91">
     <script src="/static/js/update-radar-settings.js?v=4f2f4d86c91e" defer></script>
     <!-- 加载API调用工具 - 通知中心与页面脚本依赖，须先于其执行 -->
-    <script src="/static/js/api.js?v=b09cc7c5de6c" defer></script>
-    <script src="/static/js/shell/websocket-manager.js?v=db6ff44a43e4" defer></script>
+    <script src="/static/js/api.js?v=4c03478449df" defer></script>
+    <script src="/static/js/shell/websocket-manager.js?v=9d6b4f25b6a6" defer></script>
     <script src="/static/js/shell/icon-auto.js?v=f287a5310518" defer></script>
     <script src="/static/js/shell/tools-render.js?v=14bfdee27d75" defer></script>
     <script src="/static/js/shell/websites.js?v=316f197b8ac2" defer></script>
@@ -164,7 +164,7 @@
     <script src="/static/js/navigation.js?v=5a110d112abf" defer crossorigin="anonymous"></script>
 
     <!-- 立即执行脚本，防止页面闪屏和导航栏跳转 -->
-<script src="/static/js/browser-session.js?v=6a54c39fba91"></script>
+<script src="/static/js/browser-session.js?v=21ff1fd78980"></script>
 <script src="/static/js/shell/shell-early-boot.js" fetchpriority="high"></script>
     <style>
         .sidebar-brand { cursor: pointer; user-select: none; }

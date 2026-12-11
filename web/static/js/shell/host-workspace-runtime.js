@@ -16,13 +16,13 @@ function cancelHostPaneRecovery(state, index) {
     state.recoveries?.get(index)?.scope.dispose();
 }
 function scheduleHostPaneRecovery(entry, immediate = false) {
-    if (entry.scope.disposed || entry.running || !entry.pending || entry.page !== currentPage || document.hidden) return;
+    if (entry.scope.disposed || entry.running || !entry.pending || entry.page !== currentPage || document.hidden || !window.GmsService.available()) return;
     if (entry.timer && !immediate) return;
     entry.timer?.();
     const delay = immediate ? 0 : Math.min(1000 * 2 ** Math.min(entry.attempt, 6), 60000);
     entry.timer = entry.scope.timeout(async () => {
         entry.timer = null;
-        if (entry.scope.disposed || entry.page !== currentPage || document.hidden) return;
+        if (entry.scope.disposed || entry.page !== currentPage || document.hidden || !window.GmsService.available()) return;
         entry.running = true;
         entry.pending = false;
         entry.attempt++;
@@ -30,7 +30,7 @@ function scheduleHostPaneRecovery(entry, immediate = false) {
         entry.controller = controller;
         const signal = controller.signal;
         try {
-            const auth = await apiCall('/api/auth/status', 'GET', null, {background: true, silentToast: true, signal, timeoutMs: 10000});
+            const auth = await window.GmsService.authStatus(signal);
             if (signal.aborted) return;
             if (!auth.authenticated || !auth.elevated) {
                 entry.blocked(!auth.authenticated ? 401 : 403);
@@ -67,7 +67,10 @@ function syncHostPaneRecoveries(immediate = false) {
         }
     }
 }
-window.GmsResources.listen(window, 'gms:service-ready', () => syncHostPaneRecoveries(true));
+window.GmsService.subscribe(phase => {
+    if (phase === 'online') syncHostPaneRecoveries(true);
+    else for (const entry of hostPaneRecoveries) { entry.timer?.(); entry.timer = null; }
+}, window.GmsDocumentAbort.signal);
 window.GmsResources.listen(document, 'visibilitychange', () => syncHostPaneRecoveries(true));
 
 const GmsHostWorkspace = Object.freeze({

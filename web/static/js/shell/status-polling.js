@@ -5,9 +5,7 @@ function startStatusPolling() {
     const maxPollInterval = 30000;
     let pollRequested = false;
     let stopped = false;
-    // 服务重启/断网时轮询会连续失败；用一次提示告知用户，恢复后清除，
-    // 而不是把每次 fetch 失败都当作程序错误打到控制台。
-    let networkOutage = false;
+
 
     const pollStatus = async documentSignal => {
         if (stopped || documentSignal.aborted) return;
@@ -99,12 +97,6 @@ function startStatusPolling() {
                 background: true, signal: documentSignal, timeoutMs: 10000, silentToast: true
             });
             if (stopped || documentSignal.aborted) return;
-            if (networkOutage) {
-                // 轮询恢复：清除断连提示并立刻回到正常间隔。
-                networkOutage = false;
-                debugLog('[StatusPolling] Controller reachable again; resuming normal polling');
-                pollInterval = 2000;
-            }
 
             // Durable jobs survive a Controller restart and do not depend on
             // sessionStorage.  Recover the newest active job for the selected
@@ -179,15 +171,10 @@ function startStatusPolling() {
 
         } catch (error) {
             if (stopped || isApiRequestCancelled(error, documentSignal)) return;
-            // Report a transport or dependency outage once while polling backs off.
+            // Controller reachability is owned by the shared HTTP runtime.
+            // A dependency timeout only slows this poll; it does not suspend
+            // unrelated business modules.
             if (window.GmsApi.isTemporarilyUnavailable(error)) {
-                if (!networkOutage) {
-                    networkOutage = true;
-                    debugLog('[StatusPolling] Controller unreachable; backing off until it returns');
-                    if (typeof addLogEntry === 'function') {
-                        addLogEntry('⚠️ 无法连接到服务端，正在等待服务恢复…（服务重启或网络中断时属正常现象）', 'warning');
-                    }
-                }
                 pollInterval = Math.min(Math.max(pollInterval, 2000) * 1.5, maxPollInterval);
                 return;
             }

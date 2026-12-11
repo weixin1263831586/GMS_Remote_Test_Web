@@ -173,7 +173,7 @@ async function _apiCallOnce(url, method, data, opts) {
         return result;
     } catch (error) {
         if (isApiRequestCancelled(error, opts.signal)) throw error;
-        if (!error.suppressToast && !opts.silentToast) {
+        if (!error.suppressToast && !opts.silentToast && !(opts.background && error?.network && !window.GmsService?.available())) {
             showToast(error.message, 'error');
         }
         throw error;
@@ -181,11 +181,7 @@ async function _apiCallOnce(url, method, data, opts) {
 }
 
 async function fetchAuthStatus() {
-    const response = await window.GmsApi.requestRaw('/api/auth/status', { credentials: 'same-origin' });
-    if (!response.ok) {
-        throw new Error('认证状态检查失败');
-    }
-    return response.json();
+    return window.GmsService.authStatus(window.GmsDocumentAbort.signal);
 }
 
 function runAfterAuthReady(callback) {

@@ -48,7 +48,7 @@ function scheduleConnectedDeviceCatchup(expectedSerials, delays) {
 }
 
 function scheduleWebSocketReconnect() {
-    if (!window.gmsSocketSessionActive() || state.websocketReconnectTimer) return;
+    if (!window.gmsSocketSessionActive() || state.websocketReconnectTimer || !window.GmsService.available()) return;
     const delay = Math.min(5000 * 2 ** Math.min(wsReconnectAttempts, 4), 60000);
     wsReconnectAttempts += 1;
     state.websocketReconnectTimer = window.gmsScheduleSocketReconnect(() => {
@@ -59,7 +59,7 @@ function scheduleWebSocketReconnect() {
 }
 
 function initWebSocket() {
-    if (!window.gmsSocketSessionActive() || wsIdentityPending) return;
+    if (!window.gmsSocketSessionActive() || wsIdentityPending || !window.GmsService.available()) return;
     if (state.websocket && (
         state.websocket.readyState === WebSocket.OPEN
         || state.websocket.readyState === WebSocket.CONNECTING
@@ -94,7 +94,6 @@ function initWebSocket() {
             wsReconnectAttempts = 0;
             debugLog('[WebSocket] Connected');
             updateConnectionStatus(true);
-            window.dispatchEvent(new Event('gms:service-ready'));
             // 显示可读的 username@ip，而非平台用户安全边界（裸 ID）。
             const displayId = data.display_client_id || clientId;
             addLogEntry(`WebSocket已连接 (${displayId})`, 'success');
@@ -109,7 +108,7 @@ function initWebSocket() {
             state.websocket = null;
             updateConnectionStatus(false);
             addLogEntry('WebSocket连接已断开', 'warning');
-            wakeTestStatusPolling();
+            // HTTP may still be reachable; do not force a second probe on close.
             // 指数退避重连：5s → 10s → 20s → 40s → 60s（上限），成功后归零。
             if (window.gmsSocketCanReconnect(event.code)) scheduleWebSocketReconnect();
         };
@@ -354,11 +353,21 @@ function initWebSocket() {
             }
         };
     }).catch(error => {
+        if (error?.name === 'AbortError' || (error?.network && !window.GmsService.available())) return;
         console.error('[WebSocket] Failed to get client ID:', error);
-        // 获取身份失败（如会话失效 401）同样走退避重连，登录成功后会整页刷新。
-        if (error?.status !== 401 && error?.status !== 403 && error?.name !== 'AbortError') scheduleWebSocketReconnect();
+        if (error?.status !== 401 && error?.status !== 403) scheduleWebSocketReconnect();
     }).finally(() => { wsIdentityPending = false; });
 }
+
+window.GmsService.subscribe(phase => {
+    if (phase === 'online') {
+        wsReconnectAttempts = 0;
+        initWebSocket();
+    } else if (state.websocketReconnectTimer) {
+        window.gmsCancelSocketReconnect(state.websocketReconnectTimer);
+        state.websocketReconnectTimer = null;
+    }
+}, window.GmsDocumentAbort.signal);
 
 // ==================== Server Event Handler ====================
 // Dispatches resource events pushed by the backend EventBus through WebSocket.

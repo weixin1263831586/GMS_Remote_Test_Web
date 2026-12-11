@@ -53,10 +53,133 @@
     }
 
     const nativeFetch = window.fetch.bind(window);
-    async function requestRaw(input, init = {}) {
+    // Same-origin workspaces share one reachability owner for their actor.
+    // Do not confuse dependency failures, HTTP permission denials, or a
+    // WebSocket close with a Controller transport outage.
+    function unavailableError() {
+        return Object.assign(new Error('服务暂时不可用，正在等待恢复'), {
+            name: 'GmsServiceUnavailable', network: true, code: 'CONTROLLER_UNAVAILABLE'
+        });
+    }
+
+    function createServiceAvailability() {
+        let phase = 'online';
+        let attempt = 0;
+        let cancelTimer = null;
+        let authFlight = null;
+        const events = new EventTarget();
+        const available = () => phase === 'online' && !lifetime.signal.aborted;
+        function publish(next) {
+            if (phase === next) return;
+            const wasOnline = phase === 'online';
+            phase = next;
+            if (wasOnline && next === 'unavailable') console.info('[Service] 服务暂时不可用，等待自动恢复');
+            else if (next === 'online') console.info('[Service] 服务已恢复，正在恢复业务连接');
+            events.dispatchEvent(new Event('change'));
+        }
+        function clearProbe() {
+            cancelTimer?.();
+            cancelTimer = null;
+        }
+        function scheduleProbe() {
+            if (lifetime.signal.aborted || phase === 'online' || cancelTimer || phase === 'probing') return;
+            const delay = Math.min(1000 * 2 ** Math.min(attempt++, 6), 60000);
+            const callback = async () => {
+                cancelTimer = null;
+                if (lifetime.signal.aborted || phase === 'online') return;
+                publish('probing');
+                try {
+                    // Wait for a previous auth read to settle, then probe the
+                    // current generation rather than accepting a stale result.
+                    if (authFlight) await authFlight.catch(() => {});
+                    requireActiveDocument();
+                    await loadAuthStatus();
+                    requireActiveDocument();
+                    attempt = 0;
+                    publish('online');
+                } catch (error) {
+                    if (lifetime.signal.aborted) return;
+                    // HTTP auth denial confirms transport reachability only.
+                    if ([401, 403].includes(error?.status)) {
+                        attempt = 0;
+                        publish('online');
+                        return;
+                    }
+                    publish('unavailable');
+                    scheduleProbe();
+                }
+            };
+            if (window.GmsResources?.document) {
+                cancelTimer = window.GmsResources.document.timeout(callback, delay);
+            } else {
+                const timer = setTimeout(callback, delay);
+                cancelTimer = () => clearTimeout(timer);
+            }
+        }
+        function loadAuthStatus() {
+            if (!authFlight) {
+                authFlight = (async () => {
+                    const response = await performRaw('/api/auth/status', {
+                        credentials: 'same-origin', cache: 'no-store',
+                        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)])
+                    }, true);
+                    if (!response.ok) throw responseError(response, null);
+                    const result = await response.json();
+                    if (typeof result?.authenticated !== 'boolean' || typeof result?.elevated !== 'boolean') {
+                        throw new Error('服务认证状态响应无效');
+                    }
+                    requireActiveDocument();
+                    return result;
+                })().finally(() => { authFlight = null; });
+            }
+            return authFlight;
+        }
+        function authStatus(signal) {
+            signal?.throwIfAborted();
+            if (!available()) return Promise.reject(unavailableError());
+            const pending = loadAuthStatus();
+            if (!signal) return pending;
+            // A cancelled pane must not cancel other consumers of the same
+            // identity check; each waiter nevertheless stops immediately.
+            return new Promise((resolve, reject) => {
+                const abort = () => reject(signal.reason);
+                signal.addEventListener('abort', abort, {once: true});
+                if (signal.aborted) abort();
+                pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+            });
+        }
+        lifetime.signal.addEventListener('abort', clearProbe, {once: true});
+        return Object.freeze({
+            available,
+            state: () => phase,
+            authStatus,
+            subscribe(callback, signal) {
+                if (signal?.aborted || lifetime.signal.aborted) return;
+                const ownerSignal = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+                events.addEventListener('change', () => callback(phase), {signal: ownerSignal});
+            },
+            transportFailed() {
+                if (lifetime.signal.aborted || phase !== 'online') return;
+                attempt = 0;
+                publish('unavailable');
+                scheduleProbe();
+            },
+        });
+    }
+
+    const service = parent?.GmsService && parent.gmsExpectedDocumentActor?.() === actor
+        ? parent.GmsService : createServiceAvailability();
+    window.GmsService = service;
+
+    function requestRaw(input, init = {}) {
+        return performRaw(input, init);
+    }
+
+    async function performRaw(input, init = {}, recoveryProbe = false) {
         const url = new URL(input instanceof Request ? input.url : input, location.href);
         if (!sameOriginApi(url)) return nativeFetch(input, init);
         requireActiveDocument();
+        if (!recoveryProbe && !service.available()) throw unavailableError();
 
         const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
         headers.set('X-GMS-Expected-Actor', encodedActor);
@@ -67,7 +190,10 @@
         try {
             response = await nativeFetch(input, {...init, headers, signal});
         } catch (error) {
-            if (error instanceof TypeError) error.network = true;
+            if (error instanceof TypeError && !signal.aborted) {
+                error.network = true;
+                service.transportFailed();
+            }
             throw error;
         }
         if (response.headers.get('X-GMS-Identity-Changed') === '1') reloadIdentity();
@@ -209,21 +335,21 @@
         const stopSignal = controller.signal;
         const schedule = delay => {
             clearTimer();
-            if (!stopSignal.aborted && !document.hidden && !running) {
+            if (!stopSignal.aborted && !document.hidden && !running && service.available()) {
                 timer = setTimeout(run, delay);
             }
         };
         async function run() {
             timer = null;
-            if (stopSignal.aborted || document.hidden) return;
+            if (stopSignal.aborted || document.hidden || !service.available()) return;
             running = true;
             try {
                 await tick(stopSignal);
             } catch (error) {
-                if (!stopSignal.aborted && error?.name !== 'AbortError') console.error('Polling failed:', error);
+                if (!stopSignal.aborted && error?.name !== 'AbortError' && !(error?.network && !service.available())) console.error('Polling failed:', error);
             } finally {
                 running = false;
-                schedule(interval);
+                schedule(typeof interval === 'function' ? interval() : interval);
             }
         }
         if (signal?.aborted || lifetime.signal.aborted) stop();
@@ -231,8 +357,9 @@
         lifetime.signal.addEventListener('abort', stop, {once: true, signal: stopSignal});
         signal?.addEventListener('abort', stop, {once: true, signal: stopSignal});
         document.addEventListener('visibilitychange', () => schedule(0), {signal: stopSignal});
-        schedule(immediate ? 0 : interval);
-        return {stop, signal: stopSignal};
+        service.subscribe(phase => { if (phase === 'online') schedule(0); else clearTimer(); }, stopSignal);
+        schedule(immediate ? 0 : (typeof interval === 'function' ? interval() : interval));
+        return {stop, wake: () => schedule(0), signal: stopSignal};
     };
 
     // In-flight XHR registry: uploads and downloads join the document lifetime
@@ -356,29 +483,57 @@
 
     const NativeWebSocket = window.WebSocket;
     const documentSockets = new Set();
-    const reconnectTimers = new Set();
+    const reconnectTimers = new Map();
+    let reconnectSeq = 0;
     window.gmsSocketSessionActive = () => !lifetime.signal.aborted;
     window.gmsSocketCanReconnect = code => !lifetime.signal.aborted && ![1000, 4401, 4403, 4404].includes(code);
-    window.gmsScheduleSocketReconnect = (callback, delay) => {
-        if (lifetime.signal.aborted) return null;
-        const id = setTimeout(() => {
-            reconnectTimers.delete(id);
-            if (!lifetime.signal.aborted) callback();
-        }, delay);
-        reconnectTimers.add(id);
-        return id;
+    function cancelSocketReconnect(token) {
+        const entry = reconnectTimers.get(token);
+        if (!entry) return;
+        reconnectTimers.delete(token);
+        entry.cancelTimer?.();
+        entry.owner?.signal.removeEventListener('abort', entry.cancel);
+    }
+    function armSocketReconnect(token, entry) {
+        if (entry.cancelTimer || !service.available() || lifetime.signal.aborted || entry.owner?.disposed) return;
+        const run = () => {
+            entry.cancelTimer = null;
+            if (!service.available()) return;
+            cancelSocketReconnect(token);
+            if (!lifetime.signal.aborted && !entry.owner?.disposed) entry.callback();
+        };
+        if (entry.owner) entry.cancelTimer = entry.owner.timeout(run, entry.delay);
+        else {
+            const timer = setTimeout(run, entry.delay);
+            entry.cancelTimer = () => clearTimeout(timer);
+        }
+    }
+    window.gmsScheduleSocketReconnect = (callback, delay, scope) => {
+        const owner = scope || window.GmsResources?.document;
+        if (lifetime.signal.aborted || owner?.disposed || owner?.signal.aborted) return null;
+        const token = ++reconnectSeq;
+        const entry = {callback, delay, owner, cancelTimer: null, cancel: () => cancelSocketReconnect(token)};
+        reconnectTimers.set(token, entry);
+        owner?.signal.addEventListener('abort', entry.cancel, {once: true});
+        armSocketReconnect(token, entry);
+        return token;
     };
-    window.gmsCancelSocketReconnect = id => {
-        clearTimeout(id);
-        reconnectTimers.delete(id);
-    };
+    window.gmsCancelSocketReconnect = cancelSocketReconnect;
+    service.subscribe(phase => {
+        for (const [token, entry] of reconnectTimers) {
+            if (phase === 'online') armSocketReconnect(token, entry);
+            else {
+                entry.cancelTimer?.();
+                entry.cancelTimer = null;
+            }
+        }
+    }, lifetime.signal);
     lifetime.signal.addEventListener('abort', () => {
         for (const socket of documentSockets) {
             if (socket.readyState < NativeWebSocket.CLOSING) socket.close(1000, 'Document session ended');
         }
         documentSockets.clear();
-        for (const timer of reconnectTimers) clearTimeout(timer);
-        reconnectTimers.clear();
+        for (const token of reconnectTimers.keys()) cancelSocketReconnect(token);
     }, {once: true});
     window.WebSocket = class extends NativeWebSocket {
         constructor(url, protocols) {

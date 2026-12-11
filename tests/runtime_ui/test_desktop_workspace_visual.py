@@ -141,6 +141,17 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
         try:
             self.goto_shell(page)
             fixture = self.base_url + "/novnc-recovery-fixture"
+            available = [False]
+            auth_probes = []
+
+            def auth_status(route):
+                auth_probes.append(available[0])
+                if not available[0]:
+                    route.abort("connectionrefused")
+                else:
+                    route.fulfill(json={"authenticated": True, "elevated": True})
+
+            page.route("**/api/auth/status", auth_status)
             page.route(fixture + "*", lambda route: route.fulfill(content_type="text/html", body="""
                 <!doctype html><script>
                 window.report = state => parent.postMessage({type:'gms-novnc-state',state}, location.origin);
@@ -157,17 +168,8 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                 hostWorkspace.maximized = null;
                 hostWorkspace.panes = [{type:'desktop', hostId:'a'}];
                 window.grants = 0;
-                window.authProbes = 0;
-                window.serverAvailable = false;
                 ensureTerminalElevation = async () => true;
                 resolveWorkspaceVncUrl = async () => fixture + '?grant=' + (++grants);
-                const originalApi = apiCall;
-                apiCall = async (url, ...args) => {
-                    if (url !== '/api/auth/status') return originalApi(url, ...args);
-                    authProbes++;
-                    if (!serverAvailable) throw Object.assign(new TypeError('offline'), {network:true});
-                    return {authenticated:true,elevated:true};
-                };
                 currentPage = 'desktop';
                 renderHostWorkspace();
             }""", fixture)
@@ -179,14 +181,11 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                 window.oldFrame = hostWorkspace.instances.get(0).frame;
                 oldFrame.contentWindow.report('disconnected');
             }""")
-            page.wait_for_function("authProbes > 0")
+            page.wait_for_function("!GmsService.available()")
+            self.assertTrue(auth_probes)
             self.assertEqual(page.evaluate("grants"), 1)
             self.assertFalse(page.evaluate("document.getElementById('host-workspace-status-0').classList.contains('is-connected')"))
-            page.evaluate("""() => {
-                serverAvailable = true;
-                window.dispatchEvent(new Event('gms:service-ready'));
-                window.dispatchEvent(new Event('gms:service-ready'));
-            }""")
+            available[0] = True
             page.wait_for_function("grants === 2 && hostWorkspace.instances.get(0)?.frame !== oldFrame && typeof hostWorkspace.instances.get(0)?.frame.contentWindow.report === 'function'")
             page.evaluate("hostWorkspace.instances.get(0).frame.contentWindow.report('connected')")
             page.wait_for_function("document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
@@ -196,9 +195,71 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
             }""")
             page.wait_for_function("hostWorkspace.recoveries?.has(0)")
             page.evaluate("closeHostWorkspacePane(0)")
-            page.evaluate("window.dispatchEvent(new Event('gms:service-ready'))")
+            page.evaluate("GmsHostWorkspace.syncRecovery(true)")
             self.assertFalse(page.evaluate("hostWorkspace.recoveries?.has(0)"))
             self.assertEqual(page.evaluate("grants"), 2)
+        finally:
+            page.close()
+
+    def test_controller_outage_gates_reads_pollers_and_reconnects_without_replay(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            available = [False]
+            auth_probes = []
+            requests = []
+
+            def auth_status(route):
+                auth_probes.append(available[0])
+                if available[0]:
+                    route.fulfill(json={"authenticated": True, "elevated": True})
+                else:
+                    route.abort("connectionrefused")
+
+            def business(route):
+                requests.append(route.request.method)
+                if available[0]:
+                    route.fulfill(status=503, json={"detail": "Worker unavailable"})
+                else:
+                    route.abort("connectionrefused")
+
+            page.route("**/api/auth/status", auth_status)
+            page.route("**/api/service-availability-fixture", business)
+            page.evaluate("""async () => {
+                try { await GmsApi.requestRaw('/api/service-availability-fixture'); } catch (_) {}
+            }""")
+            page.wait_for_function("!GmsService.available()")
+            page.evaluate("""async () => {
+                window.fixtureTicks = 0;
+                window.fixtureReconnects = 0;
+                window.fixturePollers = Array.from({length:4}, () =>
+                    gmsStartPolling(() => { fixtureTicks++; }, {interval: 20, immediate: true}));
+                window.fixtureSocketRetry = gmsScheduleSocketReconnect(() => fixtureReconnects++, 0);
+                for (const method of ['GET', 'GET', 'POST']) {
+                    try { await GmsApi.requestRaw('/api/service-availability-fixture', {method}); }
+                    catch (error) { if (error.name !== 'GmsServiceUnavailable') throw error; }
+                }
+                fixturePollers.forEach(poller => poller.wake());
+                document.dispatchEvent(new Event('visibilitychange'));
+            }""")
+            page.wait_for_function("GmsService.state() === 'unavailable'")
+            self.assertEqual(requests, ["GET"])
+            self.assertEqual(page.evaluate("[fixtureTicks, fixtureReconnects]"), [0, 0])
+            available[0] = True
+            page.wait_for_function("GmsService.available() && fixtureTicks >= 4 && fixtureReconnects === 1")
+            page.evaluate("fixturePollers.forEach(poller => poller.stop())")
+            self.assertEqual(requests, ["GET"])
+            self.assertTrue(auth_probes)
+            before = len(auth_probes)
+            page.evaluate("""async () => {
+                await Promise.all(Array.from({length:4}, () => GmsService.authStatus()));
+            }""")
+            self.assertEqual(len(auth_probes) - before, 1)
+            self.assertEqual(page.evaluate("""async () =>
+                (await GmsApi.requestRaw('/api/service-availability-fixture')).status
+            """), 503)
+            self.assertTrue(page.evaluate("GmsService.available()"))
+            self.assertEqual(requests, ["GET", "GET"])
         finally:
             page.close()
 

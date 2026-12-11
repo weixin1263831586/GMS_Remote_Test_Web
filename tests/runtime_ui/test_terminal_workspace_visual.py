@@ -84,12 +84,8 @@ class TerminalWorkspaceVisualTests(RuntimeUiHarness):
             page.wait_for_function("secondSocket.readyState === WebSocket.CLOSED")
             self.assertTrue(page.evaluate("firstSocket.readyState === WebSocket.OPEN"))
             self.assertEqual(connects, ["a", "b"])
-            page.evaluate("""() => {
-                const originalApi = apiCall;
-                apiCall = (url, ...args) => url === '/api/auth/status'
-                    ? Promise.resolve({authenticated:true,elevated:true})
-                    : originalApi(url, ...args);
-            }""")
+            page.route("**/api/auth/status", lambda route: route.fulfill(
+                json={"authenticated": True, "elevated": True}))
             sockets["a"].close(code=1012, reason="service restart")
             page.wait_for_function("terminalWorkspace.instances.get(0)?.socket !== firstSocket && terminalWorkspace.instances.get(0)?.shellReady === true")
             self.assertEqual(connects, ["a", "b", "a"])

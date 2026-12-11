@@ -226,21 +226,22 @@
         const controller = new AbortController();
         let cancelTimer = null;
         let running = false;
+        const serviceAvailable = () => window.GmsService?.available() !== false;
         const clearTimer = () => { if (cancelTimer) { cancelTimer(); cancelTimer = null; } };
         const stop = () => controller.abort();
         const stopSignal = controller.signal;
         const schedule = delay => {
             clearTimer();
-            if (!stopSignal.aborted && !document.hidden && !running && !owner.disposed) {
+            if (!stopSignal.aborted && !document.hidden && !running && !owner.disposed && serviceAvailable()) {
                 cancelTimer = owner.timeout(run, delay);
             }
         };
         async function run() {
             cancelTimer = null;
-            if (stopSignal.aborted || document.hidden || owner.disposed) return;
+            if (stopSignal.aborted || document.hidden || owner.disposed || !serviceAvailable()) return;
             running = true;
             try { await tick(stopSignal); }
-            catch (error) { if (!stopSignal.aborted && error?.name !== 'AbortError') console.error('Polling failed:', error); }
+            catch (error) { if (!stopSignal.aborted && error?.name !== 'AbortError' && !(error?.network && !serviceAvailable())) console.error('Polling failed:', error); }
             finally { running = false; schedule(typeof interval === 'function' ? interval() : interval); }
         }
         if (signal?.aborted || owner.disposed || docAbortSignal?.aborted) stop();
@@ -249,28 +250,9 @@
         owner.signal.addEventListener('abort', stop, {once: true, signal: stopSignal});
         signal?.addEventListener('abort', stop, {once: true, signal: stopSignal});
         owner.listen(document, 'visibilitychange', () => schedule(0), {signal: stopSignal});
+        window.GmsService?.subscribe(phase => { if (phase === 'online') schedule(0); else clearTimer(); }, stopSignal);
         schedule(immediate ? 0 : (typeof interval === 'function' ? interval() : interval));
         return {stop, wake: () => schedule(0), signal: stopSignal};
-    };
-
-    const reconnectTimers = new Map();
-    let reconnectSeq = 0;
-    window.gmsScheduleSocketReconnect = (callback, delay, scope) => {
-        const owner = scope || documentScope;
-        if (docAbortSignal?.aborted || owner.disposed) return null;
-        const token = ++reconnectSeq;
-        reconnectTimers.set(token, owner.timeout(() => {
-            reconnectTimers.delete(token);
-            if (!docAbortSignal?.aborted && !owner.disposed) callback();
-        }, delay));
-        return token;
-    };
-    window.gmsCancelSocketReconnect = token => {
-        const cancel = reconnectTimers.get(token);
-        if (cancel) {
-            reconnectTimers.delete(token);
-            cancel();
-        }
     };
 
     let singletonDownloadFrame = null;
