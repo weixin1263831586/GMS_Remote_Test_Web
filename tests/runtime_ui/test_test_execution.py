@@ -828,3 +828,47 @@ class RuntimeTestExecutionTests(RuntimeUiHarness):
             self.assertEqual(after["errors"], [], after)
         finally:
             page.close()
+
+    def test_completed_job_drains_all_event_pages_before_detaching(self):
+        page = self.new_page()
+        cursors = []
+        try:
+            self.goto_shell(page)
+            worker = page.evaluate("workspaceWorkerId()")
+
+            def handle_job(route):
+                if "/events?" in route.request.url:
+                    after = int(re.search(r"[?&]after=(-?\d+)", route.request.url)[1])
+                    limit = int(re.search(r"[?&]limit=(\d+)", route.request.url)[1])
+                    cursors.append(after)
+                    events = [
+                        {"sequence": i, "source": "stdout", "level": "info",
+                         "message": f"terminal-log-{i:04d}"}
+                        for i in range(after + 1, min(after + 1 + limit, 601))
+                    ]
+                    payload = {"success": True, "events": events}
+                else:
+                    payload = {"success": True, "job": {
+                        "id": "job-terminal-drain", "status": "completed",
+                        "assigned_worker_id": worker, "current_attempt_id": "attempt-drain",
+                    }}
+                route.fulfill(status=200, content_type="application/json",
+                              body=json.dumps(payload))
+
+            page.route("**/api/cluster/jobs/job-terminal-drain**", handle_job)
+            page.evaluate("""() => {
+                stopTestStatusPolling();
+                state.clusterJobId = 'job-terminal-drain';
+                resetClusterEventCursor();
+                startStatusPolling();
+            }""")
+            page.wait_for_function("state.clusterJobId === ''")
+            result = page.evaluate("""() => {
+                flushLogQueue();
+                const text = document.querySelector('#module-log-output').textContent;
+                return [...text.matchAll(/terminal-log-([0-9]{4})/g)].map(m => Number(m[1]));
+            }""")
+            self.assertEqual(cursors[:3], [-1, 249, 499])
+            self.assertEqual(result, list(range(601)))
+        finally:
+            page.close()
