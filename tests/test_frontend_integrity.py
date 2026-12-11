@@ -797,7 +797,7 @@ class FrontendIntegrityTests(unittest.TestCase):
             main_text,
         )
         self.assertIn(
-            "mountHostWorkspaceDesktop(index, host, body, generation, pane.hostId, paneGeneration)",
+            "mountHostWorkspaceDesktop(index, host, body, generation, pane.hostId, paneGeneration, recovery)",
             main_text,
         )
         self.assertIn(
@@ -808,14 +808,14 @@ class FrontendIntegrityTests(unittest.TestCase):
     def test_terminal_pane_refresh_does_not_render_all_panes(self):
         main_text = read_shell_bundle()
         refresh = re.search(
-            r"function refreshTerminalWorkspacePane\(i\)\{(?P<body>.*?)\n        \}",
+            r"async function refreshTerminalWorkspacePane\(i, recovery=null\)\{(?P<body>.*?)\n        \}",
             main_text,
             re.DOTALL,
         )
 
         self.assertIsNotNone(refresh)
         body = refresh.group("body")
-        self.assertIn("disposeTerminalWorkspaceInstance(i)", body)
+        self.assertIn("disposeTerminalWorkspaceInstance(i, Boolean(recovery?.signal))", body)
         self.assertIn("mountTerminalWorkspacePane(i,pane", body)
         self.assertNotIn("renderTerminalWorkspace()", body)
 

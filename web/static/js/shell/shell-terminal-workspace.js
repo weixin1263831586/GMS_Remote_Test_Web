@@ -135,8 +135,8 @@
             }
             renderTerminalWorkspace();
         }
-        function disposeTerminalWorkspaceInstance(index) {
-            GmsHostWorkspace.invalidatePane(terminalWorkspace, index);
+        function disposeTerminalWorkspaceInstance(index, preserveRecovery = false) {
+            GmsHostWorkspace.invalidatePane(terminalWorkspace, index, preserveRecovery);
             const instance=terminalWorkspace.instances.get(index);if(!instance)return;
             instance.disposed=true;clearTerminalWorkspaceStartupTimer(instance);
             instance.scope?.dispose();
@@ -145,7 +145,7 @@
         }
         function disposeTerminalWorkspace() {
             terminalWorkspace.generation+=1;
-            [...terminalWorkspace.instances.keys()].forEach(disposeTerminalWorkspaceInstance);
+            new Set([...terminalWorkspace.instances.keys(), ...terminalWorkspace.mountingPanes.keys(), ...terminalWorkspace.paneGenerations.keys(), ...(terminalWorkspace.recoveries?.keys() || [])]).forEach(index => disposeTerminalWorkspaceInstance(index));
             terminalWorkspace.mountingPanes.clear();
             terminalWorkspace.paneGenerations.clear();
             GmsHostWorkspace.resetMarkup('terminal-workspace-grid', terminalWorkspace);
@@ -273,10 +273,10 @@
             } catch (_) {}
         }
 
-        async function mountTerminalWorkspacePane(index,pane,generation,paneGeneration=terminalWorkspace.paneGenerations.get(index)||0) {
+        async function mountTerminalWorkspacePane(index,pane,generation,paneGeneration=terminalWorkspace.paneGenerations.get(index)||0, recovery=null) {
             const body=document.getElementById(`terminal-workspace-body-${index}`),host=desktopHosts.find(h=>h.id===pane.hostId); if(!body)return;
-            if(!host){body.innerHTML=hostTerminalEmptyView(index,'no_host');terminalWorkspaceStatus(index,'空闲');return;}
-            if(host.offline){body.innerHTML=hostTerminalEmptyView(index,'offline');terminalWorkspaceStatus(index,'离线');return;}
+            if(!host){if(recovery)GmsHostWorkspace.cancelRecovery(terminalWorkspace,index);body.innerHTML=hostTerminalEmptyView(index,'no_host');terminalWorkspaceStatus(index,'空闲');return;}
+            if(host.offline&&!recovery){body.innerHTML=hostTerminalEmptyView(index,'offline');terminalWorkspaceStatus(index,'离线');return;}
             const terminalMode=pane.mode==='adb'?'adb':'ssh',serialNo=String(pane.serialNo||'').trim();
             if(terminalMode==='adb'&&!serialNo){body.innerHTML=hostTerminalEmptyView(index,'invalid');terminalWorkspaceStatus(index,'连接失败');return;}
             const mountToken={generation,paneGeneration};
@@ -284,7 +284,7 @@
             if(pendingMount&&pendingMount.generation===generation&&pendingMount.paneGeneration===paneGeneration)return;
             terminalWorkspace.mountingPanes.set(index,mountToken);
             terminalWorkspaceStatus(index,terminalMode==='adb'?'正在打开 ADB Shell…':'正在加载终端…');
-            const mountIsCurrent = () => generation === terminalWorkspace.generation
+            const mountIsCurrent = () => !recovery?.signal?.aborted && generation === terminalWorkspace.generation
                 && paneGeneration === (terminalWorkspace.paneGenerations.get(index) || 0)
                 && terminalWorkspace.mountingPanes.get(index) === mountToken
                 && currentPage === 'terminal'
@@ -293,7 +293,7 @@
                 await loadXTermScripts();
                 if (!mountIsCurrent()) return;
                 // A pane can be replaced while an administrator answers the prompt.
-                const granted = await ensureTerminalElevation(false, '打开主机终端', '主机终端');
+                const granted = recovery ? true : await ensureTerminalElevation(false, '打开主机终端', '主机终端');
                 if (!mountIsCurrent()) return;
                 if (!granted) {
                     body.innerHTML = hostTerminalEmptyView(index, 'authorization');
@@ -305,6 +305,7 @@
                     console.error('[Terminal workspace] Initialization failed:', error);
                     body.innerHTML = hostTerminalEmptyView(index, 'error');
                     terminalWorkspaceStatus(index, '加载失败');
+                    if (recovery && GmsHostWorkspace.retryable(error)) recoverTerminalWorkspacePane(index);
                 }
                 return;
             } finally {
@@ -361,14 +362,17 @@
             const instanceScope=window.GmsResources.scope('terminal-pane:'+index);
             instance.scope=instanceScope;
             instanceScope.socket(socket);
+            const cancelHandshake = terminalMode === 'ssh' ? instanceScope.timeout(() => {
+                if (!instance.disposed && !instance.protocolReady && !instance.recoveryBlocked) recoverTerminalWorkspacePane(index);
+            }, 30000) : () => {};
             instanceScope.onDispose(()=>{if(socket.onclose)socket.onclose=null;});
             // ADB 启动时宿主 Shell 会依次回显 clear 和 adb shell 命令。
             // 状态栏已经提供连接反馈，终端画布等设备提示符就绪后再一次性显示，
             // 避免“加载文字 -> 清屏 -> 宿主输出 -> 再清屏”的闪烁。
             if(terminalMode!=='adb')term.writeln(`\x1b[33m⏳ 正在连接 ${user}@${address}...\x1b[0m`);
-            term.onData(input=>{if(!instance.startupFailed&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'terminal_input',input}));});
+            term.onData(input=>{if(!instance.startupFailed&&instance.protocolReady&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'terminal_input',input}));});
             let suppressPasteUntil=0;
-            const sendInput=input=>{if(instance.startupFailed||socket.readyState!==WebSocket.OPEN)return false;socket.send(JSON.stringify({type:'terminal_input',input}));return true;};
+            const sendInput=input=>{if(instance.startupFailed||!instance.protocolReady||socket.readyState!==WebSocket.OPEN)return false;socket.send(JSON.stringify({type:'terminal_input',input}));return true;};
             const pasteText=text=>sendInput(String(text||'').replace(/\r\n/g,'\n').replace(/\r/g,'\n'));
             const pasteClipboard=async()=>{try{if(navigator.clipboard?.readText)pasteText(await navigator.clipboard.readText());}catch(error){console.debug('[Terminal workspace] clipboard read failed',error);}finally{term.focus();}};
             term.attachCustomKeyEventHandler(event=>{if(event.type!=='keydown')return true;const key=event.key.length===1?event.key.toLowerCase():event.key,isCtrl=event.ctrlKey&&!event.altKey&&!event.metaKey;if(isCtrl&&key==='c'){if(term.hasSelection()){const text=term.getSelection();navigator.clipboard?.writeText(text);term.clearSelection();term.focus();}else sendInput('\x03');return false;}if(isCtrl&&key==='v'){suppressPasteUntil=Date.now()+500;pasteClipboard();return false;}if(isCtrl&&/^[a-z]$/.test(key)){sendInput(String.fromCharCode(key.charCodeAt(0)-96));return false;}return true;});
@@ -376,8 +380,8 @@
             el.addEventListener('paste',event=>{if(Date.now()<suppressPasteUntil){event.preventDefault();event.stopPropagation();return;}const text=event.clipboardData?.getData('text/plain');if(text){event.preventDefault();event.stopPropagation();pasteText(text);term.focus();}},true);
             el.addEventListener('contextmenu',event=>{if(navigator.clipboard?.readText){event.preventDefault();event.stopPropagation();pasteClipboard();}});
             socket.onopen=()=>{if(!instance.disposed)socket.send(JSON.stringify({type:'terminal_connect',mode:terminalMode,worker_id:workerId,...(terminalMode==='adb'?{serial_no:serialNo}:{})}));};
-            socket.onmessage=e=>{if(instance.disposed)return;try{const m=JSON.parse(e.data);if(m.type==='terminal_data')writeTerminalWorkspaceData(instance,m.data||'');else if(m.type==='terminal_connected'){if(terminalMode==='adb'){terminalWorkspaceStatus(index,'正在进入 ADB Shell…');clearTerminalWorkspaceStartupTimer(instance);if(!instance.shellReady)instance.startupTimer=instanceScope.timeout(()=>failTerminalWorkspaceStartup(instance,'ADB Shell 启动超时'),15000);}else{terminalWorkspaceStatus(index,`${user}@${address}`,true);}instanceScope.timeout(()=>resizeTerminalWorkspace(instance),0);}else if(m.type==='terminal_error'||m.type==='error'){clearTerminalWorkspaceStartupTimer(instance);const error=m.error||m.message||'连接失败';if(terminalMode==='adb'&&!m.elevation_required&&!m.credential_required){failTerminalWorkspaceStartup(instance,'ADB Shell 连接失败',error);return;}term.writeln(`\r\n\x1b[31m${error}\x1b[0m`);if(m.elevation_required){terminalWorkspaceStatus(index,'等待管理员认证');recoverTerminalElevation(instance,'重新连接主机终端',()=>refreshTerminalWorkspacePane(index));}else if(m.credential_required&&m.device_host&&typeof showDevicePasswordModal==='function'){terminalWorkspaceStatus(index,'等待 SSH 凭据');showDevicePasswordModal(m.device_host,'terminal',()=>refreshTerminalWorkspacePane(index));}else{terminalWorkspaceStatus(index,'连接失败');}}}catch(_){}};
-            socket.onclose=()=>{if(!instance.disposed){clearTerminalWorkspaceStartupTimer(instance);if(instance.startupFailed){terminalWorkspaceStatus(index,instance.startupFailureStatus||'ADB Shell 启动失败');return;}term.writeln('\r\n\x1b[31m⚠️ 连接已断开\x1b[0m');terminalWorkspaceStatus(index,'已断开');}};
+            socket.onmessage=e=>{if(instance.disposed)return;try{const m=JSON.parse(e.data);if(m.type==='terminal_data')writeTerminalWorkspaceData(instance,m.data||'');else if(m.type==='terminal_connected'){instance.protocolReady=true;cancelHandshake();if(terminalMode==='adb'){terminalWorkspaceStatus(index,'正在进入 ADB Shell…');clearTerminalWorkspaceStartupTimer(instance);if(!instance.shellReady)instance.startupTimer=instanceScope.timeout(()=>failTerminalWorkspaceStartup(instance,'ADB Shell 启动超时'),15000);}else{GmsHostWorkspace.cancelRecovery(terminalWorkspace,index);terminalWorkspaceStatus(index,`${user}@${address}`,true);}instanceScope.timeout(()=>resizeTerminalWorkspace(instance),0);}else if(m.type==='terminal_error'||m.type==='error'){clearTerminalWorkspaceStartupTimer(instance);cancelHandshake();instance.protocolReady=false;if(terminalMode==='ssh'&&m.retryable===true&&!m.elevation_required&&!m.credential_required){recoverTerminalWorkspacePane(index);return;}instance.recoveryBlocked=true;GmsHostWorkspace.cancelRecovery(terminalWorkspace,index);const error=m.error||m.message||'连接失败';if(terminalMode==='adb'&&!m.elevation_required&&!m.credential_required){failTerminalWorkspaceStartup(instance,'ADB Shell 连接失败',error);return;}term.writeln(`\r\n\x1b[31m${error}\x1b[0m`);if(m.elevation_required){terminalWorkspaceStatus(index,'等待管理员认证');if(!recovery)recoverTerminalElevation(instance,'重新连接主机终端',()=>refreshTerminalWorkspacePane(index));}else if(m.credential_required&&m.device_host&&typeof showDevicePasswordModal==='function'){terminalWorkspaceStatus(index,'等待 SSH 凭据');if(!recovery)showDevicePasswordModal(m.device_host,'terminal',()=>refreshTerminalWorkspacePane(index));}else{terminalWorkspaceStatus(index,'连接失败');}}}catch(_){}};
+            socket.onclose=event=>{if(!instance.disposed){cancelHandshake();instance.protocolReady=false;clearTerminalWorkspaceStartupTimer(instance);if(instance.startupFailed){terminalWorkspaceStatus(index,instance.startupFailureStatus||'ADB Shell 启动失败');return;}term.writeln('\r\n\x1b[31m⚠️ 连接已断开\x1b[0m');if(instance.recoveryBlocked)return;terminalWorkspaceStatus(index,event.code===4401?'登录状态已失效':event.code===4403?'等待管理员认证':'已断开');if(terminalMode==='ssh'&&!instance.recoveryBlocked&&window.gmsSocketCanReconnect(event.code))recoverTerminalWorkspacePane(index);else GmsHostWorkspace.cancelRecovery(terminalWorkspace,index);}};
             socket.onerror=()=>{if(!instance.disposed)terminalWorkspaceStatus(index,instance.startupFailed?(instance.startupFailureStatus||'ADB Shell 启动失败'):'连接错误');};instance.resizeObserver=instanceScope.resizeObserver(()=>resizeTerminalWorkspace(instance),body);
         }
         function clearTerminalWorkspaceStartupTimer(instance){
@@ -460,13 +464,19 @@
             }
             renderTerminalWorkspace(i);
         }
-        function refreshTerminalWorkspacePane(i){
+        function recoverTerminalWorkspacePane(i) {
+            terminalWorkspaceStatus(i, '等待服务恢复…');
+            GmsHostWorkspace.recover(terminalWorkspace, i, 'terminal',
+                recovery => refreshTerminalWorkspacePane(i, recovery),
+                status => terminalWorkspaceStatus(i, status === 401 ? '登录状态已失效' : status === 403 ? '等待管理员认证' : '连接失败'));
+        }
+        async function refreshTerminalWorkspacePane(i, recovery=null){
             const pane=terminalWorkspace.panes[i],body=document.getElementById(`terminal-workspace-body-${i}`);if(!pane||!body)return;
-            disposeTerminalWorkspaceInstance(i);
+            disposeTerminalWorkspaceInstance(i, Boolean(recovery?.signal));
             const paneGeneration=terminalWorkspace.paneGenerations.get(i);
             body.replaceChildren();
             terminalWorkspaceStatus(i,'正在刷新…');
-            mountTerminalWorkspacePane(i,pane,terminalWorkspace.generation,paneGeneration);
+            await mountTerminalWorkspacePane(i,pane,terminalWorkspace.generation,paneGeneration,recovery);
         }
         function restoreHostTerminalWorkspacePane(i){
             const pane=terminalWorkspace.panes[i];if(!pane||pane.mode!=='adb')return;

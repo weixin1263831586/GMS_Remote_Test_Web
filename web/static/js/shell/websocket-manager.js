@@ -2,6 +2,7 @@
 // 会话失效（401/4401）或服务端不可达时按指数退避重连：固定 5 秒重试
 // 会让未登录的后台标签页无限空转，持续消耗本机连接资源。
 let wsReconnectAttempts = 0;
+let wsIdentityPending = false;
 
 // RKDevTool 将 "Download Image... (N%)" 当作普通 stdout 逐行发送。
 // 这是高频进度事件，不应污染日志；复用上传区域的进度条以呈现烧写进度。
@@ -58,7 +59,7 @@ function scheduleWebSocketReconnect() {
 }
 
 function initWebSocket() {
-    if (!window.gmsSocketSessionActive()) return;
+    if (!window.gmsSocketSessionActive() || wsIdentityPending) return;
     if (state.websocket && (
         state.websocket.readyState === WebSocket.OPEN
         || state.websocket.readyState === WebSocket.CONNECTING
@@ -71,7 +72,9 @@ function initWebSocket() {
     }
 
     // 获取客户端ID（后台链路：401 不弹登录层，尊重用户手动关闭）
-    apiCall('/api/users/current', 'GET', null, {background: true}).then(data => {
+    wsIdentityPending = true;
+    apiCall('/api/users/current', 'GET', null, {background: true, silentToast: true, timeoutMs: 10000}).then(data => {
+        if (!window.gmsSocketSessionActive()) return;
         const clientId = data.client_id || 'unknown';
         state.clientId = clientId;
         state.clientDisplayId = data.display_client_id || clientId;
@@ -91,6 +94,7 @@ function initWebSocket() {
             wsReconnectAttempts = 0;
             debugLog('[WebSocket] Connected');
             updateConnectionStatus(true);
+            window.dispatchEvent(new Event('gms:service-ready'));
             // 显示可读的 username@ip，而非平台用户安全边界（裸 ID）。
             const displayId = data.display_client_id || clientId;
             addLogEntry(`WebSocket已连接 (${displayId})`, 'success');
@@ -352,8 +356,8 @@ function initWebSocket() {
     }).catch(error => {
         console.error('[WebSocket] Failed to get client ID:', error);
         // 获取身份失败（如会话失效 401）同样走退避重连，登录成功后会整页刷新。
-        scheduleWebSocketReconnect();
-    });
+        if (error?.status !== 401 && error?.status !== 403 && error?.name !== 'AbortError') scheduleWebSocketReconnect();
+    }).finally(() => { wsIdentityPending = false; });
 }
 
 // ==================== Server Event Handler ====================

@@ -61,7 +61,13 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
         page = self.new_page()
         try:
             self.goto_shell(page)
-            page.evaluate("""() => {
+            fixture = self.base_url + "/novnc-connected-fixture"
+            page.route(fixture, lambda route: route.fulfill(content_type="text/html", body="""
+                <!doctype html><script>
+                parent.postMessage({type:'gms-novnc-state',state:'connected'}, location.origin);
+                </script>
+            """))
+            page.evaluate("""fixture => {
                 currentPage = 'reports';
                 disposeAllHostWorkspaceInstances();
                 document.getElementById('host-workspace-grid').replaceChildren();
@@ -83,11 +89,11 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                     if (host.id === 'b') return new Promise(resolve => {
                         pendingDesktopGrants.b = resolve;
                     });
-                    return Promise.resolve('about:blank');
+                    return Promise.resolve(fixture);
                 };
                 currentPage = 'desktop';
                 renderHostWorkspace();
-            }""")
+            }""", fixture)
             page.wait_for_function("hostWorkspace.instances.get(0)?.frame?.contentWindow && "
                                    "document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
             page.evaluate("""() => {
@@ -98,13 +104,13 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
                 setHostWorkspaceLayout('horizontal');
             }""")
             page.wait_for_function("typeof pendingDesktopGrants.b === 'function'")
-            page.evaluate("""() => {
+            page.evaluate("""fixture => {
                 setHostWorkspaceLayout('vertical');
                 maximizeHostWorkspacePane(0);
                 maximizeHostWorkspacePane(0);
                 setHostWorkspaceLayout('quad');
-                pendingDesktopGrants.b('about:blank');
-            }""")
+                pendingDesktopGrants.b(fixture);
+            }""", fixture)
             page.wait_for_function("hostWorkspace.instances.size === 4 && "
                                    "document.querySelectorAll('#host-workspace-grid .is-connected').length === 4")
             self.assertTrue(page.evaluate("""() =>
@@ -127,6 +133,72 @@ window.reconnectInhibited = () => UI.inhibitReconnect;
             self.assertEqual(page.evaluate("hostWorkspace.instances.size"), 0)
             self.assertEqual(page.evaluate("desktopDisposals.slice().sort()"), ['a', 'b', 'c', 'd'])
             self.assertEqual(page.evaluate("hostWorkspace.panes[0].type"), 'empty')
+        finally:
+            page.close()
+
+    def test_desktop_transport_failure_reissues_grant_without_shell_reload(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            fixture = self.base_url + "/novnc-recovery-fixture"
+            page.route(fixture + "*", lambda route: route.fulfill(content_type="text/html", body="""
+                <!doctype html><script>
+                window.report = state => parent.postMessage({type:'gms-novnc-state',state}, location.origin);
+                </script>
+            """))
+            page.evaluate("""fixture => {
+                currentPage = 'reports';
+                disposeAllHostWorkspaceInstances();
+                document.getElementById('host-workspace-grid').replaceChildren();
+                desktopHosts = [{id:'a', worker_id:'a', name:'a'}];
+                currentHost = desktopHosts[0];
+                hostWorkspaceClusterEnabled = true;
+                hostWorkspace.layout = 'single';
+                hostWorkspace.maximized = null;
+                hostWorkspace.panes = [{type:'desktop', hostId:'a'}];
+                window.grants = 0;
+                window.authProbes = 0;
+                window.serverAvailable = false;
+                ensureTerminalElevation = async () => true;
+                resolveWorkspaceVncUrl = async () => fixture + '?grant=' + (++grants);
+                const originalApi = apiCall;
+                apiCall = async (url, ...args) => {
+                    if (url !== '/api/auth/status') return originalApi(url, ...args);
+                    authProbes++;
+                    if (!serverAvailable) throw Object.assign(new TypeError('offline'), {network:true});
+                    return {authenticated:true,elevated:true};
+                };
+                currentPage = 'desktop';
+                renderHostWorkspace();
+            }""", fixture)
+            page.wait_for_function("typeof hostWorkspace.instances.get(0)?.frame.contentWindow.report === 'function'")
+            self.assertFalse(page.evaluate("document.getElementById('host-workspace-status-0').classList.contains('is-connected')"))
+            page.evaluate("hostWorkspace.instances.get(0).frame.contentWindow.report('connected')")
+            page.wait_for_function("document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
+            page.evaluate("""() => {
+                window.oldFrame = hostWorkspace.instances.get(0).frame;
+                oldFrame.contentWindow.report('disconnected');
+            }""")
+            page.wait_for_function("authProbes > 0")
+            self.assertEqual(page.evaluate("grants"), 1)
+            self.assertFalse(page.evaluate("document.getElementById('host-workspace-status-0').classList.contains('is-connected')"))
+            page.evaluate("""() => {
+                serverAvailable = true;
+                window.dispatchEvent(new Event('gms:service-ready'));
+                window.dispatchEvent(new Event('gms:service-ready'));
+            }""")
+            page.wait_for_function("grants === 2 && hostWorkspace.instances.get(0)?.frame !== oldFrame && typeof hostWorkspace.instances.get(0)?.frame.contentWindow.report === 'function'")
+            page.evaluate("hostWorkspace.instances.get(0).frame.contentWindow.report('connected')")
+            page.wait_for_function("document.getElementById('host-workspace-status-0').classList.contains('is-connected')")
+            self.assertEqual(page.evaluate("grants"), 2)
+            page.evaluate("""() => {
+                hostWorkspace.instances.get(0).frame.contentWindow.report('disconnected');
+            }""")
+            page.wait_for_function("hostWorkspace.recoveries?.has(0)")
+            page.evaluate("closeHostWorkspacePane(0)")
+            page.evaluate("window.dispatchEvent(new Event('gms:service-ready'))")
+            self.assertFalse(page.evaluate("hostWorkspace.recoveries?.has(0)"))
+            self.assertEqual(page.evaluate("grants"), 2)
         finally:
             page.close()
 

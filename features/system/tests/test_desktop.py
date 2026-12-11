@@ -62,9 +62,9 @@ class DesktopProxyTests(unittest.TestCase):
             b"if (!this._isAvailable) return false;",
         )
 
-        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", entry)
-        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", ui)
-        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", rfb)
+        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v5", entry)
+        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v5", ui)
+        self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v5", rfb)
         self.assertIn(b'keyboard.js?gms_asset=', rfb)
         self.assertIn(b'util.js?gms_asset=', keyboard)
         self.assertIn(b'domkeytable.js?gms_asset=', keyboard_util)
@@ -74,7 +74,8 @@ class DesktopProxyTests(unittest.TestCase):
         ui = novnc_asset_override(
             "app/ui.js",
             b'import RFB from "../core/rfb.js";\n'
-            b'UI.rfb.addEventListener("connect", UI.connectFinished);',
+            b'UI.rfb.addEventListener("connect", UI.connectFinished);\n'
+            b'UI.rfb.addEventListener("disconnect", UI.disconnectFinished);',
         )
         rfb = novnc_asset_override(
             "core/rfb.js",
@@ -83,6 +84,9 @@ class DesktopProxyTests(unittest.TestCase):
         )
         self.assertIn(b"gms-novnc-visibility", ui)
         self.assertIn(b"__gmsDesktopVisible", ui)
+        self.assertIn(b'__gmsReportNovncState?.("connected")', ui)
+        self.assertIn(b'__gmsReportNovncState?.("disconnected")', ui)
+        self.assertIn(b"gms-novnc-state", ui)
         self.assertIn(b"window.frameElement && window.parent.location.origin", ui)
         self.assertIn(b"UI.updateBeforeUnload = clearLeaveGuard", ui)
         self.assertIn(b"window.removeEventListener('beforeunload', UI.handleBeforeUnload)", ui)
@@ -102,7 +106,7 @@ class DesktopProxyTests(unittest.TestCase):
                 found = _read_local_novnc_asset("vnc.html")
                 self.assertIsNotNone(found)
                 body, media_type = found
-                self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v4", body)
+                self.assertIn(b"gms_asset=20261211-embedded-lifecycle-v5", body)
                 self.assertIn("text/html", media_type)
                 self.assertIsNone(_read_local_novnc_asset("../secret.txt"))
 

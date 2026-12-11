@@ -51,7 +51,7 @@ def _vnc_action_response(result: dict) -> JSONResponse:
 # 短暂缓存 VNC 状态；启动和停止操作会立即使缓存失效。
 _vnc_status_cache = TTLCache(10.0, max_entries=1)
 _NOVNC_ZH_CN_LOCALE = Path(__file__).with_name("novnc_zh_cn.json")
-_NOVNC_ASSET_VERSION = "20261211-embedded-lifecycle-v4"
+_NOVNC_ASSET_VERSION = "20261211-embedded-lifecycle-v5"
 _NOVNC_HTTP_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 _NOVNC_MAX_BODY_BYTES = 8 * 1024 * 1024
 _NOVNC_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
@@ -114,6 +114,22 @@ _NOVNC_UI_VISIBILITY_BRIDGE = (
     b"    if (typeof UI.updateBeforeUnload === 'function') UI.updateBeforeUnload = clearLeaveGuard;\n"
     b"    clearLeaveGuard();\n"
     b"    let disposed = false;\n"
+    b"    let manualDisconnect = false;\n"
+    b"    const originalDisconnect = UI.disconnect;\n"
+    b"    if (typeof originalDisconnect === 'function') UI.disconnect = function (...args) {\n"
+    b"      manualDisconnect = true;\n"
+    b"      return originalDisconnect.apply(this, args);\n"
+    b"    };\n"
+    b"    window.__gmsReportNovncState = function (state) {\n"
+    b"      if (disposed) return;\n"
+    b"      if (state === 'connected') manualDisconnect = false;\n"
+    b"      if (state === 'disconnected') {\n"
+    b"        UI.inhibitReconnect = true;\n"
+    b"        clearTimeout(UI.reconnectCallback);\n"
+    b"        UI.reconnectCallback = null;\n"
+    b"      }\n"
+    b"      window.parent.postMessage({type: 'gms-novnc-state', state, manual: manualDisconnect}, window.location.origin);\n"
+    b"    };\n"
     b"    window.__gmsDisposeNovnc = function () {\n"
     b"      if (disposed) return;\n"
     b"      disposed = true;\n"
@@ -125,7 +141,7 @@ _NOVNC_UI_VISIBILITY_BRIDGE = (
     b"    };\n"
     b"  }\n"
     b"  window.addEventListener('message', function (event) {\n"
-    b"    if (event.origin !== window.location.origin) return;\n"
+    b"    if (event.origin !== window.location.origin || event.source !== window.parent) return;\n"
     b"    if (!event.data || event.data.type !== 'gms-novnc-visibility') return;\n"
     b"    window.__gmsDesktopVisible = Boolean(event.data.visible);\n"
     b"    if (UI.rfb && typeof UI.rfb._gmsSetVisible === 'function') {\n"
@@ -267,9 +283,16 @@ def novnc_asset_override(path: str, body: bytes) -> bytes:
             b'UI.rfb.addEventListener("connect", UI.connectFinished);',
             b'UI.rfb.addEventListener("connect", function (ev) { '
             b'UI.connectFinished(ev); '
+            b'window.__gmsReportNovncState?.("connected"); '
             b'if (window.__gmsDesktopVisible === false && UI.rfb && UI.rfb._gmsSetVisible) '
             b'{ UI.rfb._gmsSetVisible(false); } '
             b'});',
+            1,
+        )
+        body = body.replace(
+            b'UI.rfb.addEventListener("disconnect", UI.disconnectFinished);',
+            b'UI.rfb.addEventListener("disconnect", function (ev) { '
+            b'window.__gmsReportNovncState?.("disconnected"); UI.disconnectFinished(ev); });',
             1,
         )
         if b"UI" in body and b"gms-novnc-visibility" not in body:
@@ -371,6 +394,10 @@ NOVNC_UPSTREAM_HTTP = env_get("GMS_NOVNC_UPSTREAM", default_novnc_upstream_http(
 NOVNC_UPSTREAM_WS = NOVNC_UPSTREAM_HTTP.replace("http://", "ws://", 1).replace("https://", "wss://", 1)
 
 
+class _NovncWorkerUnavailable(ValueError):
+    """A registered Worker is temporarily unavailable."""
+
+
 def _cluster_novnc_upstream(worker_id: str) -> str:
 
     cluster = cluster_port.get_cluster_service()
@@ -378,7 +405,7 @@ def _cluster_novnc_upstream(worker_id: str) -> str:
     if not cluster.effective_enabled or not worker:
         raise ValueError("Worker 不存在或集群模式未启用")
     if worker.get("status") not in {"online", "busy", "draining"}:
-        raise ValueError("Worker 不在线")
+        raise _NovncWorkerUnavailable("Worker 不在线")
     address = str(worker.get("address") or worker.get("hostname") or "").strip()
     if not address:
         raise ValueError("Worker 缺少桌面地址")
@@ -617,6 +644,8 @@ async def create_novnc_access(
     payload = req or {}
     try:
         worker_id = _novnc_worker_scope(str(payload.get("worker_id") or ""))
+    except _NovncWorkerUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session_token = str(request.cookies.get(AUTH_COOKIE_NAME) or "")

@@ -10,11 +10,96 @@ function setHostWorkspaceSurfaceReady(pageName, ready) {
     });
 }
 
+// Shared pane recovery: one scope per target, across transport replacements.
+const hostPaneRecoveries = new Set();
+function cancelHostPaneRecovery(state, index) {
+    state.recoveries?.get(index)?.scope.dispose();
+}
+function scheduleHostPaneRecovery(entry, immediate = false) {
+    if (entry.scope.disposed || entry.running || !entry.pending || entry.page !== currentPage || document.hidden) return;
+    if (entry.timer && !immediate) return;
+    entry.timer?.();
+    const delay = immediate ? 0 : Math.min(1000 * 2 ** Math.min(entry.attempt, 6), 60000);
+    entry.timer = entry.scope.timeout(async () => {
+        entry.timer = null;
+        if (entry.scope.disposed || entry.page !== currentPage || document.hidden) return;
+        entry.running = true;
+        entry.pending = false;
+        entry.attempt++;
+        const controller = entry.scope.abortController();
+        entry.controller = controller;
+        const signal = controller.signal;
+        try {
+            const auth = await apiCall('/api/auth/status', 'GET', null, {background: true, silentToast: true, signal, timeoutMs: 10000});
+            if (signal.aborted) return;
+            if (!auth.authenticated || !auth.elevated) {
+                entry.blocked(!auth.authenticated ? 401 : 403);
+                entry.scope.dispose();
+                return;
+            }
+            await entry.reconnect({signal});
+        } catch (error) {
+            if (entry.scope.disposed) return;
+            if (signal.aborted || GmsHostWorkspace.retryable(error)) entry.pending = true;
+            else {
+                entry.blocked(error?.status || 0);
+                entry.scope.dispose();
+            }
+        } finally {
+            entry.running = false;
+            entry.controller = null;
+            controller.abort();
+            scheduleHostPaneRecovery(entry);
+        }
+    }, delay);
+}
+function syncHostPaneRecoveries(immediate = false) {
+    for (const entry of hostPaneRecoveries) {
+        if (entry.page !== currentPage || document.hidden) {
+            entry.timer?.();
+            entry.timer = null;
+            if (entry.running) {
+                entry.pending = true;
+                entry.controller?.abort();
+            }
+        } else {
+            scheduleHostPaneRecovery(entry, immediate);
+        }
+    }
+}
+window.GmsResources.listen(window, 'gms:service-ready', () => syncHostPaneRecoveries(true));
+window.GmsResources.listen(document, 'visibilitychange', () => syncHostPaneRecoveries(true));
+
 const GmsHostWorkspace = Object.freeze({
+    retryable(error) {
+        if ([401, 403].includes(error?.status) || error?.name === 'AbortError') return false;
+        return Boolean(error?.network || error?.name === 'TimeoutError' || error?.retryable
+            || [502, 503, 504].includes(error?.status) || window.GmsApi?.isTemporarilyUnavailable?.(error));
+    },
+    recover(state, index, page, reconnect, blocked) {
+        state.recoveries ||= new Map();
+        let entry = state.recoveries.get(index);
+        if (!entry) {
+            const scope = window.GmsResources.scope('host-recovery:' + page + ':' + index);
+            entry = {page, reconnect, blocked, scope, attempt: 0, pending: false, running: false, timer: null, controller: null};
+            state.recoveries.set(index, entry);
+            hostPaneRecoveries.add(entry);
+            scope.onDispose(() => {
+                if (state.recoveries.get(index) === entry) state.recoveries.delete(index);
+                hostPaneRecoveries.delete(entry);
+            });
+        }
+        entry.pending = true;
+        scheduleHostPaneRecovery(entry);
+    },
+    cancelRecovery: cancelHostPaneRecovery,
+    syncRecovery: syncHostPaneRecoveries,
     signature(state) {
         return JSON.stringify({layout: state.layout, panes: state.panes, maximized: state.maximized});
     },
-    invalidatePane(state, index) {
+    invalidatePane(state, index, preserveRecovery = false) {
+        if (!preserveRecovery) cancelHostPaneRecovery(state, index);
+        state.mountingPanes?.get(index)?.scope?.dispose();
         const generation = (state.paneGenerations.get(index) || 0) + 1;
         state.paneGenerations.set(index, generation);
         state.mountingPanes?.delete(index);

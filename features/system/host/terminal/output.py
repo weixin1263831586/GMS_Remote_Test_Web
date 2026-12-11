@@ -247,6 +247,7 @@ def start_terminal_output_pump(
         decoder = codecs.getincrementaldecoder("utf-8")(errors=encoding_errors)
         next_maintenance = time.monotonic() + maintenance_interval
         ended_by_backend = False
+        transport_lost = False
         first_payload_logged = False
 
         def send_payload(data: str) -> None:
@@ -287,6 +288,13 @@ def start_terminal_output_pump(
                         break
                     next_maintenance = time.monotonic() + maintenance_interval
 
+                ssh = session.get("ssh")
+                transport = ssh.get_transport() if notify_disconnect and ssh and hasattr(ssh, "get_transport") else None
+                if notify_disconnect and ssh and hasattr(ssh, "get_transport") and (
+                    transport is None or not transport.is_active()
+                ):
+                    ended_by_backend = transport_lost = True
+                    break
                 payload, eof = _read_available(session["channel"])
                 if payload:
                     # PTY reads may split a UTF-8 code point across batches.
@@ -304,7 +312,7 @@ def start_terminal_output_pump(
                                 decoded[:240],
                             )
                     send_payload(decoded)
-                if eof:
+                if eof or getattr(session["channel"], "closed", False) is True:
                     send_payload(decoder.decode(b"", final=True))
                     ended_by_backend = True
                     logger.info(
@@ -314,7 +322,7 @@ def start_terminal_output_pump(
                 if not payload:
                     time.sleep(TERMINAL_IDLE_SECONDS)
         except (OSError, TimeoutError, WebSocketDisconnect, ConnectionError, KeyError):
-            ended_by_backend = True
+            ended_by_backend = transport_lost = True
             logger.info(
                 "[TERMINAL] Output pump exit %s: transport error", session_id
             )
@@ -330,6 +338,7 @@ def start_terminal_output_pump(
                 try:
                     _submit_output(websocket, event_loop, {
                         "type": "terminal_error", "error": "连接已断开",
+                        "retryable": transport_lost,
                     })
                 except (WebSocketDisconnect, ConnectionError, KeyError):
                     pass
