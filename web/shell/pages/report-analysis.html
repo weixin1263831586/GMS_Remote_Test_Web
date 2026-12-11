@@ -30,13 +30,14 @@
                     <div class="analysis-status-text report-active-status">解析完成</div>
                     <div id="report-analysis-activity" class="analysis-status-text analysis-status-activity" role="status" aria-live="polite" aria-atomic="true" hidden>
                         <span id="report-analysis-activity-title" class="analysis-status-phase">正在准备报告分析</span>
-                        <span id="report-analysis-activity-detail" class="analysis-status-detail">请保持页面打开</span>
                         <span id="report-analysis-activity-time" class="analysis-status-time" aria-hidden="true">已等待 00:00</span>
+                        <span id="report-analysis-activity-detail" class="analysis-status-detail">请保持页面打开</span>
                     </div>
                 </div>
                 <div class="analysis-status-actions ui-action-group" role="group" aria-label="报告操作">
-                    <button type="button" class="btn-xs report-analysis-cancel" data-analysis-action="pending" data-click="resetReportAnalysis" title="停止等待；已经提交服务器的处理可能继续" data-busy-size="plain" hidden>取消等待</button>
-                    <button class="btn-xs ui-icon-button ui-icon-button--dense ui-workspace-control" type="button" data-analysis-action="completed" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/static/icons/ui.svg#mail"></use></svg></button>
+                    <button type="button" class="btn-xs" data-analysis-action="processing" data-busy-size="plain" disabled>分析中</button>
+                    <button type="button" class="btn-xs report-analysis-cancel" data-analysis-action="pending" data-click="resetReportAnalysis" title="停止等待；已经提交服务器的处理可能继续" data-busy-size="short" hidden>关闭</button>
+                    <button class="btn-xs ui-workspace-control" type="button" data-busy-size="plain" data-analysis-action="completed" data-click="sendReportAnalysisEmail" aria-label="发送邮件" title="发送报告分析邮件">发送邮件</button>
                     <button class="btn-xs ui-workspace-control" type="button" data-analysis-action="completed" data-busy-size="short" data-click="resetReportAnalysis" aria-label="关闭" title="清除当前报告">关闭</button>
                 </div>
             </div>
