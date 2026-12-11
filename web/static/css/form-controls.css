@@ -281,7 +281,7 @@ select:is(.entry-field,.combo-box):is([multiple],[size]:not([size="1"])),
     :where(#aoa-panel) :is(input[type="text"],input[type="number"],select,textarea),
     .suite-browser-filter, .suite-file-search, .apk-search-input,
     .entry-field, .combo-box, .drop-zone
-):not(:disabled,[aria-disabled="true"]):focus-visible { outline: 1px solid var(--primary-color); outline-offset: -1px; }
+):not(:disabled,[aria-disabled="true"]):not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible { outline: 1px solid var(--primary-color); outline-offset: -1px; }
 
 :is(
     :where(.modal-form-row,.ui-standalone-controls,.ui-dashboard,.ui-data-table-controls) :is(input:not(:where([type=checkbox],[type=radio],[type=file],[type=hidden],[type=range],[type=color],[type=button],[type=submit],[type=reset],[type=image])),select,textarea),

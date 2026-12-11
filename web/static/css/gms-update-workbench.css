@@ -25,8 +25,7 @@
   .mainline-toolbar .filters #q { flex:1 1 100%; width:100%; }
 }
 .table-detail-link { display:block; max-width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; background:transparent; color:inherit; border:0; height:auto; padding:0; cursor:pointer; }
-.table-detail-link:hover { text-decoration:underline; }
-.table-detail-link:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
+.table-detail-link:is(:hover,:focus-visible) { text-decoration:underline; }
 #critical-detail-copy[hidden] { display:none; }
 .critical-description { white-space: normal; overflow-wrap: anywhere; }
 .critical-description details .wrap { white-space: normal; overflow-wrap: anywhere; }
@@ -36,8 +35,7 @@
 .critical-matrix-table tbody tr:hover { background: var(--lighter-bg); }
 .critical-matrix-table .critical-exemptions { white-space: normal; overflow-wrap: anywhere; }
 .critical-text-button { background: transparent; color: inherit; border: 0; padding: 0; height: auto; text-align: inherit; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
-.critical-text-button:hover { text-decoration: underline; }
-.critical-text-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.critical-text-button:is(:hover,:focus-visible) { text-decoration: underline; }
 .critical-evidence-record { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--border); border-radius: 6px; margin: 4px 0; }
 #critical-detail-dialog { margin: 0; border: 0; max-width: none; max-height: none; }
 #critical-detail-dialog:not([open]) { display: none; }

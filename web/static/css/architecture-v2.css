@@ -52,7 +52,7 @@
   margin:0 12px 12px;border-color:var(--border-color);border-radius:10px;
   background:radial-gradient(ellipse 70% 65% at 48% 95%,color-mix(in srgb,var(--primary-color) 13%,transparent),transparent),var(--ui-arch-canvas-bg);
 }
-.architecture-v2 :is(.arch-v2-mini,.arch-v2-svg-frame) :focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
+.architecture-v2 :is(.arch-v2-mini,.arch-v2-svg-frame) :not(:where(button, [role="button"], input:is([type=button],[type=submit],[type=reset],[type=image]))):focus-visible{outline:2px solid var(--primary-light);outline-offset:2px}
 @media(max-width:1050px){
   .architecture-v2 .arch-v2-flow-bottom{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
