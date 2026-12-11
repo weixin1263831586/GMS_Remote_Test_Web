@@ -811,6 +811,55 @@ class RuntimeModalsTests(RuntimeUiHarness):
         finally:
             page.close()
 
+    def test_wifi_trigger_focus_ring_stays_inside_public_button_perimeter(self):
+        """Dialog focus restoration must not draw a second border over adjacent actions."""
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            trigger = page.locator('#page-test button[data-click="connectWifi"]')
+            previous = page.locator('#page-test button[data-click="factoryResetDevices"]')
+            for width, height in ((1792, 856), (1280, 720)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({'width': width, 'height': height})
+                    previous.focus()
+                    page.keyboard.press('Tab')
+                    expect(trigger).to_be_focused()
+                    before = trigger.evaluate("""button => {
+                        const rect = button.getBoundingClientRect();
+                        const css = getComputedStyle(button);
+                        return {width: rect.width, height: rect.height,
+                                outline: parseFloat(css.outlineWidth),
+                                offset: parseFloat(css.outlineOffset),
+                                visible: button.matches(':focus-visible')};
+                    }""")
+                    self.assertTrue(before['visible'], before)
+                    self.assertGreaterEqual(before['outline'], 2, before)
+                    self.assertLessEqual(before['offset'] + before['outline'], 0, before)
+                    # Use the actual trigger and shared dialog lifecycle, without
+                    # sending a Wi-Fi command to a device or requiring credentials.
+                    trigger.evaluate("""button => button.addEventListener('click', event => {
+                        event.preventDefault();
+                        event.stopImmediatePropagation();
+                        ModalManager.open('wifi-modal');
+                    }, {capture: true, once: true})""")
+                    page.keyboard.press('Enter')
+                    expect(page.locator('#wifi-modal')).to_be_visible()
+                    expect(page.locator('#wifi-ssid')).to_be_focused()
+                    page.keyboard.press('Escape')
+                    expect(page.locator('#wifi-modal')).to_be_hidden()
+                    expect(trigger).to_be_focused()
+                    after = trigger.evaluate("""button => {
+                        const rect = button.getBoundingClientRect();
+                        const css = getComputedStyle(button);
+                        return {width: rect.width, height: rect.height,
+                                outline: parseFloat(css.outlineWidth),
+                                offset: parseFloat(css.outlineOffset),
+                                visible: button.matches(':focus-visible')};
+                    }""")
+                    self.assertEqual(after, before)
+        finally:
+            page.close()
+
     def test_main_shell_modal_focus_skips_css_hidden_and_falls_back_to_content(self):
         """CSS 隐藏控件不参与初始焦点；纯说明弹框回退聚焦内容容器。
 

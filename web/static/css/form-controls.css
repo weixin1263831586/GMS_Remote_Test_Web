@@ -218,7 +218,14 @@ button:where(
     .page-stat-card, .worker-dot, .report-import-choice, .agent-token-scope-link,
     .tools-category-name, .btn-act, .modal-window-header-actions button,
     .ui-multi-select-trigger, select > button
-)):focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; }
+)):focus-visible {
+    /* Keep the keyboard focus indication inside the existing button perimeter.
+       Dense action groups must not acquire a second, overlapping outer border
+       when a dialog restores focus to its trigger. */
+    border-color: var(--primary-light);
+    outline: 2px solid var(--primary-light);
+    outline-offset: -2px;
+}
 @media (max-width: 560px) and (pointer: coarse) {
     button:where(
     .btn-xxs, .btn-xs, .btn-small, .btn-lg, .btn-primary, .btn-danger,
