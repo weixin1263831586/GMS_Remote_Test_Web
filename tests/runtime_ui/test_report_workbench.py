@@ -556,3 +556,86 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
             expect(page.locator("#report-active-name")).to_contain_text("passing.xml")
         finally:
             page.close()
+
+    def test_analysis_processing_and_completed_share_task_card_geometry(self):
+        page = self.new_page()
+        try:
+            self.goto_shell(page)
+            measure = """prefix => {
+                const root = document.getElementById('page-' + prefix + '-analysis');
+                const card = root.querySelector('.analysis-status-card');
+                const lane = root.querySelector('.analysis-intake');
+                const upload = lane.querySelector('.analysis-upload-surface');
+                const box = card.getBoundingClientRect();
+                const relative = selector => {
+                    const node = card.querySelector(selector);
+                    const r = node.getBoundingClientRect();
+                    return [r.left - box.left, r.top - box.top, r.width, r.height];
+                };
+                return {height: box.height, uploadHeight: upload.getBoundingClientRect().height,
+                    cardWidth: box.width,
+                    icon: relative('.analysis-status-main > .analysis-upload-symbol'),
+                    name: relative('.analysis-status-name'),
+                    track: relative('.analysis-status-track'),
+                    actions: relative('.analysis-status-actions'),
+                    overflow: document.documentElement.scrollWidth - innerWidth};
+            }"""
+            for width, height in ((1920, 1080), (1280, 720), (390, 844)):
+                with self.subTest(viewport=(width, height)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.evaluate("""() => {
+                        switchPage('apk-analysis', null);
+                        setApkUploadEmpty(false);
+                        $('apk-analysis-status').style.display = 'block';
+                        $('apk-file-name').textContent = 'sample.apk';
+                        $('apk-analysis-state').textContent = '正在反编译... (10%)';
+                        $('apk-analysis-progress-container').style.display = 'block';
+                        $('apk-analysis-progress-bar').style.width = '10%';
+                        $('apk-btn-analyze').style.display = 'inline-flex';
+                        $('apk-btn-analyze').disabled = true;
+                        $('apk-btn-download').style.display = 'none';
+                    }""")
+                    apk = page.evaluate(measure, "apk")
+                    page.evaluate("""() => {
+                        switchPage('report-analysis', null);
+                        window.reportGeometryToken = beginReportAnalysisActivity(
+                            '正在获取报告附件', '正在验证下载地址', 'sample.zip');
+                    }""")
+                    expect(page.locator("#report-active-file")).to_be_visible()
+                    expect(page.locator("#report-upload-zone .analysis-upload-row")).to_be_visible()
+                    expect(page.locator("#report-active-file .analysis-status-track--indeterminate")).to_be_visible()
+                    expect(page.locator("#report-active-file [data-click='sendReportAnalysisEmail']")).to_be_hidden()
+                    expect(page.locator("#report-active-file .report-analysis-cancel")).to_be_visible()
+                    report = page.evaluate(measure, "report")
+                    for key in ("height", "uploadHeight", "cardWidth"):
+                        self.assertAlmostEqual(apk[key], report[key], delta=1, msg=(key, apk, report))
+                    for key in ("icon", "track"):
+                        for x, y in zip(apk[key], report[key]):
+                            self.assertAlmostEqual(x, y, delta=1, msg=(key, apk, report))
+                    self.assertLessEqual(report["overflow"], 1, report)
+                    page.evaluate("""() => {
+                        setReportAnalysisActivityPhase(window.reportGeometryToken, '正在上传 60%', '实际传输', 60);
+                    }""")
+                    self.assertEqual(page.locator("#report-active-file .analysis-status-fill").evaluate(
+                        "el => el.style.width"), "60%")
+                    page.evaluate("""() => {
+                        displayReportAnalysis({report_name: 'sample.zip',
+                            summary: {total: 1, pass: 1, fail: 0, pass_rate: '100%'}, failures: []});
+                        finishReportAnalysisActivity(window.reportGeometryToken);
+                    }""")
+                    expect(page.locator("#report-analysis-result")).to_be_visible()
+                    expect(page.locator("#report-active-file [data-click='sendReportAnalysisEmail']")).to_be_visible()
+                    expect(page.locator("#report-active-file .report-analysis-cancel")).to_be_hidden()
+                    done = page.evaluate(measure, "report")
+                    for key in ("height", "uploadHeight", "cardWidth"):
+                        self.assertAlmostEqual(report[key], done[key], delta=1, msg=(key, report, done))
+                    for key in ("icon", "track"):
+                        for x, y in zip(report[key], done[key]):
+                            self.assertAlmostEqual(x, y, delta=1, msg=(key, report, done))
+                    self.assertEqual(page.locator("#report-active-file .analysis-status-fill").evaluate(
+                        "el => el.style.width"), "100%")
+                    page.evaluate("resetReportAnalysis()")
+                    expect(page.locator("#report-active-file")).to_be_hidden()
+                    expect(page.locator("#report-upload-zone.upload-empty")).to_be_visible()
+        finally:
+            page.close()
