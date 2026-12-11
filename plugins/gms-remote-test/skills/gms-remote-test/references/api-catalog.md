@@ -209,6 +209,9 @@ gms-rt-sdk-search --source SRC --revision REV --query SYMBOL --json --non-intera
 gms-rt-sdk-search --source SRC --revision REV --query SYMBOL \
   --repo-scope frameworks/base --path frameworks/base/core/java/Example.java --exact-path --json --non-interactive
 gms-rt-sdk-read --result-id RID --json --non-interactive
+#    For byte-exact Git evidence, continue at data.coverage.next_offset and
+#    pass the first page's blob_sha256 on subsequent reads.
+gms-rt-sdk-read RID --unit bytes --limit 65536 --json --non-interactive
 
 # 9. Search ALL historical issues (local archive + Redmine site search) for
 #    same/similar problems and reusable fixes before writing a new analysis

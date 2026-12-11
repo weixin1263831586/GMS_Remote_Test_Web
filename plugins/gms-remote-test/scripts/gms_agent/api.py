@@ -146,6 +146,20 @@ class FirmwareApi:
         )["data"]
 
 
+class SdkSourceApi:
+    def __init__(self, client: GmsClient):
+        self._client = client
+
+    def read(self, result_id: str, *, offset: int = 0, limit: int | None = None,
+             unit: str = "lines", expected_sha256: str = "") -> dict[str, Any]:
+        params = {"result_id": result_id, "offset": offset, "unit": unit}
+        if limit is not None:
+            params["limit"] = limit
+        if expected_sha256:
+            params["expected_sha256"] = expected_sha256
+        return self._client.request("GET", "/sdk/read", params=params)["data"]
+
+
 class AuthApi:
     def __init__(self, client: GmsClient):
         self._client = client

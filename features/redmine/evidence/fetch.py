@@ -112,6 +112,17 @@ class EvidenceFetcher:
         if not isinstance(issue, dict) or int(issue.get("id") or 0) != int(issue_id):
             raise EvidenceError("Redmine 响应缺少匹配的 issue.id", status_code=502)
 
+    async def snapshot_matches_source(self, snapshot: dict[str, Any], base_url: str) -> bool:
+        """Verify the retained snapshot against the current Redmine identity."""
+        source = (snapshot.get("manifest") or {}).get("redmine_source")
+        if source != hashlib.sha256(base_url.encode()).hexdigest():
+            return False
+        credentials = _evidence.load_owner_credentials(self.owner_id)
+        if not credentials.headers():
+            raise EvidenceAuthError("当前 owner 账号未配置 Redmine 凭据")
+        raw, _ = await self._fetch_issue_json(base_url, int(snapshot["issue_id"]), credentials)
+        return hashlib.sha256(raw).hexdigest() == snapshot.get("content_sha256")
+
     async def run(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         issue_id = int(snapshot["issue_id"])
         snapshot_id = str(snapshot["snapshot_id"])
@@ -174,6 +185,7 @@ class EvidenceFetcher:
             raise EvidenceError("Redmine 响应缺少匹配的 issue.id", status_code=502)
 
         manifest = self._build_manifest(issue_id, document, detected_type)
+        manifest["redmine_source"] = hashlib.sha256(base_url.encode()).hexdigest()
         journals = manifest["journals"]
         attachments = manifest["attachments"]
         if manifest.get("content_type_warning"):

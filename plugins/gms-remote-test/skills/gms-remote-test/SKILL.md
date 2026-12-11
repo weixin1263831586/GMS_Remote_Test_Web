@@ -13,7 +13,15 @@ hand-maintained package lives under `agent/gms-remote-test`; the
 
 For MCP operation, call `gms_rt_context` first. It performs a secret-free
 environment self-check and returns the CLI version, selected Controller,
-credential mode, health, devices, suites, and recovery hints. Then prefer
+credential mode, health, devices, suites, and recovery hints. Pass
+`minimal=true` when the task only needs a credential/Controller readiness
+signal (evidence-only work): it then queries just the auth and health
+endpoints and omits the inventory fields, so skipped work never fails the
+check. Use the full report before device, suite, or burn work.
+
+The CLI equivalent is `gms-rt-system-selfcheck --json --non-interactive`
+(add `--minimal` for the same opt-in scope) and works without any MCP
+server, which is the fallback on hosts that only run `gms-rt-*`. Then prefer
 typed tools for common workflows:
 
 - inventory: `gms_rt_devices`, `gms_rt_cluster_devices`

@@ -372,6 +372,37 @@ class CredentialLifecycleTests(unittest.TestCase):
         self.assertIn("residual=0", result.stdout)
         self.assertTrue(output.exists())
 
+    def test_attachment_download_only_publishes_complete_verified_body(self):
+        for curl_rc, digest, expected_status in ((18, "correct", 6), (0, "wrong", 7), (0, "correct", 0)):
+            with self.subTest(curl_rc=curl_rc, digest=digest):
+                output = self.root / f"attachment-{curl_rc}-{digest}.bin"
+                result = self.run_snippet(
+                    f'curl_rc={curl_rc}\nbad_digest={int(digest == "wrong")}\n'
+                    'curl() {\n'
+                    '  local body headers checksum\n'
+                    '  while [ "$#" -gt 0 ]; do\n'
+                    '    case "$1" in -D) shift; headers="$1" ;; -o) shift; body="$1" ;; esac\n'
+                    '    shift\n'
+                    '  done\n'
+                    '  printf "binary\\000content" > "$body"\n'
+                    '  if [ "$bad_digest" -eq 1 ]; then\n'
+                    '    checksum=$(printf "other" | sha256sum)\n'
+                    '  else\n'
+                    '    checksum=$(sha256sum < "$body")\n'
+                    '  fi\n'
+                    '  printf "HTTP/1.1 200 OK\\r\\nX-Evidence-SHA256: %s\\r\\n\\r\\n" "${checksum%% *}" > "$headers"\n'
+                    '  printf 200\n'
+                    '  return "$curl_rc"\n'
+                    '}\n'
+                    f'gms-rt-redmine-attachment-download artifact-1 "{output}" >/dev/null\n'
+                    'echo "request_rc=$?"'
+                )
+                self.assertIn(f"request_rc={expected_status}", result.stdout)
+                if expected_status == 0:
+                    self.assertEqual(output.read_bytes(), b"binary\x00content")
+                else:
+                    self.assertFalse(output.exists())
+
     def test_exec_mode_dispatch_preserves_stdin(self):
         script_text = SCRIPT.read_text(encoding="utf-8")
         patched = script_text.replace(

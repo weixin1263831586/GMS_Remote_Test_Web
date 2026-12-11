@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import logging
@@ -24,6 +25,37 @@ def sha256_stream(source: BinaryIO) -> str:
 def sha256_file(path: str | os.PathLike[str]) -> str:
     with open(path, "rb") as source:
         return sha256_stream(source)
+
+
+def evidence_byte_page(
+    source: BinaryIO, *, offset: int, limit: int, sha256: str | None,
+    source_complete: bool = True,
+) -> dict[str, Any]:
+    """Read a byte range from an authorized seekable file."""
+    source.seek(0, os.SEEK_END)
+    total = source.tell()
+    start = min(offset, total)
+    source.seek(start)
+    size = min(limit, total - start)
+    content = source.read(size)
+    if len(content) != size:
+        raise OSError("Evidence file changed while reading")
+    end = start + len(content)
+    next_offset = end if end < total or not source_complete else None
+    return {
+        "sha256": sha256,
+        "encoding": "base64",
+        "content": base64.b64encode(content).decode("ascii"),
+        "coverage": {
+            "unit": "bytes",
+            "start": start,
+            "end": end,
+            "total": total,
+            "source_complete": source_complete,
+            "response_complete": source_complete and start == 0 and end == total,
+            "next_offset": next_offset,
+        },
+    }
 
 
 def disk_metrics(path: os.PathLike[str]) -> dict[str, float | None]:

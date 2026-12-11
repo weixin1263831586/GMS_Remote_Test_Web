@@ -36,13 +36,13 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from typing import Any
+from typing import Any, BinaryIO
 
 from foundation.command_result import CommandResult
 
 # 与执行器共用同一截断标记（单一来源）；ssh_git 输出内出现该标记意味着
 # 远端输出超过执行器捕获上限，搜索结果必须如实上报 limited=True。
-from foundation.ssh_executor import _TRUNCATION_MARKER
+from foundation.ssh_executor import _TRUNCATION_MARKER, ssh_executor
 
 from .source_local_git import LocalGitProvider
 from .source_provider_contract import (
@@ -89,7 +89,7 @@ _SEARCH_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 )
 
 # 唯一放行的远端 git 子命令（只读）；其他子命令一律编程错误。
-_READONLY_GIT_SUBCOMMANDS = frozenset({"rev-parse", "log", "grep", "show"})
+_READONLY_GIT_SUBCOMMANDS = frozenset({"rev-parse", "log", "grep", "show", "cat-file"})
 
 # 多仓输出协议（固定标记，不来自用户输入）：
 #   @@GMS_SDK_REPO@@<repo>\t<commit>   —— 仓库切换头（commit 可为 HEAD 占位）
@@ -439,7 +439,7 @@ class SSHGitProvider(LocalGitProvider):
                 key, threading.BoundedSemaphore(SSH_GIT_SERVER_CONCURRENCY)
             )
 
-    def _run_remote(self, command: str, timeout: int) -> CommandResult:
+    def _run_remote(self, command: str, timeout: int, *, output: BinaryIO | None = None) -> CommandResult:
         """Execute via the shared host limiter, including SSH connection setup."""
         deadline = _SEARCH_DEADLINE.get()
         if deadline is not None:
@@ -457,6 +457,8 @@ class SSHGitProvider(LocalGitProvider):
             if timeout <= 0:
                 return CommandResult(code=-1, timed_out=True)
             with self._ssh.connection(self._connection_config()) as ssh:
+                if output is not None:
+                    return ssh_executor.run(ssh, command, timeout=timeout, stdout_sink=output.write)
                 return self._ssh.execute_command(ssh, command, timeout=timeout)
         except RuntimeError as exc:
             raise SourceProviderError(
@@ -1098,6 +1100,27 @@ class SSHGitProvider(LocalGitProvider):
 
     # ---------------------------------------------------------------- read
 
+    def _blob_location(self, path: str) -> tuple[str, str]:
+        if not self._multi:
+            return self.config.repo_root, path
+        repo_rel = self._owning_repo_rel(path)
+        if repo_rel is None or path == repo_rel:
+            raise SourceProviderError("SDK blob repository unavailable", status_code=404)
+        root = self.config.repo_root.rstrip("/")
+        repo = repo_rel if repo_rel.startswith("/") or not root else root + "/" + repo_rel
+        return repo, path[len(repo_rel) + 1:]
+
+    def _write_blob(self, commit: str, path: str, output: BinaryIO) -> None:
+        repo, rel_path = self._blob_location(path)
+        command = self._git_command("cat-file", "blob", f"{commit}:{rel_path}", repo=repo)
+        result = self._run_remote(command, SSH_GIT_DEFAULT_TIMEOUT_SECONDS, output=output)
+        if result.timed_out:
+            raise SourceProviderError("Remote SDK blob read timed out", status_code=504)
+        if result.code == -1 or not result.remote_exit_confirmed:
+            raise SourceProviderError("Remote SDK blob read did not complete", status_code=502)
+        if result.code != 0:
+            raise SourceProviderError("Git blob unavailable at the requested commit", status_code=404)
+
     def _blob(self, commit: str, path: str) -> bytes | None:
         """远端 ``git show <commit>:<path>``，返回 UTF-8 再编码的 blob 字节。"""
         try:
@@ -1110,17 +1133,8 @@ class SSHGitProvider(LocalGitProvider):
         if cached is not None:
             return cached
         if self._multi:
-            repo_rel = self._owning_repo_rel(safe_path)
-            if repo_rel is None:
-                return None
-            rel_path = safe_path[len(repo_rel) + 1:] if safe_path != repo_rel else ""
-            if not rel_path:
-                return None
-            root = self.config.repo_root.rstrip("/")
-            repo_abs = repo_rel if repo_rel.startswith("/") else (
-                root + "/" + repo_rel if root else repo_rel
-            )
             try:
+                repo_abs, rel_path = self._blob_location(safe_path)
                 stdout = self._run_command_checked(
                     self._git_command("show", f"{commit}:{rel_path}", repo=repo_abs),
                     "git show", SSH_GIT_DEFAULT_TIMEOUT_SECONDS, error_status=404,

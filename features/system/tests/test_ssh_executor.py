@@ -88,6 +88,22 @@ def test_run_drains_stdout_and_stderr_without_sequential_stream_reads():
     assert not result.timed_out
 
 
+def test_run_binary_sink_keeps_bytes_beyond_the_capture_limit():
+    chunks = [b"\x00\xff", "源码".encode(), b"\r\n"]
+    channel = _FakeChannel(stdout_chunks=chunks, stderr_chunks=[b"err"])
+    received = []
+    result = SSHExecutor(max_captured_stream_bytes=4).run(
+        _FakeSSH(channel), "fake", timeout=1, stdout_sink=received.append,
+    )
+
+    assert received == chunks
+    assert result.code == 0
+    assert result.remote_exit_confirmed
+    assert not result.truncated
+    assert result.stderr == "err"
+    assert channel.close_calls == 1
+
+
 def test_run_stream_keeps_tail_data_that_arrives_after_exit_status():
     async def run_case():
         channel = _FakeChannel(

@@ -312,14 +312,18 @@ class RunCliTests(unittest.TestCase):
         self.assertEqual(payload["exit_code"], 5)
         self.assertEqual(payload["ok"], False)
 
-    def test_run_cli_oversized_envelope_stays_valid_json(self):
-        """An envelope larger than MAX_OUTPUT_BYTES must still parse as
-        JSON after adapter trimming — the old head/tail text cut produced
-        invalid JSON with is_error=False (silently corrupted data)."""
+    def test_run_cli_preserves_large_multibyte_evidence_and_coverage(self):
+        block = "源码" * (mcp_server.MAX_OUTPUT_BYTES // 2)
+        evidence = {
+            "logs": f"{block}\r\ncritical middle event\r\n{block}",
+            "coverage": {"next_cursor": None, "response_complete": True},
+            "missing": [],
+        }
+
         def fake_run(argv, **kwargs):
             payload = json.dumps({
                 "ok": True, "exit_code": 0,
-                "data": {"logs": "x" * (mcp_server.MAX_OUTPUT_BYTES + 100)},
+                "data": evidence,
             })
             return subprocess.CompletedProcess(
                 argv, 0, stdout=payload, stderr="",
@@ -332,9 +336,7 @@ class RunCliTests(unittest.TestCase):
         finally:
             mcp_server.subprocess.run = original
         self.assertFalse(is_error)
-        payload = json.loads(text)  # must not raise
-        self.assertEqual(payload["ok"], True)
-        self.assertIn("truncated", payload["data"]["logs"])
+        self.assertEqual(json.loads(text), {"ok": True, "data": evidence})
 
     def test_run_cli_falls_back_to_text_for_non_envelope_output(self):
         self._write_stub("printf 'plain human output\\n'")
@@ -549,12 +551,11 @@ class TypedToolTests(unittest.TestCase):
 
     def test_run_tool_supports_timeout(self):
         captured = self._capture_run()
-        mcp_server._CATALOG_CACHE["commands"] = {
-            "gms-rt-devices-list": {"agent_safe_unattended": True}
+        catalog = {
+            "gms-rt-devices-list": {"agent_safe_unattended": True, "mode": "read_only"}
         }
-        _text, is_error = mcp_server.run_tool(
-            {"command": "devices-list", "timeout": 30}
-        )
+        with patch.object(mcp_server, "_load_catalog", return_value=catalog):
+            _text, is_error = mcp_server.run_tool({"command": "devices-list", "timeout": 30})
         self.assertFalse(is_error)
         self.assertEqual(captured["command"], "devices-list")
 
@@ -660,6 +661,8 @@ class TypedToolTests(unittest.TestCase):
         captured = self._capture_run()
         mcp_server.context_tool({})
         self.assertEqual(captured["command"], "gms-rt-system-selfcheck")
+        mcp_server.context_tool({"minimal": True})
+        self.assertEqual(captured["args"], ["--minimal"])
 
     def test_device_console_tool_builds_exact_cli_arguments(self):
         captured = self._capture_run()
@@ -842,20 +845,14 @@ class JsonRpcLoopTests(unittest.TestCase):
             "resource_intensive": False,
         }
         tool = {"name": "gms_rt_devices_reboot", "description": "x"}
-        with patch.object(
-            mcp_server, "_command_safety", return_value=catalog_descriptor
-        ):
-            decorated = mcp_server._decorate_tool(tool)
+        decorated = mcp_server._decorate_tool(tool, catalog_descriptor)
         annotations = decorated["annotations"]
         self.assertFalse(annotations["readOnlyHint"])
 
         # destructive 需要同时 external_side_effects + resource_intensive
         # （catalog 语义）；只 mutating 时 readOnlyHint=false 即可。
         destructive_descriptor = dict(catalog_descriptor, resource_intensive=True)
-        with patch.object(
-            mcp_server, "_command_safety", return_value=destructive_descriptor
-        ):
-            decorated = mcp_server._decorate_tool(tool)
+        decorated = mcp_server._decorate_tool(tool, destructive_descriptor)
         self.assertFalse(decorated["annotations"]["readOnlyHint"])
         self.assertTrue(decorated["annotations"]["destructiveHint"])
 
@@ -863,18 +860,25 @@ class JsonRpcLoopTests(unittest.TestCase):
         read_descriptor = dict(catalog_descriptor, mode="read_only",
                                requires_explicit_authorization=False,
                                external_side_effects=False)
-        with patch.object(
-            mcp_server, "_command_safety", return_value=read_descriptor
-        ):
-            decorated = mcp_server._decorate_tool(tool)
+        decorated = mcp_server._decorate_tool(tool, read_descriptor)
         self.assertTrue(decorated["annotations"]["readOnlyHint"])
 
-        # catalog 不可用（None）时回退到静态集合，不抛异常。
-        with patch.object(mcp_server, "_command_safety", return_value=None):
-            decorated = mcp_server._decorate_tool(
-                {"name": "gms_rt_jobs_cancel", "description": "x"}
-            )
+        decorated = mcp_server._decorate_tool({"name": "gms_rt_jobs_cancel", "description": "x"}, None)
         self.assertFalse(decorated["annotations"]["readOnlyHint"])
+
+    def test_registry_maps_nonmatching_tool_names_and_keeps_strict_typed_modes(self):
+        by_name = {tool["name"]: tool for tool in mcp_server.tools()}
+        self.assertIn("gms-rt-artifact-read", by_name["gms_rt_redmine_artifact_read"]["description"])
+        self.assertTrue(by_name["gms_rt_shell"]["annotations"]["readOnlyHint"])
+        self.assertTrue(by_name["gms_rt_logcat"]["annotations"]["readOnlyHint"])
+        self.assertFalse(by_name["gms_rt_shell_exec"]["annotations"]["readOnlyHint"])
+
+    def test_light_toolset_exposes_only_discovery_context_and_read_only_run(self):
+        with patch.dict(os.environ, {"GMS_MCP_TOOLSETS": "light"}):
+            names = {tool["name"] for tool in mcp_server.tools()}
+            self.assertEqual(names, {"gms_rt_commands", "gms_rt_describe", "gms_rt_context", "gms_rt_run"})
+            _, is_error = mcp_server.describe_tool({"command": "gms_rt_burn_firmware"})
+            self.assertTrue(is_error)
 
     def test_toolset_filter_rejects_non_allowlisted_call(self):
         with patch.dict(os.environ, {"GMS_MCP_TOOLSETS": "core"}):

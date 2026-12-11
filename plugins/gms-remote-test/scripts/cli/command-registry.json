@@ -65,7 +65,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_agent_enroll"
+    ]
   },
   {
     "name": "gms-rt-agent-enroll-code",
@@ -218,7 +221,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_apk_analyze"
+    ]
   },
   {
     "name": "gms-rt-apk-analyze-attachment",
@@ -235,7 +241,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": true,
-    "required_scope": "apk.analyze_own"
+    "required_scope": "apk.analyze_own",
+    "mcp_tools": [
+      "gms_rt_apk_analyze_attachment"
+    ]
   },
   {
     "name": "gms-rt-apk-deploy",
@@ -252,7 +261,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": true,
-    "required_scope": "devices.use_leased"
+    "required_scope": "devices.use_leased",
+    "mcp_tools": [
+      "gms_rt_apk_deploy"
+    ]
   },
   {
     "name": "gms-rt-apk-deployment-status",
@@ -269,7 +281,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "devices.read"
+    "required_scope": "devices.read",
+    "mcp_tools": [
+      "gms_rt_apk_deployment_status"
+    ]
   },
   {
     "name": "gms-rt-apk-download",
@@ -303,7 +318,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_apk_manifest"
+    ]
   },
   {
     "name": "gms-rt-apk-resolve",
@@ -320,7 +338,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_apk_resolve"
+    ]
   },
   {
     "name": "gms-rt-apk-search",
@@ -337,7 +358,11 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_apk_search",
+      "gms_rt_apk_source_search"
+    ]
   },
   {
     "name": "gms-rt-apk-source",
@@ -354,7 +379,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_apk_source"
+    ]
   },
   {
     "name": "gms-rt-apk-source-read",
@@ -371,7 +399,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_apk_source_read"
+    ]
   },
   {
     "name": "gms-rt-apk-status",
@@ -388,7 +419,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_apk_status"
+    ]
   },
   {
     "name": "gms-rt-approval-create",
@@ -405,7 +439,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_approval_create"
+    ]
   },
   {
     "name": "gms-rt-artifact-read",
@@ -422,7 +459,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "artifacts.read_own"
+    "required_scope": "artifacts.read_own",
+    "mcp_tools": [
+      "gms_rt_redmine_artifact_read"
+    ]
   },
   {
     "name": "gms-rt-artifact-search",
@@ -439,7 +479,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "artifacts.read_own"
+    "required_scope": "artifacts.read_own",
+    "mcp_tools": [
+      "gms_rt_redmine_artifact_search"
+    ]
   },
   {
     "name": "gms-rt-artifact-search-batch",
@@ -456,7 +499,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "artifacts.read_own"
+    "required_scope": "artifacts.read_own",
+    "mcp_tools": [
+      "gms_rt_redmine_artifact_search_batch"
+    ]
   },
   {
     "name": "gms-rt-audit-detail",
@@ -524,7 +570,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_auth_elevate"
+    ]
   },
   {
     "name": "gms-rt-auth-elevation-reset",
@@ -558,7 +607,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_auth_login"
+    ]
   },
   {
     "name": "gms-rt-auth-logout",
@@ -609,7 +661,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_auth_status"
+    ]
   },
   {
     "name": "gms-rt-burn-firmware",
@@ -626,7 +681,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_burn_firmware"
+    ]
   },
   {
     "name": "gms-rt-burn-gsi",
@@ -694,7 +752,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "devices.read"
+    "required_scope": "devices.read",
+    "mcp_tools": [
+      "gms_rt_cluster_devices"
+    ]
   },
   {
     "name": "gms-rt-cluster-resolve",
@@ -728,7 +789,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_cluster_workers"
+    ]
   },
   {
     "name": "gms-rt-config-read",
@@ -779,7 +843,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": "devices.use_leased"
+    "required_scope": "devices.use_leased",
+    "mcp_tools": [
+      "gms_rt_debug_action"
+    ]
   },
   {
     "name": "gms-rt-debug-session-request",
@@ -796,7 +863,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": "devices.use_leased"
+    "required_scope": "devices.use_leased",
+    "mcp_tools": [
+      "gms_rt_debug_session_request"
+    ]
   },
   {
     "name": "gms-rt-debug-session-revoke",
@@ -813,7 +883,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": "devices.use_leased"
+    "required_scope": "devices.use_leased",
+    "mcp_tools": [
+      "gms_rt_debug_session_revoke"
+    ]
   },
   {
     "name": "gms-rt-debug-session-status",
@@ -830,7 +903,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "devices.read"
+    "required_scope": "devices.read",
+    "mcp_tools": [
+      "gms_rt_debug_session_status"
+    ]
   },
   {
     "name": "gms-rt-desktop-validate",
@@ -966,7 +1042,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "devices.read"
+    "required_scope": "devices.read",
+    "mcp_tools": [
+      "gms_rt_device_console"
+    ]
   },
   {
     "name": "gms-rt-devices-db-query",
@@ -983,7 +1062,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": true,
-    "required_scope": "devices.database.read"
+    "required_scope": "devices.database.read",
+    "mcp_tools": [
+      "gms_rt_devices_db_query"
+    ]
   },
   {
     "name": "gms-rt-devices-diag",
@@ -1034,7 +1116,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_device_info"
+    ]
   },
   {
     "name": "gms-rt-devices-list",
@@ -1051,7 +1136,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "devices.read"
+    "required_scope": "devices.read",
+    "mcp_tools": [
+      "gms_rt_devices"
+    ]
   },
   {
     "name": "gms-rt-devices-logcat",
@@ -1068,7 +1156,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_logcat"
+    ]
   },
   {
     "name": "gms-rt-devices-packages",
@@ -1188,7 +1279,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_devices_screencap"
+    ]
   },
   {
     "name": "gms-rt-devices-shell",
@@ -1205,7 +1299,11 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_shell",
+      "gms_rt_shell_exec"
+    ]
   },
   {
     "name": "gms-rt-devices-snapshot",
@@ -1222,7 +1320,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_devices_snapshot"
+    ]
   },
   {
     "name": "gms-rt-devices-ui-dump",
@@ -1239,7 +1340,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_devices_ui_dump"
+    ]
   },
   {
     "name": "gms-rt-devices-user-locked",
@@ -1273,7 +1377,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_device_wait"
+    ]
   },
   {
     "name": "gms-rt-devices-wake",
@@ -1409,7 +1516,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": "tests.cancel"
+    "required_scope": "tests.cancel",
+    "mcp_tools": [
+      "gms_rt_jobs_cancel"
+    ]
   },
   {
     "name": "gms-rt-jobs-events",
@@ -1426,7 +1536,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "jobs.read"
+    "required_scope": "jobs.read",
+    "mcp_tools": [
+      "gms_rt_jobs_events"
+    ]
   },
   {
     "name": "gms-rt-jobs-follow",
@@ -1443,7 +1556,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "jobs.read"
+    "required_scope": "jobs.read",
+    "mcp_tools": [
+      "gms_rt_jobs_follow"
+    ]
   },
   {
     "name": "gms-rt-jobs-list",
@@ -1460,7 +1576,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "jobs.read"
+    "required_scope": "jobs.read",
+    "mcp_tools": [
+      "gms_rt_jobs_list"
+    ]
   },
   {
     "name": "gms-rt-jobs-status",
@@ -1477,7 +1596,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "jobs.read"
+    "required_scope": "jobs.read",
+    "mcp_tools": [
+      "gms_rt_jobs_status"
+    ]
   },
   {
     "name": "gms-rt-jobs-wait",
@@ -1494,7 +1616,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "jobs.read"
+    "required_scope": "jobs.read",
+    "mcp_tools": [
+      "gms_rt_jobs_wait"
+    ]
   },
   {
     "name": "gms-rt-knowledge-ask",
@@ -1580,7 +1705,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "knowledge.read"
+    "required_scope": "knowledge.read",
+    "mcp_tools": [
+      "gms_rt_knowledge_search"
+    ]
   },
   {
     "name": "gms-rt-knowledge-sources",
@@ -1666,7 +1794,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "artifacts.read_own"
+    "required_scope": "artifacts.read_own",
+    "mcp_tools": [
+      "gms_rt_redmine_artifact_failures"
+    ]
   },
   {
     "name": "gms-rt-redmine-artifact-image",
@@ -1683,7 +1814,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "redmine.read"
+    "required_scope": "redmine.read",
+    "mcp_tools": [
+      "gms_rt_redmine_image"
+    ]
   },
   {
     "name": "gms-rt-redmine-attachment-download",
@@ -1700,7 +1834,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": false,
-    "required_scope": "artifacts.read_own"
+    "required_scope": "artifacts.read_own",
+    "mcp_tools": [
+      "gms_rt_redmine_attachment_download"
+    ]
   },
   {
     "name": "gms-rt-redmine-attachments",
@@ -1717,7 +1854,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "artifacts.read_own"
+    "required_scope": "artifacts.read_own",
+    "mcp_tools": [
+      "gms_rt_redmine_attachments"
+    ]
   },
   {
     "name": "gms-rt-redmine-credentials-status",
@@ -1751,7 +1891,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "redmine.read"
+    "required_scope": "redmine.read",
+    "mcp_tools": [
+      "gms_rt_redmine_history_search"
+    ]
   },
   {
     "name": "gms-rt-redmine-issue-fetch",
@@ -1768,7 +1911,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": true,
-    "required_scope": "redmine.read"
+    "required_scope": "redmine.read",
+    "mcp_tools": [
+      "gms_rt_redmine_issue_fetch"
+    ]
   },
   {
     "name": "gms-rt-redmine-issue-show",
@@ -1785,7 +1931,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "redmine.read"
+    "required_scope": "redmine.read",
+    "mcp_tools": [
+      "gms_rt_redmine_issue"
+    ]
   },
   {
     "name": "gms-rt-redmine-journals",
@@ -1802,7 +1951,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "redmine.read"
+    "required_scope": "redmine.read",
+    "mcp_tools": [
+      "gms_rt_redmine_journals"
+    ]
   },
   {
     "name": "gms-rt-redmine-references",
@@ -1819,7 +1971,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "artifacts.read_own"
+    "required_scope": "artifacts.read_own",
+    "mcp_tools": [
+      "gms_rt_redmine_references"
+    ]
   },
   {
     "name": "gms-rt-redmine-triage",
@@ -1836,7 +1991,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "redmine.read"
+    "required_scope": "redmine.read",
+    "mcp_tools": [
+      "gms_rt_redmine_triage"
+    ]
   },
   {
     "name": "gms-rt-reports-analyze",
@@ -1938,12 +2096,15 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "reports.read"
+    "required_scope": "reports.read",
+    "mcp_tools": [
+      "gms_rt_reports_list"
+    ]
   },
   {
     "name": "gms-rt-sdk-read",
     "summary": "Read a commit-pinned SDK source window by signed result id (returns commit and blob sha256)",
-    "usage": "gms-rt-sdk-read SDK_RESULT_ID [--offset N] [--limit N]",
+    "usage": "gms-rt-sdk-read SDK_RESULT_ID [--offset N] [--limit N] [--unit lines|bytes] [--expected-sha256 SHA256]",
     "category": "sdk",
     "mode": "read_only",
     "requires_auth": true,
@@ -1955,7 +2116,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "sdk.read"
+    "required_scope": "sdk.read",
+    "mcp_tools": [
+      "gms_rt_sdk_read"
+    ]
   },
   {
     "name": "gms-rt-sdk-revision",
@@ -1989,7 +2153,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "sdk.read"
+    "required_scope": "sdk.read",
+    "mcp_tools": [
+      "gms_rt_sdk_search"
+    ]
   },
   {
     "name": "gms-rt-sdk-sources",
@@ -2006,7 +2173,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": "sdk.read"
+    "required_scope": "sdk.read",
+    "mcp_tools": [
+      "gms_rt_sdk_sources"
+    ]
   },
   {
     "name": "gms-rt-ssh-ping",
@@ -2212,7 +2382,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_describe"
+    ]
   },
   {
     "name": "gms-rt-system-commands",
@@ -2229,7 +2402,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_commands"
+    ]
   },
   {
     "name": "gms-rt-system-docs",
@@ -2302,7 +2478,7 @@
   {
     "name": "gms-rt-system-selfcheck",
     "summary": "One-shot read-only agent environment report (auth, health, devices, suites, hints)",
-    "usage": "gms-rt-system-selfcheck",
+    "usage": "gms-rt-system-selfcheck [--minimal]",
     "category": "system",
     "mode": "read_only",
     "requires_auth": false,
@@ -2314,7 +2490,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_context"
+    ]
   },
   {
     "name": "gms-rt-system-skills",
@@ -2484,7 +2663,10 @@
     "agent_safe_unattended": false,
     "external_side_effects": true,
     "resource_intensive": true,
-    "required_scope": "tests.execute"
+    "required_scope": "tests.execute",
+    "mcp_tools": [
+      "gms_rt_test_start"
+    ]
   },
   {
     "name": "gms-rt-test-suites",
@@ -2501,7 +2683,10 @@
     "agent_safe_unattended": true,
     "external_side_effects": false,
     "resource_intensive": false,
-    "required_scope": ""
+    "required_scope": "",
+    "mcp_tools": [
+      "gms_rt_test_suites_list"
+    ]
   },
   {
     "name": "gms-rt-test-suites-result",

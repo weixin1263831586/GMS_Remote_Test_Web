@@ -112,6 +112,8 @@ def authorize(
         issued_searches.add(path)
         return None
     if name == "gms_rt_sdk_read":
+        if arguments.get("unit", "lines") != "lines":
+            return "source repair permits the approved line read only"
         token = str(arguments.get("result_id") or "")
         path = signed_path(token)
         if path not in targets:

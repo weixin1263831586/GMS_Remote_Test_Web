@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
-from typing import Any
+import tempfile
+from typing import Any, BinaryIO
 
-from foundation.processes import run_checked_command
+from foundation.files import evidence_byte_page, sha256_stream
+from foundation.processes import run_checked_command, run_output_file
 
 from .source_git_search import grep_matches
 from .source_provider_contract import (
@@ -160,6 +162,42 @@ class LocalGitProvider:
         return blob
 
     # ---------------------------------------------------------------- read
+
+    def _write_blob(self, commit: str, path: str, output: BinaryIO) -> None:
+        argv = ["git", "-C", self.config.repo_root, "cat-file", "blob", f"{commit}:{path}"]
+        try:
+            completed = run_output_file(argv, output, timeout=GIT_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            raise SourceProviderError("SDK blob read timed out", status_code=504) from exc
+        except OSError as exc:
+            raise SourceProviderError("SDK blob could not be read", status_code=502) from exc
+        if completed.returncode != 0:
+            raise SourceProviderError("Git blob unavailable at the requested commit", status_code=404)
+
+    def read_bytes_signed(
+        self, result_id: str, *, offset: int, limit: int, expected_sha256: str = ""
+    ) -> dict[str, Any]:
+        decoded = self.decode_result_id(result_id)
+        path = _safe_repo_path(decoded["path"])
+        commit = decoded["commit"]
+        try:
+            with tempfile.TemporaryFile() as output:
+                self._write_blob(commit, path, output)
+                output.seek(0)
+                checksum = sha256_stream(output)
+                if expected_sha256 and checksum != expected_sha256:
+                    raise SourceProviderError("SDK blob checksum differs from the prior page", status_code=409)
+                page = evidence_byte_page(output, offset=offset, limit=limit, sha256=checksum)
+        except OSError as exc:
+            raise SourceProviderError("SDK evidence storage unavailable", status_code=503) from exc
+        return {
+            "source_id": self.config.source_id,
+            "commit": commit,
+            "reproducible": True,
+            "path": path,
+            "blob_sha256": checksum,
+            **page,
+        }
 
     def read_signed(
         self, result_id: str, *, offset: int = 0, limit: int = 400

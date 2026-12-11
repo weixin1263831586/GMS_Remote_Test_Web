@@ -231,6 +231,7 @@ from .api import (  # noqa: E402
     JobsApi,
     RedmineApi,
     ReportsApi,
+    SdkSourceApi,
     TestsApi,
 )
 
@@ -246,6 +247,7 @@ class GmsAgentSdk:
         self.reports = ReportsApi(self.client)
         self.apk = ApkApi(self.client)
         self.redmine = RedmineApi(self.client)
+        self.sdk = SdkSourceApi(self.client)
         self.firmware = FirmwareApi(self.client)
         self.auth = AuthApi(self.client)
 

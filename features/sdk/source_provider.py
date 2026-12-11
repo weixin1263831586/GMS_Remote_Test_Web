@@ -84,7 +84,8 @@ class SourceRegistry:
         return provider
 
     def read_signed(
-        self, result_id: str, *, offset: int = 0, limit: int = 400
+        self, result_id: str, *, offset: int = 0, limit: int = 400,
+        unit: str = "lines", expected_sha256: str = "",
     ) -> dict[str, Any]:
         """用自包含 result_id 读取；provider 由 result_id 载荷决定。"""
         # 先用一个临时 provider 解码载荷以拿到 source_id（所有 provider 共享
@@ -94,6 +95,12 @@ class SourceRegistry:
             raise SourceProviderError("SDK source 未配置", status_code=404)
         decoded = decode_signed_id(result_id, any_provider._secret)
         provider = self.get(str(decoded.get("source_id") or ""))
+        if unit == "bytes":
+            if not isinstance(provider, LocalGitProvider):
+                raise SourceProviderError("Byte-exact reads require a commit-pinned Git source", status_code=422)
+            return provider.read_bytes_signed(
+                result_id, offset=offset, limit=limit, expected_sha256=expected_sha256,
+            )
         return provider.read_signed(result_id, offset=offset, limit=limit)
 
 

@@ -16,10 +16,10 @@ tool boundary.
 
 | MCP tool | CLI equivalent |
 |---|---|
-| `gms_rt_context()` | `gms-rt-system-selfcheck` (call first) |
+| `gms_rt_context()` | `gms-rt-system-selfcheck` (call first; `minimal` = `--minimal`) |
 | `gms_rt_run(command, args)` | any agent-safe `gms-rt-*` command |
-| `gms_rt_commands(group?)` | `gms-rt-system-commands` (compact) |
-| `gms_rt_describe(command)` | `gms-rt-system-command-describe` |
+| `gms_rt_commands(group?, query?)` | `gms-rt-system-commands` (compact MCP discovery) |
+| `gms_rt_describe(command)` | `gms-rt-system-command-describe` for CLI risk and usage; a visible MCP name returns its typed schema |
 | `gms_rt_devices()` | `gms-rt-devices-list` |
 | `gms_rt_device_console(port_key?, tail?, date?, device?, worker_id?)` | `gms-rt-devices-console` |
 | `gms_rt_device_info(devices)` | `gms-rt-devices-info` |
@@ -46,11 +46,10 @@ tools/scripts/agent/dev.py doctor --client codex --json`. The shipped
 `gms-agent install --client auto` path supports all three clients. Restart
 the client or open a new session after changing its MCP registration.
 
-Set `GMS_MCP_TOOLSETS` in a registration env block to a comma-separated
-subset of `core,test,evidence,device_evidence,admin` when a client should
-receive a smaller schema catalog. Discovery/context/auth status stay visible;
-calls to omitted tools are rejected, not merely hidden. `device_evidence`
-exposes only read-only device diagnosis tools.
+Set `GMS_MCP_TOOLSETS=light` for a catalog with context, command discovery,
+description and the read-only runner. For a session that needs typed tools,
+select `core,test,evidence,device_evidence,admin` as needed in the registration
+environment. A call to a tool outside the selected sets is rejected.
 
 ## Recommended bootstrap (raw CLI)
 
@@ -58,7 +57,19 @@ exposes only read-only device diagnosis tools.
 gms-rt-system-capabilities --json
 gms-rt-system-commands --json
 gms-rt-auth-status --json --non-interactive
+gms-rt-system-selfcheck --json --non-interactive
 ```
+
+Bare `gms-rt-*` commands need no MCP server; on a CLI-only host they are the
+whole integration surface. `gms-rt-system-selfcheck` reports identity,
+credential mode, TLS trust, profile, server health, device/serial inventory,
+local suites and recovery hints. Its opt-in `--minimal` variant is the cheaper
+readiness check for evidence-only work: it queries only `/auth/status` and
+`/system/health`, omits `devices`, `serial_console` and `local_suites` from
+`data`, and neither hints about nor fails on the skipped inventory. Use the
+full report before device, suite, or burn work. Both variants keep the same
+exit codes — `3` authentication, `6` network/health, `7` other operation
+failure in full mode — and never print a token or cookie value.
 
 Authenticate outside the agent when practical. **Agents use an Agent
 Service Token, never a password**: mint a one-shot enrollment code in the

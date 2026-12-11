@@ -17,10 +17,8 @@ import mcp_server as server  # noqa: E402
 
 @pytest.fixture
 def runner(monkeypatch):
-    catalog = {
-        "gms-rt-reports-analyze": {"agent_safe_unattended": True},
-        "gms-rt-reports-delete": {"agent_safe_unattended": False, "mode": "mutating"},
-    }
+    entries = json.loads((RUNTIME / "cli" / "command-registry.json").read_text())
+    catalog = {entry["name"]: entry for entry in entries}
     monkeypatch.setattr(server, "_load_catalog", lambda *_, **__: catalog)
     run = Mock(return_value=('{"ok":true}', False))
     monkeypatch.setattr(server, "run_cli", run)
@@ -47,17 +45,17 @@ def test_mcp_tool_arguments_all_declare_a_type_for_clients():
 
 @pytest.mark.parametrize("encoded", [False, True])
 def test_real_jsonrpc_call_accepts_array_and_legacy_encoded_array(runner, encoded):
-    args = ["2026.10.13_17.21.15.621_7814", "filename with spaces.xml"]
+    args = ["task-1", "package/Source with spaces.java"]
     message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "gms_rt_run", "arguments": {
-            "command": "reports-analyze", "args": json.dumps(args) if encoded else args,
+            "command": "apk-source-read", "args": json.dumps(args) if encoded else args,
         },
     }}
     output = io.StringIO()
     with patch("sys.stdin", io.StringIO(json.dumps(message) + "\n")), patch("sys.stdout", output):
         server.main()
     assert json.loads(output.getvalue())["result"]["isError"] is False
-    runner.assert_called_once_with("reports-analyze", args, stdin_text=None, timeout=None)
+    runner.assert_called_once_with("apk-source-read", args, stdin_text=None, timeout=None)
 
 
 @pytest.mark.parametrize("args", [
@@ -65,7 +63,7 @@ def test_real_jsonrpc_call_accepts_array_and_legacy_encoded_array(runner, encode
     "null", "true", '"[\\"value\\"]"', ["value", 1], [["value"]], 1, {},
 ])
 def test_invalid_argument_shapes_never_execute(runner, args):
-    text, error = server.run_tool({"command": "reports-analyze", "args": args})
+    text, error = server.run_tool({"command": "apk-source-read", "args": args})
     assert error is True and "args must be an array of strings" in text
     assert '"args": [' in text
     runner.assert_not_called()
@@ -79,7 +77,7 @@ def test_invalid_argument_shapes_never_execute(runner, args):
 def test_legacy_decoding_cannot_bypass_transport_or_credential_fences(runner, encoded, flag, inline):
     args = [flag + "=value"] if inline else [flag, "value"]
     text, error = server.run_tool({
-        "command": "reports-analyze", "args": json.dumps(args) if encoded else args,
+        "command": "apk-source-read", "args": json.dumps(args) if encoded else args,
     })
     assert error is True and "cannot override" in text
     runner.assert_not_called()

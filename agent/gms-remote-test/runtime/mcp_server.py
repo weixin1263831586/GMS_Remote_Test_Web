@@ -119,7 +119,7 @@ def _follow_current_version() -> None:
 
 
 SERVER_NAME = "gms-remote-test"
-SERVER_VERSION = "0.22.105"
+SERVER_VERSION = "0.22.106"
 # Long enough for gms-rt-jobs-wait --max-wait and firmware uploads.
 DEFAULT_TIMEOUT_SECONDS = 6 * 60 * 60
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -215,7 +215,7 @@ _DENIED_COMMANDS = {
 # options at any position, so appending them is safe for every command.
 _INJECTED_FLAGS = ("--json", "--non-interactive")
 
-_CATALOG_CACHE: dict[str, Any] = {"loaded_at": 0.0, "commands": None}
+_CATALOG_CACHE: dict[str, Any] = {"loaded_at": 0.0, "commands": None, "registry_stamp": None}
 
 # ---------------------------------------------------------------------------
 # Phase 2: direct-HTTP fast path through the gms_agent SDK.
@@ -415,6 +415,14 @@ def _prune_empty(value: Any) -> Any:
 
 
 _DOCS_COMPACT_COMMANDS = ("gms-rt-system-docs",)
+_INVENTORY_COMMANDS = {
+    *_DOCS_COMPACT_COMMANDS,
+    "gms-rt-devices-list",
+    "gms-rt-cluster-devices",
+    "gms-rt-cluster-workers",
+    "gms-rt-jobs-list",
+    "gms-rt-reports-list",
+}
 
 
 def _compact_docs(data: Any) -> Any:
@@ -553,13 +561,13 @@ def _render_data_envelope(text: str, render: Any) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
-def _compact_envelope(text: str) -> str | None:
+def _compact_envelope(text: str, *, prune_empty: bool = True) -> str | None:
     """Compact a CLI JSON envelope for return as tool content.
 
     Returns None when the text is not a CLI envelope (caller falls back to
     the raw text). Drops the redundant command field and exit_code on
     success; keeps exit_code and diagnostics for errors and adds a short
-    next-action hint for known exit codes; prunes empty data fields.
+    next-action hint for known exit codes. Inventory views can omit empty fields.
     """
     try:
         payload = json.loads(text)
@@ -574,13 +582,10 @@ def _compact_envelope(text: str) -> str | None:
         hint = _EXIT_HINTS.get(exit_code)
         if hint:
             compact["hint"] = hint
-    for key in ("data", "output"):
-        value = payload.get(key)
-        if value not in (None, ""):
-            compact[key] = _prune_empty(value) if key == "data" else value
-            break
-    if payload.get("diagnostics"):
-        compact["diagnostics"] = payload["diagnostics"]
+    for key in ("code", "next_actions", "data", "output", "diagnostics"):
+        if key in payload:
+            value = payload[key]
+            compact[key] = _prune_empty(value) if key == "data" and prune_empty else value
     return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -603,12 +608,11 @@ def run_cli(
             True,
         )
     args_list = args if isinstance(args, list) else ([args] if args else [])
-    sdk_result = _sdk_fast_call(command, args_list)
+    normalized = normalize_command(command)
+    sdk_result = _sdk_fast_call(normalized, args_list)
     if sdk_result is not None:
-        text = _compact_envelope(sdk_result[0])
-        if text is None:
-            text = sdk_result[0]
-        return text, is_error_text(text)
+        output = sdk_result[0]
+        return _render_cli_result(normalized, output) or output, is_error_text(output)
     try:
         argv = build_argv(command, args)
     except ValueError as error:
@@ -648,65 +652,26 @@ def run_cli(
     except OSError as error:
         return f"failed to launch gms-rt CLI: {error}", True
 
-    # Parse the complete JSON envelope; bound raw text only when parsing fails.
-    raw_stdout = completed.stdout or ""
-    raw_stderr = completed.stderr or ""
-    parsed_envelope = None
-    try:
-        candidate = json.loads(raw_stdout)
-        if isinstance(candidate, dict) and "ok" in candidate:
-            parsed_envelope = candidate
-    except ValueError:
-        parsed_envelope = None
-    if parsed_envelope is not None:
-        # Trim oversized data/output STRING fields, not the envelope text:
-        # the returned value must stay valid JSON.
-        for key in ("output", "diagnostics"):
-            value = parsed_envelope.get(key)
-            if isinstance(value, str) and len(value) > MAX_OUTPUT_BYTES:
-                parsed_envelope[key] = (
-                    value[: MAX_OUTPUT_BYTES // 2]
-                    + "\n...[truncated by gms-remote-test MCP adapter]...\n"
-                    + value[-MAX_OUTPUT_BYTES // 2 :]
-                )
-        data = parsed_envelope.get("data")
-        if isinstance(data, dict):
-            for key, value in list(data.items()):
-                # base64 图片载荷(device screencap / evidence images)必须
-                # 原样保留:截断会产生无效 base64,下游解码直接损坏。
-                if key == "base64":
-                    continue
-                if isinstance(value, str) and len(value) > MAX_OUTPUT_BYTES:
-                    data[key] = (
-                        value[: MAX_OUTPUT_BYTES // 2]
-                        + "\n...[truncated by gms-remote-test MCP adapter]...\n"
-                        + value[-MAX_OUTPUT_BYTES // 2 :]
-                    )
-        stdout = json.dumps(parsed_envelope, ensure_ascii=False).strip()
-    else:
-        stdout = bounded_text(raw_stdout).strip()
-    stderr = bounded_text(raw_stderr).strip()
-    # The CLI emits exactly one JSON envelope on stdout in --json mode; use
-    # the compacted form when present, otherwise fall back to joined text.
-    normalized = normalize_command(command)
-    text = _compact_envelope(stdout)
-    if text is not None and not is_error_text(text):
-        # Size-sensitive payloads are rendered to compact forms instead of
-        # the full nested JSON scaffolding (docs: one line per endpoint;
-        # jobs: one line per job / trimmed single job).
-        if normalized in _DOCS_COMPACT_COMMANDS:
-            text = _render_data_envelope(text, _compact_docs)
-        elif normalized == "gms-rt-jobs-list":
-            text = _render_data_envelope(text, _compact_jobs_list)
-        elif normalized in ("gms-rt-jobs-status", "gms-rt-jobs-wait"):
-            text = _render_data_envelope(text, _compact_job_single)
-    else:
-        parts = [part for part in (stdout, stderr) if part]
+    stdout = completed.stdout or ""
+    text = _render_cli_result(normalized, stdout)
+    if text is None:
+        parts = [part for part in (stdout, completed.stderr) if part]
         text = "\n".join(parts) if parts else "{}"
-    # The CLI's exit code is authoritative; JSON envelopes with ok=false
-    # carry exit codes 2-7 and must surface as tool errors.
-    is_error = completed.returncode != 0
-    return text, is_error
+    return text, completed.returncode != 0 or is_error_text(text)
+
+
+def _render_cli_result(command: str, stdout: str) -> str | None:
+    """Render either transport's envelope without discarding evidence values."""
+    text = _compact_envelope(stdout, prune_empty=command in _INVENTORY_COMMANDS)
+    if text is None or is_error_text(text):
+        return text
+    if command in _DOCS_COMPACT_COMMANDS:
+        return _render_data_envelope(text, _compact_docs)
+    if command == "gms-rt-jobs-list":
+        return _render_data_envelope(text, _compact_jobs_list)
+    if command in ("gms-rt-jobs-status", "gms-rt-jobs-wait"):
+        return _render_data_envelope(text, _compact_job_single)
+    return text
 
 
 def is_error_text(text: str) -> bool:
@@ -725,18 +690,23 @@ def _render_docs_envelope(text: str) -> str:
 def _load_catalog(force: bool = False) -> dict[str, Any] | None:
     """Load and cache the CLI command/safety catalog (name -> descriptor).
 
-    Returns None when no catalog is available (fresh load failed and no
-    cached copy exists). Stale cache is preferred over nothing.
+    A failed refresh invalidates the previous dispatch metadata.
     """
     cache = _CATALOG_CACHE
     now = time.monotonic()
+    try:
+        stat = cli_script().with_name("cli").joinpath("command-registry.json").stat()
+        stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    except OSError:
+        stamp = None
     if (
         not force
         and cache["commands"]
+        and stamp == cache["registry_stamp"]
         and now - cache["loaded_at"] < SAFETY_CACHE_TTL_SECONDS
     ):
         return cache["commands"]
-    text, _is_error = run_cli("gms-rt-system-commands")
+    text, is_error = run_cli("gms-rt-system-commands")
     try:
         payload = json.loads(text)
         commands = payload["data"]["commands"]
@@ -745,12 +715,14 @@ def _load_catalog(force: bool = False) -> dict[str, Any] | None:
             for item in commands
             if isinstance(item, dict) and item.get("name")
         }
-        if not catalog:
-            raise ValueError("empty command catalog")
+        if is_error or payload.get("ok") is not True or not catalog or len(catalog) != len(commands):
+            raise ValueError("invalid command catalog")
     except (ValueError, KeyError, TypeError):
-        return cache["commands"] or None
+        cache["commands"] = None
+        return None
     cache["commands"] = catalog
     cache["loaded_at"] = now
+    cache["registry_stamp"] = stamp
     return catalog
 
 
@@ -758,24 +730,24 @@ def _suggest(command: str, catalog: dict[str, Any], limit: int = 3) -> list[str]
     return difflib.get_close_matches(command, catalog.keys(), n=limit, cutoff=0.5)
 
 
-def _command_safety(command: str) -> dict[str, Any] | None:
-    """Return the cached safety descriptor for one command, or None."""
-    catalog = _load_catalog()
-    if catalog is None:
-        return None
-    return catalog.get(normalize_command(command))
-
-
-def _catalog_lines(catalog: dict[str, Any], group: str | None = None) -> str:
+def _catalog_lines(
+    catalog: dict[str, Any], group: str | None = None, query: str | None = None
+) -> str:
     """Render the compact one-line-per-command inventory."""
-    wanted = (group or "").strip().lower()
+    wanted = (group or "").strip().casefold()
+    terms = (query or "").casefold().split()
     lines: list[str] = []
     counts: dict[str, int] = {}
     for name in sorted(catalog):
         descriptor = catalog[name]
-        if wanted and wanted not in name and wanted not in str(
-            descriptor.get("category", "")
-        ):
+        category = descriptor.get("category", "")
+        if wanted and wanted not in name and wanted not in category:
+            continue
+        searchable = " ".join(
+            [name, name.replace("-", " "), category, descriptor.get("summary", ""), descriptor.get("usage", ""),
+             *descriptor.get("mcp_tools", [])]
+        ).casefold()
+        if not all(term in searchable for term in terms):
             continue
         mode = str(descriptor.get("mode", "read_only"))
         counts[mode] = counts.get(mode, 0) + 1
@@ -799,8 +771,7 @@ def _catalog_lines(catalog: dict[str, Any], group: str | None = None) -> str:
         " | columns: name | mode | flags | usage"
         " | flags: elev=requires admin elevation,"
         " manual=not agent-safe unattended (typed tools or human CLI only)"
-        " | all commands except auth-*/system-* need a session;"
-        " get details with gms_rt_describe"
+        " | get authentication and argument details with gms_rt_describe"
     )
     return "\n".join([header, *lines]) if lines else header
 
@@ -817,6 +788,8 @@ def devices_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
 def context_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     """Return the compact, secret-free environment readiness report."""
 
+    if arguments.get("minimal") is True:
+        return run_cli("gms-rt-system-selfcheck", ["--minimal"])
     return run_cli("gms-rt-system-selfcheck")
 
 
@@ -1439,7 +1412,6 @@ def describe_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
     command = str(arguments.get("command") or "").strip()
     if not command:
         return "Missing required argument: command", True
-    normalized = normalize_command(command)
     catalog = _load_catalog()
     if catalog is None:
         return (
@@ -1447,6 +1419,15 @@ def describe_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             "bundled CLI (jq required) and GMS_REMOTE_TEST_SERVER settings",
             True,
         )
+    if command.startswith("gms_rt_"):
+        tool = next((item for item in tools() if item["name"] == command), None)
+        if tool is None:
+            return f"unknown tool: {command}", True
+        descriptor = _mcp_command_descriptors(catalog).get(command)
+        return json.dumps(
+            {"tool": tool, "command": descriptor}, ensure_ascii=False, separators=(",", ":")
+        ), False
+    normalized = normalize_command(command)
     descriptor = catalog.get(normalized)
     if descriptor is None:
         suggestions = ", ".join(_suggest(normalized, catalog)) or "none"
@@ -1466,7 +1447,7 @@ def commands_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             "(jq required) and GMS_REMOTE_TEST_SERVER settings",
             True,
         )
-    return _catalog_lines(catalog, group=arguments.get("group")), False
+    return _catalog_lines(catalog, group=arguments.get("group"), query=arguments.get("query")), False
 
 
 def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
@@ -1499,7 +1480,14 @@ def run_tool(arguments: dict[str, Any]) -> tuple[str, bool]:
             "Call gms_rt_commands to list commands.",
             True,
         )
-    if not descriptor.get("agent_safe_unattended"):
+    if (
+        descriptor.get("agent_safe_unattended") is not True
+        or descriptor.get("mode") != "read_only"
+        or any(descriptor.get(key) for key in (
+            "requires_explicit_authorization", "requires_elevation",
+            "human_session_required", "external_side_effects",
+        ))
+    ):
         guidance = (
             "Use the dedicated typed MCP tool with explicit confirmation, "
             "or run it manually via the gms-rt CLI."
@@ -1588,8 +1576,9 @@ def tools() -> list[dict[str, Any]]:
             "gms_rt_context",
             "gms_rt_commands",
             "gms_rt_describe",
-            "gms_rt_auth_status",
         }
+        if requested != {"light"}:
+            always.add("gms_rt_auth_status")
         all_tools = [
             tool
             for tool in all_tools
@@ -1603,10 +1592,12 @@ def tools() -> list[dict[str, Any]]:
         tool for tool in all_tools
         if mcp_repair_policy.tool_visible(tool["name"], policy)
     ]
-    return [_decorate_tool(tool) for tool in all_tools]
+    descriptors = _mcp_command_descriptors(_load_catalog() or {})
+    return [_decorate_tool(tool, descriptors.get(tool["name"])) for tool in all_tools]
 
 
 _TOOLSETS = {
+    "gms_rt_run": {"core", "light"},
     "gms_rt_apk_deploy": {"admin"},
     "gms_rt_apk_deployment_status": {"core", "admin"},
     "gms_rt_debug_session_request": {"admin"},
@@ -1679,58 +1670,39 @@ _TOOLSETS = {
 }
 
 
-def _decorate_tool(tool: dict[str, Any]) -> dict[str, Any]:
-    """Add MCP safety hints without changing existing input contracts.
-
-    Safety metadata comes from the CLI CommandSpec catalog
-    (gms-rt-system-commands → gms-rt-system-command-describe, the single
-    source of command metadata). The static sets below only
-    cover the small number of MCP tools with no CLI counterpart
-    (approval/enroll/password flows); anything bound to a gms-rt-*
-    command derives its hints from the catalog so a new command cannot
-    drift from its declared mode/agent-safety.
-    """
-
-    result = dict(tool)
-    name = str(result.get("name", ""))
-    suffix = name[len("gms_rt_"):] if name.startswith("gms_rt_") else name
-    cli_command = "gms-rt-" + suffix.replace("_", "-")
-    descriptor = _command_safety(cli_command)
-    mutating = name in {
-        "gms_rt_test_start",
-        "gms_rt_jobs_cancel",
-        "gms_rt_burn_firmware",
-        "gms_rt_shell_exec",
-        "gms_rt_agent_enroll",
-        "gms_rt_approval_create",
-        "gms_rt_auth_login",
-        "gms_rt_auth_elevate",
-        "gms_rt_apk_analyze",
-        "gms_rt_apk_analyze_attachment",
-        "gms_rt_apk_deploy",
-        "gms_rt_debug_session_request",
-        "gms_rt_debug_session_revoke",
-        "gms_rt_debug_action",
+def _mcp_command_descriptors(catalog: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: descriptor
+        for descriptor in catalog.values()
+        for name in descriptor.get("mcp_tools", ())
     }
+
+
+def _decorate_tool(tool: dict[str, Any], descriptor: dict[str, Any] | None) -> dict[str, Any]:
+    """Describe the registered CLI command and any narrower typed policy."""
+    result = dict(tool)
+    name = result["name"]
+    read_only = name in {"gms_rt_run", "gms_rt_burn_status", "gms_rt_shell", "gms_rt_logcat"}
     destructive = name in {"gms_rt_burn_firmware", "gms_rt_shell_exec"}
     if descriptor is not None:
-        # Catalog-derived: mutating iff the CLI declares the command
-        # mutating or requiring explicit authorization/elevation.
-        mutating = mutating or bool(
-            descriptor.get("mode") == "mutating"
-            or descriptor.get("requires_explicit_authorization")
-            or descriptor.get("requires_elevation")
+        command = descriptor["name"]
+        if command not in result["description"]:
+            result["description"] += f" CLI equivalent: {command}."
+        read_only = read_only or (
+            descriptor.get("mode") == "read_only"
+            and not descriptor.get("requires_explicit_authorization")
+            and not descriptor.get("requires_elevation")
         )
-        destructive = destructive or (
+        destructive = destructive or (not read_only and
             descriptor.get("external_side_effects") is True
             and descriptor.get("resource_intensive") is True
         )
     result.setdefault(
         "annotations",
         {
-            "readOnlyHint": not mutating,
+            "readOnlyHint": read_only,
             "destructiveHint": destructive,
-            "idempotentHint": not mutating,
+            "idempotentHint": read_only,
             "openWorldHint": True,
         },
     )

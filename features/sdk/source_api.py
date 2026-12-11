@@ -16,6 +16,7 @@ Handler 全部为普通 ``def``：provider 内部是同步阻塞 I/O
 from __future__ import annotations
 
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
@@ -127,13 +128,18 @@ def sdk_read(
     request: Request,
     result_id: str = Query(..., min_length=8, max_length=2048),
     offset: int = Query(0, ge=0),
-    limit: int = Query(400, ge=1, le=4000),
+    limit: int | None = Query(None, ge=1, le=262144),
+    unit: Literal["lines", "bytes"] = Query("lines"),
+    expected_sha256: str = Query("", pattern=r"^(?:[0-9a-f]{64})?$"),
 ):
     """通过自包含 opaque result_id 分段读取；不接受自由 path/commit。"""
     require_agent_scope("sdk.read")(request)
+    page_limit = limit if limit is not None else (400 if unit == "lines" else 65536)
+    if unit == "lines" and (page_limit > 4000 or expected_sha256):
+        return ApiError.from_status("Line reads allow up to 4000 lines. Use unit=bytes to check SHA-256.", 422).to_response()
     try:
         result = source_registry().read_signed(
-            result_id, offset=offset, limit=limit
+            result_id, offset=offset, limit=page_limit, unit=unit, expected_sha256=expected_sha256,
         )
     except SourceProviderError as exc:
         return _error(exc)

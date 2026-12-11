@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 
@@ -112,6 +113,12 @@ def main() -> int:
 
     tool_names = {tool["name"] for tool in module.tools()}
     handler_names = set(module._TOOL_HANDLERS)
+    schema_names = {tool["name"] for tool in module._all_tools()}
+    # The generic dispatcher and detached operation polling are MCP-native.
+    native_tools = {"gms_rt_run", "gms_rt_burn_status"}
+    bindings = Counter(
+        name for item in catalog_commands.values() for name in item.get("mcp_tools", ())
+    )
     cli_references = set(
         re.findall(r"[\"'](gms-rt-[a-z0-9-]+)[\"']", MCP.read_text(encoding="utf-8"))
     )
@@ -120,7 +127,11 @@ def main() -> int:
         "documented_vs_implemented": documented ^ implemented,
         "catalog_vs_implemented": set(catalog_commands) ^ implemented,
         "tools_without_handlers": tool_names - handler_names,
-        "handlers_without_schema": handler_names - {tool["name"] for tool in module._all_tools()},
+        "handlers_without_schema": handler_names - schema_names,
+        "schema_handler_drift": schema_names ^ handler_names,
+        "mcp_cli_binding_drift": set(bindings) ^ (schema_names - native_tools),
+        "duplicate_mcp_cli_bindings": {name for name, count in bindings.items() if count != 1},
+        "sdk_fast_path_without_cli": set(module._SDK_CLI_ROUTES) - implemented,
         "unknown_cli_references": cli_references - implemented,
         "hyphenated_mcp_names": {name for name in tool_names if "-" in name},
     }
@@ -132,6 +143,9 @@ def main() -> int:
         "ok": not errors,
         "cli_commands": len(implemented),
         "service_token_tools": len(tool_names),
+        "all_mcp_tools": len(schema_names),
+        "mcp_cli_bindings": len(bindings),
+        "sdk_fast_path_bindings": len(module._SDK_CLI_ROUTES),
         "documented_commands": len(documented),
         "errors": errors,
     }

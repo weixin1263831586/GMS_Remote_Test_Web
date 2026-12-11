@@ -18,14 +18,18 @@ ALL_TOOLS: list[dict[str, Any]] = [
         {
             "name": "gms_rt_context",
             "description": (
-                "Run the secret-free GMS environment self-check. Call this first: "
-                "it reports CLI version, selected Controller, credential mode, "
-                "health, visible devices, local suites, and actionable hints. "
+                "Check the selected Controller, identity, health and credential mode. "
+                "Use minimal=true to skip device, console and local suite inventory. "
                 "CLI equivalent: gms-rt-system-selfcheck."
             ),
             "inputSchema": {
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "minimal": {
+                        "type": "boolean",
+                        "description": "Check authentication and Controller health only.",
+                    },
+                },
                 "additionalProperties": False,
             },
         },
@@ -81,7 +85,7 @@ ALL_TOOLS: list[dict[str, Any]] = [
             "name": "gms_rt_commands",
             "description": (
                 "Compact command inventory, one line per command: name | "
-                "mode | flags | usage. ~6x cheaper than the full catalog. "
+                "mode | flags | usage. "
                 "Filter with group (e.g. devices, jobs, burn). Use "
                 "gms_rt_describe for risk details of one command."
             ),
@@ -91,6 +95,10 @@ ALL_TOOLS: list[dict[str, Any]] = [
                     "group": {
                         "type": "string",
                         "description": "Category or name substring filter.",
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords matched against name, category, summary and usage.",
                     },
                     "refresh": {
                         "type": "boolean",
@@ -103,9 +111,8 @@ ALL_TOOLS: list[dict[str, Any]] = [
         {
             "name": "gms_rt_describe",
             "description": (
-                "Describe one gms-rt command: usage, risk mode, auth and "
-                "elevation requirements, agent-safety. Serves from the "
-                "cached catalog."
+                "Describe a CLI command's usage, risk and permissions, or a visible "
+                "gms_rt_ tool's input schema and bound CLI command."
             ),
             "inputSchema": {
                 "type": "object",
@@ -1711,7 +1718,9 @@ ALL_TOOLS: list[dict[str, Any]] = [
                 "self-contained opaque result_id from gms_rt_sdk_search. "
                 "source/path/commit are bound inside the token; the client "
                 "never passes free-form paths. Returns the resolved commit "
-                "and blob SHA-256 for traceable citations."
+                "and blob SHA-256 for traceable citations. Set unit=bytes for "
+                "byte-exact Git content in base64 and use coverage.next_offset "
+                "with expected_sha256 to continue the same blob."
             ),
             "inputSchema": {
                 "type": "object",
@@ -1721,8 +1730,13 @@ ALL_TOOLS: list[dict[str, Any]] = [
                         "minLength": 8,
                         "maxLength": 2048,
                     },
-                    "offset": {"type": "integer", "minimum": 0, "maximum": 10000000},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 4000},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {
+                        "type": "integer", "minimum": 1, "maximum": 262144,
+                        "description": "Up to 4000 lines or 262144 bytes.",
+                    },
+                    "unit": {"type": "string", "enum": ["lines", "bytes"]},
+                    "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                 },
                 "required": ["result_id"],
                 "additionalProperties": False,

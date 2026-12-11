@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from features.auth import principal_actor_id, require_agent_scope
 from features.redmine.evidence.fetch import EvidenceFetcher, start_evidence_fetch
@@ -142,31 +142,17 @@ async def create_evidence_snapshot(
     except EvidenceError as exc:
         return _error_response(exc)
 
-    store = owner_evidence_store(owner_id)
-    if not refresh:
-        # refresh=false 只允许复用短 TTL 内的 ready 快照；
-        # partial/failed 一律重新抓取。
-        existing = store.latest_snapshot_for_issue(numeric_id)
-        if (
-            existing
-            and str(existing.get("status")) == "ready"
-            and _snapshot_fresh(existing, EVIDENCE_CACHE_TTL_SECONDS)
-            and snapshot_completeness(existing)["derived_text"]
-        ):
-            return {
-                "success": True,
-                "data": _snapshot_payload(existing, cache_hit=True),
-            }
-
     # 快照 pre-flight：凭据/地址缺失时在建快照之前
     # 快速失败，不再留 failed 垃圾快照（evidence_fetch.run 内仍保留同一
     # 校验作为后台任务兜底）。
     try:
-        preflight_owner_fetch(owner_id)
+        base_url = preflight_owner_fetch(owner_id)
     except EvidenceError as exc:
         return _error_response(exc)
 
-    fetcher = EvidenceFetcher(owner_id, store=store, actor_id=principal_actor_id(request))
+    store = owner_evidence_store(owner_id)
+    actor_id = principal_actor_id(request)
+    fetcher = EvidenceFetcher(owner_id, store=store, actor_id=actor_id)
     if bool(body.get("dry_run", False)):
         try:
             await fetcher.probe_issue(numeric_id)
@@ -185,8 +171,23 @@ async def create_evidence_snapshot(
             },
         }
 
+    if not refresh:
+        existing = store.latest_snapshot_for_issue(numeric_id)
+        if (
+            existing
+            and str(existing.get("status")) == "ready"
+            and existing.get("download_policy") in DOWNLOAD_POLICIES[DOWNLOAD_POLICIES.index(download):]
+            and _snapshot_fresh(existing, EVIDENCE_CACHE_TTL_SECONDS)
+            and all(snapshot_completeness(existing).values())
+        ):
+            try:
+                if await fetcher.snapshot_matches_source(existing, base_url):
+                    return {"success": True, "data": _snapshot_payload(existing, cache_hit=True)}
+            except EvidenceError as exc:
+                return _error_response(exc)
+
     snapshot = fetcher.create_snapshot(numeric_id, download=download)
-    start_evidence_fetch(owner_id, snapshot, actor_id=principal_actor_id(request))
+    start_evidence_fetch(owner_id, snapshot, actor_id=actor_id)
     return JSONResponse(
         status_code=202,
         content={
@@ -509,9 +510,35 @@ def _artifact_file(owner_id: str, artifact_id: str, *, derived: bool = False) ->
     return artifact, path
 
 
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _recorded_sha256(artifact: dict[str, Any]) -> str:
+    """已记录的 SHA-256（小写十六进制），无记录或格式非法时返回空串。
+
+    只有真正落库的校验和才能充当强校验器；拿未记录/占位值构造 ETag
+    会让续传假装绑定了内容身份，因此一律降级为「无校验和」。
+    """
+    value = str(artifact.get("sha256") or "").strip()
+    return value.lower() if _SHA256_HEX_RE.fullmatch(value) else ""
+
+
 @router.get("/artifacts/{artifact_id}/download")
 @handle_api_errors
 async def download_evidence_artifact(artifact_id: str, request: Request):
+    """下载 artifact 原件，支持按字节范围续传（HTTP Range / If-Range）。
+
+    scope、owner 归属与文件定位都在解析 Range 之前完成：越权请求先失败，
+    不会借 206/416 暴露文件大小或存在性。Range 解析、206 分段、跨段
+    multipart 与 416 ``Content-Range: bytes */<size>`` 全部由 Starlette
+    ``FileResponse`` 实现，本路由只负责响应头。
+
+    ``ETag`` 复用已记录的 SHA-256（强校验器，引号包裹的小写十六进制），
+    续传因此绑定内容身份而非路径；``If-Range`` 不匹配时回落到整份响应。
+    ``X-Evidence-SHA256`` 保持回显已存校验和，未记录时为空串——没有
+    校验和就只保留 ``FileResponse`` 的 stat 校验器，不额外声明内容哈希，
+    避免让未核验的附件看起来已经校验过。已认证取证内容不进共享缓存。
+    """
     require = require_agent_scope("artifacts.read_own")
     require(request)
     try:
@@ -521,21 +548,18 @@ async def download_evidence_artifact(artifact_id: str, request: Request):
 
     from features.redmine.utils import attachment_content_disposition
 
-    def iterfile():
-        with open(path, "rb") as handle:
-            while True:
-                chunk = handle.read(256 * 1024)
-                if not chunk:
-                    break
-                yield chunk
-
-    return StreamingResponse(
-        iterfile(),
+    headers = {
+        "Content-Disposition": attachment_content_disposition(artifact.get("original_filename")),
+        "X-Evidence-SHA256": str(artifact.get("sha256") or ""),
+        "Cache-Control": "private, no-store",
+    }
+    recorded_sha256 = _recorded_sha256(artifact)
+    if recorded_sha256:
+        headers["ETag"] = f'"{recorded_sha256}"'
+    return FileResponse(
+        path,
         media_type=str(artifact.get("content_type") or "application/octet-stream"),
-        headers={
-            "Content-Disposition": attachment_content_disposition(artifact.get("original_filename")),
-            "X-Evidence-SHA256": str(artifact.get("sha256") or ""),
-        },
+        headers=headers,
     )
 
 

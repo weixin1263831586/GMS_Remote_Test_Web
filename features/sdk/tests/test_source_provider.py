@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -135,6 +137,39 @@ class LocalGitProviderTests(unittest.TestCase):
         read = self.registry.read_signed(match["result_id"], offset=0, limit=10)
         self.assertEqual(read["source_id"], "android-test")
         self.assertEqual(read["commit"], self.commit_v1)
+
+    def test_byte_pages_reconstruct_large_git_blob_and_check_revision_hash(self):
+        path = "large.log"
+        line = "完整日志\r\n".encode()
+        # Larger than both the legacy blob cap and one SSH executor capture.
+        original = line * (1024 * 1024) + b"\x00\xfffinal-without-newline"
+        (self.repo / path).write_bytes(original)
+        _run_git(self.repo, "add", path)
+        _run_git(self.repo, "commit", "-q", "-m", "large evidence")
+        commit = _run_git(self.repo, "rev-parse", "HEAD")
+        result_id = self.provider._make_result_id(path, commit)
+        checksum = hashlib.sha256(original).hexdigest()
+
+        chunks = []
+        offset = 0
+        while offset is not None:
+            page = self.registry.read_signed(
+                result_id, unit="bytes", offset=offset, limit=262144, expected_sha256=checksum,
+            )
+            coverage = page["coverage"]
+            assert page["blob_sha256"] == checksum
+            assert page["commit"] == commit
+            assert coverage["start"] == offset
+            assert coverage["total"] == len(original)
+            assert coverage["source_complete"]
+            assert not coverage["response_complete"]
+            chunks.append(base64.b64decode(page["content"], validate=True))
+            offset = coverage["next_offset"]
+        assert b"".join(chunks) == original
+
+        with self.assertRaises(SourceProviderError) as conflict:
+            self.registry.read_signed(result_id, unit="bytes", expected_sha256="0" * 64)
+        assert conflict.exception.status_code == 409
 
     def test_result_id_rejects_foreign_source(self):
         from features.sdk.source_provider import ProviderConfig, SourceRegistry

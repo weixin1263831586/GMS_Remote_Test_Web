@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from typing import Any
 
 
@@ -635,10 +636,29 @@ def sdk_read_tool(run_cli, arguments: dict[str, Any]) -> tuple[str, bool]:
         return "missing required field: result_id", True
     # 只传 result_id；source/path/commit 已绑定在 token 内。
     args: list[str] = [result_id]
+    unit = arguments.get("unit", "lines")
+    if unit not in ("lines", "bytes"):
+        return "unit must be lines or bytes", True
+    if unit == "bytes":
+        args.extend(["--unit", "bytes"])
+        if "expected_sha256" in arguments:
+            checksum = arguments["expected_sha256"]
+            if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum):
+                return "expected_sha256 must contain 64 lowercase hex digits", True
+            args.extend(["--expected-sha256", checksum])
+    elif "expected_sha256" in arguments:
+        return "expected_sha256 requires unit=bytes", True
     if arguments.get("offset") is not None:
-        args.extend(["--offset", str(_int_arg(arguments, "offset", 0, 0, 10_000_000))])
-    if arguments.get("limit"):
-        args.extend(["--limit", str(_int_arg(arguments, "limit", 400, 1, 4000))])
+        offset = arguments["offset"]
+        if type(offset) is not int or offset < 0:
+            return "offset must be a non-negative integer", True
+        args.extend(["--offset", str(offset)])
+    if arguments.get("limit") is not None:
+        limit = arguments["limit"]
+        maximum = 262144 if unit == "bytes" else 4000
+        if type(limit) is not int or not 1 <= limit <= maximum:
+            return f"limit must be an integer in [1, {maximum}]", True
+        args.extend(["--limit", str(limit)])
     return run_cli("gms-rt-sdk-read", args)
 
 

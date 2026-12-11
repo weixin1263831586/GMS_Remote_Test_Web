@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -566,6 +568,179 @@ class EvidenceApiTests(unittest.TestCase):
         self.assertEqual(response.content, b"AssertionError line one\nline two\n")
         self.assertEqual(response.headers.get("x-evidence-sha256"), "b" * 64)
 
+    # --------------------------------------------------- 断点续传（Range）
+
+    # 多字节字符 + 裸二进制字节 + 非法 UTF-8 序列：任何「按字符/文本」
+    # 复制的实现都会在这里失真，只有原始字节分段才能重组回原文件。
+    RESUME_PAYLOAD = (
+        b"\x89PNG\r\n\x1a\n\x00\x01\x02"
+        + "中文证据范围续传".encode()
+        + b"\xff\xfe\x00end\r\n"
+    )
+
+    def _install_download_artifact(self, *, sha256: str, payload: bytes) -> str:
+        """写一个原件 artifact（指定已记录校验和，可为空=未记录）。"""
+        from features.redmine.evidence.store import owner_evidence_store
+
+        store = owner_evidence_store("owner-a")
+        artifact = store.create_artifact(
+            snapshot_id=self.snapshot["snapshot_id"],
+            attachment_id=f"resume-{sha256[:8] or 'unknown'}",
+            filename="resume.bin",
+            original_filename="resume.bin",
+            content_type="application/octet-stream",
+            kind="binary",
+            declared_size=len(payload),
+        )
+        rel = (
+            f"648526/{self.snapshot['snapshot_id']}/attachments/"
+            f"{artifact['artifact_id']}/resume.bin"
+        )
+        target = store.resolve_internal(rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+        store.update_artifact(
+            artifact["artifact_id"],
+            status="ready",
+            size_bytes=len(payload),
+            sha256=sha256,
+            stored_path=rel,
+        )
+        return artifact["artifact_id"]
+
+    def test_download_byte_range_reconstructs_multibyte_binary_bytes(self):
+        """分段下载按原始字节重组：校验和、ETag 与版本绑定到内容身份。"""
+        payload = self.RESUME_PAYLOAD
+        digest = hashlib.sha256(payload).hexdigest()
+        artifact_id = self._install_download_artifact(sha256=digest, payload=payload)
+        url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
+        owner = {"x-test-owner": "owner-a"}
+
+        full = self.client.get(url, headers=owner)
+        self.assertEqual(full.status_code, 200)
+        self.assertEqual(full.content, payload)
+        self.assertEqual(full.headers.get("x-evidence-sha256"), digest)
+        self.assertEqual(full.headers.get("etag"), f'"{digest}"')
+        self.assertEqual(full.headers.get("accept-ranges"), "bytes")
+        self.assertEqual(full.headers.get("cache-control"), "private, no-store")
+
+        # 11 落在「中」的三字节 UTF-8 序列中间：只允许原始字节搬运。
+        cuts = [0, 11, 12, len(payload)]
+        parts: list[bytes] = []
+        for start, stop in itertools.pairwise(cuts):
+            response = self.client.get(
+                url,
+                headers={
+                    **owner,
+                    "Range": f"bytes={start}-{stop - 1}",
+                    "If-Range": f'"{digest}"',
+                },
+            )
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(response.content, payload[start:stop])
+            self.assertEqual(
+                response.headers.get("content-range"),
+                f"bytes {start}-{stop - 1}/{len(payload)}",
+            )
+            self.assertEqual(response.headers.get("etag"), f'"{digest}"')
+            self.assertEqual(response.headers.get("x-evidence-sha256"), digest)
+            self.assertEqual(response.headers.get("cache-control"), "private, no-store")
+            parts.append(response.content)
+
+        assembled = b"".join(parts)
+        self.assertEqual(assembled, payload)
+        self.assertEqual(hashlib.sha256(assembled).hexdigest(), digest)
+
+    def test_download_range_past_eof_returns_416(self):
+        payload = self.RESUME_PAYLOAD
+        digest = hashlib.sha256(payload).hexdigest()
+        artifact_id = self._install_download_artifact(sha256=digest, payload=payload)
+        response = self.client.get(
+            f"/api/redmine-agent/artifacts/{artifact_id}/download",
+            headers={"x-test-owner": "owner-a", "Range": f"bytes={len(payload)}-"},
+        )
+        self.assertEqual(response.status_code, 416)
+        self.assertEqual(
+            response.headers.get("content-range"), f"bytes */{len(payload)}"
+        )
+        self.assertNotIn(payload[:8], response.content)
+
+    def test_download_if_range_mismatch_returns_standard_full_response(self):
+        """内容身份变了（If-Range 不匹配）就必须整份重发，不能拼接旧片段。"""
+        payload = self.RESUME_PAYLOAD
+        digest = hashlib.sha256(payload).hexdigest()
+        artifact_id = self._install_download_artifact(sha256=digest, payload=payload)
+        response = self.client.get(
+            f"/api/redmine-agent/artifacts/{artifact_id}/download",
+            headers={
+                "x-test-owner": "owner-a",
+                "Range": "bytes=0-3",
+                "If-Range": f'"{hashlib.sha256(b"stale").hexdigest()}"',
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, payload)
+        self.assertIsNone(response.headers.get("content-range"))
+        self.assertEqual(response.headers.get("etag"), f'"{digest}"')
+
+    def test_download_cross_owner_range_is_refused_before_range_handling(self):
+        """跨 owner 的 Range 请求仍在元数据阶段 404，不泄漏长度或存在性。"""
+        payload = self.RESUME_PAYLOAD
+        artifact_id = self._install_download_artifact(
+            sha256=hashlib.sha256(payload).hexdigest(), payload=payload
+        )
+        url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
+        response = self.client.get(
+            url,
+            headers={
+                "x-test-owner": "owner-b",
+                "Range": "bytes=0-3",
+                "If-Range": f'"{hashlib.sha256(payload).hexdigest()}"',
+            },
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertIsNone(response.headers.get("content-range"))
+        self.assertIsNone(response.headers.get("etag"))
+        self.assertTrue(response.json()["error"])
+        self.assertNotIn(payload[:8], response.content)
+
+        denied_scope = self.client.get(
+            url,
+            headers={
+                "x-test-owner": "owner-a",
+                "x-test-scopes": "redmine.read",
+                "Range": "bytes=0-3",
+            },
+        )
+        self.assertEqual(denied_scope.status_code, 403)
+        self.assertNotIn(payload[:8], denied_scope.content)
+
+    def test_download_without_recorded_checksum_does_not_claim_verification(self):
+        """未记录校验和：X-Evidence-SHA256 为空，ETag 不得冒充内容哈希。"""
+        payload = self.RESUME_PAYLOAD
+        artifact_id = self._install_download_artifact(sha256="", payload=payload)
+        url = f"/api/redmine-agent/artifacts/{artifact_id}/download"
+        owner = {"x-test-owner": "owner-a"}
+
+        response = self.client.get(url, headers=owner)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, payload)
+        self.assertFalse(response.headers.get("x-evidence-sha256"))
+        self.assertNotEqual(
+            response.headers.get("etag"),
+            f'"{hashlib.sha256(payload).hexdigest()}"',
+        )
+        self.assertEqual(response.headers.get("cache-control"), "private, no-store")
+
+        # 未记录校验和仍可按字节续传（浏览器/下载器的普通 Range），
+        # 只是校验器退化为库的 stat 派生值。
+        resumed = self.client.get(
+            url, headers={**owner, "Range": "bytes=0-3"}
+        )
+        self.assertEqual(resumed.status_code, 206)
+        self.assertEqual(resumed.content, payload[:4])
+        self.assertFalse(resumed.headers.get("x-evidence-sha256"))
+
     def test_create_rejects_bad_download_policy(self):
         response = self.client.post(
             "/api/redmine-agent/issues/648526/evidence",
@@ -573,6 +748,51 @@ class EvidenceApiTests(unittest.TestCase):
             headers={"x-test-owner": "owner-a"},
         )
         self.assertEqual(response.status_code, 422)
+
+    def test_snapshot_cache_validates_owner_credentials_source_and_download_policy(self):
+        from features.redmine.evidence.service import EvidenceAuthError, _OwnerCredentials
+        from features.redmine.evidence.store import owner_evidence_store
+        from foundation.timestamps import utc_iso
+
+        store = owner_evidence_store("owner-a")
+        snapshot_id = self.snapshot["snapshot_id"]
+        base_url = "https://redmine.example"
+        retained = b'{"issue":{"id":648526}}'
+        manifest = store.get_snapshot(snapshot_id)["manifest"]
+        manifest["redmine_source"] = hashlib.sha256(base_url.encode()).hexdigest()
+        store.update_snapshot(
+            snapshot_id,
+            fetched_at=utc_iso(),
+            download_policy="analyzable",
+            content_sha256=hashlib.sha256(retained).hexdigest(),
+            manifest_json=manifest,
+        )
+        url = "/api/redmine-agent/issues/648526/evidence"
+        check_source = AsyncMock(return_value=(retained, "application/json"))
+        with (
+            patch("features.redmine.evidence.service.owner_base_url", return_value=base_url),
+            patch("features.redmine.evidence.service.load_owner_credentials", return_value=_OwnerCredentials(api_key="k")),
+            patch.object(evidence_api.EvidenceFetcher, "_fetch_issue_json", check_source),
+            patch.object(evidence_api, "start_evidence_fetch") as start,
+        ):
+            reused = self.client.post(url, json={"refresh": False, "download": "analyzable"})
+            self.assertEqual(reused.status_code, 200)
+            self.assertEqual(reused.json()["data"]["snapshot_id"], snapshot_id)
+            self.assertTrue(reused.json()["data"]["cache_hit"])
+            check_source.assert_awaited_once()
+            start.assert_not_called()
+
+            check_source.side_effect = EvidenceAuthError("Redmine read denied")
+            unauthorized = self.client.post(url, json={"refresh": False, "download": "analyzable"})
+            self.assertEqual(unauthorized.status_code, 401)
+            start.assert_not_called()
+
+            check_source.reset_mock()
+            expanded = self.client.post(url, json={"refresh": False, "download": "all"})
+            self.assertEqual(expanded.status_code, 202)
+            self.assertNotEqual(expanded.json()["data"]["snapshot_id"], snapshot_id)
+            check_source.assert_not_awaited()
+            start.assert_called_once()
 
     def test_create_rejects_non_numeric_issue(self):
         response = self.client.post(

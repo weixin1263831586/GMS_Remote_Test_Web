@@ -1,4 +1,8 @@
-"""Help/update stay credential-free; terminal identity choices stay explicit."""
+"""Help/update stay credential-free; terminal identity choices stay explicit.
+
+The self-check contract is covered here too: the default report is unchanged,
+while the opt-in `--minimal` mode queries only auth and health.
+"""
 
 from __future__ import annotations
 
@@ -222,6 +226,124 @@ _gms_rt_dispatch gms-rt-system-selfcheck --json --non-interactive
         assert result.returncode == 0, result.stderr
         assert envelope["ok"] is True
         assert envelope["data"]["hints"] == []
+
+
+SELFCHECK_STUB = '''source "$1"
+api_call() {
+    printf '%s\\n' "$1" >> "$SELF_CHECK_CALLS"
+    if [ -n "$SELF_CHECK_FAILURE" ] && [ "$1" = "$SELF_CHECK_FAILURE" ]; then
+        printf '%s\\n' '{"error":"synthetic service failure"}'
+        return 3
+    fi
+    case "$1" in
+        /auth/status) printf '%s\\n' '{"authenticated":true,"auth_required":true,"username":"synthetic-agent"}' ;;
+        /devices/list) printf '%s\\n' '[{"serial":"SYNTH-1"}]' ;;
+        /devices/console/ports) printf '%s\\n' '{"data":{"ports":[{"port_key":"ttyUSB0"}]}}' ;;
+        *) printf '%s\\n' '{"status":"ok"}' ;;
+    esac
+}
+_gms_rt_dispatch gms-rt-system-selfcheck --json --non-interactive __EXTRA__
+'''
+
+
+def run_stubbed_selfcheck(environment, tmp_path, extra="", failure=""):
+    """Run the self-check with a recording api_call stub; return (result, calls)."""
+    calls = tmp_path / "api-calls.log"
+    script = SELFCHECK_STUB.replace("__EXTRA__", extra)
+    result = subprocess.run(["bash", "-c", script, "bash", str(RUNTIME / "gms-remote-test.sh")],
+                            env=dict(environment, GMS_RT_PROFILE="kimi-two",
+                                     SELF_CHECK_CALLS=str(calls), SELF_CHECK_FAILURE=failure),
+                            capture_output=True, text=True, timeout=10)
+    recorded = calls.read_text().split() if calls.exists() else []
+    return result, recorded
+
+
+INVENTORY_KEYS = ("devices", "serial_console", "local_suites")
+
+
+def test_selfcheck_minimal_queries_only_auth_and_health(environment, tmp_path):
+    result, calls = run_stubbed_selfcheck(environment, tmp_path, extra="--minimal")
+    assert result.returncode == 0, result.stderr
+    envelope = json.loads(result.stdout)
+    assert envelope["ok"] is True
+    assert calls == ["/auth/status", "/system/health"]
+
+    data = envelope["data"]
+    for key in INVENTORY_KEYS:
+        assert key not in data, key
+    for key in ("schema_version", "cli_version", "server", "profile", "agent_client",
+                "agent_process", "ca_configured", "tls_insecure", "credential",
+                "auth", "server_health", "hints"):
+        assert key in data, key
+    assert data["profile"] == "kimi-two"
+    assert data["credential"]["mode"] in {"agent_token", "session_cookie"}
+    assert data["auth"]["ok"] is True
+    assert data["server_health"]["ok"] is True
+    assert data["hints"] == []
+    # Identity is reported through the documented fields; the token itself never is.
+    assert data["credential"].get("token_file", "").endswith("/kimi-two.token")
+    assert (tmp_path / "state/gms-remote-test/kimi-two.token").read_text().strip() not in (
+        result.stdout + result.stderr)
+
+
+def test_selfcheck_default_keeps_full_report_and_all_probes(environment, tmp_path):
+    result, calls = run_stubbed_selfcheck(environment, tmp_path)
+    assert result.returncode == 0, result.stderr
+    envelope = json.loads(result.stdout)
+    data = envelope["data"]
+    assert calls == ["/auth/status", "/system/health", "/devices/list",
+                     "/devices/console/ports"]
+    assert data["devices"] == {"ok": True, "items": [{"serial": "SYNTH-1"}]}
+    assert data["serial_console"] == {"ok": True, "ports": [{"port_key": "ttyUSB0"}]}
+    assert data["local_suites"] == []
+    assert data["hints"] == []
+
+
+@pytest.mark.parametrize("failed,endpoint", [
+    ("/devices/list", "/devices/list"),
+    ("/devices/console/ports", "/devices/console/ports"),
+])
+def test_selfcheck_minimal_skipped_inventory_cannot_fail_readiness(environment, tmp_path, failed, endpoint):
+    minimal, minimal_calls = run_stubbed_selfcheck(environment, tmp_path, extra="--minimal", failure=failed)
+    assert endpoint not in minimal_calls
+    assert minimal.returncode == 0, minimal.stderr
+    minimal_data = json.loads(minimal.stdout)["data"]
+    assert minimal_data["hints"] == []
+    for key in INVENTORY_KEYS:
+        assert key not in minimal_data
+
+    # The same endpoint failure is a real, reported failure in the default report.
+    full, _ = run_stubbed_selfcheck(environment, tmp_path, failure=failed)
+    assert full.returncode != 0
+    full_envelope = json.loads(full.stdout)
+    assert full_envelope["ok"] is False
+    assert full_envelope["data"]["hints"]
+
+
+@pytest.mark.parametrize("failed,section,exit_code", [
+    ("/auth/status", "auth", 3),
+    ("/system/health", "server_health", 6),
+])
+def test_selfcheck_minimal_keeps_auth_and_network_failure_semantics(environment, tmp_path, failed, section, exit_code):
+    result, calls = run_stubbed_selfcheck(environment, tmp_path, extra="--minimal", failure=failed)
+    assert result.returncode == exit_code
+    envelope = json.loads(result.stdout)
+    assert envelope["ok"] is False
+    assert envelope["exit_code"] == exit_code
+    assert envelope["data"][section]["ok"] is False
+    assert envelope["data"]["hints"]
+    assert failed in calls
+
+
+@pytest.mark.parametrize("extra", ["--minimal=yes", "--bogus", "positional"])
+def test_selfcheck_rejects_unknown_options_as_usage(environment, tmp_path, extra):
+    result, calls = run_stubbed_selfcheck(environment, tmp_path, extra=extra)
+    assert result.returncode == 2
+    envelope = json.loads(result.stdout)
+    assert envelope["ok"] is False
+    assert envelope["exit_code"] == 2
+    assert "usage: gms-rt-system-selfcheck [--minimal]" in envelope["diagnostics"]
+    assert calls == []
 
 
 @pytest.mark.parametrize("argv", [["gms-rt-auth-credential-mode", "--json"],
