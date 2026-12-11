@@ -447,7 +447,7 @@ class RuntimeUiFoundationsTests(RuntimeUiHarness):
                 'Remount': '⚡',
                 '连接WiFi': '🛜', '锁定设备': '🔒', '解锁设备': '🔓',
                 '烧写固件': '🔥', '烧写 GSI': '🔥', '启动 VNC': '🚀',
-                '设备亮屏': '📲', '设备投屏': '📺', 'ADB 接入': '🔌', 'USB/IP': '📱',
+                '亮屏解锁': '📲', '设备投屏': '📺', 'ADB 接入': '🔌', 'USB/IP': '📱',
             }.items():
                 self.assertEqual(icons[label]['emoji'], glyph, (label, data))
             self.assertIsNone(icons['Remount']['symbol'])
