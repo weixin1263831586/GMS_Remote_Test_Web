@@ -476,7 +476,7 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                     const cardStyle = getComputedStyle(card);
                     const tokens = getComputedStyle(document.documentElement);
                     const token = name => parseFloat(tokens.getPropertyValue(name));
-                    const name = card.querySelector('.analysis-status-name');
+                    const title = card.querySelector('.analysis-status-name');
                     const track = card.querySelector('.analysis-status-track');
                     const status = card.querySelector('.analysis-status-text');
                     const main = card.querySelector('.analysis-status-main');
@@ -488,13 +488,13 @@ class RuntimeReportWorkbenchTests(RuntimeUiHarness):
                         uploadPadding: [parseFloat(style.paddingTop), parseFloat(style.paddingLeft)],
                         cardPadding: [parseFloat(cardStyle.paddingTop), parseFloat(cardStyle.paddingLeft)],
                         spacing: [token('--ui-spacing-sm'), token('--ui-spacing-md')],
-                        titleLine: parseFloat(getComputedStyle(name).lineHeight),
-                        expectedTitleLine: parseFloat(getComputedStyle(name).fontSize) * token('--ui-type-line-heading'),
+                        titleLine: parseFloat(getComputedStyle(title).lineHeight),
+                        expectedTitleLine: parseFloat(getComputedStyle(title).fontSize) * token('--ui-type-line-heading'),
                         statusLine: parseFloat(getComputedStyle(status).lineHeight),
                         expectedStatusLine: parseFloat(getComputedStyle(status).fontSize) * token('--ui-type-line-body'),
                         gridGap: [parseFloat(getComputedStyle(main).rowGap), parseFloat(getComputedStyle(main).columnGap)],
                         expectedGridGap: [token('--ui-spacing-xs'), token('--ui-spacing-sm')],
-                        progressAlignment: active ? Math.abs(rect(track).left - rect(name).left) : null,
+                        progressAlignment: active ? Math.abs(rect(track).left - rect(title).left) : null,
                         height: z.height, width: z.width,
                         centerX: Math.abs((z.left + z.right - r.left - r.right) / 2),
                         centerY: Math.abs((z.top + z.bottom - r.top - r.bottom) / 2),
