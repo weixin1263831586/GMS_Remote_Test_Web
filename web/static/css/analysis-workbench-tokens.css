@@ -31,22 +31,19 @@
     height: 100%;
     padding: var(--ui-spacing-sm) var(--ui-spacing-md);
     gap: var(--ui-spacing-sm);
-    border: 1px solid var(--border-color);
-    border-radius: var(--ui-radius-card);
-    background: var(--analysis-workbench-surface);
 }
 .analysis-status-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     min-width: 0;
 }
 .analysis-status-main {
     display: grid;
-    grid-template-columns: 36px minmax(0, 1fr);
+    grid-template-columns: var(--ui-control-height) minmax(0, 1fr);
     grid-template-rows: auto auto;
-    gap: 3px 10px;
+    gap: var(--ui-spacing-xs) var(--ui-spacing-sm);
     align-items: center;
     flex: 1 1 auto;
     min-width: 0;
@@ -54,7 +51,7 @@
 .analysis-status-main > .analysis-upload-symbol { grid-column: 1; grid-row: 1 / 3; }
 .analysis-status-name {
     grid-column: 2;
-    line-height: 1.5;
+    line-height: var(--ui-type-line-heading);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -63,13 +60,14 @@
 }
 .analysis-status-text {
     grid-column: 2;
-    line-height: 1.5;
+    line-height: var(--ui-type-line-body);
     min-width: 0;
     color: var(--success-color);
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--ui-spacing-sm);
 }
+/* Inline task state marker, not a navigation/sidebar status badge. */
 .analysis-status-text::before {
     content: "";
     flex: 0 0 7px;
@@ -104,18 +102,21 @@
 .analysis-status-card:is([data-phase="processing"], [data-phase="error"]) .analysis-status-actions > button[data-analysis-action="completed"],
 .analysis-status-card[data-phase="completed"] [data-analysis-action="pending"],
 .analysis-status-card:not([data-phase="processing"]) [data-analysis-action="processing"] { display: none; }
-.analysis-status-progress { margin-left: 46px; }
+.analysis-status-progress {
+    margin-inline-start: calc(var(--ui-control-height) + var(--ui-spacing-sm));
+}
+/* Thin, unlabelled task indicator; not the 24px text-bearing upload control. */
 .analysis-status-track {
     height: 3px;
     overflow: hidden;
-    background: var(--darker-bg);
-    border-radius: 3px;
+    background: var(--ui-progress-overlay-track);
+    border-radius: var(--ui-radius-control);
 }
 .analysis-status-fill {
     display: block;
     width: 0%;
     height: 100%;
-    background: var(--primary-color);
+    background: var(--ui-progress-fill-bg);
     transition: width .3s ease;
 }
 .analysis-status-track--indeterminate .analysis-status-fill {
@@ -124,6 +125,7 @@
 }
 @keyframes analysis-status-progress-sweep { from { transform: translateX(0); } to { transform: translateX(257%); } }
 @media (prefers-reduced-motion: reduce) {
+    .analysis-status-fill { transition: none; }
     .analysis-status-track--indeterminate .analysis-status-fill { animation: none; }
 }
 @media (max-width: 1100px) {
@@ -146,10 +148,7 @@
     justify-content: center;
     position: relative;
     min-width: 0;
-    padding: 10px 12px;
-    border: 1px solid var(--border-color);
-    border-radius: var(--ui-radius-card);
-    background: var(--analysis-workbench-surface);
+    padding: var(--ui-spacing-sm) var(--ui-spacing-md);
     overflow: hidden;
     text-align: center;
     cursor: pointer;
@@ -179,7 +178,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: var(--ui-spacing-sm);
     width: 100%;
     min-width: 0;
     padding: 0;
@@ -189,14 +188,17 @@
 .analysis-upload-symbol {
     display: grid;
     place-items: center;
-    flex: 0 0 36px;
-    width: 36px;
-    height: 36px;
+    flex: 0 0 var(--ui-control-height);
+    width: var(--ui-control-height);
+    height: var(--ui-control-height);
     border-radius: var(--ui-radius-card);
     background: color-mix(in srgb, var(--primary-color) 9%, transparent);
     color: var(--primary-light);
 }
-.analysis-upload-symbol > .ui-icon { width: 19px; height: 19px; }
+.analysis-upload-symbol > .ui-icon {
+    width: var(--ui-control-icon-size);
+    height: var(--ui-control-icon-size);
+}
 .analysis-upload-row .analysis-upload-copy {
     flex: 1 1 auto;
     width: auto;
@@ -207,17 +209,16 @@
     text-align: left;
 }
 .analysis-upload-row .analysis-upload-title {
-    height: 22px;
-    line-height: 22px;
+    line-height: var(--ui-type-line-heading);
     color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.analysis-upload-copy .upload-instructions { margin-top: 4px; color: var(--text-secondary); line-height: 1.6; }
+.analysis-upload-copy .upload-instructions { margin-block-start: var(--ui-spacing-xs); color: var(--text-secondary); line-height: var(--ui-type-line-body); }
 .analysis-upload-surface:not(.upload-empty) .upload-instructions { display: none; }
 .analysis-upload-surface.upload-empty .analysis-upload-row {
-    gap: 14px;
+    gap: var(--ui-spacing-lg);
     flex-wrap: wrap;
     width: fit-content;
     max-width: 95%;
@@ -236,7 +237,9 @@
 @media (max-width: 760px) {
     .analysis-upload-surface.upload-empty { min-height: 210px; }
     .analysis-upload-row { flex-wrap: wrap; justify-content: flex-start; }
-    .analysis-upload-surface.upload-empty .analysis-upload-row { width: 100%; }
-    .analysis-upload-surface .analysis-upload-row .analysis-upload-copy { flex: 1 1 calc(100% - 50px); }
-    .analysis-upload-row > button { margin-left: 46px; }
+    .analysis-upload-surface.upload-empty .analysis-upload-row { width: 100%; gap: var(--ui-spacing-sm); }
+    .analysis-upload-surface .analysis-upload-row .analysis-upload-copy {
+        flex: 1 1 calc(100% - var(--ui-control-height) - var(--ui-spacing-sm));
+    }
+    .analysis-upload-row > button { margin-inline-start: calc(var(--ui-control-height) + var(--ui-spacing-sm)); }
 }
