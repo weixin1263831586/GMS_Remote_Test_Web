@@ -1,3 +1,1 @@
 /* APK task state only; result geometry belongs to shared workspaces. */
-#apk-analysis-state { color: var(--success-color); }
-#apk-analysis-progress-bar { width: 0%; }
