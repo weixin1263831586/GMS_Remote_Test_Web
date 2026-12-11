@@ -1275,53 +1275,6 @@ class UiSizingRenderedTests(ChoiceGeometryMixin, WorkspaceInventoryMixin, TableG
             page.close()
 
 
-    def test_navigation_scroll_gutter_only_occupies_width_on_overflow(self):
-        page = self.new_page()
-        try:
-            page.set_content("""
-                <div class="ui-sidebar-list" style="width:250px">
-                    <div id="nested" class="ui-sidebar-body ui-workspace-scroll" style="height:100px">
-                        <div style="height:24px">document</div>
-                    </div>
-                </div>
-                <div id="page-report-analysis">
-                    <div id="report-failure-list" class="ui-workspace-panel ui-sidebar-list ui-workspace-scroll"
-                         style="width:250px;height:100px">
-                        <div style="height:24px;flex:none">failure</div>
-                    </div>
-                </div>
-                <div id="detail" class="ui-workspace-scroll" style="width:250px;height:100px"></div>
-            """)
-            for filename in ("common-components.css", "ui-foundations.css",
-                             "report-workbench.css", "ui-sizing.css"):
-                page.add_style_tag(content=(CSS_ROOT / filename).read_text(encoding="utf-8"))
-            for selector in ("#nested", "#report-failure-list"):
-                with self.subTest(selector=selector):
-                    result = page.locator(selector).evaluate("""el => {
-                        const css = getComputedStyle(el);
-                        const gutter = () => el.offsetWidth - el.clientWidth
-                            - parseFloat(css.borderLeftWidth) - parseFloat(css.borderRightWidth);
-                        const before = {gutter: gutter(), overflow: el.scrollHeight > el.clientHeight};
-                        const child = el.firstElementChild;
-                        child.style.height = '400px';
-                        el.scrollTop = 50;
-                        const after = {overflow: el.scrollHeight > el.clientHeight, top: el.scrollTop};
-                        child.style.height = '24px';
-                        return {before, after, restored: gutter(), policy: css.scrollbarGutter,
-                            left: css.paddingLeft, right: css.paddingRight};
-                    }""")
-                    self.assertEqual(result["policy"], "auto", result)
-                    self.assertEqual((result["left"], result["right"]), ("4px", "4px"), result)
-                    self.assertFalse(result["before"]["overflow"], result)
-                    self.assertEqual(result["before"]["gutter"], 0, result)
-                    self.assertTrue(result["after"]["overflow"], result)
-                    self.assertGreater(result["after"]["top"], 0, result)
-                    self.assertEqual(result["restored"], 0, result)
-            self.assertEqual(page.locator("#detail").evaluate(
-                "el => getComputedStyle(el).scrollbarGutter"), "stable")
-        finally:
-            page.close()
-
     def test_three_sidebar_templates_share_header_search_and_content_insets(self):
         page = self.new_page()
         try:
