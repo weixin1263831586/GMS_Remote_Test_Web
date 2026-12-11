@@ -368,3 +368,81 @@ class AccountIsolationTests(RuntimeUiHarness):
                 ), "gms_tools_categories:user%3A" + account_ids[username])
         finally:
             page.close()
+
+    def test_background_admission_is_bounded_and_cancel_safe(self):
+        page = self.new_page()
+        try:
+            page.route('**/*.js*', lambda route: route.continue_()
+                       if route.request.url.split('?', 1)[0].endswith('/static/js/browser-session.js')
+                       else route.abort())
+            page.goto(f'{self.base_url}/cluster', wait_until='domcontentloaded')
+            result = page.evaluate(r"""async () => {
+                const service = GmsService;
+                const releases = await Promise.all(Array.from({length: 3}, () => service.admitBackground()));
+                const cancelled = new AbortController();
+                let fourthAdmitted = false;
+                const fourth = service.admitBackground().then(release => {
+                    fourthAdmitted = true;
+                    return release;
+                });
+                const fifth = service.admitBackground(cancelled.signal).then(
+                    () => 'unexpected admission', error => error.name);
+                await Promise.resolve();
+                const queued = !fourthAdmitted;
+                cancelled.abort();
+                const cancelledResult = await fifth;
+                releases[0]();
+                const fourthRelease = await fourth;
+                releases[0]();  // a duplicate release must not free another slot
+                let sixthAdmitted = false;
+                const sixth = service.admitBackground().then(release => {
+                    sixthAdmitted = true;
+                    return release;
+                });
+                await Promise.resolve();
+                const duplicateSafe = !sixthAdmitted;
+                releases[1]();
+                (await sixth)();
+                releases[2]();
+                fourthRelease();
+                return {queued, cancelledResult, duplicateSafe};
+            }""")
+            self.assertEqual(result, {
+                'queued': True, 'cancelledResult': 'AbortError', 'duplicateSafe': True,
+            })
+        finally:
+            page.close()
+
+    def test_socket_suspicion_pauses_polls_without_rejecting_foreground_http(self):
+        page = self.new_page()
+        probes = []
+        try:
+            page.route('**/*.js*', lambda route: route.continue_()
+                       if route.request.url.split('?', 1)[0].endswith('/static/js/browser-session.js')
+                       else route.abort())
+            page.goto(f'{self.base_url}/cluster', wait_until='domcontentloaded')
+            page.route('**/api/auth/status', lambda route: probes.append(route))
+            page.route('**/api/auth/status?foreground_probe=1', lambda route: route.fulfill(
+                status=200, content_type='application/json', body='{"authenticated":true}'))
+            page.expose_function('hasServiceProbe', lambda: bool(probes))
+            result = page.evaluate(r"""async () => {
+                GmsService.suspect();
+                const background = GmsApi.requestRaw('/api/auth/status?background_probe=1', {background: true})
+                    .then(() => 'unexpected request', error => error.code);
+                const response = await GmsApi.requestRaw('/api/auth/status?foreground_probe=1');
+                return {background: await background, foreground: response.status};
+            }""")
+            self.assertEqual(result, {'background': 'CONTROLLER_UNAVAILABLE', 'foreground': 200})
+            page.wait_for_function('() => hasServiceProbe()')
+            self.assertEqual(len(probes), 1)
+            self.assertEqual(page.evaluate('GmsService.state()'), 'probing')
+            probes[0].fulfill(status=200, content_type='application/json',
+                              body='{"authenticated":true,"elevated":false}')
+            page.wait_for_function("GmsService.state() === 'online'")
+            self.assertTrue(page.evaluate('GmsService.available()'))
+            self.assertTrue(page.evaluate("""() => {
+                GmsService.transportFailed();
+                return !GmsService.canRequest() && !GmsService.canRequest(true);
+            }"""))
+        finally:
+            page.close()
